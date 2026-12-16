@@ -6,6 +6,10 @@ pub mod locks;
 #[path = "../../../../../tests/support/sdk_profile_matrix.rs"]
 pub mod sdk_profile_matrix;
 
+#[path = "../../../../../tests/support/build_target.rs"]
+mod build_target;
+pub use build_target::test_build_target;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
@@ -21,7 +25,10 @@ use type_bridge_contract::capability::{CapabilityId, CapabilitySet};
 use type_bridge_contract::codec::to_canonical_json;
 use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::managed_scope::ManagedScopeId;
-use type_bridge_contract::projection::{BindingTarget, ProjectionConfig, RuntimeProjection};
+use type_bridge_contract::projection::{
+    BindingTarget, ProjectionConfig, RuntimeProjection, TYPE_BRIDGE_C_ABI_MAJOR,
+    TYPE_BRIDGE_C_ABI_MINOR,
+};
 use type_bridge_contract::schema::{DeclaredSchema, DocumentId};
 use type_bridge_schema::{
     BUILTIN_SCHEMA_CAPABILITY_IDS, ManagedDeltaContext, SchemaDocumentSet, VerifiedSchemaAuthority,
@@ -30,7 +37,29 @@ use type_bridge_schema::{
 
 use type_bridge_schema_codegen::{GeneratedPackage, RustEmitter};
 
-pub const TEST_PROFILE: &str = "typedb-3.12.1/v1";
+pub const TEST_PROFILE: &str = "typedb-3.13.6/v1";
+
+/// The runtime ABI generated C packages require, from the contract constants.
+pub fn c_abi_version() -> String {
+    format!("{TYPE_BRIDGE_C_ABI_MAJOR}.{TYPE_BRIDGE_C_ABI_MINOR}.0")
+}
+
+/// The generated pkg-config requirement: the current ABI up to the next major.
+pub fn c_pkg_config_requires() -> String {
+    format!(
+        "Requires: type-bridge-abi >= {}, type-bridge-abi < {}.0.0\n",
+        c_abi_version(),
+        TYPE_BRIDGE_C_ABI_MAJOR + 1
+    )
+}
+
+/// The literal ABI fields of a generated chunked package descriptor.
+pub fn c_descriptor_abi() -> String {
+    format!(
+        "sizeof(type_bridge_schema_package_chunked_descriptor_v1_t),\n  \
+         {TYPE_BRIDGE_C_ABI_MAJOR}u,\n  {TYPE_BRIDGE_C_ABI_MINOR}u,"
+    )
+}
 pub const TEST_SCOPE: &str = "schema-codegen-acceptance";
 pub const SDK_QUERIES_PROOF_SCHEMA: &str =
     "tests/contracts/sdk_conformance/queries/proof-fragment-schema.json";
@@ -44,12 +73,12 @@ const SDK_QUERIES_PROOF_MAX_BYTES: u64 = 64 * 1024;
 const SDK_QUERIES_PROOF_MAX_RESULTS: usize = 16;
 const SDK_QUERIES_PROOF_MAX_SOURCES: usize = 16;
 
-pub type SdkV2ProofLane = (String, String);
+pub type SdkProofLane = (String, String);
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-struct SdkV2ProofProducerAuthority {
+struct SdkProofProducerAuthority {
     sources: Vec<String>,
-    results: BTreeMap<SdkV2ProofLane, String>,
+    results: BTreeMap<SdkProofLane, String>,
 }
 
 fn proof_object<'a>(
@@ -159,7 +188,7 @@ fn validate_proof_source_identity(
     Ok(expected)
 }
 
-fn proof_lane(value: &Value, context: &str) -> Result<SdkV2ProofLane, String> {
+fn proof_lane(value: &Value, context: &str) -> Result<SdkProofLane, String> {
     let lane = proof_object(value, &["observation_ref", "proof_kind"], context)?;
     let observation_ref = proof_string(&lane["observation_ref"], context)?;
     let proof_kind = proof_string(&lane["proof_kind"], context)?;
@@ -179,7 +208,7 @@ fn proof_lane(value: &Value, context: &str) -> Result<SdkV2ProofLane, String> {
 fn sdk_queries_proof_authority(
     root: &Path,
     binding: &str,
-) -> Result<BTreeMap<String, SdkV2ProofProducerAuthority>, String> {
+) -> Result<BTreeMap<String, SdkProofProducerAuthority>, String> {
     if !matches!(binding, "python" | "node" | "rust" | "c") {
         return Err(format!("unknown queries binding {binding:?}"));
     }
@@ -298,7 +327,7 @@ fn sdk_queries_proof_authority(
         if authority
             .insert(
                 producer_id.to_owned(),
-                SdkV2ProofProducerAuthority {
+                SdkProofProducerAuthority {
                     sources: source_paths,
                     results: result_authority,
                 },
@@ -320,7 +349,7 @@ fn sdk_queries_proof_authority(
 pub fn sdk_queries_proof_lanes(
     root: &Path,
     binding: &str,
-) -> Result<BTreeSet<SdkV2ProofLane>, String> {
+) -> Result<BTreeSet<SdkProofLane>, String> {
     Ok(sdk_queries_proof_authority(root, binding)?
         .values()
         .flat_map(|producer| producer.results.keys().cloned())
@@ -401,7 +430,7 @@ pub fn validate_sdk_queries_proof_fragments(
     binding: &str,
     run_nonce: &str,
     fragment_paths: &[PathBuf],
-) -> Result<BTreeMap<SdkV2ProofLane, Value>, String> {
+) -> Result<BTreeMap<SdkProofLane, Value>, String> {
     validate_sdk_queries_proof_fragments_on(root, binding, TEST_PROFILE, run_nonce, fragment_paths)
 }
 
@@ -413,7 +442,7 @@ pub fn validate_sdk_queries_proof_fragments_on(
     semantic_profile: &str,
     run_nonce: &str,
     fragment_paths: &[PathBuf],
-) -> Result<BTreeMap<SdkV2ProofLane, Value>, String> {
+) -> Result<BTreeMap<SdkProofLane, Value>, String> {
     if !is_lower_hex_64(run_nonce) {
         return Err("queries proof run nonce must be 64 lowercase hex characters".to_owned());
     }
@@ -711,6 +740,15 @@ pub fn runtime_include() -> PathBuf {
 }
 
 pub fn native_library() -> PathBuf {
+    if let Some(path) = env::var_os("TYPE_BRIDGE_C_SHARED_LIBRARY") {
+        let path = PathBuf::from(path);
+        assert!(
+            path.is_file(),
+            "TYPE_BRIDGE_C_SHARED_LIBRARY is absent: {}",
+            path.display()
+        );
+        return path;
+    }
     let executable = env::current_exe().expect("current test executable is available");
     let filename = format!(
         "{}type_bridge_c{}",
@@ -726,7 +764,7 @@ pub fn native_library() -> PathBuf {
             ]
         })
         .find(|candidate| candidate.is_file())
-        .expect("build type-bridge-c's shared library before the C live producer")
+        .expect("set TYPE_BRIDGE_C_SHARED_LIBRARY to type-bridge-c's built shared library")
 }
 
 pub fn base64(bytes: &[u8]) -> String {
@@ -772,17 +810,13 @@ pub fn repository_root() -> PathBuf {
         .expect("repository root canonicalizes")
 }
 
+/// Cargo's default target directory for the core workspace.
+pub fn workspace_target() -> PathBuf {
+    repository_root().join("type-bridge-core/target")
+}
+
 pub fn cargo_target() -> PathBuf {
-    env::var_os("ACCEPTANCE_TARGET_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .parent()
-                .expect("schema-codegen has crates parent")
-                .parent()
-                .expect("crates has core parent")
-                .join("target/tmp_acceptance_target")
-        })
+    test_build_target("tmp_acceptance_target", &workspace_target())
 }
 
 pub fn cargo_with_env(arguments: &[&str], environment: &[(&str, &std::ffi::OsStr)]) -> Output {
@@ -914,4 +948,37 @@ pub fn compile_c_consumer(
         String::from_utf8_lossy(&compiled.stderr),
     );
     output
+}
+
+pub fn assert_abstract_attribute_ownership_refused(target: BindingTarget) {
+    let source = include_str!("../fixtures/abstract-owned-attribute.yaml");
+    let documents = SchemaDocumentSet::parse([(
+        DocumentId::new("abstract-owned-attribute.yaml").unwrap(),
+        source,
+    )])
+    .unwrap();
+    let declared = normalize_documents(&documents).unwrap();
+    let resolved = resolve(&declared, &SemanticProfileId::new(TEST_PROFILE).unwrap()).unwrap();
+    let config = match target {
+        BindingTarget::Python => ProjectionConfig::python(),
+        BindingTarget::TypeScript => ProjectionConfig::typescript(),
+        BindingTarget::Rust => ProjectionConfig::rust(),
+        BindingTarget::C => ProjectionConfig::c(
+            type_bridge_contract::projection::CSymbolPrefix::new("abstract_test").unwrap(),
+        ),
+        _ => panic!("shipped target"),
+    };
+    let diagnostics = project(&resolved, target, &config, &[], &[]).unwrap_err();
+    let diagnostic = diagnostics.iter().next().unwrap();
+    assert_eq!(
+        diagnostic.diagnostic().code().as_str(),
+        "projection_abstract_attribute_ownership"
+    );
+    assert!(diagnostic.diagnostic().message().contains("thing"));
+    assert!(diagnostic.diagnostic().message().contains("tag"));
+    assert_eq!(
+        diagnostic.primary().unwrap().document().as_str(),
+        "abstract-owned-attribute.yaml"
+    );
+    assert_eq!(diagnostic.primary().unwrap().line(), 10);
 }

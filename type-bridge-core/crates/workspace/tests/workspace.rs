@@ -16,7 +16,7 @@ use type_bridge_schema::{
 #[cfg(unix)]
 use type_bridge_workspace::SchemaAuthorityOutputPath;
 use type_bridge_workspace::{
-    ConfigOrigin, ExtensionRegistryService, ExtensionRequirement, MigrationV2Directory,
+    ConfigOrigin, ExtensionRegistryService, ExtensionRequirement, MigrationDirectory,
     SchemaSetPath, SecretReference, SecretReferenceService, TypeBridgeConfig,
     TypeBridgeConfigServices, TypeBridgeConfigSpec, TypeBridgeWorkspace, TypeBridgeWorkspaceError,
     TypeBridgeWorkspaceServices, WorkspaceConfigErrorCode, WorkspaceDirectoryAuthority,
@@ -242,15 +242,15 @@ fn programmatic_config<S: SchemaSourceService>(
         .schema_set(SchemaSetPath::new("schema/schema.yaml").unwrap())
         .app_label(MigrationAppLabel::new("example").unwrap())
         .exclusive_managed_scope(ManagedScopeId::new("example-schema").unwrap())
-        .semantic_profile(SemanticProfileId::new("typedb-3.12.1/v1").unwrap())
-        .migration_v2_directory(MigrationV2Directory::new("migrations/v2").unwrap())
+        .semantic_profile(SemanticProfileId::new("typedb-3.13.6/v1").unwrap())
+        .migration_directory(MigrationDirectory::new("migrations/v2").unwrap())
         .require_capability(CapabilityId::new("schema.doc-meta").unwrap())
         .build(&TypeBridgeConfigServices::new(source, secrets, extensions))
         .unwrap()
 }
 
 fn workspace_yaml() -> &'static str {
-    "# retained workspace source\nformat: typebridge.workspace/v1\nschema:\n  root: schema/schema.yaml\n  ownership: exclusive\n  managed-scope: example-schema\ncompatibility:\n  semantic-profile: typedb-3.12.1/v1\n  require: [schema.doc-meta]\nmigrations:\n  directory: migrations/v2\n  app-label: example\n"
+    "# retained workspace source\nformat: typebridge.workspace/v1\nschema:\n  root: schema/schema.yaml\n  ownership: exclusive\n  managed-scope: example-schema\ncompatibility:\n  semantic-profile: typedb-3.13.6/v1\n  require: [schema.doc-meta]\nmigrations:\n  directory: migrations/v2\n  app-label: example\n"
 }
 
 fn schema_code(error: &TypeBridgeWorkspaceError) -> &str {
@@ -356,7 +356,7 @@ fn production_authority_must_exactly_match_programmatic_and_located_roots() {
         Some("workspace_root_authority_mismatch")
     );
 
-    let unsupported = workspace_yaml().replace("typedb-3.12.1/v1", "unsupported-profile/v1");
+    let unsupported = workspace_yaml().replace("typedb-3.13.6/v1", "unsupported-profile/v1");
     let located = TypeBridgeConfigSpec::parse_yaml(
         unsupported,
         ConfigOrigin::new(
@@ -454,8 +454,8 @@ fn configured_schema_authority_output_rejects_symlinked_parent_authority() {
         .schema_set(SchemaSetPath::new("schema/schema.yaml").unwrap())
         .app_label(MigrationAppLabel::new("example").unwrap())
         .exclusive_managed_scope(ManagedScopeId::new("example-schema").unwrap())
-        .semantic_profile(SemanticProfileId::new("typedb-3.12.1/v1").unwrap())
-        .migration_v2_directory(MigrationV2Directory::new("migrations/v2").unwrap())
+        .semantic_profile(SemanticProfileId::new("typedb-3.13.6/v1").unwrap())
+        .migration_directory(MigrationDirectory::new("migrations/v2").unwrap())
         .schema_authority_output(
             SchemaAuthorityOutputPath::new("generated/schema-authority.json").unwrap(),
         )
@@ -655,8 +655,8 @@ fn unavailable_config_constraints_fail_before_schema_capture() {
         .schema_set(SchemaSetPath::new("schema/schema.yaml").unwrap())
         .app_label(MigrationAppLabel::new("example").unwrap())
         .exclusive_managed_scope(ManagedScopeId::new("example-schema").unwrap())
-        .semantic_profile(SemanticProfileId::new("typedb-3.12.1/v1").unwrap())
-        .migration_v2_directory(MigrationV2Directory::new("migrations/v2").unwrap())
+        .semantic_profile(SemanticProfileId::new("typedb-3.13.6/v1").unwrap())
+        .migration_directory(MigrationDirectory::new("migrations/v2").unwrap())
         .require_extension(ExtensionRequirement::new("example.docs", "v1").unwrap())
         .build(&TypeBridgeConfigServices::new(
             &source,

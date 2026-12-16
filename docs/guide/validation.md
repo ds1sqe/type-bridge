@@ -20,14 +20,13 @@ Generated packages encode constructor fields, optionality, collection shapes,
 attribute scalars, reference keys, field ownership, and role-player types.
 
 ```python
+from app_models import Age, Person, PersonId
+
 person = Person(person_id=PersonId("ada"), age=Age(36))
 ```
 
 ```ts
-const person = Person.create({
-  personId: PersonId.create("ada"),
-  age: Age.create(36n),
-});
+const insert = Person.insert({ personId: "ada", displayName: "Ada", age: 36n }); // a string age does not compile
 ```
 
 Pyright, TypeScript, and Rust reject wrong projected types before execution.
@@ -37,11 +36,11 @@ or generated package cannot be composed into the query.
 ## Runtime validation
 
 Runtime projection installation verifies the embedded compiled schema authority
-and projection fingerprints. Managers and query sessions then accept only the
+and projection fingerprints. Generated steps, managers and query sessions accept only the
 exact classes installed for that package. A class with matching-looking
-attributes is not a generated model and is rejected. Python and TypeScript
-remote sessions derive authority from this installation and never accept a
-schema-authority file.
+attributes is not a generated model and is rejected. Python remote sessions
+and TypeScript proxy connections derive authority from this installation and
+never accept a schema-authority file.
 
 Value constructors enforce scalar domains and collection bounds. Native
 lowering revalidates exact attribute wrappers, role players, IIDs, query

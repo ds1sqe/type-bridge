@@ -15,6 +15,7 @@ use type_bridge_contract::schema::{
     AnnotationKindId, AnnotationSubjectId, CollectionMode, DocumentId, OwnsFactId, RelatesFactId,
     SchemaFactId, SubFactId,
 };
+use type_bridge_contract::value::Cardinality;
 use type_bridge_schema::{SchemaDocumentSet, normalize_documents, project, resolve};
 
 fn projection(source: &str) -> type_bridge_contract::projection::RuntimeProjection {
@@ -152,7 +153,7 @@ fn projection_for(
     )])
     .expect("fixture YAML parses");
     let declared = normalize_documents(&documents).expect("fixture normalizes");
-    let profile = SemanticProfileId::new("typedb-3.12.1/v1").expect("profile is valid");
+    let profile = SemanticProfileId::new("typedb-3.13.6/v1").expect("profile is valid");
     let resolved = resolve(&declared, &profile).expect("fixture resolves");
     project(&resolved, target, &config, &[handler], &[]).expect("fixture projects")
 }
@@ -177,7 +178,7 @@ fn c_projection_result(
     )])
     .expect("fixture YAML parses");
     let declared = normalize_documents(&documents).expect("fixture normalizes");
-    let profile = SemanticProfileId::new("typedb-3.12.1/v1").expect("profile is valid");
+    let profile = SemanticProfileId::new("typedb-3.13.6/v1").expect("profile is valid");
     let resolved = resolve(&declared, &profile).expect("fixture resolves");
     project(
         &resolved,
@@ -272,6 +273,68 @@ entities:
             decode_runtime_projection_verified(&projection_bytes, &semantic_bytes, &binding_bytes)
                 .unwrap();
         assert_eq!(decoded, projected);
+        for (target, language) in [
+            (BindingTarget::Python, "python"),
+            (BindingTarget::TypeScript, "typescript"),
+        ] {
+            if projected.target() == target {
+                let legacy = std::str::from_utf8(&projection_bytes).unwrap().replace(
+                    &format!("typebridge.{language}/v2"),
+                    &format!("typebridge.{language}/v1"),
+                );
+                let error = decode_runtime_projection_verified(
+                    legacy.as_bytes(),
+                    &semantic_bytes,
+                    &binding_bytes,
+                )
+                .unwrap_err();
+                assert_eq!(
+                    error.code().as_str(),
+                    format!("{language}_naming_policy_requires_regeneration")
+                );
+            }
+        }
+        if projected.target() == BindingTarget::Rust {
+            let legacy = std::str::from_utf8(&projection_bytes)
+                .unwrap()
+                .replace("typebridge.rust/v2", "typebridge.rust/v1");
+            let error = decode_runtime_projection_verified(
+                legacy.as_bytes(),
+                &semantic_bytes,
+                &binding_bytes,
+            )
+            .unwrap_err();
+            assert_eq!(
+                error.code().as_str(),
+                "rust_naming_policy_requires_regeneration"
+            );
+            let legacy = std::str::from_utf8(&projection_bytes).unwrap().replace(
+                "typebridge.rust.validated-create-input/v2",
+                "typebridge.rust.validated-create-input/v1",
+            );
+            let error = decode_runtime_projection_verified(
+                legacy.as_bytes(),
+                &semantic_bytes,
+                &binding_bytes,
+            )
+            .unwrap_err();
+            assert_eq!(
+                error.code().as_str(),
+                "rust_create_policy_requires_regeneration"
+            );
+        }
+        if projected.target() == BindingTarget::C {
+            let old = std::str::from_utf8(&projection_bytes)
+                .unwrap()
+                .replace("typebridge.c/v2", "typebridge.c/v1");
+            let error =
+                decode_runtime_projection_verified(old.as_bytes(), &semantic_bytes, &binding_bytes)
+                    .unwrap_err();
+            assert_eq!(
+                error.code().as_str(),
+                "c_naming_policy_requires_regeneration"
+            );
+        }
     }
 }
 
@@ -345,7 +408,7 @@ functions:
             .unwrap()
             .target_name()
             .as_str(),
-        "acme_displayzhname"
+        "acme_display_name"
     );
     assert_eq!(
         projected
@@ -362,19 +425,19 @@ functions:
         projected.structs()[&StructId::new("player-stats").unwrap()]
             .target_name()
             .as_str(),
-        "acme_playerzhstats"
+        "acme_player_stats"
     );
     assert_eq!(
         projected.structs()[&StructId::new("player-stats").unwrap()].fields()[0]
             .target_name()
             .as_str(),
-        "acme_winzhcount"
+        "acme_win_count"
     );
     let function = &projected.functions()[&FunctionId::new("find-events").unwrap()];
-    assert_eq!(function.target_name().as_str(), "acme_findzhevents");
+    assert_eq!(function.target_name().as_str(), "acme_find_events");
     assert_eq!(
         function.parameters()[0].target_name().as_str(),
-        "acme_inputzhevent"
+        "acme_input_event"
     );
 
     let assert_prefixed = |name: &str| {
@@ -534,36 +597,34 @@ functions:
 }
 
 #[test]
-fn c_v1_projection_escaping_is_injective_and_keyword_safe() {
+fn c_projection_uses_readable_names_and_portable_identifiers() {
+    // The canonical schema label grammar rejects a leading digit before projection.
+    assert!(TypeId::new(TypeKind::Entity, "9lives").is_err());
     let projected = c_projection(
         r#"format: typebridge.schema/v2
 entities:
   foo-bar: {}
-  foo_bar: {}
   café: {}
   z: {}
   zh: {}
   z-h: {}
   while: {}
   __private: {}
+  _Capital: {}
   person: {}
-  person-ref: {}
-  person_ref: {}
 "#,
         "acme",
     );
 
     for (label, expected) in [
-        ("foo-bar", "acme_foozhbar"),
-        ("foo_bar", "acme_foozubar"),
+        ("foo-bar", "acme_foo_bar"),
         ("café", "acme_cafzxc3zxa9"),
-        ("z", "acme_zz"),
-        ("zh", "acme_zzh"),
-        ("z-h", "acme_zzzhh"),
+        ("z", "acme_z"),
+        ("zh", "acme_zh"),
+        ("z-h", "acme_z_h"),
         ("while", "acme_while"),
-        ("__private", "acme_zuzuprivate"),
-        ("person-ref", "acme_personzhref"),
-        ("person_ref", "acme_personzuref"),
+        ("__private", "acme_zu_private"),
+        ("_Capital", "acme_zuCapital"),
     ] {
         let id = TypeId::new(TypeKind::Entity, label).unwrap();
         assert_eq!(projected.models()[&id].target_name().as_str(), expected);
@@ -604,12 +665,10 @@ fn c_v1_projection_shortens_long_names_deterministically() {
     assert!(first_name.starts_with(&format!("acme_{}", "z".repeat(185))));
     assert!(second_name.starts_with(&format!("acme_{}", "z".repeat(185))));
     assert!(
-        first_name.ends_with("_8790df4a6c5449b294c77b3743f1b53cd754f2048fd425cca4dbbd579d096eb9"),
-        "{first_name}",
+        first_name.ends_with("_15ba3751a6f2a9883f7ae1a4a08a89301223c627c14da6afd78142eaf034e282")
     );
     assert!(
-        second_name.ends_with("_fe6e75edaee69358e82e1c8e7ab811ababb3cb3d470588b0008b55b7597fc1eb"),
-        "{second_name}",
+        second_name.ends_with("_ae914e601dbb8623eba0eaa75633ccb43536e6ea4ce34f086b313f6c705ab067")
     );
     assert_ne!(first_name, second_name);
     for name in [first_name, second_name] {
@@ -734,32 +793,50 @@ fn c_projection_accepts_each_create_role_and_combined_ceiling_then_rejects_one_m
 }
 
 #[test]
-fn c_projection_collision_checks_global_and_local_namespaces() {
-    let global_error = c_projection_result(
-        r#"format: typebridge.schema/v2
-entities:
-  shared: {}
-functions:
-  shared:
-    parameters: []
-    returns: { stream: [shared] }
-    body: { typeql: "match $shared isa shared; return { $shared };" }
-"#,
-        "acme",
-    )
-    .expect_err("a model and function cannot share one emitted C ordinary identifier");
-    assert_eq!(
-        global_error
-            .iter()
-            .next()
-            .unwrap()
-            .diagnostic()
-            .code()
-            .as_str(),
-        "projection_name_collision"
+fn c_override_owns_its_name_and_helper_family_before_automatic_models() {
+    let id = |label| TypeId::new(TypeKind::Entity, label).unwrap();
+    let config = ProjectionConfig::c(CSymbolPrefix::new("acme").unwrap())
+        .with_type_name_override(id("zulu"), "acme_item")
+        .unwrap();
+    let projection = projection_for(
+        "format: typebridge.schema/v2\nentities:\n  item: {}\n  item-match: {}\n  zulu: {}\n",
+        BindingTarget::C,
+        config,
+        ProjectionHandler::c_v1(),
     );
+    assert_eq!(
+        projection.models()[&id("zulu")].target_name().as_str(),
+        "acme_item"
+    );
+    assert_eq!(
+        projection.models()[&id("item")].target_name().as_str(),
+        "acme_item_2"
+    );
+    assert_eq!(
+        projection.models()[&id("item-match")]
+            .target_name()
+            .as_str(),
+        "acme_item_match_2"
+    );
+}
 
-    let local_error = c_projection_result(
+#[test]
+fn c_projection_collision_checks_global_and_local_namespaces() {
+    for labels in [["order-line", "order_line"], ["order_line", "order-line"]] {
+        let source = format!(
+            "format: typebridge.schema/v2\nentities:\n  {}: {{}}\n  {}: {{}}\n",
+            labels[0], labels[1]
+        );
+        let projection = c_projection(&source, "acme");
+        for (label, expected) in [
+            ("order-line", "acme_order_line"),
+            ("order_line", "acme_order_line_2"),
+        ] {
+            let id = TypeId::new(TypeKind::Entity, label).unwrap();
+            assert_eq!(projection.models()[&id].target_name().as_str(), expected);
+        }
+    }
+    let projection = c_projection(
         r#"format: typebridge.schema/v2
 attributes:
   participant: { value: string }
@@ -767,19 +844,70 @@ relations:
   membership:
     owns: [participant]
     relates: [participant]
+functions:
+  membership:
+    parameters: []
+    returns: { stream: [membership] }
+    body: { typeql: "match $x isa membership; return { $x };" }
 "#,
         "acme",
-    )
-    .expect_err("a field and role cannot share one emitted C member identifier");
+    );
+    let helpers = c_projection(
+        r#"format: typebridge.schema/v2
+entities:
+  item: {}
+structs:
+  item-row:
+    fields: [{ name: count, type: integer }]
+functions:
+  item-match:
+    parameters: []
+    returns: { stream: [item] }
+    body: { typeql: "match $x isa item; return { $x };" }
+"#,
+        "acme",
+    );
     assert_eq!(
-        local_error
-            .iter()
+        helpers
+            .structs()
+            .values()
             .next()
             .unwrap()
-            .diagnostic()
-            .code()
+            .target_name()
             .as_str(),
-        "projection_name_collision"
+        "acme_item_row_2"
+    );
+    assert_eq!(
+        helpers
+            .functions()
+            .values()
+            .next()
+            .unwrap()
+            .target_name()
+            .as_str(),
+        "acme_item_match_2"
+    );
+    let model = &projection.models()[&TypeId::new(TypeKind::Relation, "membership").unwrap()];
+    assert_eq!(
+        model
+            .query_tokens()
+            .roles()
+            .values()
+            .next()
+            .unwrap()
+            .target_name()
+            .as_str(),
+        "acme_participant_2"
+    );
+    assert_eq!(
+        projection
+            .functions()
+            .values()
+            .next()
+            .unwrap()
+            .target_name()
+            .as_str(),
+        "acme_membership_2"
     );
 }
 
@@ -929,7 +1057,7 @@ functions:
     assert_eq!(model.target_name().as_str(), "Container");
     assert_eq!(
         model.create().target_name().unwrap().as_str(),
-        "ContainerCreate"
+        "ContainerNew"
     );
     assert_eq!(
         model.reference_read().target_name().unwrap().as_str(),
@@ -937,7 +1065,7 @@ functions:
     );
     assert_eq!(
         model.query_tokens().target_name().unwrap().as_str(),
-        "ContainerType"
+        "Container"
     );
     assert_eq!(
         model.query_tokens().roles()[&item].target_name().as_str(),
@@ -1034,14 +1162,14 @@ fn rust_projection_rejects_global_derived_name_collisions() {
         r#"format: typebridge.schema/v2
 entities:
   person: {}
-  person-create: {}
+  person-new: {}
 "#,
     )])
     .unwrap();
     let declared = normalize_documents(&documents).unwrap();
     let resolved = resolve(
         &declared,
-        &SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
     )
     .unwrap();
     let error = project(
@@ -1074,7 +1202,7 @@ entities:
     let declared = normalize_documents(&documents).unwrap();
     let resolved = resolve(
         &declared,
-        &SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
     )
     .unwrap();
     let projection = project(
@@ -1106,8 +1234,16 @@ fn typescript_runtime_reserved_model_members_are_escaped() {
     for reserved in TYPESCRIPT_MODEL_RESERVED_NAMES {
         // Labels are projected through camel case before checking runtime names.
         let label = match *reserved {
+            "toString" => "to-string",
+            "groupBy" => "group-by",
             "iid" => "Iid",
             "plays" => "Plays",
+            "links" => "Links",
+            "role" => "Role",
+            "delete" => "Delete",
+            "insert" => "Insert",
+            "match" => "Match",
+            "put" => "Put",
             other => other,
         };
         let source = format!(
@@ -1383,7 +1519,7 @@ entities:
     let declared = normalize_documents(&documents).unwrap();
     let resolved = resolve(
         &declared,
-        &SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
     )
     .unwrap();
     let error = project(
@@ -1440,7 +1576,7 @@ entities:
     let declared = normalize_documents(&documents).unwrap();
     let resolved = resolve(
         &declared,
-        &SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
     )
     .unwrap();
     let attribute = TypeId::new(TypeKind::Attribute, "powertrain_ref").unwrap();
@@ -1555,4 +1691,257 @@ entities:
         decode_runtime_projection_verified(&bytes, &semantic, &binding).unwrap(),
         first
     );
+}
+
+#[test]
+fn specializing_role_inputs_preserve_the_inherited_required_minimum() {
+    let source = r#"format: typebridge.schema/v2
+entities:
+  person: {}
+relations:
+  base:
+    abstract: true
+    relates:
+      source: {card: 1}
+  child:
+    sub: base
+    relates:
+      origin: {as: source}
+plays:
+  person:
+    child: [origin]
+"#;
+    let child = TypeId::new(TypeKind::Relation, "child").unwrap();
+    let origin = RoleId::new("child", "origin").unwrap();
+    for (target, config, handler) in [
+        (
+            BindingTarget::Python,
+            ProjectionConfig::python(),
+            ProjectionHandler::python_v1(),
+        ),
+        (
+            BindingTarget::TypeScript,
+            ProjectionConfig::typescript(),
+            ProjectionHandler::typescript_v1(),
+        ),
+        (
+            BindingTarget::Rust,
+            ProjectionConfig::rust(),
+            ProjectionHandler::rust_v1(),
+        ),
+        (
+            BindingTarget::C,
+            ProjectionConfig::c(CSymbolPrefix::new("required_role").unwrap()),
+            ProjectionHandler::c_v1(),
+        ),
+    ] {
+        let projected = projection_for(source, target, config, handler);
+        let role = &projected.models()[&child].create().roles()[&origin];
+        assert!(role.multiplicity().required(), "{}", target.as_str());
+        assert_eq!(
+            role.multiplicity().cardinality(),
+            Cardinality::new(1, Some(1)).unwrap()
+        );
+    }
+}
+
+#[test]
+fn reserved_model_members_escape_only_in_the_target_that_reserves_them() {
+    let source = include_str!("../../schema-codegen/tests/fixtures/reserved-member-names.yaml");
+    let owner = TypeId::new(TypeKind::Entity, "sample").unwrap();
+    for (target, config, handler, expected) in [
+        (
+            BindingTarget::Python,
+            ProjectionConfig::python(),
+            ProjectionHandler::python_v1(),
+            [
+                "count",
+                "type",
+                "value_",
+                "where_",
+                "default",
+                "self_",
+                "kind",
+                "number",
+                "ref",
+                "crate",
+                "deleted_",
+                "subtypes_",
+                "none",
+                "query_",
+            ],
+        ),
+        (
+            BindingTarget::TypeScript,
+            ProjectionConfig::typescript(),
+            ProjectionHandler::typescript_v1(),
+            [
+                "count_",
+                "type_",
+                "value",
+                "where_",
+                "default_",
+                "self",
+                "kind_",
+                "number_",
+                "ref",
+                "crate",
+                "deleted_",
+                "subtypes_",
+                "none",
+                "query",
+            ],
+        ),
+        (
+            BindingTarget::Rust,
+            ProjectionConfig::rust(),
+            ProjectionHandler::rust_v1(),
+            [
+                "count_",
+                "type_",
+                "value",
+                "where__",
+                "default",
+                "self_",
+                "kind",
+                "number",
+                "ref_",
+                "crate_",
+                "deleted_",
+                "subtypes_",
+                "none",
+                "query",
+            ],
+        ),
+        (
+            BindingTarget::C,
+            ProjectionConfig::c(CSymbolPrefix::new("reserved_test").unwrap()),
+            ProjectionHandler::c_v1(),
+            [
+                "reserved_test_count",
+                "reserved_test_typezk",
+                "reserved_test_value",
+                "reserved_test_wherezk",
+                "reserved_test_default",
+                "reserved_test_self",
+                "reserved_test_kind",
+                "reserved_test_number",
+                "reserved_test_refzk",
+                "reserved_test_crate",
+                "reserved_test_deleted",
+                "reserved_test_subtypeszk",
+                "reserved_test_none",
+                "reserved_test_query",
+            ],
+        ),
+    ] {
+        let projected = projection_for(source, target, config, handler);
+        let type_names = match target {
+            BindingTarget::Python => ["None_", "Query_"],
+            BindingTarget::TypeScript => ["None", "Query_"],
+            BindingTarget::Rust => ["None_", "Query"],
+            BindingTarget::C => ["reserved_test_none", "reserved_test_queryzk"],
+            _ => unreachable!(),
+        };
+        for (label, name) in ["none", "query"].into_iter().zip(type_names) {
+            let id = TypeId::new(TypeKind::Attribute, label).unwrap();
+            assert_eq!(projected.models()[&id].target_name().as_str(), name);
+        }
+        for (label, expected) in [
+            "count", "type", "value", "where", "default", "self", "kind", "number", "ref", "crate",
+            "deleted", "subtypes", "none", "query",
+        ]
+        .into_iter()
+        .zip(expected)
+        {
+            let id = OwnsFactId::new(owner.clone(), AttributeId::new(label).unwrap()).unwrap();
+            assert_eq!(
+                projected.models()[&owner].query_tokens().fields()[&id]
+                    .target_name()
+                    .as_str(),
+                expected,
+                "{} {label}",
+                target.as_str()
+            );
+        }
+    }
+}
+
+#[test]
+fn bindings_project_coincident_field_and_role_names() {
+    let source = "format: typebridge.schema/v2\nattributes:\n  x: {value: string}\nrelations:\n  shared: { owns: [x], relates: [x] }\n";
+    let docs =
+        SchemaDocumentSet::parse([(DocumentId::new("shared.yaml").unwrap(), source)]).unwrap();
+    let declared = normalize_documents(&docs).unwrap();
+    let resolved = resolve(
+        &declared,
+        &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
+    )
+    .unwrap();
+    for (target, config, handler) in [
+        (
+            BindingTarget::Python,
+            ProjectionConfig::python(),
+            ProjectionHandler::python_v1(),
+        ),
+        (
+            BindingTarget::TypeScript,
+            ProjectionConfig::typescript(),
+            ProjectionHandler::typescript_v1(),
+        ),
+        (
+            BindingTarget::Rust,
+            ProjectionConfig::rust(),
+            ProjectionHandler::rust_v1(),
+        ),
+        (
+            BindingTarget::C,
+            ProjectionConfig::c(CSymbolPrefix::new("test").unwrap()),
+            ProjectionHandler::c_v1(),
+        ),
+    ] {
+        let result = type_bridge_schema::project_with_member_escapes(
+            &resolved,
+            target,
+            &config,
+            &[handler],
+            &[],
+        );
+        let (projection, notices) = result.unwrap();
+        let relation = &projection.models()[&TypeId::new(TypeKind::Relation, "shared").unwrap()];
+        let tokens = relation.query_tokens();
+        assert_eq!(
+            tokens
+                .fields()
+                .values()
+                .next()
+                .unwrap()
+                .target_name()
+                .as_str(),
+            if target == BindingTarget::C {
+                "test_x"
+            } else {
+                "x"
+            }
+        );
+        let role = tokens
+            .roles()
+            .values()
+            .next()
+            .unwrap()
+            .target_name()
+            .as_str();
+        assert_eq!(
+            role,
+            if target == BindingTarget::C {
+                "test_x_2"
+            } else {
+                "x_2"
+            },
+            "{target:?}"
+        );
+        assert!(notices.iter().any(|notice| notice.target == target
+            && notice.label == "x"
+            && notice.projected == role));
+    }
 }

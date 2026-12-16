@@ -11,7 +11,7 @@ use type_bridge_contract::schema::{
 use type_bridge_contract::schema_fingerprint::SemanticSchemaFingerprint;
 
 fn semantic(bytes: &[u8]) -> SemanticSchemaFingerprint {
-    SemanticSchemaFingerprint::compute(SemanticProfileId::new("typedb-3.12.1/v1").unwrap(), bytes)
+    SemanticSchemaFingerprint::compute(SemanticProfileId::new("typedb-3.13.6/v1").unwrap(), bytes)
         .unwrap()
 }
 
@@ -75,7 +75,7 @@ fn python_projection_has_byte_exact_config_preimage_and_fingerprint_goldens() {
     assert_eq!(to_canonical_json(&target).unwrap(), br#""python""#);
     assert_eq!(
         to_canonical_json(&config).unwrap(),
-        br#"{"binding":"python","naming_policy":"typebridge.python/v1"}"#,
+        br#"{"binding":"python","naming_policy":"typebridge.python/v2"}"#,
     );
 
     let canonical =
@@ -83,7 +83,7 @@ fn python_projection_has_byte_exact_config_preimage_and_fingerprint_goldens() {
             .unwrap();
     assert_eq!(
         String::from_utf8(canonical).unwrap(),
-        r#"{"config":{"binding":"python","naming_policy":"typebridge.python/v1"},"format_version":1,"generator_handlers":[{"id":"typebridge.generator.python","version":1}],"referenced_code_resources":[{"content_fingerprint":{"algorithm":"sha256","canonicalization":"typebridge.raw-bytes/v1","digest":"03a67069f51f5ea767249959c1fd48f0500290671d251c09a8bca3a974cc9215","domain":"typebridge.binding.code-resource"},"id":"typebridge.python.runtime-support"}],"semantic_schema_fingerprint":{"algorithm":"sha256","canonicalization":"typebridge.schema-canonical-json/v1","digest":"ac1cccede374d406fc8e5aa6d20adbd3a13f0454906d888784f9a2be50bb08cc","domain":"typebridge.schema.semantic","semantic_profile":"typedb-3.12.1/v1"},"target":"python"}"#,
+        r#"{"config":{"binding":"python","naming_policy":"typebridge.python/v2"},"format_version":1,"generator_handlers":[{"id":"typebridge.generator.python","version":1}],"referenced_code_resources":[{"content_fingerprint":{"algorithm":"sha256","canonicalization":"typebridge.raw-bytes/v1","digest":"03a67069f51f5ea767249959c1fd48f0500290671d251c09a8bca3a974cc9215","domain":"typebridge.binding.code-resource"},"id":"typebridge.python.runtime-support"}],"semantic_schema_fingerprint":{"algorithm":"sha256","canonicalization":"typebridge.schema-canonical-json/v1","digest":"29f3e1310b3799ab0b311614e8689c55fa381815f2058d641122321aa5fc05b8","domain":"typebridge.schema.semantic","semantic_profile":"typedb-3.13.6/v1"},"target":"python"}"#,
     );
 
     let fingerprint =
@@ -91,11 +91,11 @@ fn python_projection_has_byte_exact_config_preimage_and_fingerprint_goldens() {
             .unwrap();
     assert_eq!(
         fingerprint.as_fingerprint().digest().to_hex(),
-        "e4ed154eff79c451cac8164a9afe5b8fe46a5c2d350cbc7cedc1d266cacd958a",
+        "3b97c13c5c95b6e37c38ef8cf9fd83cb567bf8fd25588380d8b525a429e78bfe",
     );
     assert_eq!(
         to_canonical_json(&fingerprint).unwrap(),
-        br#"{"algorithm":"sha256","canonicalization":"typebridge.binding-projection/v1","digest":"e4ed154eff79c451cac8164a9afe5b8fe46a5c2d350cbc7cedc1d266cacd958a","domain":"typebridge.binding.projection","semantic_profile":"typedb-3.12.1/v1"}"#,
+        br#"{"algorithm":"sha256","canonicalization":"typebridge.binding-projection/v1","digest":"3b97c13c5c95b6e37c38ef8cf9fd83cb567bf8fd25588380d8b525a429e78bfe","domain":"typebridge.binding.projection","semantic_profile":"typedb-3.13.6/v1"}"#,
     );
 }
 
@@ -293,7 +293,7 @@ fn typescript_projection_has_versioned_config_handler_and_identifiers() {
     assert_eq!(to_canonical_json(&target).unwrap(), br#""typescript""#);
     assert_eq!(
         to_canonical_json(&config).unwrap(),
-        br#"{"binding":"typescript","naming_policy":"typebridge.typescript/v1"}"#,
+        br#"{"binding":"typescript","naming_policy":"typebridge.typescript/v2"}"#,
     );
     BindingProjectionFingerprint::compute(
         target,
@@ -325,11 +325,11 @@ fn rust_projection_has_versioned_config_create_policy_handler_and_identifiers() 
     assert_eq!(to_canonical_json(&target).unwrap(), br#""rust""#);
     assert_eq!(
         to_canonical_json(&config).unwrap(),
-        br#"{"binding":"rust","create_policy":"typebridge.rust.validated-create-input/v1","naming_policy":"typebridge.rust/v1"}"#,
+        br#"{"binding":"rust","create_policy":"typebridge.rust.validated-create-input/v2","naming_policy":"typebridge.rust/v2"}"#,
     );
     assert_eq!(
         config.rust_create_policy(),
-        Some(RustCreatePolicy::ValidatedInputV1)
+        Some(RustCreatePolicy::ModelNewV2)
     );
     let rust = BindingProjectionFingerprint::compute(
         target,
@@ -369,9 +369,9 @@ fn c_projection_has_versioned_config_prefix_handler_and_identifiers() {
     assert_eq!(to_canonical_json(&target).unwrap(), br#""c""#);
     assert_eq!(
         to_canonical_json(&config).unwrap(),
-        br#"{"binding":"c","naming_policy":"typebridge.c/v1","symbol_prefix":"acme_hr"}"#,
+        br#"{"binding":"c","naming_policy":"typebridge.c/v2","symbol_prefix":"acme_hr"}"#,
     );
-    assert_eq!(config.c_naming_policy(), Some(CNamingPolicy::TypeBridgeV1));
+    assert_eq!(config.c_naming_policy(), Some(CNamingPolicy::TypeBridgeV2));
     assert_eq!(config.c_symbol_prefix(), Some(&prefix));
     assert_eq!(config.target(), BindingTarget::C);
 

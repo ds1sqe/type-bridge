@@ -9,14 +9,11 @@
 
 use std::fmt;
 
-use crate::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use crate::diagnostic::Diagnostic;
 use crate::sdk_diagnostic::{
-    SdkDiagnosticCode, SdkDiagnosticDetailValue, SdkDiagnosticMessage, SdkDiagnosticName,
-    SdkExecutionDiagnostic, SdkQueryDiagnosticIdentity,
+    SdkDiagnosticDetailValue, SdkDiagnosticMessage, SdkDiagnosticName, SdkExecutionDiagnostic,
+    SdkQueryDiagnosticIdentity,
 };
-
-/// Stable diagnostic code for a spelling that no core enum parser accepts.
-pub const UNKNOWN_ENUM_VALUE_CODE: &str = "unknown_enum_value";
 
 const UNKNOWN_ENUM_VALUE_MESSAGE: &str = "The value is not an accepted spelling of its enum";
 
@@ -88,8 +85,8 @@ impl From<UnknownEnumValue> for SdkExecutionDiagnostic {
             SdkQueryDiagnosticIdentity::new(text).expect("enum spellings are bounded identifiers")
         };
         let name = |text: &str| SdkDiagnosticName::new(text).expect("detail key is canonical");
-        let diagnostic = Self::invalid_input(
-            SdkDiagnosticCode::new(UNKNOWN_ENUM_VALUE_CODE).expect("code is canonical"),
+        let diagnostic = Self::new(
+            crate::error_code::ErrorCode::UNKNOWN_ENUM_VALUE,
             SdkDiagnosticMessage::new(UNKNOWN_ENUM_VALUE_MESSAGE).expect("message is canonical"),
         )
         .try_with_detail(
@@ -122,13 +119,11 @@ impl From<UnknownEnumValue> for SdkExecutionDiagnostic {
 }
 
 impl From<UnknownEnumValue> for Diagnostic {
-    /// The contract-diagnostic form used by the query-plan builder, whose
-    /// authored-input failures are all `invalid_contract`: same code,
-    /// message, and detail keys as the SDK form, as text details.
+    /// The contract-diagnostic form used by the query-plan builder: same
+    /// code, message, and detail keys as the SDK form, as text details.
     fn from(error: UnknownEnumValue) -> Self {
         let diagnostic = Self::new(
-            DiagnosticCategory::InvalidContract,
-            DiagnosticCode::new(UNKNOWN_ENUM_VALUE_CODE).expect("code is canonical"),
+            crate::error_code::ErrorCode::UNKNOWN_ENUM_VALUE,
             UNKNOWN_ENUM_VALUE_MESSAGE,
         )
         .with_detail("kind", error.kind)
@@ -169,28 +164,47 @@ pub fn normalize_spelling(value: &str, folded: bool) -> std::borrow::Cow<'_, str
 /// makes the parser trim surrounding whitespace and ignore ASCII case
 /// (canonical spellings and aliases must then be lowercase); a rejected
 /// spelling is still reported exactly as given.
+///
+/// For a parameterised value type, `family Variant => parser` adds a
+/// parser returning `Option<Self>` after the fixed spellings. `ACCEPTED`
+/// lists only the fixed spellings and `scalar_spelling` returns `None`
+/// for the family in place of the closed enum's `spelling` method.
 #[doc(hidden)]
 #[macro_export]
 macro_rules! enum_spellings {
+    (@spelling { $($spelling:literal => $variant:ident),+ }) => {
+        /// The canonical spelling of this value.
+        #[must_use]
+        pub const fn spelling(self) -> &'static str {
+            match self {
+                $(Self::$variant => $spelling,)+
+            }
+        }
+    };
+    (@spelling { $($spelling:literal => $variant:ident),+ }, $family:ident) => {
+        /// The canonical scalar spelling, or none for a parameterised type.
+        #[must_use]
+        pub const fn scalar_spelling(self) -> Option<&'static str> {
+            match self {
+                $(Self::$variant => Some($spelling),)+
+                Self::$family { .. } => None,
+            }
+        }
+    };
     (
         @impl $ty:ty, $kind:literal, $folded:literal,
         canonical { $($spelling:literal => $variant:ident),+ }
         $(, aliases { $($alias:literal => $alias_variant:ident),+ })?
+        $(, family $family:ident => $parse:expr)?
     ) => {
         impl $ty {
             /// Stable enum kind name used in `unknown_enum_value` details.
             pub const KIND: &'static str = $kind;
-            /// Every accepted spelling: canonical spellings, then aliases.
+            /// Every fixed spelling: canonical spellings, then aliases.
             pub const ACCEPTED: &'static [&'static str] =
                 &[$($spelling,)+ $($($alias,)+)?];
 
-            /// The canonical spelling of this value.
-            #[must_use]
-            pub const fn spelling(self) -> &'static str {
-                match self {
-                    $(Self::$variant => $spelling,)+
-                }
-            }
+            $crate::enum_spellings!(@spelling { $($spelling => $variant),+ } $(, $family)?);
         }
 
         impl ::core::str::FromStr for $ty {
@@ -200,11 +214,16 @@ macro_rules! enum_spellings {
                 match $crate::enum_spelling::normalize_spelling(value, $folded).as_ref() {
                     $($spelling => Ok(Self::$variant),)+
                     $($($alias => Ok(Self::$alias_variant),)+)?
-                    _ => Err($crate::enum_spelling::UnknownEnumValue::new(
-                        $kind,
-                        value,
-                        Self::ACCEPTED,
-                    )),
+                    _ => {
+                        $(if let Some(parsed) = ($parse)(value) {
+                            return Ok(parsed);
+                        })?
+                        Err($crate::enum_spelling::UnknownEnumValue::new(
+                            $kind,
+                            value,
+                            Self::ACCEPTED,
+                        ))
+                    }
                 }
             }
         }
@@ -223,12 +242,14 @@ macro_rules! enum_spellings {
     (
         $ty:ty, $kind:literal,
         canonical { $($spelling:literal => $variant:ident),+ $(,)? }
-        $(, aliases { $($alias:literal => $alias_variant:ident),+ $(,)? })? $(,)?
+        $(, aliases { $($alias:literal => $alias_variant:ident),+ $(,)? })?
+        $(, family $family:ident => $parse:expr)? $(,)?
     ) => {
         $crate::enum_spellings!(
             @impl $ty, $kind, false,
             canonical { $($spelling => $variant),+ }
             $(, aliases { $($alias => $alias_variant),+ })?
+            $(, family $family => $parse)?
         );
     };
 }
@@ -236,7 +257,7 @@ macro_rules! enum_spellings {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sdk_diagnostic::SdkDiagnosticCategory;
+    use crate::error_code::ErrorCategory;
 
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     enum Sample {
@@ -282,8 +303,11 @@ mod tests {
     #[test]
     fn unknown_spelling_is_one_structured_diagnostic() {
         let diagnostic = SdkExecutionDiagnostic::from("three".parse::<Sample>().unwrap_err());
-        assert_eq!(diagnostic.category(), SdkDiagnosticCategory::InvalidInput);
-        assert_eq!(diagnostic.code().as_str(), UNKNOWN_ENUM_VALUE_CODE);
+        assert_eq!(diagnostic.category(), ErrorCategory::InvalidInput);
+        assert_eq!(
+            diagnostic.code().as_str(),
+            crate::error_code::ErrorCode::UNKNOWN_ENUM_VALUE.as_str()
+        );
         let details = diagnostic
             .details()
             .iter()
@@ -331,8 +355,14 @@ mod tests {
         use crate::diagnostic::DiagnosticDetailValue;
 
         let diagnostic = Diagnostic::from("three".parse::<Sample>().unwrap_err());
-        assert_eq!(diagnostic.category(), DiagnosticCategory::InvalidContract);
-        assert_eq!(diagnostic.code().as_str(), UNKNOWN_ENUM_VALUE_CODE);
+        assert_eq!(
+            diagnostic.category(),
+            crate::error_code::ErrorCategory::InvalidInput
+        );
+        assert_eq!(
+            diagnostic.code().as_str(),
+            crate::error_code::ErrorCode::UNKNOWN_ENUM_VALUE.as_str()
+        );
         assert_eq!(diagnostic.message(), UNKNOWN_ENUM_VALUE_MESSAGE);
         let details = diagnostic
             .details()

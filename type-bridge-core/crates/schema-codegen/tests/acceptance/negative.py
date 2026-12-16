@@ -1,177 +1,56 @@
-from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal
+import type_bridge_core
+from generated_package import models as inputs
+from type_bridge_core import DynamicExpr
 
-from generated_v2 import (
-    Actor,
-    BoundVar,
-    Container,
-    Employment,
-    Event,
-    EventRef,
-    FooBar,
-    FunctionCall,
-    Identifier,
-    Membership,
-    Person,
-    PersonRef,
-    ProjectedManagerComparison,
-    ProjectedModelManager,
-    Robot,
-    RobotId,
-    RoleToken,
-    Score,
-    SubtypeBoundVar,
-    ValBool,
-    ValConstrained,
-    ValDate,
-    ValDatetime,
-    ValDatetimeTz,
-    ValDecimal,
-    ValDouble,
-    ValDuration,
-    aggregate,
-    qualifying_score,
-)
+import type_bridge
 
-from type_bridge.session import Database
+DynamicExpr.iid("0xa1")  # E: dynamic_string_iid:reportArgumentType
+
+type_bridge_core.typo_in_public_name  # E: native_module_typo:reportUnknownMemberType,reportAttributeAccessIssue
+type_bridge.PlanBuilder  # E: root_plan_builder:reportUnknownMemberType,reportAttributeAccessIssue
+type_bridge.TypeDB  # E: root_driver:reportUnknownMemberType,reportAttributeAccessIssue
+type_bridge.Credentials  # E: root_credentials:reportUnknownMemberType,reportAttributeAccessIssue
+type_bridge.TransactionType  # E: root_transaction_type:reportUnknownMemberType,reportAttributeAccessIssue
+type_bridge.create_driver_options  # E: root_driver_options:reportUnknownMemberType,reportAttributeAccessIssue
 
 
-def person(identifier: Identifier) -> Person:
-    return Person(
-        identifier=identifier,
-        score=Score(3),
-        foo__bar=FooBar(7),
-        val_bool=ValBool(True),
-        val_constrained=ValConstrained(20),
-        val_date=ValDate(date(2026, 7, 29)),
-        val_datetime=ValDatetime(datetime(2026, 7, 29)),
-        val_datetime_tz=ValDatetimeTz(datetime(2026, 7, 29, tzinfo=UTC)),
-        val_decimal=ValDecimal(Decimal("3.5")),
-        val_double=ValDouble(3.5),
-        val_duration=ValDuration(timedelta(seconds=3)),
+def reject_model_inputs(person: inputs.Person, robot: inputs.Robot) -> None:
+    inputs.Counter(counter_value="7")  # E: pydantic_wrong_scalar:reportArgumentType
+    inputs.Counter()  # E: pydantic_missing_field:reportCallIssue
+    inputs.Employment(employee=robot)  # E: pydantic_wrong_player:reportArgumentType
+    inputs.Container(item=[robot])  # E: pydantic_wrong_list_element:reportArgumentType
+    event = inputs.Event(subject=person)
+    inputs.Container(item=event)  # E: scalar_for_sequence:reportArgumentType
+    inputs.Employment(employee=[person])  # E: sequence_for_scalar:reportArgumentType
+    reference = inputs.PersonRef(identifier="person-1")
+    inputs.Employment(employee=reference)  # E: reference_as_complete:reportArgumentType
+    inputs.Employment(employee=person, member=person)  # E: specialized_keyword:reportCallIssue
+    inputs.Person(
+        aliases="ab",  # E: bare_text_sequence:reportArgumentType
+        identifier=3,  # E: raw_identifier:reportArgumentType
+        score="3",  # E: raw_score:reportArgumentType
+        val_bool="true",  # E: raw_val_bool:reportArgumentType
+        val_constrained=20,
+        val_date=3,  # E: raw_val_date:reportArgumentType
+        val_datetime=3,  # E: raw_val_datetime:reportArgumentType
+        val_datetime_tz=3,  # E: raw_val_datetime_tz:reportArgumentType
+        val_decimal=3.5,  # E: raw_val_decimal:reportArgumentType
+        val_double="3.5",  # E: raw_val_double:reportArgumentType
+        val_duration=3,  # E: raw_val_duration:reportArgumentType
     )
 
 
-type PersonRoleBinding = BoundVar[Person] | SubtypeBoundVar[Actor] | SubtypeBoundVar[Person]
-
-
-def accepts_employment_role(
-    role: RoleToken[Employment, Person, PersonRoleBinding],
-) -> None:
-    del role
-
-
-Event()  # E: missing_event_subject:reportCallIssue
-Employment()  # E: missing_required:reportCallIssue
-Employment(
-    employee=PersonRef(  # E: reference_as_complete:reportArgumentType
-        "person-iid", identifier=Identifier("person-1")
-    )
-)
-Employment(
-    employee=person(Identifier("person-1")),
-    member=person(Identifier("person-2")),  # E: specialized_keyword:reportCallIssue
-)
-accepts_employment_role(Membership.member)  # E: wrong_owner:reportArgumentType
-Container(item=EventRef("event-iid"))  # E: scalar_for_sequence:reportArgumentType
-Employment(
-    employee=[  # E: sequence_for_scalar:reportArgumentType
-        person(Identifier("person-1"))
-    ]
-)
-person(7)  # E: wrong_scalar:reportArgumentType
-
-person_manager = Person.manager(Database(address="localhost:1729", database="generated-manager"))
-person_manager.where(
-    Robot.robot_id,  # E: wrong_manager_field_owner:reportArgumentType
-    ProjectedManagerComparison.EQ,
-    RobotId(7),
-)
-person_manager.where(
-    Person.score,  # E: wrong_manager_field_value:reportArgumentType
-    ProjectedManagerComparison.EQ,
-    Identifier("wrong"),
-)
-
-
-def requires_mutating_manager(value: ProjectedModelManager[Person]) -> None:
-    del value
-
-
-requires_mutating_manager(
-    person_manager.where()  # E: canonical_filter_has_no_mutations:reportArgumentType
-)
-
-query_session = Person.query(Database(address="localhost:1729", database="generated-query"))
-person_var = query_session.exact(Person)
-employment_var = query_session.exact(Employment)
-exact_actor_var = query_session.exact(Actor)
-exact_robot_var = query_session.exact(Robot)
-subtype_robot_var = query_session.subtypes(Robot)
-person_var.field(Employment.employee)  # E: wrong_query_owner:reportArgumentType
-person_var.field(Person.score).gte(Identifier("wrong"))  # E: wrong_query_value:reportArgumentType
-employment_var.role(Employment.employee).connects(
-    query_session.exact(Event)  # E: wrong_query_player:reportArgumentType
-)
-query_session.exact(Event).role(Event.subject).connects(
-    exact_actor_var  # E: exact_abstract_query_player:reportArgumentType
-)
-query_session.exact(Event).role(Event.subject).connects(
-    exact_robot_var  # E: unrelated_exact_query_player:reportArgumentType
-)
-query_session.exact(Event).role(Event.subject).connects(
-    subtype_robot_var  # E: unrelated_subtype_root:reportArgumentType
-)
-query_session.query(  # E: too_many_query_slots:reportCallIssue
-    person_var,
-    person_var,
-    person_var,
-    person_var,
-    person_var,
-    person_var,
-    person_var,
-    person_var,
-    person_var,
-    person_var,
-    person_var,
-    person_var,
-    person_var,
-    person_var,
-    person_var,
-    person_var,
-    person_var,
-)
-aggregate.mean(person_var.field(Person.identifier))  # E: non_numeric_aggregate:reportArgumentType
-
-
-def wrong_function_call_domain(call: FunctionCall[bool]) -> None:
-    qualifying_score(
-        query_session,
-        person_var,
-        call,  # E: wrong_function_call_domain:reportArgumentType
-    )
-
-
-query_session.query(person_var).aggregate(  # E: empty_aggregate:reportCallIssue
-    person_var,
-)
-query_session.query(person_var).aggregate(  # E: too_many_aggregate_terms:reportCallIssue
-    person_var,
-    aggregate.count(),
-    aggregate.count(),
-    aggregate.count(),
-    aggregate.count(),
-    aggregate.count(),
-    aggregate.count(),
-    aggregate.count(),
-    aggregate.count(),
-    aggregate.count(),
-    aggregate.count(),
-    aggregate.count(),
-    aggregate.count(),
-    aggregate.count(),
-    aggregate.count(),
-    aggregate.count(),
-    aggregate.count(),
-    aggregate.count(),
-)
+def reject_step_operands() -> None:
+    c, r, p, e = inputs.Counter, inputs.Robot, inputs.Person, inputs.Employment
+    c.where(c.counter_value > "x")  # E: step_value:reportOperatorIssue,reportUnknownArgumentType
+    e.where(e.employee == r.all())  # E: step_role_player:reportArgumentType
+    # A robot is an actor but plays no employee, so TypeDB refuses to write
+    # an actor binding as one (INF4); a condition may match it (positive.py).
+    e.insert(employee=inputs.Actor.all())  # E: step_abstract_role_player:reportArgumentType
+    p.get(42)  # E: step_wrong_key:reportArgumentType
+    inputs.Actor.exact()  # E: step_abstract_exact:reportUnknownMemberType,reportAttributeAccessIssue
+    d = p.val_duration
+    p.where(d < d)  # E: step_duration:reportOperatorIssue,reportUnknownArgumentType
+    stamp, zone = p.val_datetime, p.val_datetime_tz
+    p.where(stamp < zone)  # E: step_temporal_domain:reportOperatorIssue,reportUnknownArgumentType
+    p.all().is_(r)  # E: step_unrelated_type:reportArgumentType

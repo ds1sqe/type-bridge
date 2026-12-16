@@ -6,7 +6,7 @@ use std::str::FromStr;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::diagnostic::{Diagnostic, DiagnosticCategory};
+use crate::diagnostic::Diagnostic;
 
 /// Minimum year representable by the canonical TypeDB date profile.
 pub const MIN_CANONICAL_YEAR: i32 = -262_143;
@@ -16,9 +16,8 @@ pub const MAX_CANONICAL_YEAR: i32 = 262_142;
 pub const MAX_TIME_ZONE_NAME_BYTES: usize = 255;
 
 fn invalid_temporal(kind: &'static str) -> Diagnostic {
-    Diagnostic::stable(
-        DiagnosticCategory::InvalidContract,
-        "invalid_canonical_scalar",
+    Diagnostic::new(
+        crate::error_code::ErrorCode::INVALID_CANONICAL_SCALAR,
         "temporal value is outside its canonical grammar",
     )
     .with_detail("value_type", kind)
@@ -209,6 +208,13 @@ impl FromStr for CanonicalDateTime {
         }
         Ok(Self::new(date.parse()?, time.parse()?))
     }
+}
+
+/// Return the IANA spelling TypeDB stores for a case-insensitive zone name.
+pub fn typedb_named_zone(name: &str) -> Option<&'static str> {
+    chrono_tz::Tz::from_str_insensitive(name)
+        .ok()
+        .map(|tz| tz.name())
 }
 
 /// A canonical timezone designator without timezone-database resolution.

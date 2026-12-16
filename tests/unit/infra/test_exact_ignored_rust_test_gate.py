@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,11 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 GATE = REPO_ROOT / "scripts/ci/run_exact_ignored_rust_test.sh"
+
+
+def _name_count(text: str, test_name: str) -> int:
+    """Count whole-name occurrences, so a stale longer selector does not match."""
+    return len(re.findall(rf"(?<![\w:]){re.escape(test_name)}(?![\w:])", text))
 
 
 def _run_gate(tmp_path: Path, selection: str) -> tuple[subprocess.CompletedProcess[str], list[str]]:
@@ -92,92 +98,100 @@ def test_ci_and_local_harness_route_cli_live_tests_through_the_gate() -> None:
     gate_call = "scripts/ci/run_exact_ignored_rust_test.sh"
     positive_tests = {
         "empty_workspace_to_replayed_history_live",
+        "completed_legacy_history_then_evolve_live",
         "documented_examples_initial_constraints_apply_and_verify_live",
         "verify_never_creates_databases_live",
-        "adopt_legacy_history_then_evolve_live",
-        "shipped_python_converter_to_native_adoption_live",
+        "divergent_histories_merge_then_apply_and_verify_live",
+        "independently_merged_environments_converge_and_rollback_live",
+        "unpublished_branch_rebase_then_apply_and_verify_live",
     }
 
     migration_recovery_tests = {
-        "runner_rolls_back_the_applied_head_and_reapplies_on_3_12_3",
-        "control_schema_and_fenced_lease_round_trip_on_3_12_3",
+        "runner_rolls_back_the_applied_head_and_reapplies",
+        "control_schema_and_fenced_lease_round_trip",
+        "databases_at_two_heads_apply_the_join_and_roll_back_to_their_own_head",
+        "independent_merges_apply_each_origin_once_and_restore_each_head",
+        "joined_heads_preserve_the_applied_bonus_and_backfill",
+        "legacy_v1_arms_apply_and_roll_back_from_both_heads",
+    }
+    # A 2.3.x-bridged 3.12 history replays and records its bridge on one server.
+    profile_upgrade_tests = {
+        "a_history_bridged_from_3_12_replays_from_empty_on_the_paired_server",
+        "a_moved_environment_at_the_bridge_parent_records_the_bridge_once",
     }
 
-    # The typedb-3.13.6/v1 lanes' own selectors: CI runs each once, in live-3-13-6.
-    lane_3_13_6_tests = {
-        "concurrency_guide_snippets_run_on_3_13_6",
-        "staged_plans_race_like_the_concurrency_guide_on_3_13_6",
-        "live_c17_consumer_stages_and_commits_contract_v3_plans",
+    # The typedb-3.13.6/v1 lane's own selectors: CI runs each once, in staged-live.
+    lane_tests = {
+        "concurrency_guide_snippets_run_as_documented",
+        "staged_plans_race_like_the_concurrency_guide",
         "live_c17_consumer_builds_stages_and_races_the_purchase",
         "lowering::tests::native_ordered_formatter_exports_and_removes_schema_live",
         "racing_lease_acquirers_serialize_on_the_control_row",
+        "raw_answers_match_typedb_http_and_host_refusal_writes_nothing",
     }
 
-    # In addition to the CLI/recovery selectors, CI gates the production V2
-    # server, generated Rust, generated C, C runtime and TLS live probes, and
-    # the 3.13.6 lane's selectors exactly.
-    assert workflow.count(gate_call) == len(positive_tests) + 10 + len(lane_3_13_6_tests)
+    # Two V1 commit probes are replaced by exact staged binary and raw gates.
+    # CI also gates generated Rust, generated C, C runtime, TLS, the step differential, and
+    # the lane's selectors exactly.
+    assert workflow.count(gate_call) == (
+        len(positive_tests)
+        + len(migration_recovery_tests)
+        + 8
+        + len(profile_upgrade_tests)
+        + len(lane_tests)
+    )
     for selector in (
-        "fetch_write_commit_failure_reaches_driver_and_v1_query",
-        "typedb::client::tests::integration_classified_commit_isolation_conflict",
+        "production_binary_serves_staged_and_removed_routes",
+        "raw_answers_match_typedb_http_and_host_refusal_writes_nothing",
     ):
         assert workflow.count(selector) == 1
-    assert local.count(gate_call) == 20
-    for selector in lane_3_13_6_tests:
-        assert workflow.count(selector) == 1, selector
-        assert local.count(selector) == 1, selector
-    assert local.count("fetch_write_commit_failure_reaches_driver_and_v1_query") == 1
+    # The retired-server migration probe left with its local server branch; the
+    # wide manager proxy story runs locally beside the C step stories' smoke server.
+    assert local.count(gate_call) == 19
+    assert 'run_exact_ignored_rust_test.sh "$upgrade_live_test"' in local
+    for selector in lane_tests:
+        assert _name_count(workflow, selector) == 1, selector
+        assert _name_count(local, selector) == 1, selector
+    assert local.count("fetch_write_commit_failure_reaches_driver_and_v1_query") == 0
     assert (
-        local.count("typedb::client::tests::integration_classified_commit_isolation_conflict") == 1
+        local.count("typedb::client::tests::integration_classified_commit_isolation_conflict") == 0
     )
     upgrade_tests = {
         "runner_upgrades_a_3_12_history_to_3_13_at_a_profile_bridge_and_replays_it",
         "upgrade_profile_moves_a_3_12_history_to_3_13_live",
     }
 
-    # The local harness also gates the 3.11 refusal probe and the two-server
-    # upgrade lane.
-    assert local.count("unsupported_server_apply_creates_neither_database_live") == 1
+    # TypeDB 3.12 is refused at admission: no harness runs the two-server
+    # 3.12 -> 3.13 upgrade lane.
+    assert "unsupported_server_apply_creates_neither_database_live" not in local
     for test_name in upgrade_tests:
-        assert local.count(test_name) == 1
+        assert test_name not in local
+        assert test_name not in workflow
     assert "-- --ignored --exact --nocapture" not in local
-    for test_name in (
-        positive_tests
-        | migration_recovery_tests
-        | {"unsupported_server_apply_creates_neither_database_live"}
-    ):
-        assert workflow.count(test_name) == 1
-    for test_name in positive_tests | migration_recovery_tests:
+    for test_name in positive_tests | migration_recovery_tests | profile_upgrade_tests:
+        assert _name_count(workflow, test_name) == 1, test_name
+    for test_name in positive_tests | migration_recovery_tests | profile_upgrade_tests:
         # Documented examples also name their profile gate in the local loop.
         expected = (
             2 if test_name == "documented_examples_initial_constraints_apply_and_verify_live" else 1
         )
-        assert local.count(test_name) == expected
+        assert _name_count(local, test_name) == expected, test_name
 
 
-def test_commit_failure_regressions_use_exact_selection_on_the_supported_server() -> None:
+def test_raw_parity_uses_exact_selection_on_the_tested_server() -> None:
     workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
-    steps = {step["name"]: step for step in workflow["jobs"]["rust-integration"]["steps"]}
-    for name, selector, target in (
-        (
-            "Run fetch write commit failure regression",
-            "fetch_write_commit_failure_reaches_driver_and_v1_query",
-            "--test v2_query_integration_tests",
-        ),
-        (
-            "Run classified commit isolation conflict regression",
-            "typedb::client::tests::integration_classified_commit_isolation_conflict",
-            "--lib",
-        ),
-    ):
-        step = steps[name]
-        assert step["if"] == "matrix.typedb-server == 'typedb/typedb:3.12.3'"
-        assert step["env"]["TYPEDB_ADDRESS"] == "localhost:1729"
-        assert step["env"]["TYPEDB_HTTP_PORT"] == "8000"
-        assert step["run"].count("scripts/ci/run_exact_ignored_rust_test.sh") == 1
-        assert step["run"].count(selector) == 1
-        assert "-p type-bridge-server --features v2-query" in step["run"]
-        assert target in step["run"]
+    job = workflow["jobs"]["staged-live"]
+    assert job["strategy"]["matrix"] == {"typedb": ["3.16.0-rc1"]}
+    steps = {step["name"]: step for step in job["steps"]}
+    step = steps["Run raw TypeQL HTTP parity and host policy"]
+    assert "if" not in step
+    assert step["env"] == {"TYPEDB_ADDRESS": "localhost:1729", "TYPEDB_HTTP_PORT": "8000"}
+    assert " ".join(step["run"].split()) == (
+        "bash scripts/ci/run_exact_ignored_rust_test.sh "
+        "raw_answers_match_typedb_http_and_host_refusal_writes_nothing "
+        "--manifest-path type-bridge-core/Cargo.toml --locked "
+        "-p type-bridge-server --test raw_integration_tests"
+    )
 
 
 def test_release_named_ignored_rust_tests_use_the_exact_selection_gate() -> None:
@@ -190,8 +204,8 @@ def test_release_named_ignored_rust_tests_use_the_exact_selection_gate() -> None
     gate_call = "scripts/ci/run_exact_ignored_rust_test.sh"
 
     for name, test_name in {
-        "Run exact-image V1 compatibility and authenticated V2 query": (
-            "production_binary_serves_v1_health_and_v2_query"
+        "Run exact-image staged server smoke": (
+            "production_binary_serves_staged_and_removed_routes"
         ),
         "Run external generated Rust application through the exact image": (
             "generated_rust_projection_round_trips_exact_live_models"
@@ -213,21 +227,28 @@ def test_migration_live_lanes_are_bound_to_the_exact_server_leg() -> None:
         step["name"]: step for step in workflow["jobs"]["rust-integration"]["steps"]
     }
 
-    unsupported = steps["Prove unsupported migration apply creates no databases"]
-    assert unsupported["if"] == "matrix.typedb-server == 'typedb/typedb:3.11.5'"
-    assert "unsupported_server_apply_creates_neither_database_live" in unsupported["run"]
+    assert "Prove unsupported migration apply creates no databases" not in steps
 
     for name, test_name in {
         "Run CLI empty-workspace replay lifecycle": "empty_workspace_to_replayed_history_live",
+        "Run CLI divergent-history merge lifecycle": (
+            "divergent_histories_merge_then_apply_and_verify_live"
+        ),
+        "Run CLI unpublished-branch rebase lifecycle": (
+            "unpublished_branch_rebase_then_apply_and_verify_live"
+        ),
         "Run connected migration rollback and reapply lifecycle": (
-            "runner_rolls_back_the_applied_head_and_reapplies_on_3_12_3"
+            "runner_rolls_back_the_applied_head_and_reapplies"
         ),
         "Run interrupted-plan fenced recovery lifecycle": (
-            "control_schema_and_fenced_lease_round_trip_on_3_12_3"
+            "control_schema_and_fenced_lease_round_trip"
+        ),
+        "Run joined-history apply and rollback from both heads": (
+            "databases_at_two_heads_apply_the_join_and_roll_back_to_their_own_head"
         ),
     }.items():
         step = steps[name]
-        assert step["if"] == "matrix.typedb-server == 'typedb/typedb:3.12.3'"
+        assert "if" not in step
         assert test_name in step["run"]
 
     rollback = steps["Run connected migration rollback and reapply lifecycle"]
@@ -244,49 +265,42 @@ def test_migration_live_lanes_are_bound_to_the_exact_server_leg() -> None:
         "type_bridge_ci_recovery"
     )
 
+    join = steps["Run joined-history apply and rollback from both heads"]
+    assert "--locked" in join["run"]
+    assert "--test live_runner" in join["run"]
+    assert join["env"]["TYPE_BRIDGE_SCHEMA_MIGRATION_TYPEDB_DATABASE"] == "type_bridge_ci_join"
+
 
 def test_profile_lane_steps_run_on_their_own_profile_job() -> None:
     workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
-    job = workflow["jobs"]["live-3-13-6"]
-    # One leg per server of the typedb-3.13.6/v1 profile.
-    assert job["strategy"]["matrix"] == {"typedb": ["3.13.6", "3.14.0"]}
+    job = workflow["jobs"]["staged-live"]
+    # One leg: the tested server, on the typedb-3.13.6/v1 profile.
+    assert job["strategy"]["matrix"] == {"typedb": ["3.16.0-rc1"]}
     assert job["services"]["typedb"]["image"] == "typedb/typedb:${{ matrix.typedb }}"
     assert job["services"]["typedb"]["options"] == "--tmpfs /var/lib/typedb/data:rw"
     assert job["env"] == {"TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE": "typedb-3.13.6/v1"}
     steps: dict[str, dict[str, Any]] = {step["name"]: step for step in job["steps"]}
-    # The concurrency guide's pinned outcomes, and the steps that emit SDK
-    # conformance reports (the profile matrix pairs typedb-3.13.6/v1 with
-    # 3.13.6), run on 3.13.6 only.
-    assert {step["name"]: step["if"] for step in job["steps"] if "if" in step} == {
-        name: "matrix.typedb == '3.13.6'"
-        for name in (
-            "Run concurrency guide TypeQL snippets",
-            "Run concurrency guide races as staged plans",
-            "Run C ABI 1.7 staged contract plans",
-            "Run C ABI 1.7 builder purchase race",
-            "Run SDK writes in four languages",
-            "Upload SDK writes reports",
-        )
-    }
+    # With one server every step runs on it; none is gated.
+    assert [step["name"] for step in job["steps"] if "if" in step] == []
     wait = steps["Wait for TypeDB ${{ matrix.typedb }}"]["run"]
     assert 'test "$version" = "${{ matrix.typedb }}"' in wait
 
     gated = {
+        "Compare staged writes with the oracle": (
+            "step_differential",
+            "-p type-bridge-server --test step_differential",
+        ),
         "Run concurrency guide TypeQL snippets": (
-            "concurrency_guide_snippets_run_on_3_13_6",
+            "concurrency_guide_snippets_run_as_documented",
             "-p type-bridge-typedb-runtime --test concurrency_documentation_live",
         ),
         "Run concurrency guide races as staged plans": (
-            "staged_plans_race_like_the_concurrency_guide_on_3_13_6",
+            "staged_plans_race_like_the_concurrency_guide",
             "-p type-bridge-orm --test plan_race_live",
         ),
-        "Run C ABI 1.7 staged contract plans": (
-            "live_c17_consumer_stages_and_commits_contract_v3_plans",
-            "-p type-bridge-c --test schema_package_abi",
-        ),
-        "Run C ABI 1.7 builder purchase race": (
+        "Run C ABI 3.0 builder purchase race": (
             "live_c17_consumer_builds_stages_and_races_the_purchase",
-            "-p type-bridge-c --test schema_package_abi",
+            "-p type-bridge-c --no-default-features --test schema_package_abi",
         ),
         "Apply and verify the unchanged documented initial constraints": (
             "documented_examples_initial_constraints_apply_and_verify_live",
@@ -304,14 +318,13 @@ def test_profile_lane_steps_run_on_their_own_profile_job() -> None:
     for name, (test_name, target) in gated.items():
         command = " ".join(steps[name]["run"].replace("\\\n", " ").split())
         assert command.count("scripts/ci/run_exact_ignored_rust_test.sh") == 1
-        assert command.count(test_name) == 1
+        assert f"scripts/ci/run_exact_ignored_rust_test.sh {test_name} " in command
         assert target in command
         assert steps[name]["env"]["TYPEDB_HTTP_PORT"] == "8000"
-    for name in (
-        "Run C ABI 1.7 staged contract plans",
-        "Run C ABI 1.7 builder purchase race",
-    ):
-        assert steps[name]["env"]["TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER"] == "1"
+    assert (
+        steps["Run C ABI 3.0 builder purchase race"]["env"]["TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER"]
+        == "1"
+    )
     for name in (
         "Apply and verify the unchanged documented initial constraints",
         "Run racing lease acquirers on the control row",
@@ -325,11 +338,11 @@ def test_profile_lane_steps_run_on_their_own_profile_job() -> None:
     # Plain --ignored runs: every ignored test in the target, no exact gate.
     for name, target in {
         "Run staged query-plan/v3 programs at commit": "-p type-bridge-orm --test plan_execute_live",
-        "Run V3 staged server live acceptance": (
-            "-p type-bridge-server --features v2-query --test v3_staged_integration_tests -- --ignored"
+        "Run staged server live acceptance": (
+            "-p type-bridge-server --test staged_integration_tests -- --ignored"
         ),
-        "Run Rust SDK plan builder over the V3 staged proxy": (
-            "-p type-bridge --test plan_builder_live -- --ignored"
+        "Run Rust SDK step plans over the staged proxy": (
+            "-p type-bridge --test step_live -- --ignored"
         ),
     }.items():
         command = " ".join(steps[name]["run"].split())
@@ -349,11 +362,15 @@ def test_profile_lane_steps_run_on_their_own_profile_job() -> None:
     (
         (
             "type-bridge-core/crates/schema-migration-typedb/tests/live_runner.rs",
-            "runner_rolls_back_the_applied_head_and_reapplies_on_3_12_3",
+            "runner_rolls_back_the_applied_head_and_reapplies",
         ),
         (
             "type-bridge-core/crates/schema-migration-typedb/tests/live_store.rs",
-            "control_schema_and_fenced_lease_round_trip_on_3_12_3",
+            "control_schema_and_fenced_lease_round_trip",
+        ),
+        (
+            "type-bridge-core/crates/schema-migration-typedb/tests/live_runner.rs",
+            "databases_at_two_heads_apply_the_join_and_roll_back_to_their_own_head",
         ),
     ),
 )
@@ -382,7 +399,7 @@ def test_fresh_replay_and_documented_constraint_probes_cannot_regress_to_offline
     documented = source.split(
         "async fn documented_examples_initial_constraints_apply_and_verify_live()",
         maxsplit=1,
-    )[1].split("async fn unsupported_server_apply_creates_neither_database_live()", maxsplit=1)[0]
+    )[1].split("async fn verify_never_creates_databases_live()", maxsplit=1)[0]
 
     assert "ensure_database_exists" not in fresh
     assert fresh.count('&["migration", "apply", "--environment"') == 3
@@ -392,3 +409,24 @@ def test_fresh_replay_and_documented_constraint_probes_cannot_regress_to_offline
     assert "fs::read(source.join(relative))" in documented
     assert documented.count('&["migration", "apply", "--environment", "development"]') == 2
     assert '&["migration", "verify", "--environment", "development"]' in documented
+
+
+def test_specialized_manager_roles_run_through_the_exact_live_gate() -> None:
+    workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/ci.yml").read_text())
+    step = next(
+        step
+        for step in workflow["jobs"]["rust-integration"]["steps"]
+        if step["name"] == "Run specialized relation manager role matching regression"
+    )
+    selector = (
+        "plan_builders::manager::tests::"
+        "specialized_role_manager_callers_preserve_exact_and_inclusive_mutations"
+    )
+    assert "if" not in step
+    assert step["env"]["TYPE_BRIDGE_TRANSACTION_LIVE_ADDRESS"] == "localhost:1729"
+    assert step["env"]["TYPEDB_HTTP_PORT"] == "8000"
+    assert "scripts/ci/run_exact_ignored_rust_test.sh" in step["run"]
+    assert selector in step["run"]
+    assert "-p type-bridge-orm --lib" in step["run"]
+    source = (REPO_ROOT / "test.sh").read_text()
+    assert selector in source

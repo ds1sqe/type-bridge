@@ -39,7 +39,6 @@ EXPECTED_SELECTED_PROOFS = [
         "diagnostic",
         "data_operation_structured_diagnostic",
     ),
-    ("sdk.manager.filter", "direct_runtime", "manager_field_token_filter"),
     ("sdk.model.constraints", "diagnostic", "projected_constraint_validation"),
     (
         "sdk.model.inherited-relation-role",
@@ -68,7 +67,6 @@ EXPECTED_SELECTED_PROOFS = [
         "direct_runtime",
         "complete_connection_policy",
     ),
-    ("sdk.runtime.explicit-close", "lifecycle", "data_resource_lifecycle"),
     (
         "sdk.runtime.timeout-resource-limits",
         "direct_runtime",
@@ -94,7 +92,6 @@ EXPECTED_TRANSITION_CASES = [
     "sdk.crud.entity-batch-update-delete",
     "sdk.crud.relation-batch-update-delete",
     "sdk.transaction.borrowed",
-    "sdk.manager.filter",
     "sdk.projection.field-name-identity",
     "sdk.model.integer-key-polymorphic-role",
     "sdk.model.inherited-relation-role",
@@ -108,7 +105,6 @@ EXPECTED_TRANSITION_CASES = [
 EVIDENCE_ONLY_CASES = {
     "sdk.diagnostic.all-workflows",
     "sdk.runtime.cancellation",
-    "sdk.runtime.explicit-close",
     "sdk.runtime.timeout-resource-limits",
 }
 PACKAGE_LANES = {
@@ -196,19 +192,15 @@ EXPECTED_FRAGMENT_PRODUCERS: dict[str, dict[str, dict[str, Any]]] = {
         "type-bridge-rust.sdk-models-generated-data-proof": {
             "sources": COMMON_DATA_SOURCES
             | {
-                "type-bridge-core/crates/rust/src/entity_manager.rs",
-                "type-bridge-core/crates/rust/src/relation_manager.rs",
+                "type-bridge-core/crates/rust/src/data_plane_proof.rs",
                 "type-bridge-core/crates/rust/src/session.rs",
-                "type-bridge-core/crates/rust/src/transaction.rs",
-                "type-bridge-core/crates/rust/src/transaction/tests.rs",
             },
             "lanes": DATA_LANES,
-            "test_id": "transaction::tests::sdk_models_rust_data_plane_fragment",
+            "test_id": "data_plane_proof::sdk_models_rust_data_plane_fragment",
         },
         "type-bridge-rust.sdk-models-generated-package-proof": {
             "sources": {
-                "type-bridge-core/crates/rust/src/entity_codec.rs",
-                "type-bridge-core/crates/rust/src/relation_codec.rs",
+                "type-bridge-core/crates/rust/src/__codegen.rs",
                 "type-bridge-core/crates/rust/src/schema.rs",
                 "type-bridge-core/crates/schema-codegen/tests/rust_acceptance.rs",
             },
@@ -221,9 +213,7 @@ EXPECTED_FRAGMENT_PRODUCERS: dict[str, dict[str, dict[str, Any]]] = {
             "sources": COMMON_DATA_SOURCES
             | {
                 "type-bridge-core/crates/c/include/typebridge/type_bridge.h",
-                "type-bridge-core/crates/c/src/entity_crud.rs",
                 "type-bridge-core/crates/c/src/projected_model.rs",
-                "type-bridge-core/crates/c/src/relation_crud.rs",
                 "type-bridge-core/crates/c/src/runtime.rs",
             },
             "lanes": DATA_LANES,
@@ -252,7 +242,7 @@ def _load(name: str) -> dict[str, Any]:
     return value
 
 
-def test_sdk_models_report_schema_freezes_four_bindings_and_exact_21_rows() -> None:
+def test_sdk_models_report_schema_freezes_four_bindings_and_exact_19_rows() -> None:
     schema = _load("report-schema.json")
 
     assert schema["$schema"] == "https://json-schema.org/draft/2020-12/schema"
@@ -267,8 +257,8 @@ def test_sdk_models_report_schema_freezes_four_bindings_and_exact_21_rows() -> N
     ]
     assert schema["properties"]["format"] == {"const": "typebridge.sdk-models-report/v1"}
     assert schema["properties"]["binding"] == {"enum": ["python", "node", "rust", "c"]}
-    assert schema["properties"]["results"]["minItems"] == 21
-    assert schema["properties"]["results"]["maxItems"] == 21
+    assert schema["properties"]["results"]["minItems"] == 19
+    assert schema["properties"]["results"]["maxItems"] == 19
     fixture = schema["$defs"]["fixture"]
     assert fixture["additionalProperties"] is False
     assert fixture["properties"]["id"] == {"const": "models"}
@@ -291,31 +281,31 @@ def test_sdk_models_catalog_freezes_final_fingerprint_authority() -> None:
             "domain": "typebridge.schema.semantic",
             "algorithm": "sha256",
             "canonicalization": "typebridge.schema-canonical-json/v1",
-            "semantic_profile": "typedb-3.12.1/v1",
-            "digest": "3c8d072b60c575b4c0381c1ea44088a9c18e01ed52e90730311aadccb72cd0c8",
+            "semantic_profile": "typedb-3.13.6/v1",
+            "digest": "c12a59e1ac1ec08936b71338453108f553a26d007ece4d5efb765c223e0995e3",
         },
         "projections": {
             binding: {
                 "domain": "typebridge.binding.projection",
                 "algorithm": "sha256",
                 "canonicalization": "typebridge.binding-projection/v1",
-                "semantic_profile": "typedb-3.12.1/v1",
+                "semantic_profile": "typedb-3.13.6/v1",
                 "digest": digest,
             }
             for binding, digest in {
-                "python": "907f0cb03771d40f99500e5a6938b809de661bb055a96a0b82f6509d16973bfc",
-                "node": "1b13ebac51cdb22fb71f11ea27a0007449bb0b1139c23e3c95efd35c89ce0cdf",
-                "rust": "0feea7e67b9045ff1cd466a68ec4ac51f7143c31150c43bc42e8a0e069cef4e1",
-                "c": "d242ae5c7d56a878372b6eccab0dc3bae47d60d48a2b7241d7d51dd9e6dada9a",
+                "python": "50de6fde267db1fd066177a7ff1a70227e9dc120ab503c49c72ef3cd439364e5",
+                "node": "6f2bcadc604d7e7403633f2fbd264ea045ad6434567af92a4ee59816747e1a85",
+                "rust": "109781b2ed866e9ec75c62de6f9287d410771e7ad82c0d8279bbc593c79cdfab",
+                "c": "011d0bab6cb78bf93e9f50ff66238beb7ca0772b0edf0b7347f49103a181f178",
             }.items()
         },
     }
     assert catalog["fixture"] == {
         "id": "models",
         "version": 3,
-        "semantic_profile": "typedb-3.12.1/v1",
+        "semantic_profile": "typedb-3.13.6/v1",
         "schema_path": "tests/contracts/sdk_conformance/models/schema.yaml",
-        "provider_schema_path": ("tests/contracts/sdk_conformance/models/provider-3.12.1.tql"),
+        "provider_schema_path": ("tests/contracts/sdk_conformance/models/provider.tql"),
     }
     assert catalog["report_bindings"] == ["python", "node", "rust", "c"]
     assert catalog["report_producers"] == EXPECTED_REPORT_PRODUCERS
@@ -368,9 +358,9 @@ def test_sdk_models_fixture_is_ordered_without_mutating_the_preserved_v1_v2_fixt
     )
     assert fixture == preserved
 
-    provider = (CONTRACT_ROOT / "provider-3.12.1.tql").read_text(encoding="utf-8")
+    provider = (CONTRACT_ROOT / "provider.tql").read_text(encoding="utf-8")
     preserved_provider = (
-        ROOT / "type-bridge-core/crates/schema-codegen/tests/acceptance/provider-3.12.1.tql"
+        ROOT / "type-bridge-core/crates/schema-codegen/tests/acceptance/provider.tql"
     ).read_text(encoding="utf-8")
     expected_provider = (
         preserved_provider.replace(
@@ -397,7 +387,7 @@ def test_sdk_models_fixture_is_ordered_without_mutating_the_preserved_v1_v2_fixt
     assert provider == expected_provider
 
 
-def test_sdk_models_journey_freezes_21_complete_observation_shapes() -> None:
+def test_sdk_models_journey_freezes_20_complete_observation_shapes() -> None:
     journey = _load("journey.json")
 
     assert journey["format"] == "typebridge.sdk-models-journey/v1"
@@ -422,7 +412,7 @@ def test_sdk_models_journey_freezes_21_complete_observation_shapes() -> None:
     }
     observations = journey["expected_observations"]
     assert set(observations) == {row[2] for row in EXPECTED_SELECTED_PROOFS}
-    assert len(observations) == 21
+    assert len(observations) == 19
     assert all(isinstance(value, dict) and value for value in observations.values())
     expected_fields = {
         "atomic_multibinding_generation": {
@@ -435,11 +425,9 @@ def test_sdk_models_journey_freezes_21_complete_observation_shapes() -> None:
             "injected_failure",
         },
         "borrowed_transaction_lifecycle": {
-            "read",
             "commit_visibility",
             "rollback_visibility",
             "poison",
-            "post_rollback",
         },
         "complete_connection_policy": {
             "endpoint_input",
@@ -477,21 +465,9 @@ def test_sdk_models_journey_freezes_21_complete_observation_shapes() -> None:
             "secrets_exposed",
             "deterministic_field_order",
         },
-        "data_resource_lifecycle": {
-            "resources",
-            "close_contract",
-            "parent_child",
-            "session_rules",
-            "result_survival",
-            "cancellation_close_idempotent",
-            "projected_value_close_idempotent",
-            "projected_thing_close_idempotent",
-        },
         "entity_batch_insert_put": {"empty", "insert", "duplicate_key", "put", "late_failure"},
         "entity_batch_update_delete_atomic": {
             "update",
-            "duplicate_target",
-            "delete_failure",
             "delete_success",
         },
         "field_name_identity": {
@@ -522,17 +498,6 @@ def test_sdk_models_journey_freezes_21_complete_observation_shapes() -> None:
             "absent",
             "relation_as_player",
         },
-        "manager_field_token_filter": {
-            "model",
-            "field_token",
-            "operator_literal",
-            "operator_outcomes",
-            "conjunction",
-            "terminals",
-            "first",
-            "rejections",
-            "borrowed_read",
-        },
         "ordered_distinct_collections": {
             "owns",
             "relates",
@@ -561,8 +526,6 @@ def test_sdk_models_journey_freezes_21_complete_observation_shapes() -> None:
         },
         "relation_batch_update_delete_atomic": {
             "update",
-            "duplicate_target",
-            "delete_failure",
             "delete_success",
         },
         "token_package_fencing": {
@@ -574,7 +537,6 @@ def test_sdk_models_journey_freezes_21_complete_observation_shapes() -> None:
         "unkeyed_entity_iid_lifecycle": {
             "model",
             "identity_kind",
-            "surface",
             "insert",
             "get_by_identity",
             "update_by_identity",
@@ -584,7 +546,6 @@ def test_sdk_models_journey_freezes_21_complete_observation_shapes() -> None:
         "unkeyed_relation_iid_lifecycle": {
             "model",
             "identity_kind",
-            "surface",
             "insert",
             "get_by_identity",
             "update_by_identity",
@@ -597,7 +558,7 @@ def test_sdk_models_journey_freezes_21_complete_observation_shapes() -> None:
     generation = observations["atomic_multibinding_generation"]
     assert generation["common_authority_identity"] == {
         "schema_source_equal": True,
-        "semantic_profile": "typedb-3.12.1/v1",
+        "semantic_profile": "typedb-3.13.6/v1",
         "semantic_fingerprint_equal": True,
         "resource_ledger_equal": True,
     }
@@ -640,28 +601,22 @@ def test_sdk_models_journey_freezes_21_complete_observation_shapes() -> None:
     assert constraints["representative_diagnostic"]["path"]
     assert constraints["representative_diagnostic"]["details"]
 
+    # TypeDB refuses a repeated key at commit and keeps no row; put keeps
+    # the stored row's identity.
     for name in ("entity_batch_insert_put", "relation_batch_insert_put"):
         batch = observations[name]
-        assert batch["duplicate_key"]["code"] == "duplicate_batch_key"
-        assert batch["duplicate_key"]["rejected_before_provider_io"] is True
-        assert batch["put"]["inserted_keys"]
-        assert batch["put"]["replaced_keys"]
-        assert batch["late_failure"] == {
-            "rollback_completed": True,
-            "committed_prefix": False,
-            "persisted_keys": [],
-            "published_results": 0,
-        }
+        assert batch["duplicate_key"]["code"] == "provider_operation_failed"
+        assert batch["duplicate_key"]["persisted_keys"] == []
+        assert batch["put"]["stored_keys"] == batch["insert"]["persisted_keys"]
+        assert batch["put"]["existing_iid_kept"] is True
+        assert batch["empty"] == {"result_count": 0, "provider_calls": 0}
+        assert batch["late_failure"] == {"persisted_keys": []}
+    # An update or delete by IID answers the rows it matched.
     for name in ("entity_batch_update_delete_atomic", "relation_batch_update_delete_atomic"):
         batch = observations[name]
         assert batch["update"]["identity_kind"] == "iid"
-        assert batch["update"]["identity_preserved"] == [True, True]
-        assert batch["duplicate_target"]["code"] == "duplicate_batch_target"
-        assert batch["duplicate_target"]["rejected_before_provider_io"] is True
-        assert batch["delete_failure"]["all_targets_remain"] is True
-        assert batch["delete_failure"]["committed_prefix"] is False
-        assert batch["delete_success"]["outcome"] == "unit"
-        assert batch["delete_success"]["affected_count_exposed"] is False
+        assert batch["update"]["answered"] == batch["update"]["requested"]
+        assert batch["delete_success"]["answered"] == batch["delete_success"]["requested"]
 
     transaction = observations["borrowed_transaction_lifecycle"]
     assert transaction["commit_visibility"]["before_commit"]["outside_transaction_visible"] is False
@@ -669,31 +624,14 @@ def test_sdk_models_journey_freezes_21_complete_observation_shapes() -> None:
     assert (
         transaction["rollback_visibility"]["after_rollback"]["outside_transaction_visible"] is False
     )
-    assert transaction["poison"]["first_cause"] == transaction["poison"]["retained_cause"]
-    assert transaction["poison"]["commit_rejection"]["provider_commit_calls"] == 0
-    assert transaction["post_rollback"]["state"] == "rolled_back"
-    assert transaction["post_rollback"]["commit_rejected"] is False
-    assert transaction["post_rollback"]["mutation_rejected"] is False
-    assert transaction["post_rollback"]["close_state"] == "committed"
-
-    manager = observations["manager_field_token_filter"]
-    assert {item["operator"]: item["normalized_keys"] for item in manager["operator_outcomes"]} == {
-        "eq": ["data-ada"],
-        "ne": ["data-dana"],
-        "gt": ["data-dana"],
-        "gte": ["data-ada", "data-dana"],
-        "lt": [],
-        "lte": ["data-ada"],
+    # A step block sends nothing before commit: a rolled-back staged read says
+    # so, and a failed commit's cause is what every later statement answers.
+    assert transaction["rollback_visibility"]["staged_result"] == {
+        "category": "transaction",
+        "code": "transaction_rolled_back",
     }
-    assert manager["conjunction"]["normalized_keys"] == ["data-dana"]
-    assert manager["first"]["strict_singular"] is True
-    assert manager["first"]["nonsingular_rejection"]["code"] == ("manager_first_requires_identity")
-    assert {item["kind"] for item in manager["rejections"]} >= {
-        "wrong_field_owner",
-        "wrong_scalar_domain",
-        "wrong_package",
-    }
-    assert manager["borrowed_read"]["final_state"] == "active"
+    assert transaction["poison"]["later_result"] == transaction["poison"]["first_cause"]
+    assert transaction["poison"]["later_persisted"] is False
 
     fields = observations["field_name_identity"]
     assert fields["generated_tokens"][0]["canonical_owner"] == "entity:person"
@@ -734,7 +672,6 @@ def test_sdk_models_journey_freezes_21_complete_observation_shapes() -> None:
     for name in ("unkeyed_entity_iid_lifecycle", "unkeyed_relation_iid_lifecycle"):
         lifecycle = observations[name]
         assert lifecycle["identity_kind"] == "iid"
-        assert lifecycle["surface"] == {"key_present": False, "put_present": False}
         assert lifecycle["get_by_identity"]["found"] is True
         assert lifecycle["update_by_identity"]["identity_preserved"] is True
         assert lifecycle["delete_by_identity"]["read_after_delete"] is False
@@ -795,7 +732,7 @@ def test_sdk_models_journey_freezes_21_complete_observation_shapes() -> None:
     assert connection["credentials"]["username_max_bytes"] == 4096
     assert connection["credentials"]["password_max_bytes"] == 65536
     assert connection["trust"]["custom_root_max_bytes"] == 1048576
-    assert connection["compatibility"]["detected_provider_required"] == "3.12.1"
+    assert connection["compatibility"]["detected_provider_required"] == "3.16.0-rc0"
     assert connection["configuration_rejections"]["before_network_io"] is True
     assert connection["version_rejection"]["database_provider_calls"] == 0
 
@@ -833,11 +770,6 @@ def test_sdk_models_journey_freezes_21_complete_observation_shapes() -> None:
         "transaction",
     }
     assert diagnostics["representative"]["commit_unknown"]["rollback_attempted"] is False
-    resources = observations["data_resource_lifecycle"]
-    assert {"cancellation", "projected_value", "projected_thing"} <= set(resources["resources"])
-    assert resources["parent_child"]["database_close_with_transaction"] == "in_use"
-    assert resources["session_rules"]["sibling_filter_usable"] is True
-    assert all(resources["result_survival"].values())
 
     encoded = json.dumps(observations, sort_keys=True)
     assert "provider_iid" not in encoded

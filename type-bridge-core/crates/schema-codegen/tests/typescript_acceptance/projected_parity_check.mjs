@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 
 export const REPORT_FORMAT = "typebridge.projected-parity-report/v1";
 // The models catalog's own profile; a run reports the matrix profile it selects.
-export const SEMANTIC_PROFILE = "typedb-3.12.1/v1";
+export const SEMANTIC_PROFILE = "typedb-3.13.6/v1";
 export const SEMANTIC_PROFILE_ENV = "TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE";
 export const PROFILE_MATRIX_RELATIVE =
   "tests/contracts/sdk_conformance/models/profiles.json";
@@ -330,119 +330,6 @@ function repositoryRoot(environment = process.env) {
   return value;
 }
 
-const REMOTE_CAPABILITIES = [
-  "query.execution.batch-identity-rebind",
-  "query.execution.same-snapshot-hydration",
-  "query.input.given-rows",
-  "query.operation.distinct-count",
-  "query.operation.distinct-exists",
-  "query.operation.exactly-one",
-  "query.operation.page",
-  "query.order.stable-collection",
-  "query.order.stable-root",
-  "query.order.stable-selected",
-  "query.output.collect",
-  "query.output.collect-distinct",
-  "query.output.hydrated",
-  "query.output.named",
-  "query.output.rows",
-  "query.pattern.has",
-  "query.pattern.iid",
-  "query.pattern.isa",
-  "query.pattern.isa-subtypes",
-  "query.plan",
-  "query.plan.v2",
-  "query.remote.envelope-v2",
-  "query.remote.structured-diagnostic",
-  "query.stage.distinct",
-  "query.stage.limit",
-  "query.stage.offset",
-  "query.stage.require",
-  "query.stage.select",
-  "query.stage.sort",
-];
-const SIGNING_SEED = Buffer.alloc(32, 0x42);
-const SIGNING_PRIVATE_KEY = crypto.createPrivateKey({
-  key: Buffer.concat([
-    Buffer.from("302e020100300506032b657004220420", "hex"),
-    SIGNING_SEED,
-  ]),
-  format: "der",
-  type: "pkcs8",
-});
-const SIGNING_PUBLIC_KEY = crypto
-  .createPublicKey(SIGNING_PRIVATE_KEY)
-  .export({ format: "der", type: "spki" })
-  .subarray(-32);
-const SIGNING_KEY_ID = crypto
-  .createHash("sha256")
-  .update(Buffer.from("typebridge.query.remote-reply-key-id/v1\0"))
-  .update(SIGNING_PUBLIC_KEY)
-  .digest("hex");
-
-function fingerprint(domain, canonicalization, payload) {
-  const digest = crypto.createHash("sha256");
-  digest.update(Buffer.from("typebridge.fingerprint/v1\0"));
-  for (const value of [domain, canonicalization]) {
-    const encoded = Buffer.from(value);
-    const length = Buffer.alloc(8);
-    length.writeBigUInt64BE(BigInt(encoded.length));
-    digest.update(length);
-    digest.update(encoded);
-  }
-  digest.update(Buffer.from([0]));
-  const length = Buffer.alloc(8);
-  length.writeBigUInt64BE(BigInt(payload.length));
-  digest.update(length);
-  digest.update(payload);
-  return digest.digest("hex");
-}
-
-function remoteAdvertisement() {
-  return Buffer.from(
-    canonicalString({
-      capabilities: REMOTE_CAPABILITIES,
-      executor: {
-        epoch: "node-projected-epoch-0001",
-        identity: "node-projected-executor",
-      },
-      format: "typebridge.query-remote-capabilities/v1",
-      reply_key: SIGNING_PUBLIC_KEY.toString("hex"),
-      reply_key_id: SIGNING_KEY_ID,
-    }),
-  );
-}
-
-function remoteSignedReply(payload, advertisement) {
-  const advertisementFingerprint = fingerprint(
-    "typebridge.query.remote-capabilities",
-    "typebridge.query-remote-capabilities/v1",
-    advertisement,
-  );
-  const prefix = Buffer.from(
-    `{"advertisement":"${advertisementFingerprint}",` +
-      `"format":"typebridge.query-remote-signed-reply/v1",` +
-      `"key":"${SIGNING_PUBLIC_KEY.toString("hex")}",` +
-      `"key_id":"${SIGNING_KEY_ID}","payload":`,
-  );
-  const payloadBytes = Buffer.from(canonicalString(payload));
-  const digest = crypto
-    .createHash("sha256")
-    .update(Buffer.from("typebridge.query.remote-reply-signature/v1\0"))
-    .update(prefix)
-    .update(payloadBytes)
-    .update(Buffer.from("}"))
-    .digest();
-  const signature = crypto
-    .sign(null, digest, SIGNING_PRIVATE_KEY)
-    .toString("hex");
-  return Buffer.concat([
-    prefix,
-    payloadBytes,
-    Buffer.from(`,"signature":"${signature}"}`),
-  ]);
-}
-
 function typeId(kind, label) {
   return { kind, label };
 }
@@ -510,263 +397,6 @@ function reportScalar(kind, value) {
   return wireScalar(kind, value);
 }
 
-function personNode(
-  nodeId,
-  iid,
-  { identifier, nickname, aliases, score, fooBar = null, scoreGte = null },
-) {
-  const scalars = { ...ADA_SCALARS, long: score, string: nickname };
-  return {
-    attributes: [
-      {
-        attribute: "aliases",
-        values: aliases.map((alias) => wireScalar("string", alias)),
-      },
-      {
-        attribute: "foo__bar",
-        values: fooBar === null ? [] : [wireScalar("long", fooBar)],
-      },
-      {
-        attribute: "identifier",
-        values: [wireScalar("string", identifier)],
-      },
-      {
-        attribute: "nickname",
-        values: [wireScalar("string", nickname)],
-      },
-      { attribute: "score", values: [wireScalar("long", score)] },
-      {
-        attribute: "score__gte",
-        values: scoreGte === null ? [] : [wireScalar("long", scoreGte)],
-      },
-      {
-        attribute: "val_bool",
-        values: [wireScalar("boolean", scalars.boolean)],
-      },
-      {
-        attribute: "val_constrained",
-        values: [wireScalar("long", score)],
-      },
-      {
-        attribute: "val_date",
-        values: [wireScalar("date", scalars.date)],
-      },
-      {
-        attribute: "val_datetime",
-        values: [wireScalar("datetime", scalars.datetime)],
-      },
-      {
-        attribute: "val_datetime_tz",
-        values: [wireScalar("datetime_tz", scalars.datetime_tz)],
-      },
-      {
-        attribute: "val_decimal",
-        values: [wireScalar("decimal", scalars.decimal)],
-      },
-      {
-        attribute: "val_double",
-        values: [wireScalar("double", scalars.double)],
-      },
-      {
-        attribute: "val_duration",
-        values: [wireScalar("duration", scalars.duration)],
-      },
-    ],
-    concrete: typeId("entity", "person"),
-    id: nodeId,
-    iid,
-    kind: "entity",
-    roles: [],
-  };
-}
-
-function robotNode(nodeId, iid, key) {
-  return {
-    attributes: [
-      { attribute: "nickname", values: [] },
-      { attribute: "robot_id", values: [wireScalar("long", key)] },
-      {
-        attribute: "val_constrained",
-        values: [wireScalar("long", 38n)],
-      },
-    ],
-    concrete: typeId("entity", "robot"),
-    id: nodeId,
-    iid,
-    kind: "entity",
-    roles: [],
-  };
-}
-
-function reference(kind, label, node) {
-  return { declared: typeId(kind, label), node };
-}
-
-function role(declaringRelation, label, players) {
-  return {
-    players,
-    role: { declaring_relation: declaringRelation, label },
-  };
-}
-
-function relationNode(
-  nodeId,
-  iid,
-  label,
-  { attributes = [], roles = [] } = {},
-) {
-  return {
-    attributes,
-    concrete: typeId("relation", label),
-    id: nodeId,
-    iid,
-    kind: "relation",
-    roles,
-  };
-}
-
-function adaNode(nodeId = 0, iid = "0x01") {
-  return personNode(nodeId, iid, {
-    identifier: "data-ada",
-    nickname: "Ada",
-    aliases: ["analyst", "mathematician"],
-    score: 38n,
-    fooBar: 1n,
-    scoreGte: 2n,
-  });
-}
-
-function danaNode(nodeId = 1, iid = "0x02") {
-  return personNode(nodeId, iid, {
-    identifier: "data-dana",
-    nickname: "Dana",
-    aliases: [],
-    score: 41n,
-  });
-}
-
-function hydratedRowsReply(request, advertisement, graph, declared, node) {
-  const requestBytes = Buffer.from(request);
-  const decoded = JSON.parse(requestBytes.toString("utf8"));
-  requireCondition(
-    decoded !== null && typeof decoded.plan === "object",
-    "generated remote request is malformed",
-  );
-  const plan = Buffer.from(canonicalString(decoded.plan));
-  return remoteSignedReply(
-    {
-      format: "typebridge.query-remote-response/v2",
-      nonce: decoded.nonce,
-      outcome: {
-        graph,
-        kind: "hydrated_rows",
-        rows: [
-          {
-            slots: [
-              {
-                kind: "singular",
-                value: { declared, node },
-              },
-            ],
-          },
-        ],
-      },
-      plan: fingerprint(
-        "typebridge.query.plan",
-        "typebridge.query-plan-c14n/v2",
-        plan,
-      ),
-      request: fingerprint(
-        "typebridge.query.remote-request",
-        "typebridge.query-remote-request/v2",
-        requestBytes,
-      ),
-    },
-    advertisement,
-  );
-}
-
-async function hydrateExact(
-  package_,
-  model,
-  graph,
-  rootNode,
-  { corruptSignature = false } = {},
-) {
-  const advertisement = remoteAdvertisement();
-  let exchanges = 0;
-  const declared = JSON.parse(model.typeKey);
-  const session = new package_.QuerySession(
-    new package_.ExchangeConnection(
-      advertisement,
-      async (request) => {
-        exchanges += 1;
-        const reply = hydratedRowsReply(
-          request,
-          advertisement,
-          graph,
-          declared,
-          rootNode,
-        );
-        if (corruptSignature) {
-          const signatureOffset = reply.lastIndexOf(Buffer.from('"signature":"'));
-          requireCondition(
-            signatureOffset >= 0,
-            "signed remote reply has no signature field",
-          );
-          const mutated = Buffer.from(reply);
-          const byte = signatureOffset + Buffer.byteLength('"signature":"');
-          mutated[byte] = mutated[byte] === 0x30 ? 0x31 : 0x30;
-          return mutated;
-        }
-        return reply;
-      },
-    ),
-    {
-      resources: new package_.QueryExecutionResourceLimits({
-        items: 8n,
-        bytes: 1n << 20n,
-        collectionMembers: 16n,
-        graphNodes: 16n,
-        attributeValues: 128n,
-        rolePlayers: 64n,
-        timeoutMilliseconds: 30_000n,
-        statements: 3n,
-      }),
-    },
-  );
-  try {
-    const result = await session.query(session.exact(model)).one();
-    requireCondition(
-      exchanges === 1,
-      "generated hydration did not use exactly one caller transport",
-    );
-    return result;
-  } finally {
-    session.close();
-  }
-}
-
-async function proveAuthenticatedHydration(package_) {
-  try {
-    await hydrateExact(
-      package_,
-      package_.Person,
-      { nodes: [adaNode()] },
-      0,
-      { corruptSignature: true },
-    );
-  } catch (error) {
-    const text = error instanceof Error ? error.message : String(error);
-    requireCondition(
-      /signature|signed|remote_reply/i.test(text),
-      "corrupted hydration reply did not fail at authentication",
-    );
-    return;
-  }
-  throw new Error("corrupted hydration signature was accepted");
-}
-
 function makePerson(
   package_,
   {
@@ -828,21 +458,29 @@ function attributeValues(person) {
   );
 }
 
-function hasAnnotation(token, kind) {
-  return token.metadata.annotations.some(
-    (annotation) => annotation.id.kind.kind === kind,
+/** Each model's member facts by member name, from the runtime projection. */
+function factsOf(package_) {
+  const projection = JSON.parse(package_.RUNTIME_PROJECTION_JSON);
+  return Object.fromEntries(
+    projection.models
+      .filter((model) => model.query_tokens !== undefined)
+      .map((model) => [
+        model.id.label,
+        Object.fromEntries(
+          [...model.query_tokens.fields, ...model.query_tokens.roles].map(
+            (fact) => [fact.target_name, fact],
+          ),
+        ),
+      ]),
   );
 }
 
-function tokenObservation(token, bindingName) {
-  const owner = JSON.parse(token.owner);
-  const attribute = JSON.parse(token.attribute);
-  requireCondition(
-    typeof owner.kind === "string" &&
-      typeof owner.label === "string" &&
-      typeof attribute === "string",
-    "generated field token identity is malformed",
-  );
+function hasAnnotation(fact, kind) {
+  return fact.annotations.some((annotation) => annotation.id.kind.kind === kind);
+}
+
+function tokenObservation(fact, bindingName) {
+  const { owner, attribute } = fact.id;
   return {
     binding_name: bindingName,
     canonical_attribute: `attribute:${attribute}`,
@@ -852,38 +490,13 @@ function tokenObservation(token, bindingName) {
 }
 
 function diagnosticFrom(error) {
-  if (
-    error !== null &&
-    typeof error === "object" &&
-    typeof error.sdkCategory === "string" &&
-    typeof error.code === "string"
-  ) {
+  if (error?.name !== undefined && typeof error.category === "string" && typeof error.code === "string") {
     return {
-      category: error.sdkCategory,
+      category: error.category,
       code: error.code,
       details: error.details ?? {},
       path: error.path ?? [],
     };
-  }
-  if (error instanceof Error) {
-    try {
-      const value = JSON.parse(error.message);
-      if (
-        value !== null &&
-        typeof value === "object" &&
-        typeof value.sdk_category === "string" &&
-        typeof value.code === "string"
-      ) {
-        return {
-          category: value.sdk_category,
-          code: value.code,
-          details: value.details ?? {},
-          path: value.path ?? [],
-        };
-      }
-    } catch {
-      return null;
-    }
   }
   return null;
 }
@@ -955,7 +568,7 @@ function constructedObservations(package_) {
     identifier: package_.Identifier.create("interaction-absent"),
     target: ada,
   });
-  const event = package_.Event.reference("0x20", {});
+  const event = package_.Event.reference(new package_.Iid("0x20"), {});
   const container = package_.Container.create({ item: [event] });
   return {
     ada,
@@ -971,146 +584,102 @@ function constructedObservations(package_) {
   };
 }
 
-async function hydratedObservations(package_) {
-  const ada = await hydrateExact(package_, package_.Person, { nodes: [adaNode()] }, 0);
-  const negativeRobot = await hydrateExact(
-    package_,
-    package_.Robot,
-    { nodes: [robotNode(0, "0x01", -7n)] },
-    0,
-  );
-  const positiveRobot = await hydrateExact(
-    package_,
-    package_.Robot,
-    { nodes: [robotNode(0, "0x01", 7n)] },
-    0,
-  );
-  const plain = await hydrateExact(
-    package_,
-    package_.PlainActivity,
-    {
-      nodes: [
-        adaNode(),
-        relationNode(1, "0x10", "plain-activity", {
-          roles: [
-            role("plain-activity", "participant", [
-              reference("entity", "person", 0),
-            ]),
-          ],
-        }),
-      ],
-    },
-    1,
-  );
-  const link = await hydrateExact(
-    package_,
-    package_.NetworkLink,
-    {
-      nodes: [
-        adaNode(),
-        danaNode(),
-        relationNode(2, "0x10", "network-link", {
-          attributes: [
-            {
-              attribute: "identifier",
-              values: [wireScalar("string", "network-link-ordered")],
-            },
-            { attribute: "nickname", values: [] },
-          ],
-          roles: [
-            role("network-link", "destination", [
-              reference("entity", "person", 1),
-            ]),
-            role("network-link", "origin", [
-              reference("entity", "person", 0),
-            ]),
-            role("network-link", "participant", [
-              reference("entity", "person", 0),
-              reference("entity", "person", 1),
-            ]),
-          ],
-        }),
-      ],
-    },
-    2,
-  );
-
-  async function interaction(identifier, actor) {
-    const nodes = [adaNode()];
-    let actorReferences = [];
-    if (actor !== null) {
-      const actorNode = structuredClone(actor);
-      const actorType = actorNode.concrete;
-      let actorIndex = 0;
-      if (actorType.label !== "person") {
-        actorIndex = 1;
-        actorNode.id = actorIndex;
-        actorNode.iid = "0x02";
-        nodes.push(actorNode);
-      }
-      actorReferences = [
-        reference(actorType.kind, actorType.label, actorIndex),
-      ];
-    }
-    const relationId = nodes.length;
-    nodes.push(
-      relationNode(relationId, "0x10", "interaction", {
-        attributes: [
-          {
-            attribute: "identifier",
-            values: [wireScalar("string", identifier)],
-          },
-          { attribute: "nickname", values: [] },
-        ],
-        roles: [
-          role("interaction", "actor", actorReferences),
-          role("interaction", "target", [reference("entity", "person", 0)]),
-        ],
-      }),
-    );
-    return hydrateExact(
-      package_,
-      package_.Interaction,
-      { nodes },
-      relationId,
-    );
-  }
-
-  const interactionPerson = await interaction("interaction-person", adaNode());
-  const interactionRobot = await interaction(
-    "interaction-robot",
-    robotNode(0, "0x00", 7n),
-  );
-  const interactionAbsent = await interaction("interaction-absent", null);
-  const container = await hydrateExact(
-    package_,
-    package_.Container,
-    {
-      nodes: [
-        relationNode(0, "0x01", "event"),
-        relationNode(1, "0x10", "container", {
-          roles: [
-            role("container", "item", [reference("relation", "event", 0)]),
-          ],
-        }),
-      ],
-    },
-    1,
-  );
-  return {
-    ada,
-    container,
-    interactionAbsent,
-    interactionPerson,
-    interactionRobot,
-    link,
-    negativeRobot,
-    plain,
-    positiveRobot,
+/**
+ * Seal `record` as a store keeps it, under the schema and profile of `like`.
+ *
+ * A model value gets an iid only by decoding a stored record.
+ */
+function stored(like, record) {
+  const { fingerprint: seal, ...envelope } = JSON.parse(Buffer.from(like).toString());
+  envelope.record = record;
+  const field = (text) => {
+    const bytes = Buffer.from(text);
+    const length = Buffer.alloc(8);
+    length.writeBigUInt64BE(BigInt(bytes.length));
+    return Buffer.concat([length, bytes]);
   };
+  const digest = crypto
+    .createHash("sha256")
+    .update("typebridge.fingerprint/v1\0")
+    .update(field(seal.domain))
+    .update(field(seal.canonicalization))
+    .update("\x01") // a semantic profile follows
+    .update(field(seal.semantic_profile))
+    .update(field(canonicalString(envelope)))
+    .digest("hex");
+  return Buffer.from(canonicalString({ ...envelope, fingerprint: { ...seal, digest } }));
 }
 
-function constraintObservation(package_, constructed) {
+/**
+ * The records a store keeps; a value is read back by decoding its record.
+ *
+ * A relation's stored record embeds each player's stored record, so a player
+ * is stored before the relations it plays in.
+ */
+class Store {
+  #records = [];
+
+  read(model, value, iid) {
+    const envelope = model.encodeCreate(value);
+    const { record } = JSON.parse(Buffer.from(envelope).toString());
+    record.kind = record.kind.replace("_create", "_snapshot");
+    record.iid = iid;
+    for (const role of record.roles ?? []) {
+      for (const player of role.member.values ?? []) {
+        if (player.reference.iid === undefined) {
+          // Named by its key: embed what is stored.
+          const playerRecord = this.#named(player.reference);
+          player.reference.iid = playerRecord.iid;
+          player.form = "complete";
+          player.fields = playerRecord.fields;
+        }
+      }
+    }
+    this.#records.push(record);
+    return model.decodeSnapshot(stored(envelope, record));
+  }
+
+  #named(reference) {
+    const same = (left, right) => canonicalString(left) === canonicalString(right);
+    const found = this.#records.find(
+      (record) =>
+        same(record.type, reference.type) &&
+        reference.keys.every((key) =>
+          record.fields.some(
+            (field) =>
+              same(field.identity, key.identity) &&
+              same(field.member.values, [key.value]),
+          ),
+        ),
+    );
+    requireCondition(found !== undefined, "a role player was not stored before its relation");
+    return found;
+  }
+}
+
+function hydratedObservations(package_, constructed) {
+  const store = new Store();
+  const models = {
+    ada: package_.Person,
+    dana: package_.Person,
+    negativeRobot: package_.Robot,
+    positiveRobot: package_.Robot,
+    plain: package_.PlainActivity,
+    link: package_.NetworkLink,
+    interactionPerson: package_.Interaction,
+    interactionRobot: package_.Interaction,
+    interactionAbsent: package_.Interaction,
+    container: package_.Container,
+  };
+  return Object.fromEntries(
+    Object.entries(models).map(([name, model], index) => [
+      name,
+      store.read(model, constructed[name], `0x${(index + 1).toString(16).padStart(2, "0")}`),
+    ]),
+  );
+}
+
+function constraintObservation(package_, constructed, facts) {
   const providerCalls = 0;
   const families = new Set();
   const rejected = (family, action, expectation = {}) => {
@@ -1124,6 +693,7 @@ function constraintObservation(package_, constructed) {
     return rejection;
   };
 
+  // An abstract model has no create.
   rejected("abstract_constructibility", () => package_.Actor.create({}), {
     names: ["TypeError"],
   });
@@ -1132,9 +702,7 @@ function constraintObservation(package_, constructed) {
     code: "values_constraint_violation",
   });
   requireCondition(
-    !package_.Person.metadata.create.fields.some(
-      (field) => field.token.attribute === "party_name",
-    ),
+    !("partyName" in package_.Person),
     "person exposed a non-constructible ownership",
   );
   rejected(
@@ -1144,8 +712,8 @@ function constraintObservation(package_, constructed) {
   );
 
   requireCondition(
-    package_.Person.nickname.metadata.declaring_id.owner.kind === "entity" &&
-      package_.Person.nickname.metadata.declaring_id.owner.label === "actor",
+    canonicalString(facts.person.nickname.declaring_id.owner) ===
+      canonicalString(typeId("entity", "actor")),
     "person did not retain inherited nickname ownership",
   );
   rejected(
@@ -1173,7 +741,7 @@ function constraintObservation(package_, constructed) {
     { names: ["TypeError"] },
   );
 
-  const inheritedRole = JSON.parse(package_.PlainActivity.participant.role);
+  const inheritedRole = facts["plain-activity"].participant.role;
   requireCondition(
     canonicalString(inheritedRole) ===
       canonicalString({
@@ -1193,7 +761,7 @@ function constraintObservation(package_, constructed) {
   );
 
   requireCondition(
-    package_.Person.identifier.key === true,
+    facts.person.identifier.key === true,
     "person identifier lost its key fact",
   );
   const personWithoutKey = {
@@ -1251,9 +819,20 @@ function constraintObservation(package_, constructed) {
     () => package_.Person.create(personWithoutScore),
     { category: "invalid_input", code: "missing_required_field" },
   );
-  const rangeError = rejected(
+  const attributeError = rejected(
     "range",
     () => package_.ValConstrained.create(81n),
+    { category: "invalid_input", code: "range_constraint_violation" },
+  );
+  const attributePath = attributeError.diagnostic.path;
+  requireCondition(
+    attributePath.length === 1 && attributePath[0].kind === "type" &&
+      attributePath[0].value.kind === "attribute" && attributePath[0].value.label === "val_constrained",
+    "a standalone range refusal must name the attribute",
+  );
+  const rangeError = rejected(
+    "range",
+    () => makePerson(package_, { valConstrained: 81n }),
     { category: "invalid_input", code: "range_constraint_violation" },
   );
   rejected("regex", () => package_.Nickname.create("ada"), {
@@ -1269,17 +848,15 @@ function constraintObservation(package_, constructed) {
     () =>
       package_.Container.create({
         item: [
-          package_.Event.reference("0x01", {}),
-          package_.Event.reference("0x02", {}),
-          package_.Event.reference("0x03", {}),
+          package_.Event.reference(new package_.Iid("0x01"), {}),
+          package_.Event.reference(new package_.Iid("0x02"), {}),
+          package_.Event.reference(new package_.Iid("0x03"), {}),
         ],
       }),
     { category: "invalid_input", code: "role_cardinality_violation" },
   );
   requireCondition(
-    !package_.Employment.metadata.create.roles.some(
-      (entry) => entry.role.label === "member",
-    ),
+    !("member" in package_.Employment),
     "employment exposed its specialized-away role",
   );
   rejected(
@@ -1318,38 +895,46 @@ function constraintObservation(package_, constructed) {
     "projected rejection-family ledger is incomplete",
   );
 
+  const declarations = Object.fromEntries(
+    JSON.parse(package_.RUNTIME_PROJECTION_JSON).models.map((model) => [
+      model.id.label,
+      model.declaration,
+    ]),
+  );
   const scalarDomains = [
-    package_.ValBool,
-    package_.ValDate,
-    package_.ValDatetime,
-    package_.ValDatetimeTz,
-    package_.ValDecimal,
-    package_.ValDouble,
-    package_.ValDuration,
-    package_.Score,
-    package_.Nickname,
+    "val_bool",
+    "val_date",
+    "val_datetime",
+    "val_datetime_tz",
+    "val_decimal",
+    "val_double",
+    "val_duration",
+    "score",
+    "nickname",
   ]
-    .map((model) => model.valueType)
+    .map((label) => declarations[label].value_type)
     .sort();
   requireCondition(
     new Set(scalarDomains).size === scalarDomains.length,
     "generated package did not expose all nine scalar domains",
   );
   requireCondition(
-    package_.Person.aliases.unique === true,
+    facts.person.aliases.unique === true,
     "generated projection did not retain provider-owned uniqueness",
   );
 
   const diagnostic = rangeError.diagnostic;
   requireCondition(
     diagnostic !== null &&
-      diagnostic.path.length === 1 &&
+      diagnostic.path.length === 2 &&
       typeof diagnostic.path[0].value === "object" &&
+      typeof diagnostic.path[1].value === "object" &&
       typeof diagnostic.details.actual === "object" &&
       typeof diagnostic.details.maximum === "object",
     "representative range diagnostic is malformed",
   );
   const rangeType = diagnostic.path[0].value;
+  const rangeField = diagnostic.path[1].value;
   return {
     observation: {
       provider_enforced_families: [
@@ -1380,8 +965,12 @@ function constraintObservation(package_, constructed) {
         },
         path: [
           {
-            kind: "type",
+            kind: diagnostic.path[0].kind,
             value: `${rangeType.kind}:${rangeType.label}`,
+          },
+          {
+            kind: diagnostic.path[1].kind,
+            value: `${rangeField.owner.label}:${rangeField.attribute}`,
           },
         ],
         provider_calls: providerCalls,
@@ -1409,51 +998,39 @@ function duplicateIndices(diagnostic) {
   return [first, duplicate];
 }
 
-function hydrationSymbol(model) {
-  const symbol = Object.getOwnPropertySymbols(model).find(
-    (candidate) => candidate.description === "typebridge.hydrate-complete",
-  );
-  requireCondition(symbol !== undefined, "generated model has no hydration hook");
-  return symbol;
-}
-
-async function foreignHydrationRejection(package_, foreign) {
-  const foreignPerson = await hydrateExact(
-    foreign,
-    foreign.Person,
-    { nodes: [adaNode()] },
-    0,
+// The local package's public decode refuses a foreign package's record by
+// its schema identity, before any value is published.
+function foreignRecordRejection(package_, foreign) {
+  const record = foreign.Identifier.encodeAttribute(
+    foreign.Identifier.create("data-ada"),
   );
   let publicResultPublished = false;
-  const hydrate = hydrationSymbol(package_.PlainActivity);
   const rejection = expectRejection(
     () => {
-      const result = package_.PlainActivity[hydrate]("0xf0", {
-        participant: foreignPerson,
-      });
-      publicResultPublished = result !== undefined;
+      publicResultPublished = package_.Identifier.decodeAttribute(record) !== undefined;
     },
     {
-      category: "integrity",
-      code: "generated_token_package_mismatch",
+      category: "invalid_input",
+      code: "projected_record_schema_mismatch",
     },
   );
   return { diagnostic: rejection.diagnostic, publicResultPublished };
 }
 
 async function buildReport(root, package_, foreign, semanticProfile = selectedProfile(root)) {
-  await proveAuthenticatedHydration(package_);
+  const facts = factsOf(package_);
+  const personType = canonicalString(typeId("entity", "person"));
   const constructed = constructedObservations(package_);
-  const hydrated = await hydratedObservations(package_);
-  const constraints = constraintObservation(package_, constructed);
+  const hydrated = hydratedObservations(package_, constructed);
+  const constraints = constraintObservation(package_, constructed, facts);
   const localConstruction =
-    constructed.ada.__typebridgeModel === package_.Person.typeKey &&
+    constructed.ada.__typebridgeModel === personType &&
     constructed.ada.__typebridgeForm === "complete" &&
     Object.isFrozen(constructed.ada);
   const localHydration =
-    hydrated.ada.__typebridgeModel === package_.Person.typeKey &&
+    hydrated.ada.__typebridgeModel === personType &&
     hydrated.ada.__typebridgeForm === "complete" &&
-    hydrated.ada.iid === "0x01" &&
+    hydrated.ada.iid.toString() === "0x01" &&
     Object.isFrozen(hydrated.ada);
   requireCondition(
     localConstruction && localHydration,
@@ -1474,24 +1051,25 @@ async function buildReport(root, package_, foreign, semanticProfile = selectedPr
     "canonical scalar construction and hydration diverged",
   );
 
-  const fooToken = package_.Person.fooBar;
-  const scoreGteToken = package_.Person.scoreGte;
+  const fooFact = facts.person.fooBar;
+  const scoreGteFact = facts.person.scoreGte;
   const generatedTokens = [
-    tokenObservation(fooToken, "foo__bar"),
-    tokenObservation(scoreGteToken, "score__gte"),
+    tokenObservation(fooFact, "foo__bar"),
+    tokenObservation(scoreGteFact, "score__gte"),
   ];
   const tokenIdentitiesDistinct =
-    fooToken !== scoreGteToken && fooToken.attribute !== scoreGteToken.attribute;
+    package_.Person.fooBar !== package_.Person.scoreGte &&
+    canonicalString(fooFact.id) !== canonicalString(scoreGteFact.id);
   const packageBranded =
-    fooToken !== foreign.Person.fooBar &&
-    scoreGteToken !== foreign.Person.scoreGte &&
+    package_.Person.fooBar !== foreign.Person.fooBar &&
+    package_.Person.scoreGte !== foreign.Person.scoreGte &&
     package_.Person !== foreign.Person;
   requireCondition(
     tokenIdentitiesDistinct && packageBranded,
     "generated field token identities are not exact and package-owned",
   );
 
-  const inheritedRole = JSON.parse(package_.PlainActivity.participant.role);
+  const inheritedRole = facts["plain-activity"].participant.role;
   const inheritedConstructed =
     modelLabel(constructed.plain) === "plain-activity" &&
     modelLabel(constructed.plain.participant) === "person";
@@ -1574,21 +1152,23 @@ async function buildReport(root, package_, foreign, semanticProfile = selectedPr
     "ordered projected collections did not preserve caller order",
   );
 
-  const aliasesMode = package_.Person.aliases.multiplicity.collection_mode;
-  const participantMode =
-    package_.NetworkLink.participant.multiplicity.collection_mode;
+  const aliasesFact = facts.person.aliases;
+  const participantFact = facts["network-link"].participant;
+  const itemFact = facts.container.item;
+  const aliasesMode = aliasesFact.multiplicity.collection_mode;
+  const participantMode = participantFact.multiplicity.collection_mode;
   requireCondition(
     aliasesMode === "ordered_list" && participantMode === "ordered_list",
     "ordered collection mode was not retained",
   );
   requireCondition(
-    hasAnnotation(package_.Person.aliases, "distinct") &&
-      hasAnnotation(package_.NetworkLink.participant, "distinct"),
+    hasAnnotation(aliasesFact, "distinct") &&
+      hasAnnotation(participantFact, "distinct"),
     "ordered-distinct projection facts were not retained",
   );
   const unorderedDefault =
-    package_.Container.item.multiplicity.collection_mode === undefined &&
-    package_.Container.item.multiplicity.container === "sequence";
+    itemFact.multiplicity.collection_mode === undefined &&
+    itemFact.multiplicity.container === "sequence";
   requireCondition(
     unorderedDefault,
     "legacy unordered collection compatibility changed",
@@ -1608,7 +1188,7 @@ async function buildReport(root, package_, foreign, semanticProfile = selectedPr
       code: "generated_token_package_mismatch",
     },
   );
-  const hydrationRejection = await foreignHydrationRejection(package_, foreign);
+  const hydrationRejection = foreignRecordRejection(package_, foreign);
   requireCondition(
     !hydrationRejection.publicResultPublished,
     "foreign hydration published a generated model before rejection",
@@ -1664,7 +1244,7 @@ async function buildReport(root, package_, foreign, semanticProfile = selectedPr
           value: positiveHydrated.toString(),
         },
       ],
-      optional_role: JSON.parse(package_.Interaction.actor.role).label,
+      optional_role: facts.interaction.actor.role.label,
       polymorphic_players_observed: polymorphicPlayers,
       present: [
         {
@@ -1687,15 +1267,15 @@ async function buildReport(root, package_, foreign, semanticProfile = selectedPr
         owner_model: modelLabel(hydrated.container),
         player_model: modelLabel(relationPlayerHydrated),
         preserved: relationPlayerPreserved,
-        role: JSON.parse(package_.Container.item.role).label,
+        role: itemFact.role.label,
       },
     },
     ordered_distinct_collections: {
       owns: {
         authored: authoredAliases,
         constructed: constructedAliases,
-        distinct: hasAnnotation(package_.Person.aliases, "distinct"),
-        field: JSON.parse(package_.Person.aliases.attribute),
+        distinct: hasAnnotation(aliasesFact, "distinct"),
+        field: aliasesFact.id.attribute,
         hydrated: hydratedAliases,
         mode: aliasesMode,
       },
@@ -1713,10 +1293,10 @@ async function buildReport(root, package_, foreign, semanticProfile = selectedPr
       relates: {
         authored: authoredParticipants,
         constructed: constructedParticipants,
-        distinct: hasAnnotation(package_.NetworkLink.participant, "distinct"),
+        distinct: hasAnnotation(participantFact, "distinct"),
         hydrated: hydratedParticipants,
         mode: participantMode,
-        role: JSON.parse(package_.NetworkLink.participant.role).label,
+        role: participantFact.role.label,
       },
       scalar_duplicate: {
         canonical_value: constructed.ada.aliases[0].value,

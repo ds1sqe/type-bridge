@@ -1,5 +1,6 @@
 //! Provider-neutral fenced migration journal and recovery contracts.
 
+use crate::DataStepEventRecord;
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
@@ -7,8 +8,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Poll, Waker};
 use std::time::Instant;
+use type_bridge_contract::error_code::ErrorCode;
 
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::fingerprint::Fingerprint;
 use type_bridge_contract::managed_scope::{ManagedScopeId, SemanticProfileFingerprint};
 use type_bridge_contract::migration::{
@@ -172,9 +174,8 @@ impl MigrationExecutionControl {
     /// Reject work at a safe coordinator boundary before another effect begins.
     pub fn check(&self) -> Result<(), Diagnostic> {
         if self.cancellation.is_cancelled() {
-            return Err(failure(
-                DiagnosticCategory::Cancelled,
-                "migration_execution_cancelled",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_CANCELLED,
                 "migration execution was cancelled before the next effect",
             ));
         }
@@ -182,9 +183,8 @@ impl MigrationExecutionControl {
             .deadline
             .is_some_and(|deadline| Instant::now() >= deadline)
         {
-            return Err(failure(
-                DiagnosticCategory::ResourceLimit,
-                "migration_execution_deadline_exceeded",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_DEADLINE_EXCEEDED,
                 "migration execution reached its absolute deadline before the next effect",
             ));
         }
@@ -203,9 +203,8 @@ impl ExecutionFence {
     /// Construct a non-zero fence.
     pub fn new(value: u64) -> Result<Self, Diagnostic> {
         if value == 0 {
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_execution_zero_fence",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_ZERO_FENCE,
                 "migration execution fences must be non-zero",
             ));
         }
@@ -220,9 +219,8 @@ impl ExecutionFence {
     /// Derive the next strictly greater fence without wrapping.
     pub fn checked_successor(self) -> Result<Self, Diagnostic> {
         let value = self.0.checked_add(1).ok_or_else(|| {
-            failure(
-                DiagnosticCategory::ResourceLimit,
-                "migration_execution_fence_exhausted",
+            Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_FENCE_EXHAUSTED,
                 "migration execution fence range is exhausted",
             )
         })?;
@@ -260,9 +258,8 @@ impl LeaseHolderId {
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
         {
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_execution_invalid_holder",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_INVALID_HOLDER,
                 "lease holder must be bounded non-empty ASCII [A-Za-z0-9._-]",
             ));
         }
@@ -466,16 +463,14 @@ impl BackfillExecutionCounts {
         transaction_groups: u32,
     ) -> Result<Self, Diagnostic> {
         if transaction_groups == 0 {
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_backfill_zero_transaction_groups",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_BACKFILL_ZERO_TRANSACTION_GROUPS,
                 "terminal backfill evidence must include at least one transaction group",
             ));
         }
         if changed.checked_add(skipped) != Some(matched) {
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_backfill_count_mismatch",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_BACKFILL_COUNT_MISMATCH,
                 "backfill matched count must equal changed plus skipped counts",
             ));
         }
@@ -668,9 +663,8 @@ impl JournalSequence {
     /// Construct a non-zero journal sequence.
     pub fn new(value: u64) -> Result<Self, Diagnostic> {
         if value == 0 {
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_execution_zero_sequence",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_ZERO_SEQUENCE,
                 "journal sequence numbers must be non-zero",
             ));
         }
@@ -718,6 +712,7 @@ pub struct OpenPlanRecord {
     plan: JournalEntry<PlanRecord>,
     events: Vec<JournalEntry<GroupEventRecord>>,
     backfill_events: Vec<JournalEntry<BackfillEventRecord>>,
+    data_events: Vec<JournalEntry<DataStepEventRecord>>,
 }
 
 impl OpenPlanRecord {
@@ -739,6 +734,16 @@ impl OpenPlanRecord {
         plan: JournalEntry<PlanRecord>,
         events: Vec<JournalEntry<GroupEventRecord>>,
         backfill_events: Vec<JournalEntry<BackfillEventRecord>>,
+    ) -> Result<Self, Diagnostic> {
+        Self::from_store_with_data_events(plan, events, backfill_events, Vec::new())
+    }
+
+    /// Rebuild all journal events, including atomic data-step commit boundaries.
+    pub fn from_store_with_data_events(
+        plan: JournalEntry<PlanRecord>,
+        events: Vec<JournalEntry<GroupEventRecord>>,
+        backfill_events: Vec<JournalEntry<BackfillEventRecord>>,
+        data_events: Vec<JournalEntry<DataStepEventRecord>>,
     ) -> Result<Self, Diagnostic> {
         let mut previous = plan.sequence();
         let mut previous_fence = plan.record().fence();
@@ -765,6 +770,14 @@ impl OpenPlanRecord {
                     event.record().manifest_digest(),
                 )
             }))
+            .chain(data_events.iter().map(|event| {
+                (
+                    event.sequence(),
+                    event.record().fence(),
+                    event.record().migration_id(),
+                    event.record().manifest_digest(),
+                )
+            }))
             .collect();
         ordered.sort_by_key(|event| event.0);
         for (sequence, fence, migration_id, manifest_digest) in ordered {
@@ -779,9 +792,8 @@ impl OpenPlanRecord {
                     plan.record().migration_ids().get(index) != Some(migration_id)
                 })
             {
-                return Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_execution_invalid_open_plan",
+                return Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_EXECUTION_INVALID_OPEN_PLAN,
                     "loaded open-plan events are not ordered and bound to the plan",
                 ));
             }
@@ -794,10 +806,12 @@ impl OpenPlanRecord {
             || backfill_events
                 .iter()
                 .any(|event| event.record().scope() != plan.record().scope())
+            || data_events
+                .iter()
+                .any(|event| event.record().scope() != plan.record().scope())
         {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_execution_invalid_open_plan",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_INVALID_OPEN_PLAN,
                 "loaded open-plan events are not bound to the plan scope",
             ));
         }
@@ -805,6 +819,7 @@ impl OpenPlanRecord {
             plan,
             events,
             backfill_events,
+            data_events,
         })
     }
 
@@ -821,6 +836,10 @@ impl OpenPlanRecord {
     /// Return ordered sequenced backfill events.
     pub fn backfill_events(&self) -> &[JournalEntry<BackfillEventRecord>] {
         &self.backfill_events
+    }
+    /// Return atomic data-step events in journal order.
+    pub fn data_events(&self) -> &[JournalEntry<DataStepEventRecord>] {
+        &self.data_events
     }
 }
 
@@ -853,45 +872,39 @@ impl PlanRecord {
         observed_live_source: &ManagedSchemaState,
     ) -> Result<Self, Diagnostic> {
         let source = plan.source_state().ok_or_else(|| {
-            failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_execution_empty_plan",
+            Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_EMPTY_PLAN,
                 "an executable migration plan requires a source state",
             )
         })?;
         let target = plan.target_state().ok_or_else(|| {
-            failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_execution_empty_plan",
+            Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_EMPTY_PLAN,
                 "an executable migration plan requires a target state",
             )
         })?;
         let first = plan.migrations().first().ok_or_else(|| {
-            failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_execution_empty_plan",
+            Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_EMPTY_PLAN,
                 "an executable migration plan requires at least one manifest",
             )
         })?;
         if observed_applied_migrations != plan.applied_migrations() {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_execution_stale_applied_set",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_STALE_APPLIED_SET,
                 "applied ledger changed after migration planning; rebuild the plan",
             ));
         }
         if observed_live_source != source {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_execution_stale_source_state",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_STALE_SOURCE_STATE,
                 "live managed state differs from the planned source; rebuild the plan",
             ));
         }
         let scope = ExecutionScope::new(source.scope().id().clone());
         if lease.scope() != &scope || target.scope() != source.scope() {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_execution_scope_mismatch",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_SCOPE_MISMATCH,
                 "lease, source, and target must bind the same managed scope",
             ));
         }
@@ -916,9 +929,8 @@ impl PlanRecord {
                 || manifest.semantic_profile().fingerprint() != current.0
                 || manifest.lowering_profile().fingerprint() != current.1
             {
-                return Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_execution_plan_binding_mismatch",
+                return Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_EXECUTION_PLAN_BINDING_MISMATCH,
                     "planned manifests do not share exact scope and profile bindings",
                 ));
             }
@@ -1041,9 +1053,8 @@ impl GroupEventRecord {
         observed_target: Option<ManagedSemanticSchemaFingerprint>,
     ) -> Result<Self, Diagnostic> {
         if migration.transaction_groups().get(group.ordinal()) != Some(group) {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_execution_foreign_group",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_FOREIGN_GROUP,
                 "transaction group does not belong to the supplied verified manifest",
             ));
         }
@@ -1051,9 +1062,8 @@ impl GroupEventRecord {
             .steps()
             .get(group.schema_delta_step_index())
             .ok_or_else(|| {
-                failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_execution_group_position_mismatch",
+                Diagnostic::new(
+                    ErrorCode::MIGRATION_EXECUTION_GROUP_POSITION_MISMATCH,
                     "transaction group delta position is outside the verified manifest",
                 )
             })?;
@@ -1061,25 +1071,22 @@ impl GroupEventRecord {
             .step()
             .as_schema_delta()
             .ok_or_else(|| {
-                failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_execution_group_position_mismatch",
+                Diagnostic::new(
+                    ErrorCode::MIGRATION_EXECUTION_GROUP_POSITION_MISMATCH,
                     "transaction group does not terminate in a schema delta",
                 )
             })?
             .delta();
         let lowering = step.lowering().ok_or_else(|| {
-            failure(
-                DiagnosticCategory::Integrity,
-                "migration_execution_group_lowering_missing",
+            Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_GROUP_LOWERING_MISSING,
                 "transaction group delta has no verified lowering",
             )
         })?;
         let scope = ExecutionScope::new(migration.manifest().managed_scope().id().clone());
         if lease.scope() != &scope {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_execution_scope_mismatch",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_SCOPE_MISMATCH,
                 "lease scope differs from the verified migration scope",
             ));
         }
@@ -1087,9 +1094,8 @@ impl GroupEventRecord {
             GroupJournalEventKind::Committed
                 if observed_target.as_ref() == Some(delta.target().managed_semantic_schema()) => {}
             GroupJournalEventKind::Committed => {
-                return Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_execution_commit_evidence_mismatch",
+                return Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_EXECUTION_COMMIT_EVIDENCE_MISMATCH,
                     "committed event requires the exact observed target semantics",
                 ));
             }
@@ -1100,17 +1106,15 @@ impl GroupEventRecord {
                     && delta.source().managed_semantic_schema()
                         == delta.target().managed_semantic_schema() => {}
             GroupJournalEventKind::FormalOnlyAdvanced => {
-                return Err(failure(
-                    DiagnosticCategory::InvalidContract,
-                    "migration_execution_invalid_formal_advance",
+                return Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_EXECUTION_INVALID_FORMAL_ADVANCE,
                     "formal-only advancement requires an assertion-free empty equal-semantic group",
                 ));
             }
             _ if observed_target.is_none() => {}
             _ => {
-                return Err(failure(
-                    DiagnosticCategory::InvalidContract,
-                    "migration_execution_unexpected_observation",
+                return Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_EXECUTION_UNEXPECTED_OBSERVATION,
                     "only committed events may carry observed target semantics",
                 ));
             }
@@ -1201,30 +1205,26 @@ impl BackfillEventRecord {
         completion: Option<BackfillCompletionEvidence>,
     ) -> Result<Self, Diagnostic> {
         if lease.scope().managed_scope_id() != migration.manifest().managed_scope().id() {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_execution_scope_mismatch",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_SCOPE_MISMATCH,
                 "lease scope differs from the verified migration scope",
             ));
         }
         if !migration.backfill_step_indices().contains(&step_index) {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_execution_backfill_step_position",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_BACKFILL_STEP_POSITION,
                 "backfill event position is outside the verified apply manifest",
             ));
         }
         let step = migration.steps().get(step_index).ok_or_else(|| {
-            failure(
-                DiagnosticCategory::Integrity,
-                "migration_execution_backfill_step_position",
+            Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_BACKFILL_STEP_POSITION,
                 "backfill event position is outside the verified apply manifest",
             )
         })?;
         let (contract, _) = step.step().as_backfill().ok_or_else(|| {
-            failure(
-                DiagnosticCategory::Integrity,
-                "migration_execution_backfill_step_position",
+            Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_BACKFILL_STEP_POSITION,
                 "verified backfill position does not contain a backfill step",
             )
         })?;
@@ -1250,18 +1250,16 @@ impl BackfillEventRecord {
         completion: Option<BackfillCompletionEvidence>,
     ) -> Result<Self, Diagnostic> {
         if lease.scope().managed_scope_id() != rollback.manifest().managed_scope().id() {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_execution_scope_mismatch",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_SCOPE_MISMATCH,
                 "lease scope differs from the verified rollback scope",
             ));
         }
         let backfill_index = match rollback.operations().get(operation_index) {
             Some(crate::VerifiedMigrationRollbackOperation::Backfill(index)) => *index,
             _ => {
-                return Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_execution_backfill_step_position",
+                return Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_EXECUTION_BACKFILL_STEP_POSITION,
                     "backfill event position is outside the verified rollback operations",
                 ));
             }
@@ -1270,17 +1268,15 @@ impl BackfillEventRecord {
             .backfills()
             .get(backfill_index)
             .ok_or_else(|| {
-                failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_execution_backfill_step_position",
+                Diagnostic::new(
+                    ErrorCode::MIGRATION_EXECUTION_BACKFILL_STEP_POSITION,
                     "rollback backfill index is outside the verified reverse program",
                 )
             })?
             .forward_step();
         let (contract, _) = step.as_backfill().ok_or_else(|| {
-            failure(
-                DiagnosticCategory::Integrity,
-                "migration_execution_backfill_step_position",
+            Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_BACKFILL_STEP_POSITION,
                 "verified rollback backfill does not contain a backfill step",
             )
         })?;
@@ -1290,9 +1286,8 @@ impl BackfillEventRecord {
             .iter()
             .position(|candidate| candidate == step)
             .ok_or_else(|| {
-                failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_execution_backfill_step_position",
+                Diagnostic::new(
+                    ErrorCode::MIGRATION_EXECUTION_BACKFILL_STEP_POSITION,
                     "rollback backfill is absent from its verified manifest",
                 )
             })?;
@@ -1328,24 +1323,21 @@ impl BackfillEventRecord {
                         && evidence.direction() == direction
                 }) => {}
             GroupJournalEventKind::Committed => {
-                return Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_execution_backfill_completion_mismatch",
+                return Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_EXECUTION_BACKFILL_COMPLETION_MISMATCH,
                     "committed backfill event requires exact terminal plan evidence",
                 ));
             }
             GroupJournalEventKind::FormalOnlyAdvanced => {
-                return Err(failure(
-                    DiagnosticCategory::InvalidContract,
-                    "migration_execution_backfill_formal_advance",
+                return Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_EXECUTION_BACKFILL_FORMAL_ADVANCE,
                     "a data backfill cannot advance as a formal-only operation",
                 ));
             }
             _ if completion.is_none() => {}
             _ => {
-                return Err(failure(
-                    DiagnosticCategory::InvalidContract,
-                    "migration_execution_unexpected_backfill_completion",
+                return Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_EXECUTION_UNEXPECTED_BACKFILL_COMPLETION,
                     "only a committed backfill event may carry terminal evidence",
                 ));
             }
@@ -1450,9 +1442,8 @@ impl AppliedRecord {
         let target = manifest.target_state();
         let scope = ExecutionScope::new(source.scope().id().clone());
         if lease.scope() != &scope || target.scope() != source.scope() {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_execution_scope_mismatch",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_SCOPE_MISMATCH,
                 "lease and manifest endpoints must bind the same managed scope",
             ));
         }
@@ -1535,32 +1526,28 @@ impl RollbackPlanRecord {
         observed_live_source: &ManagedSchemaState,
     ) -> Result<Self, Diagnostic> {
         let first = plan.rollbacks().first().ok_or_else(|| {
-            failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_execution_empty_plan",
+            Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_EMPTY_PLAN,
                 "an executable rollback plan requires at least one manifest",
             )
         })?;
         let basis: Vec<MigrationId> = plan.applied_basis().into_iter().collect();
         if observed_applied_migrations != basis {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_execution_stale_applied_set",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_STALE_APPLIED_SET,
                 "applied ledger changed after rollback planning; rebuild the plan",
             ));
         }
         if observed_live_source != plan.source_state() {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_execution_stale_source_state",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_STALE_SOURCE_STATE,
                 "live managed state differs from the planned source; rebuild the plan",
             ));
         }
         let scope = ExecutionScope::new(plan.source_state().scope().id().clone());
         if lease.scope() != &scope || plan.target_state().scope() != plan.source_state().scope() {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_execution_scope_mismatch",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_SCOPE_MISMATCH,
                 "lease, source, and target must bind the same managed scope",
             ));
         }
@@ -1571,9 +1558,8 @@ impl RollbackPlanRecord {
                 || rollback.manifest().semantic_profile().fingerprint() != &semantic_profile
                 || rollback.manifest().lowering_profile().fingerprint() != &lowering_profile
             {
-                return Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_execution_plan_binding_mismatch",
+                return Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_EXECUTION_PLAN_BINDING_MISMATCH,
                     "planned rollbacks do not share exact scope and profile bindings",
                 ));
             }
@@ -1692,18 +1678,16 @@ impl RollbackStepEventRecord {
         observed_target: Option<ManagedSemanticSchemaFingerprint>,
     ) -> Result<Self, Diagnostic> {
         let step = rollback.steps().get(step_index).ok_or_else(|| {
-            failure(
-                DiagnosticCategory::Integrity,
-                "migration_execution_rollback_step_position",
+            Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_ROLLBACK_STEP_POSITION,
                 "rollback event position is outside the verified rollback manifest",
             )
         })?;
         let reverse = rollback.reverse_delta(step)?;
         let scope = ExecutionScope::new(rollback.manifest().managed_scope().id().clone());
         if lease.scope() != &scope {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_execution_scope_mismatch",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_SCOPE_MISMATCH,
                 "lease scope differs from the verified rollback scope",
             ));
         }
@@ -1712,9 +1696,8 @@ impl RollbackStepEventRecord {
                 if observed_target.as_ref() == Some(reverse.target().managed_semantic_schema()) => {
             }
             GroupJournalEventKind::Committed => {
-                return Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_execution_commit_evidence_mismatch",
+                return Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_EXECUTION_COMMIT_EVIDENCE_MISMATCH,
                     "committed event requires the exact observed target semantics",
                 ));
             }
@@ -1724,17 +1707,15 @@ impl RollbackStepEventRecord {
                     && reverse.source().managed_semantic_schema()
                         == reverse.target().managed_semantic_schema() => {}
             GroupJournalEventKind::FormalOnlyAdvanced => {
-                return Err(failure(
-                    DiagnosticCategory::InvalidContract,
-                    "migration_execution_invalid_formal_advance",
+                return Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_EXECUTION_INVALID_FORMAL_ADVANCE,
                     "formal-only advancement requires an empty equal-semantic reverse program",
                 ));
             }
             _ if observed_target.is_none() => {}
             _ => {
-                return Err(failure(
-                    DiagnosticCategory::InvalidContract,
-                    "migration_execution_unexpected_observation",
+                return Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_EXECUTION_UNEXPECTED_OBSERVATION,
                     "only committed events may carry observed target semantics",
                 ));
             }
@@ -1819,9 +1800,8 @@ impl RolledBackRecord {
         let target = manifest.source_state();
         let scope = ExecutionScope::new(source.scope().id().clone());
         if lease.scope() != &scope || target.scope() != source.scope() {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_execution_scope_mismatch",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_SCOPE_MISMATCH,
                 "lease and manifest endpoints must bind the same managed scope",
             ));
         }
@@ -1877,6 +1857,7 @@ pub struct OpenRollbackPlanRecord {
     plan: JournalEntry<RollbackPlanRecord>,
     events: Vec<JournalEntry<RollbackStepEventRecord>>,
     backfill_events: Vec<JournalEntry<BackfillEventRecord>>,
+    data_events: Vec<JournalEntry<DataStepEventRecord>>,
 }
 
 impl OpenRollbackPlanRecord {
@@ -1896,6 +1877,16 @@ impl OpenRollbackPlanRecord {
         plan: JournalEntry<RollbackPlanRecord>,
         events: Vec<JournalEntry<RollbackStepEventRecord>>,
         backfill_events: Vec<JournalEntry<BackfillEventRecord>>,
+    ) -> Result<Self, Diagnostic> {
+        Self::from_store_with_data_events(plan, events, backfill_events, Vec::new())
+    }
+
+    /// Rebuild all journal events, including atomic data-step commit boundaries.
+    pub fn from_store_with_data_events(
+        plan: JournalEntry<RollbackPlanRecord>,
+        events: Vec<JournalEntry<RollbackStepEventRecord>>,
+        backfill_events: Vec<JournalEntry<BackfillEventRecord>>,
+        data_events: Vec<JournalEntry<DataStepEventRecord>>,
     ) -> Result<Self, Diagnostic> {
         let mut previous = plan.sequence();
         let mut previous_fence = plan.record().fence();
@@ -1922,6 +1913,14 @@ impl OpenRollbackPlanRecord {
                     event.record().manifest_digest(),
                 )
             }))
+            .chain(data_events.iter().map(|event| {
+                (
+                    event.sequence(),
+                    event.record().fence(),
+                    event.record().migration_id(),
+                    event.record().manifest_digest(),
+                )
+            }))
             .collect();
         ordered.sort_by_key(|event| event.0);
         for (sequence, fence, migration_id, manifest_digest) in ordered {
@@ -1936,9 +1935,8 @@ impl OpenRollbackPlanRecord {
                     plan.record().rollback_ids().get(index) != Some(migration_id)
                 })
             {
-                return Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_execution_invalid_open_plan",
+                return Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_EXECUTION_INVALID_OPEN_PLAN,
                     "loaded open-rollback events are not ordered and bound to the plan",
                 ));
             }
@@ -1951,10 +1949,12 @@ impl OpenRollbackPlanRecord {
             || backfill_events
                 .iter()
                 .any(|event| event.record().scope() != plan.record().scope())
+            || data_events
+                .iter()
+                .any(|event| event.record().scope() != plan.record().scope())
         {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_execution_invalid_open_plan",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_INVALID_OPEN_PLAN,
                 "loaded open-rollback events are not bound to the plan scope",
             ));
         }
@@ -1962,6 +1962,7 @@ impl OpenRollbackPlanRecord {
             plan,
             events,
             backfill_events,
+            data_events,
         })
     }
 
@@ -1978,6 +1979,10 @@ impl OpenRollbackPlanRecord {
     /// Return ordered sequenced reverse backfill events.
     pub fn backfill_events(&self) -> &[JournalEntry<BackfillEventRecord>] {
         &self.backfill_events
+    }
+    /// Return atomic data-step events in journal order.
+    pub fn data_events(&self) -> &[JournalEntry<DataStepEventRecord>] {
+        &self.data_events
     }
 }
 
@@ -2004,6 +2009,20 @@ pub trait MigrationLeaseStore: Send + Sync {
 /// Every write must atomically reject a lease that is not the current active
 /// scope, holder, and fence. There is deliberately no advisory validate method.
 pub trait MigrationExecutionJournal: Send + Sync {
+    /// Append an atomic data-step commit boundary under the active fence.
+    fn record_data_event<'a>(
+        &'a self,
+        _lease: &'a MigrationLease,
+        _record: DataStepEventRecord,
+    ) -> ExecutionFuture<'a, JournalEntry<DataStepEventRecord>> {
+        Box::pin(async {
+            Err(Diagnostic::new(
+                ErrorCode::MIGRATION_DATA_JOURNAL_REQUIRED,
+                "data steps require a journal with atomic data-event support",
+            ))
+        })
+    }
+
     /// Begin one fully verified plan after stale-ledger and live-source checks.
     ///
     /// An open plan of either direction is exclusive: the store must reject a
@@ -2126,9 +2145,8 @@ pub fn active_applied_entries(
             .max_by_key(|(_, entry)| entry.sequence())
             .map(|(index, _)| index);
         let Some(index) = matched else {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_execution_unmatched_retirement",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_UNMATCHED_RETIREMENT,
                 "retirement record matches no active applied record before it",
             ));
         };
@@ -2143,20 +2161,11 @@ pub fn active_applied_entries(
 
 fn position(value: usize) -> Result<u32, Diagnostic> {
     u32::try_from(value).map_err(|_| {
-        failure(
-            DiagnosticCategory::ResourceLimit,
-            "migration_execution_position_limit",
+        Diagnostic::new(
+            ErrorCode::MIGRATION_EXECUTION_POSITION_LIMIT,
             "migration transaction position exceeds the canonical u32 range",
         )
     })
-}
-
-fn failure(category: DiagnosticCategory, code: &'static str, message: &'static str) -> Diagnostic {
-    Diagnostic::new(
-        category,
-        DiagnosticCode::new(code).expect("static migration execution diagnostic code"),
-        message,
-    )
 }
 
 #[cfg(test)]
@@ -2188,7 +2197,10 @@ mod tests {
         cancellation.cancel();
         cancellation.cancel();
         let diagnostic = control.check().expect_err("cancelled control");
-        assert_eq!(diagnostic.category(), DiagnosticCategory::Cancelled);
+        assert_eq!(
+            diagnostic.category(),
+            type_bridge_contract::error_code::ErrorCategory::Cancelled
+        );
         assert_eq!(diagnostic.code().as_str(), "migration_execution_cancelled");
     }
 
@@ -2200,13 +2212,15 @@ mod tests {
             MigrationExecutionResourceLimits::default(),
         );
         let diagnostic = control.check().expect_err("expired deadline");
-        assert_eq!(diagnostic.category(), DiagnosticCategory::ResourceLimit);
+        assert_eq!(
+            diagnostic.category(),
+            type_bridge_contract::error_code::ErrorCategory::ResourceLimit
+        );
         assert_eq!(
             diagnostic.code().as_str(),
             "migration_execution_deadline_exceeded"
         );
     }
-    use crate::schema_lowering_profile_binding;
 
     #[derive(Default)]
     struct ScopeState {
@@ -2233,9 +2247,8 @@ mod tests {
             lease: &MigrationLease,
         ) -> Result<&'a mut ScopeState, Diagnostic> {
             if state.active_lease.as_ref() != Some(lease) {
-                return Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_execution_stale_fence",
+                return Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_EXECUTION_STALE_FENCE,
                     "journal write does not carry the current active lease and fence",
                 ));
             }
@@ -2244,9 +2257,8 @@ mod tests {
 
         fn sequence(state: &mut ScopeState) -> Result<JournalSequence, Diagnostic> {
             state.next_sequence = state.next_sequence.checked_add(1).ok_or_else(|| {
-                failure(
-                    DiagnosticCategory::ResourceLimit,
-                    "migration_execution_sequence_exhausted",
+                Diagnostic::new(
+                    ErrorCode::MIGRATION_TYPEDB_SEQUENCE_OVERFLOW,
                     "journal sequence range is exhausted",
                 )
             })?;
@@ -2264,9 +2276,8 @@ mod tests {
                 let mut scopes = self.scopes.lock().expect("store mutex");
                 let state = scopes.entry(scope.clone()).or_default();
                 if state.active_lease.is_some() {
-                    return Err(failure(
-                        DiagnosticCategory::InvalidContract,
-                        "migration_execution_lease_contended",
+                    return Err(Diagnostic::new(
+                        ErrorCode::RESOURCE_IN_USE,
                         "migration scope already has an active lease",
                     ));
                 }
@@ -2286,9 +2297,8 @@ mod tests {
             Box::pin(async move {
                 let mut scopes = self.scopes.lock().expect("store mutex");
                 let state = scopes.get_mut(lease.scope()).ok_or_else(|| {
-                    failure(
-                        DiagnosticCategory::Integrity,
-                        "migration_execution_stale_fence",
+                    Diagnostic::new(
+                        ErrorCode::MIGRATION_EXECUTION_STALE_FENCE,
                         "lease scope is not active",
                     )
                 })?;
@@ -2313,9 +2323,8 @@ mod tests {
                     return Err(stale_fence());
                 }
                 if state.open_plan.is_some() || state.open_rollback_plan.is_some() {
-                    return Err(failure(
-                        DiagnosticCategory::InvalidContract,
-                        "migration_execution_plan_already_open",
+                    return Err(Diagnostic::new(
+                        ErrorCode::MIGRATION_TYPEDB_OPEN_PLAN_EXISTS,
                         "migration scope already has an open plan",
                     ));
                 }
@@ -2338,9 +2347,8 @@ mod tests {
                     return Err(stale_fence());
                 }
                 let plan = state.open_plan.as_ref().ok_or_else(|| {
-                    failure(
-                        DiagnosticCategory::InvalidContract,
-                        "migration_execution_no_open_plan",
+                    Diagnostic::new(
+                        ErrorCode::MIGRATION_TYPEDB_OPEN_PLAN_MISSING,
                         "group event requires an open migration plan",
                     )
                 })?;
@@ -2349,9 +2357,8 @@ mod tests {
                     .manifest_digests()
                     .contains(&record.manifest_digest())
                 {
-                    return Err(failure(
-                        DiagnosticCategory::Integrity,
-                        "migration_execution_foreign_event",
+                    return Err(Diagnostic::new(
+                        ErrorCode::MIGRATION_DATA_EVENT_FOREIGN_MANIFEST,
                         "group event manifest is absent from the open plan",
                     ));
                 }
@@ -2383,9 +2390,8 @@ mod tests {
                         .contains(&record.manifest_digest())
                 });
                 if !member {
-                    return Err(failure(
-                        DiagnosticCategory::Integrity,
-                        "migration_execution_foreign_event",
+                    return Err(Diagnostic::new(
+                        ErrorCode::MIGRATION_DATA_EVENT_FOREIGN_MANIFEST,
                         "backfill event manifest is absent from the open plan",
                     ));
                 }
@@ -2415,17 +2421,15 @@ mod tests {
                     return if existing.record() == &record {
                         Ok(existing.clone())
                     } else {
-                        Err(failure(
-                            DiagnosticCategory::Integrity,
-                            "migration_execution_applied_identity_conflict",
+                        Err(Diagnostic::new(
+                            ErrorCode::MIGRATION_TYPEDB_APPLIED_RECORD_CONFLICT,
                             "applied migration identity has different evidence",
                         ))
                     };
                 }
                 let plan = state.open_plan.as_ref().ok_or_else(|| {
-                    failure(
-                        DiagnosticCategory::InvalidContract,
-                        "migration_execution_no_open_plan",
+                    Diagnostic::new(
+                        ErrorCode::MIGRATION_TYPEDB_OPEN_PLAN_MISSING,
                         "applied migration requires an open migration plan",
                     )
                 })?;
@@ -2437,9 +2441,8 @@ mod tests {
                 if manifest_index.is_none_or(|index| {
                     plan.record().manifest_digests().get(index) != Some(&record.manifest_digest())
                 }) {
-                    return Err(failure(
-                        DiagnosticCategory::Integrity,
-                        "migration_execution_foreign_applied_record",
+                    return Err(Diagnostic::new(
+                        ErrorCode::MIGRATION_EXECUTION_FOREIGN_APPLIED_PROGRESS,
                         "applied migration identity and digest are absent from the open plan",
                     ));
                 }
@@ -2513,9 +2516,8 @@ mod tests {
                     return Err(stale_fence());
                 }
                 if state.open_plan.is_some() || state.open_rollback_plan.is_some() {
-                    return Err(failure(
-                        DiagnosticCategory::InvalidContract,
-                        "migration_execution_plan_already_open",
+                    return Err(Diagnostic::new(
+                        ErrorCode::MIGRATION_TYPEDB_OPEN_PLAN_EXISTS,
                         "migration scope already has an open plan",
                     ));
                 }
@@ -2538,9 +2540,8 @@ mod tests {
                     return Err(stale_fence());
                 }
                 let plan = state.open_rollback_plan.as_ref().ok_or_else(|| {
-                    failure(
-                        DiagnosticCategory::InvalidContract,
-                        "migration_execution_no_open_plan",
+                    Diagnostic::new(
+                        ErrorCode::MIGRATION_TYPEDB_OPEN_PLAN_MISSING,
                         "rollback event requires an open rollback plan",
                     )
                 })?;
@@ -2549,9 +2550,8 @@ mod tests {
                     .manifest_digests()
                     .contains(&record.manifest_digest())
                 {
-                    return Err(failure(
-                        DiagnosticCategory::Integrity,
-                        "migration_execution_foreign_event",
+                    return Err(Diagnostic::new(
+                        ErrorCode::MIGRATION_DATA_EVENT_FOREIGN_MANIFEST,
                         "rollback event manifest is absent from the open plan",
                     ));
                 }
@@ -2584,16 +2584,14 @@ mod tests {
                     }) {
                         return Ok(existing.clone());
                     }
-                    return Err(failure(
-                        DiagnosticCategory::Integrity,
-                        "migration_execution_retirement_conflict",
+                    return Err(Diagnostic::new(
+                        ErrorCode::MIGRATION_TYPEDB_RETIREMENT_CONFLICT,
                         "retirement target is not active in the applied ledger",
                     ));
                 }
                 let plan = state.open_rollback_plan.as_ref().ok_or_else(|| {
-                    failure(
-                        DiagnosticCategory::InvalidContract,
-                        "migration_execution_no_open_plan",
+                    Diagnostic::new(
+                        ErrorCode::MIGRATION_TYPEDB_OPEN_PLAN_MISSING,
                         "retirement requires an open rollback plan",
                     )
                 })?;
@@ -2605,9 +2603,8 @@ mod tests {
                 if manifest_index.is_none_or(|index| {
                     plan.record().manifest_digests().get(index) != Some(&record.manifest_digest())
                 }) {
-                    return Err(failure(
-                        DiagnosticCategory::Integrity,
-                        "migration_execution_foreign_applied_record",
+                    return Err(Diagnostic::new(
+                        ErrorCode::MIGRATION_EXECUTION_FOREIGN_APPLIED_PROGRESS,
                         "retirement identity and digest are absent from the open plan",
                     ));
                 }
@@ -2670,9 +2667,8 @@ mod tests {
     }
 
     fn stale_fence() -> Diagnostic {
-        failure(
-            DiagnosticCategory::Integrity,
-            "migration_execution_stale_fence",
+        Diagnostic::new(
+            ErrorCode::MIGRATION_EXECUTION_STALE_FENCE,
             "journal write does not carry the current active lease and fence",
         )
     }
@@ -2690,7 +2686,7 @@ mod tests {
 
     fn semantic_fingerprint(bytes: &[u8]) -> ManagedSemanticSchemaFingerprint {
         ManagedSemanticSchemaFingerprint::compute(
-            SemanticProfileId::new("typedb-3.12.1/v1").expect("profile"),
+            SemanticProfileId::new("typedb-3.13.6/v1").expect("profile"),
             bytes,
         )
         .expect("semantic fingerprint")
@@ -2699,7 +2695,7 @@ mod tests {
     fn fake_plan(lease: &MigrationLease) -> PlanRecord {
         let id = migration_id();
         let semantic = SemanticProfileBinding::resolve(
-            SemanticProfileId::new("typedb-3.12.1/v1").expect("profile"),
+            SemanticProfileId::new("typedb-3.13.6/v1").expect("profile"),
         )
         .expect("semantic binding");
         PlanRecord {
@@ -2720,7 +2716,8 @@ mod tests {
             source_semantics: semantic_fingerprint(b"source"),
             target_semantics: semantic_fingerprint(b"target"),
             semantic_profile: semantic.fingerprint().clone(),
-            lowering_profile: schema_lowering_profile_binding()
+            lowering_profile: crate::MigrationProfile::Typedb3_13_6
+                .binding()
                 .expect("lowering binding")
                 .fingerprint()
                 .clone(),

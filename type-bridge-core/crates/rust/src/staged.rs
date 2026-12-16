@@ -1,36 +1,26 @@
 #![deny(missing_docs)]
-//! Staged transactions: [`Database::transaction`](crate::Database::transaction)
-//! and [`ProxyDatabase::transaction`](crate::ProxyDatabase::transaction).
-//!
-//! Nothing reaches TypeDB until [`Transaction::commit`]: commit opens one
-//! provider transaction, runs every staged plan in order and commits. A
-//! failing plan stops the commit and nothing is stored. Each staged plan's
-//! [`Pending`] answer resolves only after a successful commit.
+//! The staged transaction step statements are queued on: nothing reaches
+//! TypeDB until [`Transaction::commit`], which opens one provider
+//! transaction, runs every staged statement in order and commits.
 
 use std::marker::PhantomData;
 
-pub use type_bridge_orm::session::staged::{
-    CommitError, Pending, PendingError, PlanAnswer, TransactionKind, TransactionOptions,
-};
+pub(crate) use type_bridge_orm::session::staged::PendingError;
+pub use type_bridge_orm::session::staged::{TransactionKind, TransactionOptions};
 
-use crate::plan::Plan;
 use crate::schema::Schema;
 
-/// A reusable staged transaction over plans of schema `S`.
+/// A reusable staged transaction over statements of schema `S`.
 ///
-/// - [`Self::stage`] queues a plan and returns its pending answer.
 /// - [`Self::commit`] runs the queue as one atomic provider transaction. A
 ///   `Read` transaction is closed instead of committed.
 /// - [`Self::rollback`] discards the queue and keeps the transaction
 ///   usable; [`Self::close`] ends it.
 ///
-/// The kind comes from [`TransactionOptions::kind`], or is inferred as
-/// `Write` when a staged plan writes. A `Read` transaction refuses write
-/// plans and a `Schema` transaction refuses every plan, both at stage time;
-/// schema changes go through migrations. Dropping the transaction discards
-/// its queue without committing.
+/// Dropping the transaction discards its queue without committing.
 pub struct Transaction<S: Schema> {
     inner: type_bridge_orm::session::staged::Transaction,
+    origin: type_bridge_orm::ProjectedQueryOrigin,
     marker: PhantomData<fn() -> S>,
 }
 
@@ -44,20 +34,24 @@ impl<S: Schema> Transaction<S> {
     pub(crate) fn new(inner: type_bridge_orm::session::staged::Transaction) -> Self {
         Self {
             inner,
+            origin: type_bridge_orm::ProjectedQueryOrigin::remote_unbound(),
             marker: PhantomData,
         }
     }
 
-    /// Queue `plan` without opening a provider transaction.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`PendingError::ReadOnly`] for a write plan in a `Read`
-    /// transaction, [`PendingError::NotAllowedInKind`] in a `Schema`
-    /// transaction, [`PendingError::InvalidPlan`] when the plan cannot run
-    /// on this backend, and [`PendingError::Closed`] after [`Self::close`].
-    pub fn stage(&mut self, plan: &Plan<S>) -> Result<Pending<PlanAnswer>, PendingError> {
-        self.inner.stage_plan(plan.inner())
+    pub(crate) fn with_origin(mut self, origin: type_bridge_orm::ProjectedQueryOrigin) -> Self {
+        self.origin = origin;
+        self
+    }
+
+    /// The projection origin models of this transaction are read through.
+    pub(crate) fn origin(&self) -> &type_bridge_orm::ProjectedQueryOrigin {
+        &self.origin
+    }
+
+    /// The ORM transaction the native step layer stages on.
+    pub(crate) fn inner_mut(&mut self) -> &mut type_bridge_orm::session::staged::Transaction {
+        &mut self.inner
     }
 
     /// Run every staged plan in order as one provider transaction and
@@ -68,62 +62,53 @@ impl<S: Schema> Transaction<S> {
     /// Returns the failing plan's index and its typed failure; nothing was
     /// stored unless the failure says the outcome is unknown, as with a
     /// lost proxy reply; then the caller reads the database to find out.
-    pub async fn commit(&mut self) -> Result<(), CommitError> {
-        self.inner.commit().await
+    /// [`Error::commit_failure`](crate::Error::commit_failure) says how a
+    /// failed commit ended.
+    pub async fn commit(&mut self) -> crate::Result<()> {
+        self.inner.commit().await.map_err(crate::Error::from_commit)
     }
 
     /// Discard the staged plans and keep the transaction usable. Their
-    /// pending answers read [`PendingError::RolledBack`].
+    /// pending answers read `transaction_rolled_back`.
     ///
     /// # Errors
     ///
-    /// Returns [`PendingError::Closed`] after [`Self::close`].
-    pub fn rollback(&mut self) -> Result<(), PendingError> {
-        self.inner.rollback()
+    /// Returns `transaction_closed` after [`Self::close`].
+    pub fn rollback(&mut self) -> crate::Result<()> {
+        self.inner.rollback().map_err(crate::Error::from_pending)
     }
 
     /// Discard the staged plans and end the transaction.
     ///
     /// # Errors
     ///
-    /// Returns [`PendingError::Closed`] when already closed.
-    pub fn close(&mut self) -> Result<(), PendingError> {
-        self.inner.close()
+    /// Returns `transaction_closed` when already closed.
+    pub fn close(&mut self) -> crate::Result<()> {
+        self.inner.close().map_err(crate::Error::from_pending)
     }
 }
 
-/// A commit failure as an SDK [`Error`](crate::Error), keeping its canonical
-/// diagnostic code, the failing plan index and the typed
-/// [`failure`](crate::Error::failure).
-impl From<CommitError> for crate::Error {
-    fn from(error: CommitError) -> Self {
-        Self::from_sdk_execution(error.diagnostic(), crate::ModelValidationPhase::Input)
-    }
-}
-
-/// A staging or pending-answer failure as an SDK [`Error`](crate::Error).
-impl From<PendingError> for crate::Error {
-    fn from(error: PendingError) -> Self {
-        use type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic;
-        match error {
-            PendingError::Failed {
-                failure: Some(failure),
-                context,
-                ..
-            } => Self::from_sdk_execution(
-                SdkExecutionDiagnostic::from_failure(&failure, *context),
-                crate::ModelValidationPhase::Input,
+#[cfg(test)]
+mod pending_diagnostic_redaction_tests {
+    use super::*;
+    #[test]
+    fn pending_failure_uses_the_canonical_diagnostic_without_server_text() {
+        let error = PendingError::Failed {
+            diagnostic: Box::new(
+                type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic::commit_failure(
+                    type_bridge_contract::sdk_diagnostic::SdkCommitFailureOutcome::Unknown,
+                ),
             ),
-            PendingError::Refused { diagnostic, .. } => {
-                Self::from_sdk_execution(*diagnostic, crate::ModelValidationPhase::Input)
-            }
-            PendingError::InvalidPlan(diagnostic) | PendingError::NotAllowedInKind(diagnostic) => {
-                Self::from_contract_diagnostic(*diagnostic)
-            }
-            error => Self::Other {
-                message: error.to_string(),
-                source: Some(Box::new(error)),
-            },
-        }
+            op_index: None,
+            message: "signed-server-secret".into(),
+            failure: Some(Box::new(
+                type_bridge_contract::failure::Failure::Indeterminate { code: None },
+            )),
+            context: Default::default(),
+        };
+        assert!(!error.to_string().contains("signed-server-secret"));
+        let surfaced = crate::Error::from(error);
+        assert!(!surfaced.to_string().contains("signed-server-secret"));
+        assert!(!format!("{surfaced:?}").contains("signed-server-secret"));
     }
 }

@@ -12,7 +12,6 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import compare_manager_filter_live as manager_comparator
 import compare_projected_live as projected_live
 import compare_projected_parity as projected_parity
 import proof_fragments as fragments
@@ -34,7 +33,6 @@ REUSED_LANES = {
     ("field_name_identity", "artifact"),
     ("inherited_relation_role_lifecycle", "direct_runtime"),
     ("integer_key_polymorphic_role", "direct_runtime"),
-    ("manager_field_token_filter", "direct_runtime"),
     ("ordered_distinct_collections", "direct_runtime"),
 }
 
@@ -219,20 +217,17 @@ def _publish(path: Path, report: dict[str, Any]) -> None:
 
 
 def _validated_feature_reports(
-    parity_path: Path, live_path: Path, manager_path: Path, *, binding: str
-) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    parity_path: Path, live_path: Path, *, binding: str
+) -> tuple[dict[str, Any], dict[str, Any]]:
     parity_binding, parity = projected_parity._load_report(
         parity_path, projected_parity.load_contract()
     )
     live_binding, live = projected_live._load_report(live_path, projected_live.load_contract())
-    manager_binding, manager = manager_comparator._load_report(
-        manager_path, manager_comparator.load_contract()
-    )
-    if {parity_binding, live_binding, manager_binding} != {binding}:
+    if {parity_binding, live_binding} != {binding}:
         raise AssemblyError(
             "component_binding_mismatch", "feature reports do not share the requested binding"
         )
-    return (parity, live, manager)
+    return (parity, live)
 
 
 def _inherited_observation(value: dict[str, Any]) -> dict[str, Any]:
@@ -257,7 +252,6 @@ def compose_bundle(
     contracts: conformance.Contracts,
     parity: dict[str, Any],
     live: dict[str, Any],
-    manager: dict[str, Any],
     atomic_generation_observation: dict[str, Any],
     field_identity_observation: dict[str, Any],
 ) -> dict[str, Any]:
@@ -288,7 +282,6 @@ def compose_bundle(
             ("integer_key_polymorphic_role", "direct_runtime"): copy.deepcopy(
                 parity["observations"]["integer_key_polymorphic_role"]
             ),
-            ("manager_field_token_filter", "direct_runtime"): copy.deepcopy(manager["observation"]),
             ("ordered_distinct_collections", "direct_runtime"): copy.deepcopy(
                 parity["observations"]["ordered_distinct_collections"]
             ),
@@ -344,10 +337,9 @@ def _contracts(arguments: argparse.Namespace) -> conformance.Contracts:
 
 def compose_inputs(arguments: argparse.Namespace) -> dict[str, Any]:
     contracts = _contracts(arguments)
-    parity, live, manager = _validated_feature_reports(
+    parity, live = _validated_feature_reports(
         arguments.projected_parity,
         arguments.projected_live,
-        arguments.manager,
         binding=arguments.binding,
     )
     supplement = _load_live(arguments.supplement)
@@ -363,7 +355,6 @@ def compose_inputs(arguments: argparse.Namespace) -> dict[str, Any]:
         contracts=contracts,
         parity=parity,
         live=live,
-        manager=manager,
         atomic_generation_observation=atomic_generation_observation,
         field_identity_observation=field_identity_observation,
     )
@@ -387,7 +378,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("fragments", nargs="+", type=Path)
     parser.add_argument("--projected-parity", required=False, type=Path)
     parser.add_argument("--projected-live", required=False, type=Path)
-    parser.add_argument("--manager", required=False, type=Path)
     parser.add_argument("--atomic-generation", required=False, type=Path)
     parser.add_argument("--field-identity", required=False, type=Path)
     parser.add_argument("--supplement", required=False, type=Path)
@@ -398,7 +388,6 @@ def main(argv: list[str] | None = None) -> int:
             for name in (
                 "projected_parity",
                 "projected_live",
-                "manager",
                 "atomic_generation",
                 "field_identity",
                 "supplement",
@@ -415,7 +404,6 @@ def main(argv: list[str] | None = None) -> int:
         for name in (
             "projected_parity",
             "projected_live",
-            "manager",
             "atomic_generation",
             "field_identity",
             "supplement",
@@ -455,7 +443,6 @@ def main(argv: list[str] | None = None) -> int:
         fragments.ProofFragmentError,
         projected_live.ContractError,
         projected_parity.ContractError,
-        manager_comparator.ContractError,
         generation.ArtifactError,
     ) as error:
         print(f"models report assembly rejected: {error}", file=sys.stderr)

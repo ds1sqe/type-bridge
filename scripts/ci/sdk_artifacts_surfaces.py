@@ -21,7 +21,11 @@ from typing import Any, NoReturn
 import standalone_cli_artifact as cli
 
 ROOT = Path(__file__).resolve().parents[2]
-SDK = ROOT / "tests/contracts/sdk_conformance/administration/workspace"
+# The committed administration workspace stays on the retired
+# typedb-3.12.1/v1 profile, which this release refuses; the clean CLI runs its
+# committed native 3.13.6 copy, which the CLI tests keep equal to the native
+# per-run move.
+SDK = ROOT / "tests/contracts/sdk_conformance/administration/native-workspace"
 FORMAT = "typebridge.sdk-artifacts-generated-surface/v1"
 BINDING_DIRECTORIES = {"python": "python", "node": "typescript", "rust": "rust"}
 MAX_ARCHIVE_BYTES = 128 * 1024 * 1024

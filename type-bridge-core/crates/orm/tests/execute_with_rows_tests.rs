@@ -40,7 +40,7 @@ impl DriverBackend for LifecycleBackend {
     }
 
     fn server_version(&self) -> Option<Version> {
-        Some(Version::new(3, 12, 0))
+        Some(Version::new(3, 13, 0))
     }
 
     fn supports_given_rows(&self) -> bool {

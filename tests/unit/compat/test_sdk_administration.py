@@ -70,6 +70,7 @@ def _valid_report(root: Path, binding: str) -> dict[str, object]:
                 "administration/0001_initial",
             ],
             "backfill_steps": 1,
+            "merged_history": comparator.MERGED_HISTORY_ORACLE,
         },
         "administration_migration_cancellation": {
             "code": "migration_execution_cancelled",
@@ -107,7 +108,7 @@ def _valid_report(root: Path, binding: str) -> dict[str, object]:
         "manifest": _identity(root, comparator.MANIFEST_RELATIVE),
         "catalog": _identity(root, comparator.CATALOG_RELATIVE),
         "journey": _identity(root, comparator.JOURNEY_RELATIVE),
-        "server_version": "3.12.3",
+        "server_version": "3.16.0-rc1",
         "results": results,
         "cleanup": {
             "managed_database_absent": True,
@@ -185,6 +186,14 @@ def test_finalized_fan_in_requires_exact_live_oracles(tmp_path: Path) -> None:
     assert comparison["authority_state"] == "finalized"
     assert comparison["pending_promotions"] == []
 
+    node = json.loads(paths[1].read_text())
+    node["results"][3]["observation"]["merged_history"]["join_order"].reverse()
+    paths[1].write_text(json.dumps(node))
+    with pytest.raises(comparator.ContractError) as raised:
+        comparator.compare_reports(paths, root)
+    assert raised.value.code == "exact_live_oracle_drift"
+    paths[1].write_text(json.dumps(_valid_report(root, "node")))
+
     rust = json.loads(paths[2].read_text())
     rust["results"][1]["observation"]["reapply_status"] = "not-observed"
     paths[2].write_text(json.dumps(rust))
@@ -227,7 +236,7 @@ def test_rejects_manifest_case_rebinding(tmp_path: Path) -> None:
     assert raised.value.code == "manifest_case_drift"
 
 
-@pytest.mark.parametrize("profile", ["typedb-3.12.1/v1", "typedb-3.13.6/v1"])
+@pytest.mark.parametrize("profile", ["typedb-3.13.6/v1", "typedb-3.13.6/v1"])
 def test_report_history_fingerprint_is_bound_to_its_server(tmp_path: Path, profile: str) -> None:
     root = _stage_contracts(tmp_path)
     contracts = comparator.load_contracts(root)
@@ -240,7 +249,9 @@ def test_report_history_fingerprint_is_bound_to_its_server(tmp_path: Path, profi
     assert isinstance(result, dict)
     observation = result["observation"]
     assert isinstance(observation, dict)
-    observation["catalog_fingerprint"] = identity.expected_history_fingerprint
+    observation["catalog_fingerprint"] = comparator.FORMAT2_HISTORY_FINGERPRINTS[
+        identity.semantic_profile
+    ]
     comparator._validate_report(report, contracts.observation_refs)
     observation["catalog_fingerprint"] = "0" * 64
     with pytest.raises(comparator.ContractError) as rejected:

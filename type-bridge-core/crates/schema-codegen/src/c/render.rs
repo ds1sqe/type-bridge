@@ -1,10 +1,11 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+use type_bridge_contract::error_code::ErrorCode;
 
 use type_bridge_contract::codec::to_canonical_json;
 use type_bridge_contract::diagnostic::Diagnostic;
-use type_bridge_contract::fingerprint::{CanonicalizationVersion, Fingerprint, FingerprintDomain};
 use type_bridge_contract::id::TypeKind;
+use type_bridge_contract::projection::c_bounded_helper_name as bounded_generated_identifier;
 use type_bridge_contract::projection::{
     ModelProjection, ProjectedContainer, ProjectedTokenIdentity, ProjectedTokenKind,
     ProjectedTypeRef, RoleTokenProjection, RuntimeProjection, TYPE_BRIDGE_C_ABI_MAJOR,
@@ -14,40 +15,36 @@ use type_bridge_contract::projection::{
 use type_bridge_contract::schema::OwnsFactId;
 use type_bridge_contract::value::ValueTypeTag;
 
-use crate::{EmbeddedAuthority, GeneratedPackage, invalid, projection_uses_ordered_collections};
+use crate::{EmbeddedAuthority, GeneratedPackage, projection_uses_ordered_collections};
 
-mod query;
+mod plan;
 
 const TEMPLATE_PREFIX: &str = "@TYPE_BRIDGE_C_SYMBOL_PREFIX@";
-const C_MAX_TARGET_IDENTIFIER_BYTES: usize = 255;
 const C_TRANSLATION_UNIT_IDENTIFIER_MAX: usize = 4_095;
 const C_SIMULTANEOUS_MACRO_MAX: usize = 4_095;
 const C_HOSTED_OBJECT_BYTES_MIN: usize = 65_535;
 const C_EMBEDDED_BYTE_CHUNK_MAX: usize = 32_768;
 const C_CREATE_ARGS_VERSION: u32 = 1;
-const C_RUNTIME_HEADER_EXTERNAL_IDENTIFIER_COUNT: usize = 394;
-const C_RUNTIME_HEADER_MACRO_IDENTIFIER_COUNT: usize = 337;
+const C_RUNTIME_HEADER_EXTERNAL_IDENTIFIER_COUNT: usize = 412;
+const C_RUNTIME_HEADER_MACRO_IDENTIFIER_COUNT: usize = 266;
 // Windows Clang exposes 1580 predefined and stddef/stdint platform macros.
 // Reserve space above that measured count while keeping the complete macro
 // inventory within the C minimum of 4095.
 const C_SUPPORTED_IMPLEMENTATION_MACRO_RESERVE: usize = 2_048;
-const C_GENERATED_SYMBOL_DOMAIN: &str = "typebridge.generator.c-symbol";
-const C_GENERATED_SYMBOL_CANONICALIZATION: &str = "typebridge.c-generated-symbol/v2";
-
 pub(super) fn render(
     projection: &RuntimeProjection,
     authority: &EmbeddedAuthority,
     cmake_template: &[u8],
     cmake_package_config_template: &[u8],
     pkg_config_template: &[u8],
-) -> Result<GeneratedPackage, Diagnostic> {
+) -> Result<(GeneratedPackage, Vec<type_bridge_schema::MemberEscape>), Diagnostic> {
     let ordered = projection_uses_ordered_collections(projection);
     let prefix = projection
         .config()
         .c_symbol_prefix()
         .ok_or_else(|| {
-            invalid(
-                "c_emitter_missing_symbol_prefix",
+            Diagnostic::new(
+                ErrorCode::C_EMITTER_MISSING_SYMBOL_PREFIX,
                 "C projection has no symbol prefix",
             )
         })?
@@ -55,24 +52,30 @@ pub(super) fn render(
     let header_path = format!("include/{prefix}/models.h");
     let pkg_config_path = format!("{prefix}.pc.in");
     let cmake_package_config_path = format!("{prefix}Config.cmake.in");
-    let cmake = render_template(cmake_template, prefix, "c_emitter_invalid_cmake_template")?;
+    let cmake = render_template(
+        cmake_template,
+        prefix,
+        ErrorCode::C_EMITTER_INVALID_CMAKE_TEMPLATE,
+    )?;
     let cmake_package_config = render_template(
         cmake_package_config_template,
         prefix,
-        "c_emitter_invalid_cmake_package_config_template",
+        ErrorCode::C_EMITTER_INVALID_CMAKE_PACKAGE_CONFIG_TEMPLATE,
     )?;
     let pkg_config = render_template(
         pkg_config_template,
         prefix,
-        "c_emitter_invalid_pkg_config_template",
+        ErrorCode::C_EMITTER_INVALID_PKG_CONFIG_TEMPLATE,
     )?;
     let projection_json = to_canonical_json(projection)?;
     let semantic_json = to_canonical_json(projection.semantic_fingerprint())?;
     let binding_json = to_canonical_json(projection.projection_fingerprint())?;
 
+    let (context, notices) = CProjection::new(projection, prefix, ordered)?;
+    let projection = &context;
     validate_c_projection_limits(projection, prefix, ordered)?;
 
-    GeneratedPackage::try_new([
+    let package = GeneratedPackage::try_new([
         ("CMakeLists.txt".to_owned(), cmake.into_bytes()),
         (cmake_package_config_path, cmake_package_config.into_bytes()),
         (
@@ -93,14 +96,15 @@ pub(super) fn render(
             .into_bytes(),
         ),
         (pkg_config_path, pkg_config.into_bytes()),
-    ])
+    ])?;
+    Ok((package, notices))
 }
 
-fn render_template(bytes: &[u8], prefix: &str, code: &'static str) -> Result<String, Diagnostic> {
+fn render_template(bytes: &[u8], prefix: &str, code: ErrorCode) -> Result<String, Diagnostic> {
     let template = std::str::from_utf8(bytes)
-        .map_err(|_| invalid(code, "fixed C package template must be UTF-8"))?;
+        .map_err(|_| Diagnostic::new(code, "fixed C package template must be UTF-8"))?;
     if !template.contains(TEMPLATE_PREFIX) {
-        return Err(invalid(
+        return Err(Diagnostic::new(
             code,
             "fixed C package template is missing its symbol-prefix placeholder",
         ));
@@ -109,17 +113,16 @@ fn render_template(bytes: &[u8], prefix: &str, code: &'static str) -> Result<Str
 }
 
 fn render_header(
-    projection: &RuntimeProjection,
+    projection: &CProjection<'_>,
     prefix: &str,
     ordered: bool,
 ) -> Result<String, Diagnostic> {
-    validate_generated_symbols(projection, prefix, ordered)?;
     let guard = format!("{}_TYPE_BRIDGE_MODELS_H", prefix.to_ascii_uppercase());
     let macro_prefix = prefix.to_ascii_uppercase();
     let mut output = format!(
         "/* Generated by type-bridge from a verified C RuntimeProjection. Do not edit. */\n\
          #ifndef {guard}\n#define {guard}\n\n\
-         #include <typebridge/type_bridge.h>\n\n\
+         #include <typebridge/type_bridge.h>\n#include <stdlib.h>\n#include <string.h>\n\n\
          #define {macro_prefix}_CREATE_ARGS_VERSION {C_CREATE_ARGS_VERSION}u\n\
          #define {macro_prefix}_CREATE_FIELD_MAX {TYPE_BRIDGE_C_CREATE_FIELD_MAX}u\n\
          #define {macro_prefix}_CREATE_ROLE_MAX {TYPE_BRIDGE_C_CREATE_ROLE_MAX}u\n\
@@ -152,10 +155,10 @@ fn render_header(
          #ifdef __cplusplus\nextern \"C\" {{\n#endif\n\n"
     );
 
-    for name in projected_nominal_names(projection, ordered)? {
+    for name in projected_nominal_names(projection)? {
         let _ = writeln!(output, "typedef struct {name} {name};");
     }
-    render_projected_token_declarations(&mut output, projection, prefix, ordered);
+    render_projected_token_declarations(&mut output, projection, prefix);
     render_attribute_declarations(&mut output, projection, prefix)?;
     render_role_union_declarations(&mut output, projection, prefix)?;
     render_entity_model_declarations(&mut output, projection, prefix)?;
@@ -164,24 +167,24 @@ fn render_header(
         render_canonical_codec_declarations(&mut output, projection)?;
     }
     render_generated_helpers(&mut output, prefix)?;
-    if ordered {
-        render_successor_model_api(&mut output, projection, prefix)?;
-    }
-    query::render_inline(&mut output, projection, prefix, ordered)?;
+    plan::render_shared(&mut output, projection, prefix)?;
+    let opener = generated_symbol(prefix, "plan_open")?;
+    let _ = writeln!(
+        output,
+        "type_bridge_status_t TYPE_BRIDGE_CALL {opener}(const type_bridge_plan_options_t *options, type_bridge_plan_builder_t **out_builder, type_bridge_execution_diagnostics_t **out_diagnostics);"
+    );
+    plan::render_steps(&mut output, projection, prefix)?;
     if ordered {
         let _ = write!(
             output,
             "\n#define {macro_prefix}_MIGRATION_HISTORY_RESOURCE \"typebridge/migration-history.json\"\n\n\
              type_bridge_status_t TYPE_BRIDGE_CALL {prefix}_schema_package_open(\n\
                type_bridge_schema_package_t **out_package,\n\
-               type_bridge_diagnostics_t **out_diagnostics);\n\
-             type_bridge_status_t TYPE_BRIDGE_CALL {prefix}_schema_package_open_v2(\n\
-               type_bridge_schema_package_t **out_package,\n\
                type_bridge_execution_diagnostics_t **out_diagnostics);\n\n\
              type_bridge_status_t TYPE_BRIDGE_CALL {prefix}_migration_catalog_open(\n\
                type_bridge_byte_view_t history_bundle,\n\
                type_bridge_migration_catalog_t **out_catalog,\n\
-               type_bridge_diagnostics_t **out_diagnostics);\n\n\
+               type_bridge_execution_diagnostics_t **out_diagnostics);\n\n\
              #ifdef __cplusplus\n}}\n#endif\n\n#endif /* {guard} */\n"
         );
     } else {
@@ -189,22 +192,19 @@ fn render_header(
             output,
             "\ntype_bridge_status_t TYPE_BRIDGE_CALL {prefix}_schema_package_open(\n\
                type_bridge_schema_package_t **out_package,\n\
-               type_bridge_diagnostics_t **out_diagnostics);\n\n\
+               type_bridge_execution_diagnostics_t **out_diagnostics);\n\n\
              #ifdef __cplusplus\n}}\n#endif\n\n#endif /* {guard} */\n"
         );
     }
     Ok(output)
 }
 
-fn projected_nominal_names(
-    projection: &RuntimeProjection,
-    ordered: bool,
-) -> Result<BTreeSet<String>, Diagnostic> {
+fn projected_nominal_names(projection: &RuntimeProjection) -> Result<BTreeSet<String>, Diagnostic> {
     let mut names = BTreeSet::new();
     let mut insert = |name: &str| {
         if !names.insert(name.to_owned()) {
-            return Err(invalid(
-                "c_emitter_duplicate_nominal_identifier",
+            return Err(Diagnostic::new(
+                ErrorCode::C_EMITTER_DUPLICATE_NOMINAL_IDENTIFIER,
                 "C projection repeats one nominal identifier",
             ));
         }
@@ -239,28 +239,11 @@ fn projected_nominal_names(
             insert(name.as_str())?;
         }
     }
-    let prefix = projection
-        .config()
-        .c_symbol_prefix()
-        .expect("C renderer validated its symbol prefix")
-        .as_str();
-    for name in query::nominal_names(projection, prefix, ordered)? {
-        insert(&name)?;
-    }
-    if ordered {
-        for model in projection.models().values() {
-            for operation in successor_batch_operations(model) {
-                for name in successor_batch_type_names(model, operation)? {
-                    insert(&name)?;
-                }
-            }
-        }
-    }
     Ok(names)
 }
 
 fn render_source(
-    projection: &RuntimeProjection,
+    projection: &CProjection<'_>,
     prefix: &str,
     authority: &EmbeddedAuthority,
     projection_json: &[u8],
@@ -289,13 +272,12 @@ fn render_source(
         "/* Generated by type-bridge from verified canonical evidence. Do not edit. */\n\
          #include <{prefix}/models.h>\n\n"
     );
-    render_projected_token_definitions(&mut output, projection, prefix, ordered);
     render_attribute_definitions(&mut output, projection, prefix)?;
     render_role_union_definitions(&mut output, projection, prefix)?;
     render_entity_model_definitions(&mut output, projection, prefix)?;
     render_relation_model_definitions(&mut output, projection, prefix)?;
     if ordered {
-        render_canonical_codec_definitions(&mut output, projection, prefix)?;
+        render_canonical_codec_definitions(&mut output, projection)?;
     }
     render_chunked_byte_view(
         &mut output,
@@ -357,8 +339,8 @@ fn render_source(
              \"generated package descriptor exceeds the C hosted-object minimum\");\n\n\
          type_bridge_status_t TYPE_BRIDGE_CALL {prefix}_schema_package_open(\n\
              type_bridge_schema_package_t **out_package,\n\
-             type_bridge_diagnostics_t **out_diagnostics) {{\n\
-           return type_bridge_schema_package_open_chunked_v1(\n\
+             type_bridge_execution_diagnostics_t **out_diagnostics) {{\n\
+           return type_bridge_schema_package_open_chunked(\n\
                &{prefix}_schema_package_chunks_v1, out_package, out_diagnostics);\n\
          }}\n",
         macro_prefix = prefix.to_ascii_uppercase(),
@@ -396,20 +378,10 @@ fn render_source(
         let _ = write!(
             output,
             "\n\
-             type_bridge_status_t TYPE_BRIDGE_CALL {prefix}_schema_package_open_v2(\n\
-                 type_bridge_schema_package_t **out_package,\n\
-                 type_bridge_execution_diagnostics_t **out_diagnostics) {{\n\
-               return type_bridge_schema_package_open_chunked_v2(\n\
-                   &{prefix}_schema_package_chunks_v1, out_package, out_diagnostics);\n\
-             }}\n"
-        );
-        let _ = write!(
-            output,
-            "\n\
              type_bridge_status_t TYPE_BRIDGE_CALL {prefix}_migration_catalog_open(\n\
                  type_bridge_byte_view_t history_bundle,\n\
                  type_bridge_migration_catalog_t **out_catalog,\n\
-                 type_bridge_diagnostics_t **out_diagnostics) {{\n\
+                 type_bridge_execution_diagnostics_t **out_diagnostics) {{\n\
                type_bridge_generated_opaque_input_v1_t alias_inputs[1];\n\
                size_t alias_input_count = 0u;\n\
                type_bridge_schema_package_t *package = NULL;\n\
@@ -439,6 +411,7 @@ fn render_source(
              }}\n"
         );
     }
+    plan::render_open(&mut output, projection, prefix)?;
     Ok(output)
 }
 
@@ -527,74 +500,170 @@ fn render_generated_helpers(output: &mut String, prefix: &str) -> Result<(), Dia
     Ok(())
 }
 
-fn projected_tokens(
-    projection: &RuntimeProjection,
-    ordered: bool,
-) -> Vec<(ProjectedTokenKind, &'static str, u32)> {
-    let mut tokens = Vec::new();
-    for (kind, kind_name) in projected_token_kinds(ordered) {
-        let mut ordinal = 0_u32;
-        while projection.projected_token_identity(kind, ordinal).is_some() {
-            tokens.push((kind, kind_name, ordinal));
-            ordinal = ordinal
-                .checked_add(1)
-                .expect("projected token count is bounded below u32::MAX");
-        }
+struct CProjection<'a> {
+    schema: &'a RuntimeProjection,
+    token_names: BTreeMap<(ProjectedTokenKind, u32), String>,
+}
+
+impl std::ops::Deref for CProjection<'_> {
+    type Target = RuntimeProjection;
+
+    fn deref(&self) -> &Self::Target {
+        self.schema
     }
-    tokens
 }
 
-fn projected_token_symbol(prefix: &str, kind_name: &str, ordinal: u32) -> String {
-    format!("{prefix}_projected_{kind_name}_token_{ordinal}")
+pub(super) fn allocated_token_symbols(
+    schema: &RuntimeProjection,
+) -> Result<BTreeSet<String>, Diagnostic> {
+    let prefix = schema.config().c_symbol_prefix().ok_or_else(|| {
+        Diagnostic::new(
+            ErrorCode::MISSING_C_SYMBOL_PREFIX,
+            "C token allocation requires a C projection",
+        )
+    })?;
+    let (allocation, _) = CProjection::new(
+        schema,
+        prefix.as_str(),
+        projection_uses_ordered_collections(schema),
+    )?;
+    Ok(allocation.token_names.into_values().collect())
 }
 
+impl<'a> CProjection<'a> {
+    fn new(
+        schema: &'a RuntimeProjection,
+        prefix: &str,
+        ordered: bool,
+    ) -> Result<(Self, Vec<type_bridge_schema::MemberEscape>), Diagnostic> {
+        let mut context = Self {
+            schema,
+            token_names: BTreeMap::new(),
+        };
+        let mut occupied = validate_generated_symbols(schema, prefix, ordered)?;
+        let mut notices = Vec::new();
+        for (kind, suffix) in projected_token_kinds(ordered) {
+            for ordinal in 0_u32.. {
+                let Some(identity) = schema.projected_token_identity(kind, ordinal) else {
+                    break;
+                };
+                let stem = match &identity {
+                    ProjectedTokenIdentity::Model(id) => {
+                        schema.models()[id].target_name().as_str().to_owned()
+                    }
+                    ProjectedTokenIdentity::Field { owner, field } => {
+                        let model = &schema.models()[owner];
+                        let member = &model.query_tokens().fields()[field];
+                        format!(
+                            "{}_{}",
+                            model.target_name().as_str(),
+                            projected_member_suffix(prefix, member.target_name())?
+                        )
+                    }
+                    ProjectedTokenIdentity::Role { owner, role } => {
+                        let model = &schema.models()[owner];
+                        let member = &model.query_tokens().roles()[role];
+                        format!(
+                            "{}_{}",
+                            model.target_name().as_str(),
+                            projected_member_suffix(prefix, member.target_name())?
+                        )
+                    }
+                    ProjectedTokenIdentity::Function(id) => {
+                        schema.functions()[id].target_name().as_str().to_owned()
+                    }
+                    ProjectedTokenIdentity::Struct(id) => {
+                        schema.structs()[id].target_name().as_str().to_owned()
+                    }
+                    ProjectedTokenIdentity::Attribute(id) => {
+                        let model = type_bridge_contract::id::TypeId::new(
+                            TypeKind::Attribute,
+                            id.label().as_str(),
+                        )?;
+                        schema.models()[&model].target_name().as_str().to_owned()
+                    }
+                    _ => {
+                        return Err(Diagnostic::new(
+                            ErrorCode::C_EMITTER_UNSUPPORTED_TOKEN_KIND,
+                            "unknown projected token identity",
+                        ));
+                    }
+                };
+                let base = generated_symbol(&stem, suffix)?;
+                let mut name = base.clone();
+                let mut index = 2;
+                while !occupied.insert(name.clone()) {
+                    name = generated_symbol(&base, &index.to_string())?;
+                    index += 1;
+                }
+                if name != base {
+                    notices.push(type_bridge_schema::MemberEscape {
+                        target: type_bridge_contract::projection::BindingTarget::C,
+                        owner: prefix.to_owned(),
+                        label: match &identity {
+                            ProjectedTokenIdentity::Model(id) => id.label().as_str().to_owned(),
+                            ProjectedTokenIdentity::Function(id) => id.label().as_str().to_owned(),
+                            ProjectedTokenIdentity::Struct(id) => id.label().as_str().to_owned(),
+                            ProjectedTokenIdentity::Attribute(id) => id.label().as_str().to_owned(),
+                            ProjectedTokenIdentity::Field { owner, field } => format!(
+                                "{}.{}",
+                                owner.label().as_str(),
+                                field.attribute().label().as_str()
+                            ),
+                            ProjectedTokenIdentity::Role { owner, role } => {
+                                format!("{}.{}", owner.label().as_str(), role.label().as_str())
+                            }
+                            _ => {
+                                return Err(Diagnostic::new(
+                                    ErrorCode::C_EMITTER_UNSUPPORTED_TOKEN_KIND,
+                                    "unknown projected token identity",
+                                ));
+                            }
+                        },
+                        projected: name.clone(),
+                    });
+                }
+                context.token_names.insert((kind, ordinal), name);
+            }
+        }
+        Ok((context, notices))
+    }
+}
+
+/// Tokens are header-local values: the runtime reads a token's contents
+/// (kind, ordinal and projection digest) and never compares its address,
+/// so every translation unit may hold its own copy.
 fn render_projected_token_declarations(
     output: &mut String,
-    projection: &RuntimeProjection,
+    projection: &CProjection<'_>,
     prefix: &str,
-    ordered: bool,
 ) {
-    if !projection.models().is_empty() {
-        output.push_str(
-            "\n/* Generated-only schema tokens. Pass their addresses only through generated APIs. */\n",
-        );
+    if projection.models().is_empty() {
+        return;
     }
-    for (_, kind_name, ordinal) in projected_tokens(projection, ordered) {
-        let symbol = projected_token_symbol(prefix, kind_name, ordinal);
-        let _ = writeln!(
-            output,
-            "extern const type_bridge_projected_token_v1_t {symbol};"
-        );
-    }
-}
-
-fn render_projected_token_definitions(
-    output: &mut String,
-    projection: &RuntimeProjection,
-    prefix: &str,
-    ordered: bool,
-) {
+    let token = format!("{}_PROJECTED_TOKEN", prefix.to_ascii_uppercase());
     let digest = projection
         .projection_fingerprint()
         .as_fingerprint()
         .digest()
-        .bytes();
-    for (kind, kind_name, ordinal) in projected_tokens(projection, ordered) {
-        let symbol = projected_token_symbol(prefix, kind_name, ordinal);
+        .bytes()
+        .iter()
+        .map(|byte| format!("0x{byte:02x}u"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let _ = writeln!(
+        output,
+        "\n/* Schema tokens. Pass their addresses to APIs accepting projected tokens;\n \
+         * each translation unit holds its own copy. */\n\
+         #define {token}(kind, ordinal) {{ sizeof(type_bridge_projected_token_v1_t), \
+         {TYPE_BRIDGE_PROJECTED_TOKEN_VERSION}u, kind, ordinal, {{ {digest} }}, {{ 0u, 0u, 0u, 0u }} }}"
+    );
+    for (&(kind, ordinal), symbol) in &projection.token_names {
         let _ = writeln!(
             output,
-            "const type_bridge_projected_token_v1_t {symbol} = {{"
-        );
-        let _ = writeln!(
-            output,
-            "  sizeof(type_bridge_projected_token_v1_t),\n  {TYPE_BRIDGE_PROJECTED_TOKEN_VERSION}u,\n  {}u,\n  {ordinal}u,",
+            "static const type_bridge_projected_token_v1_t {symbol} = {token}({}u, {ordinal}u);",
             kind.as_u32()
         );
-        output.push_str("  { ");
-        for byte in digest {
-            let _ = write!(output, "0x{byte:02x}u, ");
-        }
-        output.push_str("},\n  { 0u, 0u, 0u, 0u }\n};\n\n");
     }
 }
 
@@ -616,15 +685,15 @@ fn attribute_abi(value_type: ValueTypeTag) -> AttributeAbi {
         },
         ValueTypeTag::Long => AttributeAbi {
             input_type: "int64_t",
-            open_function: "type_bridge_projected_value_long_open",
+            open_function: "type_bridge_projected_value_integer_64_open",
             output_type: "int64_t",
-            value_function: "type_bridge_projected_value_long",
+            value_function: "type_bridge_projected_value_integer_64",
         },
         ValueTypeTag::Double => AttributeAbi {
             input_type: "uint64_t",
-            open_function: "type_bridge_projected_value_double_open",
+            open_function: "type_bridge_projected_value_double_64_open",
             output_type: "uint64_t",
-            value_function: "type_bridge_projected_value_double_bits",
+            value_function: "type_bridge_projected_value_double_64_bits",
         },
         ValueTypeTag::Boolean => AttributeAbi {
             input_type: "uint8_t",
@@ -643,6 +712,12 @@ fn attribute_abi(value_type: ValueTypeTag) -> AttributeAbi {
         ValueTypeTag::Duration => {
             lexical_attribute_abi("type_bridge_projected_value_duration_open")
         }
+        ValueTypeTag::Vector { .. } => AttributeAbi {
+            input_type: "type_bridge_float_view_t",
+            open_function: "type_bridge_projected_value_vector_open",
+            output_type: "type_bridge_float_view_t",
+            value_function: "type_bridge_projected_value_vector",
+        },
     }
 }
 
@@ -655,71 +730,23 @@ const fn lexical_attribute_abi(open_function: &'static str) -> AttributeAbi {
     }
 }
 
-fn bounded_generated_identifier(unbounded: &str) -> Result<String, Diagnostic> {
-    if TargetIdentifier::c(unbounded).is_ok() {
-        return Ok(unbounded.to_owned());
-    }
-    let digest = Fingerprint::compute(
-        FingerprintDomain::new(C_GENERATED_SYMBOL_DOMAIN)?,
-        CanonicalizationVersion::new(C_GENERATED_SYMBOL_CANONICALIZATION)?,
-        None,
-        unbounded.as_bytes(),
-    )
-    .digest()
-    .to_hex();
-    let mut stem_bytes = C_MAX_TARGET_IDENTIFIER_BYTES - digest.len() - 1;
-    while unbounded.as_bytes().get(stem_bytes - 1) == Some(&b'_') {
-        stem_bytes -= 1;
-    }
-    let bounded = format!("{}_{}", &unbounded[..stem_bytes], digest);
-    TargetIdentifier::c(bounded.clone())?;
-    Ok(bounded)
-}
-
 fn generated_symbol(base: &str, suffix: &str) -> Result<String, Diagnostic> {
     bounded_generated_identifier(&format!("{base}_{suffix}"))
 }
 
-pub(super) fn bound_long_generated_identifiers(source: &str) -> Result<String, Diagnostic> {
-    let mut output = String::with_capacity(source.len());
-    let mut start = 0;
-    let bytes = source.as_bytes();
-    while start < bytes.len() {
-        let byte = bytes[start];
-        if byte.is_ascii_alphabetic() || byte == b'_' {
-            let mut end = start + 1;
-            while end < bytes.len() && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_') {
-                end += 1;
-            }
-            let identifier = &source[start..end];
-            if identifier.len() > C_MAX_TARGET_IDENTIFIER_BYTES {
-                output.push_str(&bounded_generated_identifier(identifier)?);
-            } else {
-                output.push_str(identifier);
-            }
-            start = end;
-        } else {
-            output.push(byte as char);
-            start += 1;
-        }
-    }
-    Ok(output)
-}
-
 fn model_token_symbol(
-    projection: &RuntimeProjection,
-    prefix: &str,
+    projection: &CProjection<'_>,
     model: &type_bridge_contract::id::TypeId,
 ) -> Result<String, Diagnostic> {
     let ordinal = projection
         .projected_token_ordinal(&ProjectedTokenIdentity::Model(model.clone()))
         .ok_or_else(|| {
-            invalid(
-                "c_emitter_missing_model_token",
+            Diagnostic::new(
+                ErrorCode::C_EMITTER_MISSING_MODEL_TOKEN,
                 "projected C model has no deterministic model-token ordinal",
             )
         })?;
-    Ok(projected_token_symbol(prefix, "model", ordinal))
+    Ok(projection.token_names[&(ProjectedTokenKind::Model, ordinal)].clone())
 }
 
 fn attribute_symbols(base: &str) -> Result<[String; 3], Diagnostic> {
@@ -732,7 +759,6 @@ fn attribute_symbols(base: &str) -> Result<[String; 3], Diagnostic> {
 
 struct RoleUnionVariantSymbols<'a> {
     model: &'a ModelProjection,
-    model_token: String,
     model_ordinal: u32,
     kind_constant: String,
     from_reference: String,
@@ -741,7 +767,6 @@ struct RoleUnionVariantSymbols<'a> {
 
 struct RoleUnionSymbols<'a> {
     target: &'a str,
-    role_token: String,
     kind_type: String,
     kind_unknown: String,
     kind_function: String,
@@ -756,16 +781,15 @@ fn model_token_ordinal(
     projection
         .projected_token_ordinal(&ProjectedTokenIdentity::Model(model.clone()))
         .ok_or_else(|| {
-            invalid(
-                "c_emitter_missing_model_token",
+            Diagnostic::new(
+                ErrorCode::C_EMITTER_MISSING_MODEL_TOKEN,
                 "projected C model has no deterministic model-token ordinal",
             )
         })
 }
 
 fn role_token_symbol(
-    projection: &RuntimeProjection,
-    prefix: &str,
+    projection: &CProjection<'_>,
     owner: &type_bridge_contract::id::TypeId,
     role: &type_bridge_contract::id::RoleId,
 ) -> Result<String, Diagnostic> {
@@ -775,60 +799,57 @@ fn role_token_symbol(
             role: role.clone(),
         })
         .ok_or_else(|| {
-            invalid(
-                "c_emitter_missing_role_token",
+            Diagnostic::new(
+                ErrorCode::C_EMITTER_MISSING_ROLE_TOKEN,
                 "projected C relation role has no deterministic role-token ordinal",
             )
         })?;
-    Ok(projected_token_symbol(prefix, "role", ordinal))
+    Ok(projection.token_names[&(ProjectedTokenKind::Role, ordinal)].clone())
 }
 
 fn function_token_symbol(
-    projection: &RuntimeProjection,
-    prefix: &str,
+    projection: &CProjection<'_>,
     function: &type_bridge_contract::id::FunctionId,
 ) -> Result<String, Diagnostic> {
     let ordinal = projection
         .projected_token_ordinal(&ProjectedTokenIdentity::Function(function.clone()))
         .ok_or_else(|| {
-            invalid(
-                "c_emitter_missing_function_token",
+            Diagnostic::new(
+                ErrorCode::C_EMITTER_MISSING_FUNCTION_TOKEN,
                 "projected C function has no deterministic function-token ordinal",
             )
         })?;
-    Ok(projected_token_symbol(prefix, "function", ordinal))
+    Ok(projection.token_names[&(ProjectedTokenKind::Function, ordinal)].clone())
 }
 
 fn attribute_token_symbol(
-    projection: &RuntimeProjection,
-    prefix: &str,
+    projection: &CProjection<'_>,
     attribute: &type_bridge_contract::id::AttributeId,
 ) -> Result<String, Diagnostic> {
     let ordinal = projection
         .projected_token_ordinal(&ProjectedTokenIdentity::Attribute(attribute.clone()))
         .ok_or_else(|| {
-            invalid(
-                "c_emitter_missing_attribute_token",
+            Diagnostic::new(
+                ErrorCode::C_EMITTER_MISSING_ATTRIBUTE_TOKEN,
                 "projected C attribute has no deterministic attribute-token ordinal",
             )
         })?;
-    Ok(projected_token_symbol(prefix, "attribute", ordinal))
+    Ok(projection.token_names[&(ProjectedTokenKind::Attribute, ordinal)].clone())
 }
 
 fn struct_token_symbol(
-    projection: &RuntimeProjection,
-    prefix: &str,
+    projection: &CProjection<'_>,
     structure: &type_bridge_contract::id::StructId,
 ) -> Result<String, Diagnostic> {
     let ordinal = projection
         .projected_token_ordinal(&ProjectedTokenIdentity::Struct(structure.clone()))
         .ok_or_else(|| {
-            invalid(
-                "c_emitter_missing_struct_token",
+            Diagnostic::new(
+                ErrorCode::C_EMITTER_MISSING_STRUCT_TOKEN,
                 "projected C struct has no deterministic struct-token ordinal",
             )
         })?;
-    Ok(projected_token_symbol(prefix, "struct", ordinal))
+    Ok(projection.token_names[&(ProjectedTokenKind::Struct, ordinal)].clone())
 }
 
 fn role_union_symbols<'a>(
@@ -839,8 +860,8 @@ fn role_union_symbols<'a>(
     let target = role
         .player_union_target_name()
         .ok_or_else(|| {
-            invalid(
-                "c_emitter_role_union_missing",
+            Diagnostic::new(
+                ErrorCode::C_EMITTER_ROLE_UNION_MISSING,
                 "projected C relation role has no nominal player-union name",
             )
         })?
@@ -848,23 +869,22 @@ fn role_union_symbols<'a>(
     let mut variants = Vec::with_capacity(role.accepted_players().len());
     for player in role.accepted_players() {
         let model = projection.models().get(player).ok_or_else(|| {
-            invalid(
-                "c_emitter_role_player_missing",
+            Diagnostic::new(
+                ErrorCode::C_EMITTER_ROLE_PLAYER_MISSING,
                 "projected C relation role references an absent player model",
             )
         })?;
         if !matches!(player.kind(), TypeKind::Entity | TypeKind::Relation)
             || model.reference_read().target_name().is_none()
         {
-            return Err(invalid(
-                "c_emitter_role_player_reference_missing",
+            return Err(Diagnostic::new(
+                ErrorCode::C_EMITTER_ROLE_PLAYER_REFERENCE_MISSING,
                 "projected C role players must expose nominal reference models",
             ));
         }
         let member = projected_member_suffix(prefix, model.target_name())?;
         variants.push(RoleUnionVariantSymbols {
             model,
-            model_token: model_token_symbol(projection, prefix, player)?,
             model_ordinal: model_token_ordinal(projection, player)?,
             kind_constant: generated_symbol(target, &format!("kind_{member}"))?,
             from_reference: generated_symbol(target, &format!("from_{member}"))?,
@@ -873,7 +893,6 @@ fn role_union_symbols<'a>(
     }
     Ok(RoleUnionSymbols {
         target,
-        role_token: role_token_symbol(projection, prefix, role.owner(), role.role())?,
         kind_type: generated_symbol(target, "kind_t")?,
         kind_unknown: generated_symbol(target, "kind_unknown")?,
         kind_function: generated_symbol(target, "kind")?,
@@ -952,7 +971,7 @@ fn render_role_union_declarations(
 
 fn render_role_union_definitions(
     output: &mut String,
-    projection: &RuntimeProjection,
+    projection: &CProjection<'_>,
     prefix: &str,
 ) -> Result<(), Diagnostic> {
     let [add_input, preflight] = generated_alias_helper_symbols(prefix)?;
@@ -963,6 +982,7 @@ fn render_role_union_definitions(
     {
         for role in model.query_tokens().roles().values() {
             let symbols = role_union_symbols(projection, role, prefix)?;
+            let role_token = role_token_symbol(projection, role.owner(), role.role())?;
             for variant in &symbols.variants {
                 let reference = variant
                     .model
@@ -1030,8 +1050,9 @@ fn render_role_union_definitions(
                            }}\n\
                            return status;\n\
                          }}\n\n",
-                        model_token = variant.model_token,
-                        role_token = symbols.role_token,
+                        model_token = projection.token_names
+                            [&(ProjectedTokenKind::Model, variant.model_ordinal)],
+                        role_token = role_token,
                     );
                 }
             }
@@ -1065,7 +1086,7 @@ fn render_role_union_definitions(
                        out_kind, sizeof(*out_kind),\n\
                        out_diagnostics, sizeof(*out_diagnostics));\n\
                    if (status != TYPE_BRIDGE_STATUS_OK) {{ return status; }}\n",
-                symbols.role_token,
+                role_token,
             );
             for variant in &symbols.variants {
                 let _ = write!(
@@ -1078,7 +1099,7 @@ fn render_role_union_definitions(
                            out_kind, sizeof(*out_kind),\n\
                            out_diagnostics, sizeof(*out_diagnostics));\n\
                        if (status != TYPE_BRIDGE_STATUS_OK) {{ return status; }}\n",
-                    variant.model_token,
+                    projection.token_names[&(ProjectedTokenKind::Model, variant.model_ordinal)],
                 );
             }
             let _ = write!(
@@ -1097,7 +1118,7 @@ fn render_role_union_definitions(
                        &ordinal, out_diagnostics);\n\
                    if (status != TYPE_BRIDGE_STATUS_OK) {{ return status; }}\n",
                 kind_unknown = symbols.kind_unknown,
-                role_token = symbols.role_token,
+                role_token = role_token,
             );
             for variant in &symbols.variants {
                 let _ = write!(
@@ -1111,7 +1132,9 @@ fn render_role_union_definitions(
                          }}\n\
                          return status;\n\
                        }}\n",
-                    variant.model_ordinal, variant.model_token, variant.kind_constant,
+                    variant.model_ordinal,
+                    projection.token_names[&(ProjectedTokenKind::Model, variant.model_ordinal)],
+                    variant.kind_constant,
                 );
             }
             if let Some(first) = symbols.variants.first() {
@@ -1120,7 +1143,7 @@ fn render_role_union_definitions(
                     "  return type_bridge_projected_reference_validate_model(\n\
                          (const type_bridge_projected_reference_t *)player,\n\
                          &{}, out_diagnostics);\n",
-                    first.model_token,
+                    projection.token_names[&(ProjectedTokenKind::Model, first.model_ordinal)],
                 );
             } else {
                 output.push_str("  return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;\n");
@@ -1156,36 +1179,45 @@ fn validate_generated_symbols(
     prefix: &str,
     ordered: bool,
 ) -> Result<BTreeSet<String>, Diagnostic> {
-    let mut symbols = projected_nominal_names(projection, ordered)?;
+    let mut symbols = projected_nominal_names(projection)?;
+    for name in plan::runtime_symbols() {
+        if symbols.contains(&name) {
+            return Err(Diagnostic::new(
+                ErrorCode::C_EMITTER_GENERATED_SYMBOL_COLLISION,
+                format!(
+                    "generated C name {name} collides with a runtime plan identifier; \
+                     choose another package prefix (bindings.c.prefix) or model name"
+                ),
+            ));
+        }
+        symbols.insert(name);
+    }
     let mut insert = |symbol: String| {
-        if !symbols.insert(symbol) {
-            return Err(invalid(
-                "c_emitter_generated_symbol_collision",
-                "generated C API symbols collide in the global identifier namespace",
+        if !symbols.insert(symbol.clone()) {
+            return Err(Diagnostic::new(
+                ErrorCode::C_EMITTER_GENERATED_SYMBOL_COLLISION,
+                format!(
+                    "generated C API symbol {symbol} collides in the global identifier namespace"
+                ),
             ));
         }
         Ok(())
     };
     insert(format!("{prefix}_schema_package_open"))?;
+    insert(generated_symbol(prefix, "plan_open")?)?;
     if ordered {
-        insert(format!("{prefix}_schema_package_open_v2"))?;
         insert(format!("{prefix}_migration_catalog_open"))?;
     }
-    for symbol in query::auxiliary_type_names(projection, prefix, ordered)? {
-        insert(symbol)?;
-    }
-    for symbol in query::function_names(projection, prefix, ordered)? {
-        insert(symbol)?;
-    }
-    for symbol in query::macro_names(projection, prefix)? {
+    for symbol in plan::shared_symbols(projection, prefix)?
+        .into_iter()
+        .chain(plan::step_symbols(projection, prefix)?)
+    {
         insert(symbol)?;
     }
     for symbol in generated_alias_helper_symbols(prefix)? {
         insert(symbol)?;
     }
-    for (_, kind_name, ordinal) in projected_tokens(projection, ordered) {
-        insert(projected_token_symbol(prefix, kind_name, ordinal))?;
-    }
+
     if ordered {
         for symbol in canonical_codec_symbols(projection)? {
             insert(symbol)?;
@@ -1220,9 +1252,6 @@ fn validate_generated_symbols(
             insert(symbol)?;
         }
         for symbol in entity_complete_symbols(model, prefix)? {
-            insert(symbol)?;
-        }
-        for symbol in entity_crud_symbols(model)? {
             insert(symbol)?;
         }
     }
@@ -1260,36 +1289,22 @@ fn validate_generated_symbols(
         for symbol in entity_complete_symbols(model, prefix)? {
             insert(symbol)?;
         }
-        for symbol in entity_crud_symbols(model)? {
-            insert(symbol)?;
-        }
-    }
-    if ordered {
-        for model in projection.models().values() {
-            for symbol in successor_crud_symbols(model)? {
-                insert(symbol)?;
-            }
-            for operation in successor_batch_operations(model) {
-                for symbol in successor_batch_function_names(model, operation)? {
-                    insert(symbol)?;
-                }
-            }
-        }
     }
     Ok(symbols)
 }
 
 fn validate_embedded_resource_symbols(
-    projection: &RuntimeProjection,
+    projection: &CProjection<'_>,
     prefix: &str,
     ordered: bool,
     resources: &[(&str, usize)],
 ) -> Result<(), Diagnostic> {
     let mut symbols = validate_generated_symbols(projection, prefix, ordered)?;
+    symbols.extend(projection.token_names.values().cloned());
     let mut insert = |symbol: String| {
         if !symbols.insert(symbol) {
-            return Err(invalid(
-                "c_emitter_generated_symbol_collision",
+            return Err(Diagnostic::new(
+                ErrorCode::C_EMITTER_GENERATED_SYMBOL_COLLISION,
                 "generated C API and embedded-resource symbols collide",
             ));
         }
@@ -1306,7 +1321,7 @@ fn validate_embedded_resource_symbols(
 }
 
 fn validate_c_projection_limits(
-    projection: &RuntimeProjection,
+    projection: &CProjection<'_>,
     prefix: &str,
     ordered: bool,
 ) -> Result<(), Diagnostic> {
@@ -1329,8 +1344,8 @@ fn validate_c_translation_inventory(
         .checked_add(generated_external_identifier_count)
         .expect("C identifier inventory is bounded by the canonical projection limit");
     if external_identifier_count > C_TRANSLATION_UNIT_IDENTIFIER_MAX {
-        return Err(invalid(
-            "c_emitter_translation_unit_identifier_limit_exceeded",
+        return Err(Diagnostic::new(
+            ErrorCode::C_EMITTER_TRANSLATION_UNIT_IDENTIFIER_LIMIT_EXCEEDED,
             "generated C file-scope identifiers exceed the 4095-identifier translation ceiling",
         ));
     }
@@ -1339,8 +1354,8 @@ fn validate_c_translation_inventory(
         .and_then(|count| count.checked_add(C_SUPPORTED_IMPLEMENTATION_MACRO_RESERVE))
         .expect("C macro inventory is bounded by the canonical projection limit");
     if macro_count > C_SIMULTANEOUS_MACRO_MAX {
-        return Err(invalid(
-            "c_emitter_simultaneous_macro_limit_exceeded",
+        return Err(Diagnostic::new(
+            ErrorCode::C_EMITTER_SIMULTANEOUS_MACRO_LIMIT_EXCEEDED,
             "generated C macros exceed the 4095-identifier translation ceiling",
         ));
     }
@@ -1348,18 +1363,15 @@ fn validate_c_translation_inventory(
 }
 
 fn generated_external_identifiers(
-    projection: &RuntimeProjection,
+    projection: &CProjection<'_>,
     prefix: &str,
     ordered: bool,
 ) -> Result<BTreeSet<String>, Diagnostic> {
     let mut symbols = BTreeSet::new();
     symbols.insert(format!("{prefix}_schema_package_open"));
+    symbols.insert(generated_symbol(prefix, "plan_open")?);
     if ordered {
-        symbols.insert(format!("{prefix}_schema_package_open_v2"));
         symbols.insert(format!("{prefix}_migration_catalog_open"));
-    }
-    for (_, kind_name, ordinal) in projected_tokens(projection, ordered) {
-        symbols.insert(projected_token_symbol(prefix, kind_name, ordinal));
     }
     if ordered {
         symbols.extend(canonical_codec_symbols(projection)?);
@@ -1375,7 +1387,6 @@ fn generated_external_identifiers(
                 }
                 symbols.extend(entity_reference_symbols(model, prefix)?);
                 symbols.extend(entity_complete_symbols(model, prefix)?);
-                symbols.extend(entity_crud_symbols(model)?);
             }
             TypeKind::Relation => {
                 for role in model.query_tokens().roles().values() {
@@ -1392,7 +1403,6 @@ fn generated_external_identifiers(
                 }
                 symbols.extend(entity_reference_symbols(model, prefix)?);
                 symbols.extend(entity_complete_symbols(model, prefix)?);
-                symbols.extend(entity_crud_symbols(model)?);
             }
             TypeKind::Struct => {}
         }
@@ -1418,6 +1428,8 @@ fn generated_macro_identifiers(
         format!("{macro_prefix}_EMBEDDED_BYTE_CHUNK_MAX"),
         format!("{macro_prefix}_SEQUENCE_OBJECT_BYTES_MAX"),
         format!("{macro_prefix}_MIGRATION_HISTORY_RESOURCE"),
+        format!("{macro_prefix}_TYPE_BRIDGE_LEGACY_H"),
+        format!("{macro_prefix}_PROJECTED_TOKEN"),
     ]);
     for model in projection
         .models()
@@ -1435,7 +1447,6 @@ fn generated_macro_identifiers(
             );
         }
     }
-    symbols.extend(query::macro_names(projection, prefix)?);
     Ok(symbols)
 }
 
@@ -1450,8 +1461,8 @@ fn render_attribute_declarations(
         .filter(|model| model.id().kind() == TypeKind::Attribute)
     {
         let value_type = model.declaration().value_type().ok_or_else(|| {
-            invalid(
-                "c_emitter_attribute_domain_missing",
+            Diagnostic::new(
+                ErrorCode::C_EMITTER_ATTRIBUTE_DOMAIN_MISSING,
                 "projected C attribute model has no scalar domain",
             )
         })?;
@@ -1480,7 +1491,7 @@ fn render_attribute_declarations(
 
 fn render_attribute_definitions(
     output: &mut String,
-    projection: &RuntimeProjection,
+    projection: &CProjection<'_>,
     prefix: &str,
 ) -> Result<(), Diagnostic> {
     let [add_input, preflight] = generated_alias_helper_symbols(prefix)?;
@@ -1490,16 +1501,19 @@ fn render_attribute_definitions(
         .filter(|model| model.id().kind() == TypeKind::Attribute)
     {
         let value_type = model.declaration().value_type().ok_or_else(|| {
-            invalid(
-                "c_emitter_attribute_domain_missing",
+            Diagnostic::new(
+                ErrorCode::C_EMITTER_ATTRIBUTE_DOMAIN_MISSING,
                 "projected C attribute model has no scalar domain",
             )
         })?;
         let abi = attribute_abi(value_type);
         let target = model.target_name().as_str();
         let [open, value, close] = attribute_symbols(target)?;
-        let token = model_token_symbol(projection, prefix, model.id())?;
-        let clear_output = if abi.output_type == "type_bridge_byte_view_t" {
+        let token = model_token_symbol(projection, model.id())?;
+        let clear_output = if matches!(
+            abi.output_type,
+            "type_bridge_byte_view_t" | "type_bridge_float_view_t"
+        ) {
             "  if (out_value != NULL) {\n    out_value->data = NULL;\n    out_value->length = 0u;\n  }\n"
         } else {
             "  if (out_value != NULL) { *out_value = 0; }\n"
@@ -1507,6 +1521,11 @@ fn render_attribute_definitions(
         let byte_input = if abi.input_type == "type_bridge_byte_view_t" {
             format!(
                 "  {add_input}(alias_inputs, &alias_input_count,\n    TYPE_BRIDGE_GENERATED_INPUT_BYTES, input.data, input.length);\n"
+            )
+        } else if abi.input_type == "type_bridge_float_view_t" {
+            format!(
+                "  {add_input}(alias_inputs, &alias_input_count,\n    TYPE_BRIDGE_GENERATED_INPUT_BYTES, input.data, {});\n",
+                plan::float_bytes("input")
             )
         } else {
             String::new()
@@ -1600,20 +1619,20 @@ fn projected_attribute_model<'a>(
     value: &ProjectedTypeRef,
 ) -> Result<&'a ModelProjection, Diagnostic> {
     let ProjectedTypeRef::Model(value) = value else {
-        return Err(invalid(
-            "c_emitter_entity_field_not_nominal",
+        return Err(Diagnostic::new(
+            ErrorCode::C_EMITTER_ENTITY_FIELD_NOT_NOMINAL,
             "projected C entity fields must use nominal attribute models",
         ));
     };
     if value.id().kind() != TypeKind::Attribute {
-        return Err(invalid(
-            "c_emitter_entity_field_not_attribute",
+        return Err(Diagnostic::new(
+            ErrorCode::C_EMITTER_ENTITY_FIELD_NOT_ATTRIBUTE,
             "projected C entity fields must reference attribute models",
         ));
     }
     projection.models().get(value.id()).ok_or_else(|| {
-        invalid(
-            "c_emitter_entity_attribute_missing",
+        Diagnostic::new(
+            ErrorCode::C_EMITTER_ENTITY_ATTRIBUTE_MISSING,
             "projected C entity field references an absent attribute model",
         )
     })
@@ -1629,16 +1648,15 @@ fn projected_member_suffix<'a>(
         .and_then(|value| value.strip_prefix('_'))
         .filter(|value| !value.is_empty())
         .ok_or_else(|| {
-            invalid(
-                "c_emitter_invalid_member_identifier",
+            Diagnostic::new(
+                ErrorCode::C_EMITTER_INVALID_MEMBER_IDENTIFIER,
                 "projected C member name is outside the configured symbol prefix",
             )
         })
 }
 
 fn field_token_symbol(
-    projection: &RuntimeProjection,
-    prefix: &str,
+    projection: &CProjection<'_>,
     owner: &type_bridge_contract::id::TypeId,
     field: &OwnsFactId,
 ) -> Result<String, Diagnostic> {
@@ -1648,12 +1666,33 @@ fn field_token_symbol(
             field: field.clone(),
         })
         .ok_or_else(|| {
-            invalid(
-                "c_emitter_missing_field_token",
+            Diagnostic::new(
+                ErrorCode::C_EMITTER_MISSING_FIELD_TOKEN,
                 "projected C field has no deterministic field-token ordinal",
             )
         })?;
-    Ok(projected_token_symbol(prefix, "field", ordinal))
+    Ok(projection.token_names[&(ProjectedTokenKind::Field, ordinal)].clone())
+}
+
+fn field_domain(
+    projection: &RuntimeProjection,
+    field: &type_bridge_contract::projection::FieldTokenProjection,
+) -> Result<ValueTypeTag, Diagnostic> {
+    let attribute = projection
+        .models()
+        .get(&attribute_type_id(field.id())?)
+        .ok_or_else(|| {
+            Diagnostic::new(
+                ErrorCode::C_EMITTER_QUERY_FIELD_ATTRIBUTE_MISSING,
+                "projected query field attribute is absent",
+            )
+        })?;
+    attribute.declaration().value_type().ok_or_else(|| {
+        Diagnostic::new(
+            ErrorCode::C_EMITTER_QUERY_FIELD_DOMAIN_MISSING,
+            "projected query field has no scalar domain",
+        )
+    })
 }
 
 fn attribute_type_id(field: &OwnsFactId) -> Result<type_bridge_contract::id::TypeId, Diagnostic> {
@@ -1743,8 +1782,8 @@ fn entity_reference_symbols(
     ];
     for field in model.reference_read().key_fields() {
         let projected = model.query_tokens().fields().get(field).ok_or_else(|| {
-            invalid(
-                "c_emitter_reference_key_missing",
+            Diagnostic::new(
+                ErrorCode::C_EMITTER_REFERENCE_KEY_MISSING,
                 "projected C reference key is absent from query fields",
             )
         })?;
@@ -1760,8 +1799,8 @@ fn entity_reference_symbols(
     }
     for field in model.reference_read().key_fields() {
         let projected = model.query_tokens().fields().get(field).ok_or_else(|| {
-            invalid(
-                "c_emitter_reference_key_missing",
+            Diagnostic::new(
+                ErrorCode::C_EMITTER_REFERENCE_KEY_MISSING,
                 "projected C reference key is absent from query fields",
             )
         })?;
@@ -1792,8 +1831,8 @@ fn entity_complete_symbols(
             .fields()
             .get(field.token())
             .ok_or_else(|| {
-                invalid(
-                    "c_emitter_complete_field_missing",
+                Diagnostic::new(
+                    ErrorCode::C_EMITTER_COMPLETE_FIELD_MISSING,
                     "projected C complete field is absent from query fields",
                 )
             })?;
@@ -1814,8 +1853,8 @@ fn entity_complete_symbols(
             .roles()
             .get(role.role())
             .ok_or_else(|| {
-                invalid(
-                    "c_emitter_complete_role_missing",
+                Diagnostic::new(
+                    ErrorCode::C_EMITTER_COMPLETE_ROLE_MISSING,
                     "projected C complete role is absent from query role tokens",
                 )
             })?;
@@ -1831,790 +1870,6 @@ fn entity_complete_symbols(
         }
     }
     Ok(symbols)
-}
-
-fn entity_crud_symbol(model: &ModelProjection, suffix: &str) -> Result<String, Diagnostic> {
-    generated_symbol(model.target_name().as_str(), suffix)
-}
-
-fn entity_crud_symbols(model: &ModelProjection) -> Result<Vec<String>, Diagnostic> {
-    if model.create().target_name().is_none() {
-        return Ok(Vec::new());
-    }
-    let mut symbols = Vec::new();
-    for scope in ["database", "read_transaction", "write_transaction"] {
-        if scope != "read_transaction" && model.create().target_name().is_some() {
-            for operation in ["insert", "put"] {
-                symbols.push(entity_crud_symbol(model, &format!("{scope}_{operation}"))?);
-            }
-        }
-        symbols.push(entity_crud_symbol(model, &format!("{scope}_get_by_iid"))?);
-        if scope != "read_transaction" && model.create().target_name().is_some() {
-            symbols.push(entity_crud_symbol(model, &format!("{scope}_update"))?);
-        }
-        if scope != "read_transaction" {
-            symbols.push(entity_crud_symbol(
-                model,
-                &format!("{scope}_delete_by_iid"),
-            )?);
-        }
-        symbols.push(entity_crud_symbol(model, &format!("{scope}_count"))?);
-    }
-    Ok(symbols)
-}
-
-#[derive(Clone, Copy)]
-struct SuccessorBatchOperation {
-    name: &'static str,
-    constant: &'static str,
-    needs_iid: bool,
-    needs_create: bool,
-    has_thing_result: bool,
-}
-
-const SUCCESSOR_BATCH_OPERATIONS: [SuccessorBatchOperation; 4] = [
-    SuccessorBatchOperation {
-        name: "insert",
-        constant: "TYPE_BRIDGE_PROJECTED_BATCH_OPERATION_INSERT",
-        needs_iid: false,
-        needs_create: true,
-        has_thing_result: true,
-    },
-    SuccessorBatchOperation {
-        name: "put",
-        constant: "TYPE_BRIDGE_PROJECTED_BATCH_OPERATION_PUT",
-        needs_iid: false,
-        needs_create: true,
-        has_thing_result: true,
-    },
-    SuccessorBatchOperation {
-        name: "update",
-        constant: "TYPE_BRIDGE_PROJECTED_BATCH_OPERATION_UPDATE",
-        needs_iid: true,
-        needs_create: true,
-        has_thing_result: true,
-    },
-    SuccessorBatchOperation {
-        name: "delete",
-        constant: "TYPE_BRIDGE_PROJECTED_BATCH_OPERATION_DELETE",
-        needs_iid: true,
-        needs_create: false,
-        has_thing_result: false,
-    },
-];
-
-fn model_has_reference_key(model: &ModelProjection) -> bool {
-    !model.reference_read().key_fields().is_empty()
-}
-
-fn successor_batch_operations(model: &ModelProjection) -> Vec<SuccessorBatchOperation> {
-    if model.create().target_name().is_none() {
-        return Vec::new();
-    }
-    SUCCESSOR_BATCH_OPERATIONS
-        .into_iter()
-        .filter(|operation| operation.name != "put" || model_has_reference_key(model))
-        .collect()
-}
-
-fn successor_batch_type_names(
-    model: &ModelProjection,
-    operation: SuccessorBatchOperation,
-) -> Result<[String; 3], Diagnostic> {
-    let target = model.target_name().as_str();
-    Ok([
-        generated_symbol(target, &format!("{}_batch_builder", operation.name))?,
-        generated_symbol(target, &format!("{}_batch", operation.name))?,
-        generated_symbol(target, &format!("{}_batch_result", operation.name))?,
-    ])
-}
-
-fn successor_crud_symbols(model: &ModelProjection) -> Result<Vec<String>, Diagnostic> {
-    if model.create().target_name().is_none() {
-        return Ok(Vec::new());
-    }
-    let mut symbols = Vec::new();
-    for scope in ["database", "read_transaction", "write_transaction"] {
-        if scope != "read_transaction" {
-            symbols.push(entity_crud_symbol(model, &format!("{scope}_insert_v2"))?);
-            if model_has_reference_key(model) {
-                symbols.push(entity_crud_symbol(model, &format!("{scope}_put_v2"))?);
-            }
-        }
-        symbols.push(entity_crud_symbol(
-            model,
-            &format!("{scope}_get_by_iid_v2"),
-        )?);
-        if scope != "read_transaction" {
-            symbols.push(entity_crud_symbol(model, &format!("{scope}_update_v2"))?);
-            symbols.push(entity_crud_symbol(
-                model,
-                &format!("{scope}_delete_by_iid_v2"),
-            )?);
-        }
-        symbols.push(entity_crud_symbol(model, &format!("{scope}_count_v2"))?);
-    }
-    Ok(symbols)
-}
-
-fn successor_batch_function_names(
-    model: &ModelProjection,
-    operation: SuccessorBatchOperation,
-) -> Result<Vec<String>, Diagnostic> {
-    let target = model.target_name().as_str();
-    let operation_name = operation.name;
-    let mut symbols = vec![
-        generated_symbol(target, &format!("{operation_name}_batch_builder_open"))?,
-        generated_symbol(target, &format!("{operation_name}_batch_builder_add"))?,
-        generated_symbol(target, &format!("{operation_name}_batch_builder_finish"))?,
-        generated_symbol(target, &format!("{operation_name}_batch_builder_close"))?,
-        generated_symbol(target, &format!("{operation_name}_batch_close"))?,
-        generated_symbol(target, &format!("database_{operation_name}_batch_execute"))?,
-        generated_symbol(
-            target,
-            &format!("write_transaction_{operation_name}_batch_execute"),
-        )?,
-        generated_symbol(target, &format!("{operation_name}_batch_result_count"))?,
-    ];
-    if operation.has_thing_result {
-        symbols.push(generated_symbol(
-            target,
-            &format!("{operation_name}_batch_result_thing_at"),
-        )?);
-    }
-    symbols.push(generated_symbol(
-        target,
-        &format!("{operation_name}_batch_result_close"),
-    )?);
-    Ok(symbols)
-}
-
-fn render_successor_model_api(
-    output: &mut String,
-    projection: &RuntimeProjection,
-    prefix: &str,
-) -> Result<(), Diagnostic> {
-    output.push_str("\n/* Policy-aware nominal data operations. */\n");
-    for model in projection.models().values().filter(|model| {
-        matches!(model.id().kind(), TypeKind::Entity | TypeKind::Relation)
-            && model.create().target_name().is_some()
-    }) {
-        let kind = match model.id().kind() {
-            TypeKind::Entity => "entity",
-            TypeKind::Relation => "relation",
-            _ => unreachable!(),
-        };
-        render_successor_model_crud(output, projection, model, prefix, kind)?;
-        for operation in successor_batch_operations(model) {
-            render_successor_model_batch(output, projection, model, prefix, operation)?;
-        }
-    }
-    Ok(())
-}
-
-fn render_successor_model_crud(
-    output: &mut String,
-    projection: &RuntimeProjection,
-    model: &ModelProjection,
-    prefix: &str,
-    kind: &str,
-) -> Result<(), Diagnostic> {
-    let create = model
-        .create()
-        .target_name()
-        .expect("successor CRUD is emitted only for constructible models")
-        .as_str();
-    let target = model.target_name().as_str();
-    let model_token = model_token_symbol(projection, prefix, model.id())?;
-    let [add_input, preflight] = generated_alias_helper_symbols(prefix)?;
-    for (scope, owner) in [
-        ("database", "type_bridge_database_t"),
-        ("read_transaction", "type_bridge_read_transaction_t"),
-        ("write_transaction", "type_bridge_write_transaction_t"),
-    ] {
-        let owner_kind = match scope {
-            "database" => "TYPE_BRIDGE_GENERATED_INPUT_DATABASE",
-            "read_transaction" => "TYPE_BRIDGE_GENERATED_INPUT_READ_TRANSACTION",
-            "write_transaction" => "TYPE_BRIDGE_GENERATED_INPUT_WRITE_TRANSACTION",
-            _ => unreachable!(),
-        };
-        if scope != "read_transaction" {
-            for operation in ["insert", "put"] {
-                if operation == "put" && !model_has_reference_key(model) {
-                    continue;
-                }
-                let symbol = entity_crud_symbol(model, &format!("{scope}_{operation}_v2"))?;
-                let runtime = format!("type_bridge_{scope}_{kind}_{operation}_v2");
-                let _ = write!(
-                    output,
-                    "static inline type_bridge_status_t TYPE_BRIDGE_CALL {symbol}(\n\
-                       const {owner} *owner, const {create} *create,\n\
-                       const type_bridge_query_execution_limits_v1_t *limits,\n\
-                       const type_bridge_cancellation_t *cancellation,\n\
-                       {target} **out_entity,\n\
-                       type_bridge_execution_diagnostics_t **out_diagnostics) {{\n\
-                       type_bridge_projected_thing_t *generic_entity = NULL;\n\
-                       type_bridge_generated_opaque_input_v1_t alias_inputs[5];\n\
-                       size_t alias_input_count = 0u;\n\
-                       type_bridge_status_t status;\n\
-                       {add_input}(alias_inputs, &alias_input_count,\n\
-                           {owner_kind}, owner, 1u);\n\
-                       {add_input}(alias_inputs, &alias_input_count,\n\
-                           TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_TOKEN, &{model_token}, 1u);\n\
-                       {add_input}(alias_inputs, &alias_input_count,\n\
-                           TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_CREATE, create, 1u);\n\
-                       {add_input}(alias_inputs, &alias_input_count,\n\
-                           TYPE_BRIDGE_GENERATED_INPUT_BYTES, limits, sizeof(*limits));\n\
-                       {add_input}(alias_inputs, &alias_input_count,\n\
-                           TYPE_BRIDGE_GENERATED_INPUT_CANCELLATION, cancellation, 1u);\n\
-                       status = {preflight}(alias_inputs, alias_input_count,\n\
-                           out_entity, sizeof(*out_entity),\n\
-                           out_diagnostics, sizeof(*out_diagnostics));\n\
-                       if (status != TYPE_BRIDGE_STATUS_OK) {{ return status; }}\n\
-                       if (out_entity != NULL) {{ *out_entity = NULL; }}\n\
-                       if (out_diagnostics != NULL) {{ *out_diagnostics = NULL; }}\n\
-                       if (out_entity == NULL || out_diagnostics == NULL) {{\n\
-                         return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;\n\
-                       }}\n\
-                       status = {runtime}(owner, &{model_token},\n\
-                           (const type_bridge_projected_create_t *)create, limits, cancellation,\n\
-                           &generic_entity, out_diagnostics);\n\
-                       if (status == TYPE_BRIDGE_STATUS_OK) {{\n\
-                         *out_entity = ({target} *)generic_entity;\n\
-                       }}\n\
-                       return status;\n\
-                     }}\n"
-                );
-            }
-        }
-
-        let get = entity_crud_symbol(model, &format!("{scope}_get_by_iid_v2"))?;
-        let runtime_get = format!("type_bridge_{scope}_{kind}_get_by_iid_v2");
-        let _ = write!(
-            output,
-            "static inline type_bridge_status_t TYPE_BRIDGE_CALL {get}(\n\
-               const {owner} *owner, type_bridge_byte_view_t iid,\n\
-               const type_bridge_query_execution_limits_v1_t *limits,\n\
-               const type_bridge_cancellation_t *cancellation,\n\
-               {target} **out_entity,\n\
-               type_bridge_execution_diagnostics_t **out_diagnostics) {{\n\
-               type_bridge_projected_thing_t *generic_entity = NULL;\n\
-               type_bridge_generated_opaque_input_v1_t alias_inputs[5];\n\
-               size_t alias_input_count = 0u;\n\
-               type_bridge_status_t status;\n\
-               {add_input}(alias_inputs, &alias_input_count,\n\
-                   {owner_kind}, owner, 1u);\n\
-               {add_input}(alias_inputs, &alias_input_count,\n\
-                   TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_TOKEN, &{model_token}, 1u);\n\
-               {add_input}(alias_inputs, &alias_input_count,\n\
-                   TYPE_BRIDGE_GENERATED_INPUT_BYTES, iid.data, iid.length);\n\
-               {add_input}(alias_inputs, &alias_input_count,\n\
-                   TYPE_BRIDGE_GENERATED_INPUT_BYTES, limits, sizeof(*limits));\n\
-               {add_input}(alias_inputs, &alias_input_count,\n\
-                   TYPE_BRIDGE_GENERATED_INPUT_CANCELLATION, cancellation, 1u);\n\
-               status = {preflight}(alias_inputs, alias_input_count,\n\
-                   out_entity, sizeof(*out_entity),\n\
-                   out_diagnostics, sizeof(*out_diagnostics));\n\
-               if (status != TYPE_BRIDGE_STATUS_OK) {{ return status; }}\n\
-               if (out_entity != NULL) {{ *out_entity = NULL; }}\n\
-               if (out_diagnostics != NULL) {{ *out_diagnostics = NULL; }}\n\
-               if (out_entity == NULL || out_diagnostics == NULL) {{\n\
-                 return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;\n\
-               }}\n\
-               status = {runtime_get}(owner, &{model_token}, iid, limits, cancellation,\n\
-                   &generic_entity, out_diagnostics);\n\
-               if (status == TYPE_BRIDGE_STATUS_OK) {{\n\
-                 *out_entity = ({target} *)generic_entity;\n\
-               }}\n\
-               return status;\n\
-             }}\n"
-        );
-
-        if scope != "read_transaction" {
-            let update = entity_crud_symbol(model, &format!("{scope}_update_v2"))?;
-            let runtime_update = format!("type_bridge_{scope}_{kind}_update_v2");
-            let _ = write!(
-                output,
-                "static inline type_bridge_status_t TYPE_BRIDGE_CALL {update}(\n\
-                   const {owner} *owner, type_bridge_byte_view_t iid,\n\
-                   const {create} *replacement,\n\
-                   const type_bridge_query_execution_limits_v1_t *limits,\n\
-                   const type_bridge_cancellation_t *cancellation,\n\
-                   {target} **out_entity,\n\
-                   type_bridge_execution_diagnostics_t **out_diagnostics) {{\n\
-                   type_bridge_projected_thing_t *generic_entity = NULL;\n\
-                   type_bridge_generated_opaque_input_v1_t alias_inputs[6];\n\
-                   size_t alias_input_count = 0u;\n\
-                   type_bridge_status_t status;\n\
-                   {add_input}(alias_inputs, &alias_input_count,\n\
-                       {owner_kind}, owner, 1u);\n\
-                   {add_input}(alias_inputs, &alias_input_count,\n\
-                       TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_TOKEN, &{model_token}, 1u);\n\
-                   {add_input}(alias_inputs, &alias_input_count,\n\
-                       TYPE_BRIDGE_GENERATED_INPUT_BYTES, iid.data, iid.length);\n\
-                   {add_input}(alias_inputs, &alias_input_count,\n\
-                       TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_CREATE, replacement, 1u);\n\
-                   {add_input}(alias_inputs, &alias_input_count,\n\
-                       TYPE_BRIDGE_GENERATED_INPUT_BYTES, limits, sizeof(*limits));\n\
-                   {add_input}(alias_inputs, &alias_input_count,\n\
-                       TYPE_BRIDGE_GENERATED_INPUT_CANCELLATION, cancellation, 1u);\n\
-                   status = {preflight}(alias_inputs, alias_input_count,\n\
-                       out_entity, sizeof(*out_entity),\n\
-                       out_diagnostics, sizeof(*out_diagnostics));\n\
-                   if (status != TYPE_BRIDGE_STATUS_OK) {{ return status; }}\n\
-                   if (out_entity != NULL) {{ *out_entity = NULL; }}\n\
-                   if (out_diagnostics != NULL) {{ *out_diagnostics = NULL; }}\n\
-                   if (out_entity == NULL || out_diagnostics == NULL) {{\n\
-                     return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;\n\
-                   }}\n\
-                   status = {runtime_update}(owner, &{model_token}, iid,\n\
-                       (const type_bridge_projected_create_t *)replacement, limits, cancellation,\n\
-                       &generic_entity, out_diagnostics);\n\
-                   if (status == TYPE_BRIDGE_STATUS_OK) {{\n\
-                     *out_entity = ({target} *)generic_entity;\n\
-                   }}\n\
-                   return status;\n\
-                 }}\n"
-            );
-
-            let delete = entity_crud_symbol(model, &format!("{scope}_delete_by_iid_v2"))?;
-            let runtime_delete = format!("type_bridge_{scope}_{kind}_delete_by_iid_v2");
-            let _ = write!(
-                output,
-                "static inline type_bridge_status_t TYPE_BRIDGE_CALL {delete}(\n\
-                   const {owner} *owner, type_bridge_byte_view_t iid,\n\
-                   const type_bridge_query_execution_limits_v1_t *limits,\n\
-                   const type_bridge_cancellation_t *cancellation,\n\
-                   type_bridge_execution_diagnostics_t **out_diagnostics) {{\n\
-                   type_bridge_generated_opaque_input_v1_t alias_inputs[5];\n\
-                   size_t alias_input_count = 0u;\n\
-                   type_bridge_status_t status;\n\
-                   {add_input}(alias_inputs, &alias_input_count,\n\
-                       {owner_kind}, owner, 1u);\n\
-                   {add_input}(alias_inputs, &alias_input_count,\n\
-                       TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_TOKEN, &{model_token}, 1u);\n\
-                   {add_input}(alias_inputs, &alias_input_count,\n\
-                       TYPE_BRIDGE_GENERATED_INPUT_BYTES, iid.data, iid.length);\n\
-                   {add_input}(alias_inputs, &alias_input_count,\n\
-                       TYPE_BRIDGE_GENERATED_INPUT_BYTES, limits, sizeof(*limits));\n\
-                   {add_input}(alias_inputs, &alias_input_count,\n\
-                       TYPE_BRIDGE_GENERATED_INPUT_CANCELLATION, cancellation, 1u);\n\
-                   status = {preflight}(alias_inputs, alias_input_count,\n\
-                       out_diagnostics, sizeof(*out_diagnostics), NULL, 0u);\n\
-                   if (status != TYPE_BRIDGE_STATUS_OK) {{ return status; }}\n\
-                   if (out_diagnostics != NULL) {{ *out_diagnostics = NULL; }}\n\
-                   if (out_diagnostics == NULL) {{\n\
-                     return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;\n\
-                   }}\n\
-                   return {runtime_delete}(owner, &{model_token}, iid, limits, cancellation,\n\
-                       out_diagnostics);\n\
-                 }}\n"
-            );
-        }
-
-        let count = entity_crud_symbol(model, &format!("{scope}_count_v2"))?;
-        let runtime_count = format!("type_bridge_{scope}_{kind}_count_v2");
-        let _ = write!(
-            output,
-            "static inline type_bridge_status_t TYPE_BRIDGE_CALL {count}(\n\
-               const {owner} *owner,\n\
-               const type_bridge_query_execution_limits_v1_t *limits,\n\
-               const type_bridge_cancellation_t *cancellation, uint64_t *out_count,\n\
-               type_bridge_execution_diagnostics_t **out_diagnostics) {{\n\
-               type_bridge_generated_opaque_input_v1_t alias_inputs[4];\n\
-               size_t alias_input_count = 0u;\n\
-               type_bridge_status_t status;\n\
-               {add_input}(alias_inputs, &alias_input_count,\n\
-                   {owner_kind}, owner, 1u);\n\
-               {add_input}(alias_inputs, &alias_input_count,\n\
-                   TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_TOKEN, &{model_token}, 1u);\n\
-               {add_input}(alias_inputs, &alias_input_count,\n\
-                   TYPE_BRIDGE_GENERATED_INPUT_BYTES, limits, sizeof(*limits));\n\
-               {add_input}(alias_inputs, &alias_input_count,\n\
-                   TYPE_BRIDGE_GENERATED_INPUT_CANCELLATION, cancellation, 1u);\n\
-               status = {preflight}(alias_inputs, alias_input_count,\n\
-                   out_count, sizeof(*out_count),\n\
-                   out_diagnostics, sizeof(*out_diagnostics));\n\
-               if (status != TYPE_BRIDGE_STATUS_OK) {{ return status; }}\n\
-               if (out_count != NULL) {{ *out_count = 0u; }}\n\
-               if (out_diagnostics != NULL) {{ *out_diagnostics = NULL; }}\n\
-               if (out_count == NULL || out_diagnostics == NULL) {{\n\
-                 return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;\n\
-               }}\n\
-               return {runtime_count}(owner, &{model_token}, limits, cancellation,\n\
-                   out_count, out_diagnostics);\n\
-             }}\n"
-        );
-    }
-    Ok(())
-}
-
-fn render_successor_model_batch(
-    output: &mut String,
-    projection: &RuntimeProjection,
-    model: &ModelProjection,
-    prefix: &str,
-    operation: SuccessorBatchOperation,
-) -> Result<(), Diagnostic> {
-    let [builder, batch, result] = successor_batch_type_names(model, operation)?;
-    let functions = successor_batch_function_names(model, operation)?;
-    let mut function = functions.iter();
-    let open = function.next().expect("batch open symbol exists");
-    let add = function.next().expect("batch add symbol exists");
-    let finish = function.next().expect("batch finish symbol exists");
-    let builder_close = function.next().expect("batch builder close symbol exists");
-    let batch_close = function.next().expect("batch close symbol exists");
-    let database_execute = function.next().expect("database execute symbol exists");
-    let transaction_execute = function.next().expect("transaction execute symbol exists");
-    let count = function.next().expect("batch result count symbol exists");
-    let thing_at = operation
-        .has_thing_result
-        .then(|| function.next().expect("batch result thing symbol exists"));
-    let result_close = function.next().expect("batch result close symbol exists");
-    debug_assert!(function.next().is_none());
-    let model_token = model_token_symbol(projection, prefix, model.id())?;
-    let target = model.target_name().as_str();
-    let create = model
-        .create()
-        .target_name()
-        .expect("batch API is emitted only for constructible models")
-        .as_str();
-    let [add_input, preflight] = generated_alias_helper_symbols(prefix)?;
-
-    let _ = write!(
-        output,
-        "\nstatic inline type_bridge_status_t TYPE_BRIDGE_CALL {open}(\n\
-           const type_bridge_schema_package_t *package,\n\
-           const type_bridge_query_execution_limits_v1_t *construction_limits,\n\
-           const type_bridge_cancellation_t *cancellation, {builder} **out_builder,\n\
-           type_bridge_execution_diagnostics_t **out_diagnostics) {{\n\
-           type_bridge_projected_batch_builder_t *generic_builder = NULL;\n\
-           type_bridge_generated_opaque_input_v1_t alias_inputs[4];\n\
-           size_t alias_input_count = 0u;\n\
-           type_bridge_status_t status;\n\
-           {add_input}(alias_inputs, &alias_input_count,\n\
-               TYPE_BRIDGE_GENERATED_INPUT_SCHEMA_PACKAGE, package, 1u);\n\
-           {add_input}(alias_inputs, &alias_input_count,\n\
-               TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_TOKEN, &{model_token}, 1u);\n\
-           {add_input}(alias_inputs, &alias_input_count,\n\
-               TYPE_BRIDGE_GENERATED_INPUT_BYTES, construction_limits,\n\
-               sizeof(*construction_limits));\n\
-           {add_input}(alias_inputs, &alias_input_count,\n\
-               TYPE_BRIDGE_GENERATED_INPUT_CANCELLATION, cancellation, 1u);\n\
-           status = {preflight}(alias_inputs, alias_input_count,\n\
-               out_builder, sizeof(*out_builder),\n\
-               out_diagnostics, sizeof(*out_diagnostics));\n\
-           if (status != TYPE_BRIDGE_STATUS_OK) {{ return status; }}\n\
-           if (out_builder != NULL) {{ *out_builder = NULL; }}\n\
-           if (out_diagnostics != NULL) {{ *out_diagnostics = NULL; }}\n\
-           if (out_builder == NULL || out_diagnostics == NULL) {{\n\
-             return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;\n\
-           }}\n\
-           status = type_bridge_projected_batch_builder_open_v1(\n\
-               package, &{model_token}, {operation_constant}, construction_limits, cancellation,\n\
-               &generic_builder, out_diagnostics);\n\
-           if (status == TYPE_BRIDGE_STATUS_OK) {{\n\
-             *out_builder = ({builder} *)generic_builder;\n\
-           }}\n\
-           return status;\n\
-         }}\n",
-        operation_constant = operation.constant,
-    );
-
-    match (operation.needs_iid, operation.needs_create) {
-        (false, true) => {
-            let _ = write!(
-                output,
-                "static inline type_bridge_status_t TYPE_BRIDGE_CALL {add}(\n\
-                   {builder} *builder, const {create} *create,\n\
-                   type_bridge_execution_diagnostics_t **out_diagnostics) {{\n\
-                   const type_bridge_byte_view_t iid = {{ NULL, 0u }};\n\
-                   type_bridge_generated_opaque_input_v1_t alias_inputs[2];\n\
-                   size_t alias_input_count = 0u;\n\
-                   type_bridge_status_t status;\n\
-                   {add_input}(alias_inputs, &alias_input_count,\n\
-                       TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_BATCH_BUILDER, builder, 1u);\n\
-                   {add_input}(alias_inputs, &alias_input_count,\n\
-                       TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_CREATE, create, 1u);\n\
-                   status = {preflight}(alias_inputs, alias_input_count,\n\
-                       out_diagnostics, sizeof(*out_diagnostics), NULL, 0u);\n\
-                   if (status != TYPE_BRIDGE_STATUS_OK) {{ return status; }}\n\
-                   if (out_diagnostics != NULL) {{ *out_diagnostics = NULL; }}\n\
-                   if (out_diagnostics == NULL) {{\n\
-                     return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;\n\
-                   }}\n\
-                   return type_bridge_projected_batch_builder_add_v1(\n\
-                       (type_bridge_projected_batch_builder_t *)builder, iid,\n\
-                       (const type_bridge_projected_create_t *)create, out_diagnostics);\n\
-                 }}\n"
-            );
-        }
-        (true, true) => {
-            let _ = write!(
-                output,
-                "static inline type_bridge_status_t TYPE_BRIDGE_CALL {add}(\n\
-                   {builder} *builder, type_bridge_byte_view_t iid,\n\
-                   const {create} *replacement,\n\
-                   type_bridge_execution_diagnostics_t **out_diagnostics) {{\n\
-                   type_bridge_generated_opaque_input_v1_t alias_inputs[3];\n\
-                   size_t alias_input_count = 0u;\n\
-                   type_bridge_status_t status;\n\
-                   {add_input}(alias_inputs, &alias_input_count,\n\
-                       TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_BATCH_BUILDER, builder, 1u);\n\
-                   {add_input}(alias_inputs, &alias_input_count,\n\
-                       TYPE_BRIDGE_GENERATED_INPUT_BYTES, iid.data, iid.length);\n\
-                   {add_input}(alias_inputs, &alias_input_count,\n\
-                       TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_CREATE, replacement, 1u);\n\
-                   status = {preflight}(alias_inputs, alias_input_count,\n\
-                       out_diagnostics, sizeof(*out_diagnostics), NULL, 0u);\n\
-                   if (status != TYPE_BRIDGE_STATUS_OK) {{ return status; }}\n\
-                   if (out_diagnostics != NULL) {{ *out_diagnostics = NULL; }}\n\
-                   if (out_diagnostics == NULL) {{\n\
-                     return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;\n\
-                   }}\n\
-                   return type_bridge_projected_batch_builder_add_v1(\n\
-                       (type_bridge_projected_batch_builder_t *)builder, iid,\n\
-                       (const type_bridge_projected_create_t *)replacement, out_diagnostics);\n\
-                 }}\n"
-            );
-        }
-        (true, false) => {
-            let _ = write!(
-                output,
-                "static inline type_bridge_status_t TYPE_BRIDGE_CALL {add}(\n\
-                   {builder} *builder, type_bridge_byte_view_t iid,\n\
-                   type_bridge_execution_diagnostics_t **out_diagnostics) {{\n\
-                   type_bridge_generated_opaque_input_v1_t alias_inputs[2];\n\
-                   size_t alias_input_count = 0u;\n\
-                   type_bridge_status_t status;\n\
-                   {add_input}(alias_inputs, &alias_input_count,\n\
-                       TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_BATCH_BUILDER, builder, 1u);\n\
-                   {add_input}(alias_inputs, &alias_input_count,\n\
-                       TYPE_BRIDGE_GENERATED_INPUT_BYTES, iid.data, iid.length);\n\
-                   status = {preflight}(alias_inputs, alias_input_count,\n\
-                       out_diagnostics, sizeof(*out_diagnostics), NULL, 0u);\n\
-                   if (status != TYPE_BRIDGE_STATUS_OK) {{ return status; }}\n\
-                   if (out_diagnostics != NULL) {{ *out_diagnostics = NULL; }}\n\
-                   if (out_diagnostics == NULL) {{\n\
-                     return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;\n\
-                   }}\n\
-                   return type_bridge_projected_batch_builder_add_v1(\n\
-                       (type_bridge_projected_batch_builder_t *)builder, iid, NULL,\n\
-                       out_diagnostics);\n\
-                 }}\n"
-            );
-        }
-        (false, false) => unreachable!(),
-    }
-
-    let _ = write!(
-        output,
-        "static inline type_bridge_status_t TYPE_BRIDGE_CALL {finish}(\n\
-           {builder} **builder, {batch} **out_batch,\n\
-           type_bridge_execution_diagnostics_t **out_diagnostics) {{\n\
-           type_bridge_projected_batch_builder_t *generic_builder =\n\
-               builder == NULL ? NULL : (type_bridge_projected_batch_builder_t *)*builder;\n\
-           type_bridge_projected_batch_t *generic_batch = NULL;\n\
-           type_bridge_generated_opaque_input_v1_t alias_inputs[3];\n\
-           size_t alias_input_count = 0u;\n\
-           type_bridge_status_t status;\n\
-           {add_input}(alias_inputs, &alias_input_count,\n\
-               TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_BATCH_BUILDER, generic_builder, 1u);\n\
-           status = {preflight}(alias_inputs, alias_input_count,\n\
-               builder, sizeof(*builder), out_batch, sizeof(*out_batch));\n\
-           if (status != TYPE_BRIDGE_STATUS_OK) {{ return status; }}\n\
-           alias_input_count = 0u;\n\
-           {add_input}(alias_inputs, &alias_input_count,\n\
-               TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_BATCH_BUILDER, generic_builder, 1u);\n\
-           {add_input}(alias_inputs, &alias_input_count,\n\
-               TYPE_BRIDGE_GENERATED_INPUT_BYTES, builder, sizeof(*builder));\n\
-           {add_input}(alias_inputs, &alias_input_count,\n\
-               TYPE_BRIDGE_GENERATED_INPUT_BYTES, out_batch, sizeof(*out_batch));\n\
-           status = {preflight}(alias_inputs, alias_input_count,\n\
-               out_diagnostics, sizeof(*out_diagnostics), NULL, 0u);\n\
-           if (status != TYPE_BRIDGE_STATUS_OK) {{ return status; }}\n\
-           if (out_batch != NULL) {{ *out_batch = NULL; }}\n\
-           if (out_diagnostics != NULL) {{ *out_diagnostics = NULL; }}\n\
-           if (builder == NULL || out_batch == NULL || out_diagnostics == NULL) {{\n\
-             return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;\n\
-           }}\n\
-           status = type_bridge_projected_batch_builder_finish(\n\
-               &generic_builder, &generic_batch, out_diagnostics);\n\
-           *builder = ({builder} *)generic_builder;\n\
-           if (status == TYPE_BRIDGE_STATUS_OK) {{\n\
-             *out_batch = ({batch} *)generic_batch;\n\
-           }}\n\
-           return status;\n\
-         }}\n\
-         static inline type_bridge_status_t TYPE_BRIDGE_CALL {builder_close}({builder} **builder) {{\n\
-           type_bridge_generated_opaque_input_v1_t alias_inputs[1];\n\
-           size_t alias_input_count = 0u;\n\
-           type_bridge_projected_batch_builder_t *generic_builder;\n\
-           type_bridge_status_t status;\n\
-           if (builder == NULL) {{ return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT; }}\n\
-           generic_builder = (type_bridge_projected_batch_builder_t *)*builder;\n\
-           {add_input}(alias_inputs, &alias_input_count,\n\
-               TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_BATCH_BUILDER, generic_builder, 1u);\n\
-           status = {preflight}(alias_inputs, alias_input_count,\n\
-               builder, sizeof(*builder), NULL, 0u);\n\
-           if (status != TYPE_BRIDGE_STATUS_OK) {{ return status; }}\n\
-           status = type_bridge_projected_batch_builder_close(&generic_builder);\n\
-           *builder = ({builder} *)generic_builder;\n\
-           return status;\n\
-         }}\n\
-         static inline type_bridge_status_t TYPE_BRIDGE_CALL {batch_close}({batch} **batch) {{\n\
-           type_bridge_generated_opaque_input_v1_t alias_inputs[1];\n\
-           size_t alias_input_count = 0u;\n\
-           type_bridge_projected_batch_t *generic_batch;\n\
-           type_bridge_status_t status;\n\
-           if (batch == NULL) {{ return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT; }}\n\
-           generic_batch = (type_bridge_projected_batch_t *)*batch;\n\
-           {add_input}(alias_inputs, &alias_input_count,\n\
-               TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_BATCH, generic_batch, 1u);\n\
-           status = {preflight}(alias_inputs, alias_input_count,\n\
-               batch, sizeof(*batch), NULL, 0u);\n\
-           if (status != TYPE_BRIDGE_STATUS_OK) {{ return status; }}\n\
-           status = type_bridge_projected_batch_close(&generic_batch);\n\
-           *batch = ({batch} *)generic_batch;\n\
-           return status;\n\
-         }}\n"
-    );
-
-    for (owner_type, owner_kind, execute, runtime) in [
-        (
-            "type_bridge_database_t",
-            "TYPE_BRIDGE_GENERATED_INPUT_DATABASE",
-            database_execute,
-            "type_bridge_database_projected_batch_execute_v1",
-        ),
-        (
-            "type_bridge_write_transaction_t",
-            "TYPE_BRIDGE_GENERATED_INPUT_WRITE_TRANSACTION",
-            transaction_execute,
-            "type_bridge_write_transaction_projected_batch_execute_v1",
-        ),
-    ] {
-        let _ = write!(
-            output,
-            "static inline type_bridge_status_t TYPE_BRIDGE_CALL {execute}(\n\
-               const {owner_type} *owner, const {batch} *batch,\n\
-               const type_bridge_query_execution_limits_v1_t *limits,\n\
-               const type_bridge_cancellation_t *cancellation, {result} **out_result,\n\
-               type_bridge_execution_diagnostics_t **out_diagnostics) {{\n\
-               type_bridge_projected_batch_result_t *generic_result = NULL;\n\
-               type_bridge_generated_opaque_input_v1_t alias_inputs[4];\n\
-               size_t alias_input_count = 0u;\n\
-               type_bridge_status_t status;\n\
-               {add_input}(alias_inputs, &alias_input_count,\n\
-                   {owner_kind}, owner, 1u);\n\
-               {add_input}(alias_inputs, &alias_input_count,\n\
-                   TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_BATCH, batch, 1u);\n\
-               {add_input}(alias_inputs, &alias_input_count,\n\
-                   TYPE_BRIDGE_GENERATED_INPUT_BYTES, limits, sizeof(*limits));\n\
-               {add_input}(alias_inputs, &alias_input_count,\n\
-                   TYPE_BRIDGE_GENERATED_INPUT_CANCELLATION, cancellation, 1u);\n\
-               status = {preflight}(alias_inputs, alias_input_count,\n\
-                   out_result, sizeof(*out_result),\n\
-                   out_diagnostics, sizeof(*out_diagnostics));\n\
-               if (status != TYPE_BRIDGE_STATUS_OK) {{ return status; }}\n\
-               if (out_result != NULL) {{ *out_result = NULL; }}\n\
-               if (out_diagnostics != NULL) {{ *out_diagnostics = NULL; }}\n\
-               if (out_result == NULL || out_diagnostics == NULL) {{\n\
-                 return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;\n\
-               }}\n\
-               status = {runtime}(owner, (const type_bridge_projected_batch_t *)batch,\n\
-                   limits, cancellation,\n\
-                   &generic_result, out_diagnostics);\n\
-               if (status == TYPE_BRIDGE_STATUS_OK) {{\n\
-                 *out_result = ({result} *)generic_result;\n\
-               }}\n\
-               return status;\n\
-             }}\n"
-        );
-    }
-
-    let _ = write!(
-        output,
-        "static inline type_bridge_status_t TYPE_BRIDGE_CALL {count}(\n\
-           const {result} *result, size_t *out_count,\n\
-           type_bridge_execution_diagnostics_t **out_diagnostics) {{\n\
-           type_bridge_generated_opaque_input_v1_t alias_inputs[2];\n\
-           size_t alias_input_count = 0u;\n\
-           type_bridge_status_t status;\n\
-           {add_input}(alias_inputs, &alias_input_count,\n\
-               TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_BATCH_RESULT, result, 1u);\n\
-           {add_input}(alias_inputs, &alias_input_count,\n\
-               TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_TOKEN, &{model_token}, 1u);\n\
-           status = {preflight}(alias_inputs, alias_input_count,\n\
-               out_count, sizeof(*out_count),\n\
-               out_diagnostics, sizeof(*out_diagnostics));\n\
-           if (status != TYPE_BRIDGE_STATUS_OK) {{ return status; }}\n\
-           if (out_count != NULL) {{ *out_count = 0u; }}\n\
-           if (out_diagnostics != NULL) {{ *out_diagnostics = NULL; }}\n\
-           if (out_count == NULL || out_diagnostics == NULL) {{\n\
-             return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;\n\
-           }}\n\
-           return type_bridge_projected_batch_result_count(\n\
-               (const type_bridge_projected_batch_result_t *)result, &{model_token},\n\
-               {operation_constant}, out_count, out_diagnostics);\n\
-         }}\n",
-        operation_constant = operation.constant,
-    );
-    if let Some(thing_at) = thing_at {
-        let _ = write!(
-            output,
-            "static inline type_bridge_status_t TYPE_BRIDGE_CALL {thing_at}(\n\
-               const {result} *result, size_t index, {target} **out_entity,\n\
-               type_bridge_execution_diagnostics_t **out_diagnostics) {{\n\
-               type_bridge_projected_thing_t *generic_entity = NULL;\n\
-               type_bridge_generated_opaque_input_v1_t alias_inputs[2];\n\
-               size_t alias_input_count = 0u;\n\
-               type_bridge_status_t status;\n\
-               {add_input}(alias_inputs, &alias_input_count,\n\
-                   TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_BATCH_RESULT, result, 1u);\n\
-               {add_input}(alias_inputs, &alias_input_count,\n\
-                   TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_TOKEN, &{model_token}, 1u);\n\
-               status = {preflight}(alias_inputs, alias_input_count,\n\
-                   out_entity, sizeof(*out_entity),\n\
-                   out_diagnostics, sizeof(*out_diagnostics));\n\
-               if (status != TYPE_BRIDGE_STATUS_OK) {{ return status; }}\n\
-               if (out_entity != NULL) {{ *out_entity = NULL; }}\n\
-               if (out_diagnostics != NULL) {{ *out_diagnostics = NULL; }}\n\
-               if (out_entity == NULL || out_diagnostics == NULL) {{\n\
-                 return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;\n\
-               }}\n\
-               status = type_bridge_projected_batch_result_thing_at(\n\
-                   (const type_bridge_projected_batch_result_t *)result, &{model_token},\n\
-                   {operation_constant}, index,\n\
-                   &generic_entity, out_diagnostics);\n\
-               if (status == TYPE_BRIDGE_STATUS_OK) {{\n\
-                 *out_entity = ({target} *)generic_entity;\n\
-               }}\n\
-               return status;\n\
-             }}\n",
-            operation_constant = operation.constant,
-        );
-    }
-    let _ = write!(
-        output,
-        "static inline type_bridge_status_t TYPE_BRIDGE_CALL {result_close}({result} **result) {{\n\
-           type_bridge_generated_opaque_input_v1_t alias_inputs[1];\n\
-           size_t alias_input_count = 0u;\n\
-           type_bridge_projected_batch_result_t *generic_result;\n\
-           type_bridge_status_t status;\n\
-           if (result == NULL) {{ return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT; }}\n\
-           generic_result = (type_bridge_projected_batch_result_t *)*result;\n\
-           {add_input}(alias_inputs, &alias_input_count,\n\
-               TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_BATCH_RESULT, generic_result, 1u);\n\
-           status = {preflight}(alias_inputs, alias_input_count,\n\
-               result, sizeof(*result), NULL, 0u);\n\
-           if (status != TYPE_BRIDGE_STATUS_OK) {{ return status; }}\n\
-           status = type_bridge_projected_batch_result_close(&generic_result);\n\
-           *result = ({result} *)generic_result;\n\
-           return status;\n\
-         }}\n"
-    );
-    Ok(())
 }
 
 fn render_codec_declaration_pair(output: &mut String, target: &str) -> Result<(), Diagnostic> {
@@ -2751,15 +2006,14 @@ fn render_codec_definition_pair(
 
 fn render_canonical_codec_definitions(
     output: &mut String,
-    projection: &RuntimeProjection,
-    prefix: &str,
+    projection: &CProjection<'_>,
 ) -> Result<(), Diagnostic> {
     for model in projection.models().values() {
         match model.id().kind() {
             TypeKind::Attribute => {
                 let attribute =
                     type_bridge_contract::id::AttributeId::new(model.id().label().as_str())?;
-                let token = attribute_token_symbol(projection, prefix, &attribute)?;
+                let token = attribute_token_symbol(projection, &attribute)?;
                 render_codec_definition_pair(
                     output,
                     model.target_name().as_str(),
@@ -2770,7 +2024,7 @@ fn render_canonical_codec_definitions(
                 )?;
             }
             TypeKind::Entity | TypeKind::Relation => {
-                let token = model_token_symbol(projection, prefix, model.id())?;
+                let token = model_token_symbol(projection, model.id())?;
                 if let Some(target) = model.create().target_name() {
                     render_codec_definition_pair(
                         output,
@@ -2804,7 +2058,7 @@ fn render_canonical_codec_definitions(
         }
     }
     for structure in projection.structs().values() {
-        let token = struct_token_symbol(projection, prefix, structure.id())?;
+        let token = struct_token_symbol(projection, structure.id())?;
         let target = structure.target_name().as_str();
         render_codec_definition_pair(
             output,
@@ -2859,7 +2113,6 @@ fn render_entity_model_declarations(
         render_entity_create_declaration(output, projection, model, prefix)?;
         render_entity_reference_declarations(output, projection, model, prefix)?;
         render_entity_complete_declarations(output, projection, model, prefix)?;
-        render_model_crud_declarations(output, model, "entity")?;
     }
     Ok(())
 }
@@ -2877,7 +2130,6 @@ fn render_relation_model_declarations(
         render_relation_create_declaration(output, projection, model, prefix)?;
         render_entity_reference_declarations(output, projection, model, prefix)?;
         render_relation_complete_declarations(output, projection, model, prefix)?;
-        render_model_crud_declarations(output, model, "relation")?;
     }
     Ok(())
 }
@@ -2889,8 +2141,8 @@ fn render_entity_create_declaration(
     prefix: &str,
 ) -> Result<(), Diagnostic> {
     if !model.create().roles().is_empty() {
-        return Err(invalid(
-            "c_emitter_entity_create_has_roles",
+        return Err(Diagnostic::new(
+            ErrorCode::C_EMITTER_ENTITY_CREATE_HAS_ROLES,
             "projected C entity construction cannot contain relation roles",
         ));
     }
@@ -2903,8 +2155,8 @@ fn relation_role_parameter(
     role: &type_bridge_contract::id::RoleId,
 ) -> Result<String, Diagnostic> {
     let projected = model.query_tokens().roles().get(role).ok_or_else(|| {
-        invalid(
-            "c_emitter_relation_role_missing",
+        Diagnostic::new(
+            ErrorCode::C_EMITTER_RELATION_ROLE_MISSING,
             "projected C relation role is absent from query role tokens",
         )
     })?;
@@ -2924,8 +2176,8 @@ fn relation_role_union<'a>(
         .get(role)
         .and_then(RoleTokenProjection::player_union_target_name)
         .ok_or_else(|| {
-            invalid(
-                "c_emitter_relation_role_union_missing",
+            Diagnostic::new(
+                ErrorCode::C_EMITTER_RELATION_ROLE_UNION_MISSING,
                 "projected C relation role is missing its nominal player union",
             )
         })
@@ -3150,8 +2402,8 @@ fn entity_field_parameter(
     field: &OwnsFactId,
 ) -> Result<String, Diagnostic> {
     let projected = model.query_tokens().fields().get(field).ok_or_else(|| {
-        invalid(
-            "c_emitter_entity_field_missing",
+        Diagnostic::new(
+            ErrorCode::C_EMITTER_ENTITY_FIELD_MISSING,
             "projected C entity field is absent from query fields",
         )
     })?;
@@ -3190,16 +2442,16 @@ fn render_entity_reference_declarations(
         let constructor = &symbols[symbol_index];
         symbol_index += 1;
         let projected = model.query_tokens().fields().get(field).ok_or_else(|| {
-            invalid(
-                "c_emitter_reference_key_missing",
+            Diagnostic::new(
+                ErrorCode::C_EMITTER_REFERENCE_KEY_MISSING,
                 "projected C reference key is absent from query fields",
             )
         })?;
         let member = projected_member_suffix(prefix, projected.target_name())?;
         let attribute_id = attribute_type_id(field)?;
         let attribute = projection.models().get(&attribute_id).ok_or_else(|| {
-            invalid(
-                "c_emitter_entity_attribute_missing",
+            Diagnostic::new(
+                ErrorCode::C_EMITTER_ENTITY_ATTRIBUTE_MISSING,
                 "projected C reference key attribute is absent",
             )
         })?;
@@ -3223,15 +2475,15 @@ fn render_entity_reference_declarations(
     );
     for field in model.reference_read().key_fields() {
         let projected = model.query_tokens().fields().get(field).ok_or_else(|| {
-            invalid(
-                "c_emitter_reference_key_missing",
+            Diagnostic::new(
+                ErrorCode::C_EMITTER_REFERENCE_KEY_MISSING,
                 "projected C reference key is absent from query fields",
             )
         })?;
         let attribute_id = attribute_type_id(field)?;
         let attribute = projection.models().get(&attribute_id).ok_or_else(|| {
-            invalid(
-                "c_emitter_entity_attribute_missing",
+            Diagnostic::new(
+                ErrorCode::C_EMITTER_ENTITY_ATTRIBUTE_MISSING,
                 "projected C reference key attribute is absent",
             )
         })?;
@@ -3264,8 +2516,8 @@ fn render_entity_complete_declarations(
 ) -> Result<(), Diagnostic> {
     let target = model.target_name().as_str();
     let reference = model.reference_read().target_name().ok_or_else(|| {
-        invalid(
-            "c_emitter_entity_reference_missing",
+        Diagnostic::new(
+            ErrorCode::C_EMITTER_ENTITY_REFERENCE_MISSING,
             "projected C entity must expose a nominal reference",
         )
     })?;
@@ -3334,8 +2586,8 @@ fn render_relation_complete_declarations(
 ) -> Result<(), Diagnostic> {
     let target = model.target_name().as_str();
     let reference = model.reference_read().target_name().ok_or_else(|| {
-        invalid(
-            "c_emitter_relation_reference_missing",
+        Diagnostic::new(
+            ErrorCode::C_EMITTER_RELATION_REFERENCE_MISSING,
             "projected C relation must expose a nominal reference",
         )
     })?;
@@ -3430,85 +2682,9 @@ fn render_relation_complete_declarations(
     Ok(())
 }
 
-fn render_model_crud_declarations(
-    output: &mut String,
-    model: &ModelProjection,
-    kind: &str,
-) -> Result<(), Diagnostic> {
-    let Some(create) = model.create().target_name() else {
-        return Ok(());
-    };
-    let target = model.target_name().as_str();
-    let _ = writeln!(
-        output,
-        "\n/* Exact generated-only CRUD for {kind} `{target}`. */"
-    );
-    for (scope, owner) in [
-        ("database", "type_bridge_database_t"),
-        ("read_transaction", "type_bridge_read_transaction_t"),
-        ("write_transaction", "type_bridge_write_transaction_t"),
-    ] {
-        if scope != "read_transaction" {
-            for operation in ["insert", "put"] {
-                let symbol = entity_crud_symbol(model, &format!("{scope}_{operation}"))?;
-                let _ = write!(
-                    output,
-                    "type_bridge_status_t TYPE_BRIDGE_CALL {symbol}(\n\
-                           const {owner} *owner,\n\
-                           const {create} *create,\n\
-                           const type_bridge_cancellation_t *cancellation,\n\
-                           {target} **out_entity,\n\
-                           type_bridge_execution_diagnostics_t **out_diagnostics);\n",
-                    create = create.as_str(),
-                );
-            }
-        }
-        let get = entity_crud_symbol(model, &format!("{scope}_get_by_iid"))?;
-        let _ = write!(
-            output,
-            "type_bridge_status_t TYPE_BRIDGE_CALL {get}(\n\
-               const {owner} *owner, type_bridge_byte_view_t iid,\n\
-               const type_bridge_cancellation_t *cancellation,\n\
-               {target} **out_entity,\n\
-               type_bridge_execution_diagnostics_t **out_diagnostics);\n"
-        );
-        if scope != "read_transaction" {
-            let update = entity_crud_symbol(model, &format!("{scope}_update"))?;
-            let _ = write!(
-                output,
-                "type_bridge_status_t TYPE_BRIDGE_CALL {update}(\n\
-                       const {owner} *owner, type_bridge_byte_view_t iid,\n\
-                       const {create} *create,\n\
-                       const type_bridge_cancellation_t *cancellation,\n\
-                       {target} **out_entity,\n\
-                       type_bridge_execution_diagnostics_t **out_diagnostics);\n",
-                create = create.as_str(),
-            );
-            let delete = entity_crud_symbol(model, &format!("{scope}_delete_by_iid"))?;
-            let _ = write!(
-                output,
-                "type_bridge_status_t TYPE_BRIDGE_CALL {delete}(\n\
-                   const {owner} *owner, type_bridge_byte_view_t iid,\n\
-                   const type_bridge_cancellation_t *cancellation,\n\
-                   type_bridge_execution_diagnostics_t **out_diagnostics);\n"
-            );
-        }
-        let count = entity_crud_symbol(model, &format!("{scope}_count"))?;
-        let _ = write!(
-            output,
-            "type_bridge_status_t TYPE_BRIDGE_CALL {count}(\n\
-               const {owner} *owner,\n\
-               const type_bridge_cancellation_t *cancellation,\n\
-               uint64_t *out_count,\n\
-               type_bridge_execution_diagnostics_t **out_diagnostics);\n"
-        );
-    }
-    Ok(())
-}
-
 fn render_entity_model_definitions(
     output: &mut String,
-    projection: &RuntimeProjection,
+    projection: &CProjection<'_>,
     prefix: &str,
 ) -> Result<(), Diagnostic> {
     for model in projection
@@ -3519,14 +2695,13 @@ fn render_entity_model_definitions(
         render_entity_create_definition(output, projection, model, prefix)?;
         render_entity_reference_definitions(output, projection, model, prefix)?;
         render_entity_complete_definitions(output, projection, model, prefix)?;
-        render_model_crud_definitions(output, projection, model, prefix, "entity")?;
     }
     Ok(())
 }
 
 fn render_relation_model_definitions(
     output: &mut String,
-    projection: &RuntimeProjection,
+    projection: &CProjection<'_>,
     prefix: &str,
 ) -> Result<(), Diagnostic> {
     for model in projection
@@ -3537,20 +2712,19 @@ fn render_relation_model_definitions(
         render_relation_create_definition(output, projection, model, prefix)?;
         render_entity_reference_definitions(output, projection, model, prefix)?;
         render_relation_complete_definitions(output, projection, model, prefix)?;
-        render_model_crud_definitions(output, projection, model, prefix, "relation")?;
     }
     Ok(())
 }
 
 fn render_entity_create_definition(
     output: &mut String,
-    projection: &RuntimeProjection,
+    projection: &CProjection<'_>,
     model: &ModelProjection,
     prefix: &str,
 ) -> Result<(), Diagnostic> {
     if !model.create().roles().is_empty() {
-        return Err(invalid(
-            "c_emitter_entity_create_has_roles",
+        return Err(Diagnostic::new(
+            ErrorCode::C_EMITTER_ENTITY_CREATE_HAS_ROLES,
             "projected C entity construction cannot contain relation roles",
         ));
     }
@@ -3559,7 +2733,7 @@ fn render_entity_create_definition(
 
 fn render_relation_create_definition(
     output: &mut String,
-    projection: &RuntimeProjection,
+    projection: &CProjection<'_>,
     model: &ModelProjection,
     prefix: &str,
 ) -> Result<(), Diagnostic> {
@@ -3575,7 +2749,7 @@ struct CreateSequenceRender<'a> {
 
 fn render_create_graph_metadata(
     output: &mut String,
-    projection: &RuntimeProjection,
+    projection: &CProjection<'_>,
     model: &ModelProjection,
     prefix: &str,
 ) -> Result<Option<(String, usize)>, Diagnostic> {
@@ -3604,7 +2778,7 @@ fn render_create_graph_metadata(
             ProjectedContainer::Scalar => "TYPE_BRIDGE_GENERATED_CREATE_MEMBER_VALUE_SCALAR",
             ProjectedContainer::Sequence => "TYPE_BRIDGE_GENERATED_CREATE_MEMBER_VALUE_SEQUENCE",
         };
-        let token = field_token_symbol(projection, prefix, model.id(), field.token())?;
+        let token = field_token_symbol(projection, model.id(), field.token())?;
         let _ = writeln!(
             output,
             "  {{ sizeof(type_bridge_generated_create_member_v1_t),\n\
@@ -3625,7 +2799,7 @@ fn render_create_graph_metadata(
                 "TYPE_BRIDGE_GENERATED_CREATE_MEMBER_REFERENCE_SEQUENCE"
             }
         };
-        let token = role_token_symbol(projection, prefix, model.id(), role.role())?;
+        let token = role_token_symbol(projection, model.id(), role.role())?;
         let _ = writeln!(
             output,
             "  {{ sizeof(type_bridge_generated_create_member_v1_t),\n\
@@ -3711,7 +2885,7 @@ fn render_create_sequence_stream(output: &mut String, sequence: &CreateSequenceR
 
 fn render_create_definition(
     output: &mut String,
-    projection: &RuntimeProjection,
+    projection: &CProjection<'_>,
     model: &ModelProjection,
     prefix: &str,
 ) -> Result<(), Diagnostic> {
@@ -3721,7 +2895,7 @@ fn render_create_definition(
     let [open, close] = entity_create_symbols(model)?.expect("create target was checked");
     let args_type = create_args_type(model)?.expect("create target was checked");
     let [add_input, preflight] = generated_alias_helper_symbols(prefix)?;
-    let model_token = model_token_symbol(projection, prefix, model.id())?;
+    let model_token = model_token_symbol(projection, model.id())?;
     let macro_prefix = prefix.to_ascii_uppercase();
     let mut sequences = Vec::new();
     for field in model.create().fields() {
@@ -3730,7 +2904,7 @@ fn render_create_definition(
             sequences.push((
                 create_member_sequence_type(model, &member)?,
                 member,
-                field_token_symbol(projection, prefix, model.id(), field.token())?,
+                field_token_symbol(projection, model.id(), field.token())?,
                 true,
             ));
         }
@@ -3741,7 +2915,7 @@ fn render_create_definition(
             sequences.push((
                 create_member_sequence_type(model, &member)?,
                 member,
-                role_token_symbol(projection, prefix, model.id(), role.role())?,
+                role_token_symbol(projection, model.id(), role.role())?,
                 false,
             ));
         }
@@ -3860,7 +3034,7 @@ fn render_create_definition(
            if (status != TYPE_BRIDGE_STATUS_OK) {{ goto cleanup; }}\n"
     );
     for field in model.create().fields() {
-        let token = field_token_symbol(projection, prefix, model.id(), field.token())?;
+        let token = field_token_symbol(projection, model.id(), field.token())?;
         let member = entity_field_parameter(model, prefix, field.token())?;
         if field.multiplicity().container() == ProjectedContainer::Scalar {
             let _ = write!(
@@ -3876,7 +3050,7 @@ fn render_create_definition(
         }
     }
     for role in model.create().roles().values() {
-        let token = role_token_symbol(projection, prefix, model.id(), role.role())?;
+        let token = role_token_symbol(projection, model.id(), role.role())?;
         let member = relation_role_parameter(model, prefix, role.role())?;
         if role.multiplicity().container() == ProjectedContainer::Scalar {
             let _ = write!(
@@ -3938,7 +3112,7 @@ fn render_create_definition(
 
 fn render_entity_reference_definitions(
     output: &mut String,
-    projection: &RuntimeProjection,
+    projection: &CProjection<'_>,
     model: &ModelProjection,
     prefix: &str,
 ) -> Result<(), Diagnostic> {
@@ -3946,7 +3120,7 @@ fn render_entity_reference_definitions(
         return Ok(());
     };
     let symbols = entity_reference_symbols(model, prefix)?;
-    let model_token = model_token_symbol(projection, prefix, model.id())?;
+    let model_token = model_token_symbol(projection, model.id())?;
     let [add_input, preflight] = generated_alias_helper_symbols(prefix)?;
     let _ = write!(
         output,
@@ -3994,20 +3168,20 @@ fn render_entity_reference_definitions(
         let constructor = &symbols[symbol_index];
         symbol_index += 1;
         let projected = model.query_tokens().fields().get(field).ok_or_else(|| {
-            invalid(
-                "c_emitter_reference_key_missing",
+            Diagnostic::new(
+                ErrorCode::C_EMITTER_REFERENCE_KEY_MISSING,
                 "projected C reference key is absent from query fields",
             )
         })?;
         let member = projected_member_suffix(prefix, projected.target_name())?;
         let attribute_id = attribute_type_id(field)?;
         let attribute = projection.models().get(&attribute_id).ok_or_else(|| {
-            invalid(
-                "c_emitter_entity_attribute_missing",
+            Diagnostic::new(
+                ErrorCode::C_EMITTER_ENTITY_ATTRIBUTE_MISSING,
                 "projected C reference key attribute is absent",
             )
         })?;
-        let token = field_token_symbol(projection, prefix, model.id(), field)?;
+        let token = field_token_symbol(projection, model.id(), field)?;
         let _ = write!(
             output,
             "type_bridge_status_t TYPE_BRIDGE_CALL {constructor}(\n\
@@ -4097,12 +3271,12 @@ fn render_entity_reference_definitions(
     for field in model.reference_read().key_fields() {
         let attribute_id = attribute_type_id(field)?;
         let attribute = projection.models().get(&attribute_id).ok_or_else(|| {
-            invalid(
-                "c_emitter_entity_attribute_missing",
+            Diagnostic::new(
+                ErrorCode::C_EMITTER_ENTITY_ATTRIBUTE_MISSING,
                 "projected C reference key attribute is absent",
             )
         })?;
-        let token = field_token_symbol(projection, prefix, model.id(), field)?;
+        let token = field_token_symbol(projection, model.id(), field)?;
         let getter = &symbols[symbol_index];
         symbol_index += 1;
         let _ = write!(
@@ -4166,19 +3340,19 @@ fn render_entity_reference_definitions(
 
 fn render_entity_complete_definitions(
     output: &mut String,
-    projection: &RuntimeProjection,
+    projection: &CProjection<'_>,
     model: &ModelProjection,
     prefix: &str,
 ) -> Result<(), Diagnostic> {
     let target = model.target_name().as_str();
     let reference = model.reference_read().target_name().ok_or_else(|| {
-        invalid(
-            "c_emitter_entity_reference_missing",
+        Diagnostic::new(
+            ErrorCode::C_EMITTER_ENTITY_REFERENCE_MISSING,
             "projected C entity must expose a nominal reference",
         )
     })?;
     let symbols = entity_complete_symbols(model, prefix)?;
-    let model_token = model_token_symbol(projection, prefix, model.id())?;
+    let model_token = model_token_symbol(projection, model.id())?;
     let [add_input, preflight] = generated_alias_helper_symbols(prefix)?;
     let _ = write!(
         output,
@@ -4251,7 +3425,7 @@ fn render_entity_complete_definitions(
     let mut symbol_index = 3;
     for field in model.complete_read().fields() {
         let attribute = projected_attribute_model(projection, field.value())?;
-        let token = field_token_symbol(projection, prefix, model.id(), field.token())?;
+        let token = field_token_symbol(projection, model.id(), field.token())?;
         match field.multiplicity().container() {
             ProjectedContainer::Scalar => {
                 let accessor = &symbols[symbol_index];
@@ -4377,7 +3551,6 @@ fn render_entity_complete_definitions(
         output,
         projection,
         model,
-        prefix,
         &symbols,
         &mut symbol_index,
         &add_input,
@@ -4387,12 +3560,10 @@ fn render_entity_complete_definitions(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
 fn render_complete_role_definitions(
     output: &mut String,
-    projection: &RuntimeProjection,
+    projection: &CProjection<'_>,
     model: &ModelProjection,
-    prefix: &str,
     symbols: &[String],
     symbol_index: &mut usize,
     add_input: &str,
@@ -4400,7 +3571,7 @@ fn render_complete_role_definitions(
 ) -> Result<(), Diagnostic> {
     let target = model.target_name().as_str();
     for role in model.complete_read().roles().values() {
-        let token = role_token_symbol(projection, prefix, model.id(), role.role())?;
+        let token = role_token_symbol(projection, model.id(), role.role())?;
         let union = relation_role_union(model, role.role())?.as_str();
         match role.multiplicity().container() {
             ProjectedContainer::Scalar => {
@@ -4518,229 +3689,11 @@ fn render_complete_role_definitions(
 
 fn render_relation_complete_definitions(
     output: &mut String,
-    projection: &RuntimeProjection,
+    projection: &CProjection<'_>,
     model: &ModelProjection,
     prefix: &str,
 ) -> Result<(), Diagnostic> {
     render_entity_complete_definitions(output, projection, model, prefix)
-}
-
-fn render_model_crud_definitions(
-    output: &mut String,
-    projection: &RuntimeProjection,
-    model: &ModelProjection,
-    prefix: &str,
-    kind: &str,
-) -> Result<(), Diagnostic> {
-    let Some(create) = model.create().target_name() else {
-        return Ok(());
-    };
-    let target = model.target_name().as_str();
-    let model_token = model_token_symbol(projection, prefix, model.id())?;
-    let [add_input, preflight] = generated_alias_helper_symbols(prefix)?;
-    for (scope, owner) in [
-        ("database", "type_bridge_database_t"),
-        ("read_transaction", "type_bridge_read_transaction_t"),
-        ("write_transaction", "type_bridge_write_transaction_t"),
-    ] {
-        let owner_kind = match scope {
-            "database" => "TYPE_BRIDGE_GENERATED_INPUT_DATABASE",
-            "read_transaction" => "TYPE_BRIDGE_GENERATED_INPUT_READ_TRANSACTION",
-            "write_transaction" => "TYPE_BRIDGE_GENERATED_INPUT_WRITE_TRANSACTION",
-            _ => unreachable!(),
-        };
-        if scope != "read_transaction" {
-            for operation in ["insert", "put"] {
-                let symbol = entity_crud_symbol(model, &format!("{scope}_{operation}"))?;
-                let runtime = format!("type_bridge_{scope}_{kind}_{operation}");
-                let _ = write!(
-                    output,
-                    "type_bridge_status_t TYPE_BRIDGE_CALL {symbol}(\n\
-                       const {owner} *owner,\n\
-                       const {create} *create,\n\
-                       const type_bridge_cancellation_t *cancellation,\n\
-                       {target} **out_entity,\n\
-                       type_bridge_execution_diagnostics_t **out_diagnostics) {{\n\
-                       type_bridge_projected_thing_t *generic_entity = NULL;\n\
-                       type_bridge_generated_opaque_input_v1_t alias_inputs[4];\n\
-                       size_t alias_input_count = 0u;\n\
-                       type_bridge_status_t status;\n\
-                       {add_input}(alias_inputs, &alias_input_count,\n\
-                           {owner_kind}, owner, 1u);\n\
-                       {add_input}(alias_inputs, &alias_input_count,\n\
-                           TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_TOKEN, &{model_token}, 1u);\n\
-                       {add_input}(alias_inputs, &alias_input_count,\n\
-                           TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_CREATE, create, 1u);\n\
-                       {add_input}(alias_inputs, &alias_input_count,\n\
-                           TYPE_BRIDGE_GENERATED_INPUT_CANCELLATION, cancellation, 1u);\n\
-                       status = {preflight}(alias_inputs, alias_input_count,\n\
-                           out_entity, sizeof(*out_entity),\n\
-                           out_diagnostics, sizeof(*out_diagnostics));\n\
-                       if (status != TYPE_BRIDGE_STATUS_OK) {{ return status; }}\n\
-                       if (out_entity != NULL) {{ *out_entity = NULL; }}\n\
-                       if (out_diagnostics != NULL) {{ *out_diagnostics = NULL; }}\n\
-                       if (out_entity == NULL || out_diagnostics == NULL) {{\n\
-                         return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;\n\
-                       }}\n\
-                       status = {runtime}(owner, &{model_token},\n\
-                           (const type_bridge_projected_create_t *)create, cancellation,\n\
-                           &generic_entity, out_diagnostics);\n\
-                       if (status == TYPE_BRIDGE_STATUS_OK) {{\n\
-                         *out_entity = ({target} *)generic_entity;\n\
-                       }}\n\
-                       return status;\n\
-                     }}\n\n",
-                    create = create.as_str(),
-                );
-            }
-        }
-
-        let get = entity_crud_symbol(model, &format!("{scope}_get_by_iid"))?;
-        let runtime_get = format!("type_bridge_{scope}_{kind}_get_by_iid");
-        let _ = write!(
-            output,
-            "type_bridge_status_t TYPE_BRIDGE_CALL {get}(\n\
-               const {owner} *owner, type_bridge_byte_view_t iid,\n\
-               const type_bridge_cancellation_t *cancellation,\n\
-               {target} **out_entity,\n\
-               type_bridge_execution_diagnostics_t **out_diagnostics) {{\n\
-               type_bridge_projected_thing_t *generic_entity = NULL;\n\
-               type_bridge_generated_opaque_input_v1_t alias_inputs[4];\n\
-               size_t alias_input_count = 0u;\n\
-               type_bridge_status_t status;\n\
-               {add_input}(alias_inputs, &alias_input_count,\n\
-                   {owner_kind}, owner, 1u);\n\
-               {add_input}(alias_inputs, &alias_input_count,\n\
-                   TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_TOKEN, &{model_token}, 1u);\n\
-               {add_input}(alias_inputs, &alias_input_count,\n\
-                   TYPE_BRIDGE_GENERATED_INPUT_BYTES, iid.data, iid.length);\n\
-               {add_input}(alias_inputs, &alias_input_count,\n\
-                   TYPE_BRIDGE_GENERATED_INPUT_CANCELLATION, cancellation, 1u);\n\
-               status = {preflight}(alias_inputs, alias_input_count,\n\
-                   out_entity, sizeof(*out_entity),\n\
-                   out_diagnostics, sizeof(*out_diagnostics));\n\
-               if (status != TYPE_BRIDGE_STATUS_OK) {{ return status; }}\n\
-               if (out_entity != NULL) {{ *out_entity = NULL; }}\n\
-               if (out_diagnostics != NULL) {{ *out_diagnostics = NULL; }}\n\
-               if (out_entity == NULL || out_diagnostics == NULL) {{\n\
-                 return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;\n\
-               }}\n\
-               status = {runtime_get}(owner, &{model_token}, iid, cancellation,\n\
-                   &generic_entity, out_diagnostics);\n\
-               if (status == TYPE_BRIDGE_STATUS_OK) {{\n\
-                 *out_entity = ({target} *)generic_entity;\n\
-               }}\n\
-               return status;\n\
-             }}\n\n"
-        );
-
-        if scope != "read_transaction" {
-            let update = entity_crud_symbol(model, &format!("{scope}_update"))?;
-            let runtime_update = format!("type_bridge_{scope}_{kind}_update");
-            let _ = write!(
-                output,
-                "type_bridge_status_t TYPE_BRIDGE_CALL {update}(\n\
-                   const {owner} *owner, type_bridge_byte_view_t iid,\n\
-                   const {create} *create,\n\
-                   const type_bridge_cancellation_t *cancellation,\n\
-                   {target} **out_entity,\n\
-                   type_bridge_execution_diagnostics_t **out_diagnostics) {{\n\
-                   type_bridge_projected_thing_t *generic_entity = NULL;\n\
-                   type_bridge_generated_opaque_input_v1_t alias_inputs[5];\n\
-                   size_t alias_input_count = 0u;\n\
-                   type_bridge_status_t status;\n\
-                   {add_input}(alias_inputs, &alias_input_count,\n\
-                       {owner_kind}, owner, 1u);\n\
-                   {add_input}(alias_inputs, &alias_input_count,\n\
-                       TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_TOKEN, &{model_token}, 1u);\n\
-                   {add_input}(alias_inputs, &alias_input_count,\n\
-                       TYPE_BRIDGE_GENERATED_INPUT_BYTES, iid.data, iid.length);\n\
-                   {add_input}(alias_inputs, &alias_input_count,\n\
-                       TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_CREATE, create, 1u);\n\
-                   {add_input}(alias_inputs, &alias_input_count,\n\
-                       TYPE_BRIDGE_GENERATED_INPUT_CANCELLATION, cancellation, 1u);\n\
-                   status = {preflight}(alias_inputs, alias_input_count,\n\
-                       out_entity, sizeof(*out_entity),\n\
-                       out_diagnostics, sizeof(*out_diagnostics));\n\
-                   if (status != TYPE_BRIDGE_STATUS_OK) {{ return status; }}\n\
-                   if (out_entity != NULL) {{ *out_entity = NULL; }}\n\
-                   if (out_diagnostics != NULL) {{ *out_diagnostics = NULL; }}\n\
-                   if (out_entity == NULL || out_diagnostics == NULL) {{\n\
-                     return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;\n\
-                   }}\n\
-                   status = {runtime_update}(owner, &{model_token}, iid,\n\
-                       (const type_bridge_projected_create_t *)create, cancellation,\n\
-                       &generic_entity, out_diagnostics);\n\
-                   if (status == TYPE_BRIDGE_STATUS_OK) {{\n\
-                     *out_entity = ({target} *)generic_entity;\n\
-                   }}\n\
-                   return status;\n\
-                 }}\n\n",
-                create = create.as_str(),
-            );
-
-            let delete = entity_crud_symbol(model, &format!("{scope}_delete_by_iid"))?;
-            let runtime_delete = format!("type_bridge_{scope}_{kind}_delete_by_iid");
-            let _ = write!(
-                output,
-                "type_bridge_status_t TYPE_BRIDGE_CALL {delete}(\n\
-                   const {owner} *owner, type_bridge_byte_view_t iid,\n\
-                   const type_bridge_cancellation_t *cancellation,\n\
-                   type_bridge_execution_diagnostics_t **out_diagnostics) {{\n\
-                   type_bridge_generated_opaque_input_v1_t alias_inputs[4];\n\
-                   size_t alias_input_count = 0u;\n\
-                   type_bridge_status_t status;\n\
-                   {add_input}(alias_inputs, &alias_input_count,\n\
-                       {owner_kind}, owner, 1u);\n\
-                   {add_input}(alias_inputs, &alias_input_count,\n\
-                       TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_TOKEN, &{model_token}, 1u);\n\
-                   {add_input}(alias_inputs, &alias_input_count,\n\
-                       TYPE_BRIDGE_GENERATED_INPUT_BYTES, iid.data, iid.length);\n\
-                   {add_input}(alias_inputs, &alias_input_count,\n\
-                       TYPE_BRIDGE_GENERATED_INPUT_CANCELLATION, cancellation, 1u);\n\
-                   status = {preflight}(alias_inputs, alias_input_count,\n\
-                       out_diagnostics, sizeof(*out_diagnostics), NULL, 0u);\n\
-                   if (status != TYPE_BRIDGE_STATUS_OK) {{ return status; }}\n\
-                   *out_diagnostics = NULL;\n\
-                   return {runtime_delete}(\n\
-                       owner, &{model_token}, iid, cancellation, out_diagnostics);\n\
-                 }}\n\n"
-            );
-        }
-
-        let count = entity_crud_symbol(model, &format!("{scope}_count"))?;
-        let runtime_count = format!("type_bridge_{scope}_{kind}_count");
-        let _ = write!(
-            output,
-            "type_bridge_status_t TYPE_BRIDGE_CALL {count}(\n\
-               const {owner} *owner,\n\
-               const type_bridge_cancellation_t *cancellation,\n\
-               uint64_t *out_count,\n\
-               type_bridge_execution_diagnostics_t **out_diagnostics) {{\n\
-               type_bridge_generated_opaque_input_v1_t alias_inputs[3];\n\
-               size_t alias_input_count = 0u;\n\
-               type_bridge_status_t status;\n\
-               {add_input}(alias_inputs, &alias_input_count,\n\
-                   {owner_kind}, owner, 1u);\n\
-               {add_input}(alias_inputs, &alias_input_count,\n\
-                   TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_TOKEN, &{model_token}, 1u);\n\
-               {add_input}(alias_inputs, &alias_input_count,\n\
-                   TYPE_BRIDGE_GENERATED_INPUT_CANCELLATION, cancellation, 1u);\n\
-               status = {preflight}(alias_inputs, alias_input_count,\n\
-                   out_count, sizeof(*out_count),\n\
-                   out_diagnostics, sizeof(*out_diagnostics));\n\
-               if (status != TYPE_BRIDGE_STATUS_OK) {{ return status; }}\n\
-               if (out_count != NULL) {{ *out_count = 0u; }}\n\
-               if (out_diagnostics != NULL) {{ *out_diagnostics = NULL; }}\n\
-               if (out_count == NULL || out_diagnostics == NULL) {{\n\
-                 return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;\n\
-               }}\n\
-               return {runtime_count}(\n\
-                   owner, &{model_token}, cancellation, out_count, out_diagnostics);\n\
-             }}\n\n"
-        );
-    }
-    Ok(())
 }
 
 fn render_chunked_byte_view(output: &mut String, name: &str, bytes: &[u8]) {

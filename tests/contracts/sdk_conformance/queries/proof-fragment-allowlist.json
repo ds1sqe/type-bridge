@@ -1,15 +1,15 @@
 {
   "format": "typebridge.sdk-queries-proof-fragment-allowlist/v1",
-  "semantic_profile": "typedb-3.12.1/v1",
+  "semantic_profile": "typedb-3.13.6/v1",
   "bindings": {
     "python": [
       {
         "id": "python.generated_remote_acceptance",
         "sources": [
-          "type-bridge-core/crates/python/src/match_runtime.rs",
-          "type-bridge-core/crates/python/src/query_v2_model_remote_runtime.rs",
-          "type-bridge-core/crates/schema-codegen/src/python/query.py",
-          "type-bridge-core/crates/schema-codegen/tests/acceptance/runtime_check.py"
+          "type-bridge-core/crates/orm/src/session/staged.rs",
+          "type-bridge-core/crates/python/src/proxy_connection_runtime.rs",
+          "type-bridge-core/crates/schema-codegen/tests/acceptance/runtime_check.py",
+          "type_bridge/_step_connection.py"
         ],
         "results": [
           {"observation_ref": "cancellation_remote", "proof_kind": "remote_runtime", "test_id": "python.generated_remote_cancellation"},
@@ -19,8 +19,10 @@
       {
         "id": "python.native_direct_cancellation",
         "sources": [
-          "type-bridge-core/crates/orm/src/match_request/selected_result_executor.rs",
-          "type-bridge-core/crates/python/src/match_runtime.rs"
+          "type-bridge-core/crates/python/src/match_runtime.rs",
+          "type-bridge-core/crates/python/src/orm_runtime.rs",
+          "type-bridge-core/crates/python/src/staged_transaction_runtime.rs",
+          "type_bridge/_step_connection.py"
         ],
         "results": [
           {"observation_ref": "cancellation_direct", "proof_kind": "direct_runtime", "test_id": "python.native_direct_cancellation"}
@@ -31,11 +33,9 @@
       {
         "id": "node.generated_remote_acceptance",
         "sources": [
-          "type-bridge-core/crates/node/src/match_runtime.rs",
-          "type-bridge-core/crates/node/src/query_v2_model_remote_runtime.rs",
-          "type-bridge-core/crates/node/typescript/native.ts",
+          "type-bridge-core/crates/node/src/proxy_connection_runtime.rs",
           "type-bridge-core/crates/node/typescript/runtime-projection.ts",
-          "type-bridge-core/crates/schema-codegen/src/typescript/runtime.ts",
+          "type-bridge-core/crates/orm/src/session/staged.rs",
           "type-bridge-core/crates/schema-codegen/tests/typescript_acceptance/runtime_check.mjs"
         ],
         "results": [
@@ -46,8 +46,10 @@
       {
         "id": "node.native_direct_cancellation",
         "sources": [
+          "type-bridge-core/crates/node/src/lib.rs",
           "type-bridge-core/crates/node/src/match_runtime.rs",
-          "type-bridge-core/crates/orm/src/match_request/selected_result_executor.rs"
+          "type-bridge-core/crates/node/src/staged_transaction_runtime.rs",
+          "type-bridge-core/crates/node/typescript/index.ts"
         ],
         "results": [
           {"observation_ref": "cancellation_direct", "proof_kind": "direct_runtime", "test_id": "node.native_direct_cancellation"}
@@ -58,7 +60,9 @@
       {
         "id": "type-bridge-rust.generated-query-proof",
         "sources": [
-          "type-bridge-core/crates/rust/src/remote.rs"
+          "type-bridge-core/crates/orm/src/session/staged.rs",
+          "type-bridge-core/crates/rust/src/remote.rs",
+          "type-bridge-core/crates/rust/src/step/fire.rs"
         ],
         "results": [
           {"observation_ref": "cancellation_direct", "proof_kind": "direct_runtime", "test_id": "remote::tests::sdk_queries_rust_deterministic_proof_fragment"},
@@ -72,13 +76,16 @@
         "id": "type-bridge-c.query-native-proof",
         "sources": [
           "type-bridge-core/crates/c/include/typebridge/type_bridge.h",
-          "type-bridge-core/crates/c/src/lib.rs",
-          "type-bridge-core/crates/c/src/query.rs"
+          "type-bridge-core/crates/c/src/plan_builder/steps.rs",
+          "type-bridge-core/crates/c/src/query/proxy_connection.rs",
+          "type-bridge-core/crates/c/src/query/queries_proof.rs",
+          "type-bridge-core/crates/c/src/runtime.rs",
+          "type-bridge-core/crates/orm/src/session/staged.rs"
         ],
         "results": [
-          {"observation_ref": "cancellation_direct", "proof_kind": "direct_runtime", "test_id": "query::tests::sdk_queries_c_deterministic_proof_fragment"},
-          {"observation_ref": "cancellation_remote", "proof_kind": "remote_runtime", "test_id": "query::tests::sdk_queries_c_deterministic_proof_fragment"},
-          {"observation_ref": "remote_structured_diagnostic", "proof_kind": "diagnostic", "test_id": "query::tests::sdk_queries_c_deterministic_proof_fragment"}
+          {"observation_ref": "cancellation_direct", "proof_kind": "direct_runtime", "test_id": "query::queries_proof::sdk_queries_c_deterministic_proof_fragment"},
+          {"observation_ref": "cancellation_remote", "proof_kind": "remote_runtime", "test_id": "query::queries_proof::sdk_queries_c_deterministic_proof_fragment"},
+          {"observation_ref": "remote_structured_diagnostic", "proof_kind": "diagnostic", "test_id": "query::queries_proof::sdk_queries_c_deterministic_proof_fragment"}
         ]
       }
     ]

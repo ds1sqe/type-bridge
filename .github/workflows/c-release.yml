@@ -23,7 +23,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: c-release-2.3.4-${{ inputs.mode }}
+  group: c-release-3.0.0-${{ inputs.mode }}
   cancel-in-progress: false
 
 env:
@@ -42,12 +42,12 @@ jobs:
       inputs.mode == 'verify' &&
       (github.ref == 'refs/heads/master' ||
        github.ref == 'refs/heads/release/c-sdk-readiness' ||
-       github.ref == 'refs/tags/v2.3.4')
+       github.ref == 'refs/tags/v3.0.0')
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     services:
       typedb:
-        image: typedb/typedb:3.12.3
+        image: typedb/typedb:3.16.0-rc1
         ports: [1729:1729, 8000:8000]
     steps:
       - name: Checkout exact release source
@@ -97,7 +97,7 @@ jobs:
         run: |
           for attempt in {1..45}; do
             version="$(curl --fail --silent --max-time 3 http://localhost:8000/v1/version || true)"
-            if python -c 'import json,sys; raise SystemExit(json.loads(sys.argv[1]).get("version") != "3.12.3")' "$version"; then
+            if python -c 'import json,sys; raise SystemExit(json.loads(sys.argv[1]).get("version") != "3.16.0-rc1")' "$version"; then
               exit 0
             fi
             sleep 2
@@ -118,14 +118,14 @@ jobs:
       - name: Upload immutable verified C release bundle
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: c-verified-release-2.3.4
+          name: c-verified-release-3.0.0
           path: ${{ runner.temp }}/c-verified-release/*
           if-no-files-found: error
           retention-days: 30
 
   publish:
     name: Promote verified C release artifacts
-    if: inputs.mode == 'publish' && github.ref == 'refs/tags/v2.3.4'
+    if: inputs.mode == 'publish' && github.ref == 'refs/tags/v3.0.0'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: release
@@ -166,7 +166,7 @@ jobs:
       - name: Preserve verified promotion evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: c-release-promotion-2.3.4
+          name: c-release-promotion-3.0.0
           path: ${{ runner.temp }}/c-promotion
           if-no-files-found: error
           retention-days: 30

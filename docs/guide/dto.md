@@ -23,6 +23,9 @@ def to_model(request: CreatePersonRequest) -> Person:
         person_id=PersonId(request.person_id),
         age=None if request.age is None else Age(request.age),
     )
+
+ada = to_model(CreatePersonRequest("ada", 36))
+assert ada.person_id.value == "ada"
 ```
 
 This adapter makes validation ownership explicit:
@@ -30,7 +33,7 @@ This adapter makes validation ownership explicit:
 - the API layer owns transport naming, omission, and authorization;
 - generated attribute constructors own projected scalar/domain validation;
 - generated model constructors own schema field and cardinality validation;
-- managers and queries own exact projection/IID checks.
+- generated steps and their connection validate package identity and IIDs.
 
 The workspace generator emits application model bindings, not configurable
 Pydantic DTO hierarchies. If several services share a wire DTO, version that

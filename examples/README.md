@@ -4,6 +4,9 @@ These examples start with one Split-YAML workspace, generate application
 bindings, and use those bindings for data and queries. No Python or Node class
 is used as schema authority.
 
+TypeBridge 3.0 supports only TypeDB 3.16, starting with `3.16.0-rc0`.
+Older servers are unsupported and refused at connect.
+
 ## Generate the bindings
 
 From the repository root:
@@ -20,8 +23,7 @@ the connected `migration apply` command. The preceding check, generation, and
 migration authoring commands remain offline.
 
 The manifest emits Python, TypeScript, and Rust packages from one captured
-workspace. Each package privately embeds the same verified authority, so its
-generated managers and query sessions need no standalone JSON file.
+workspace. Each package embeds the verified schema authority used by its generated operations.
 
 For the Python examples, expose the generated package and run any journey:
 
@@ -39,9 +41,8 @@ uv run python examples/advanced/crud_07_chainable_operations.py
 uv run python examples/advanced/query_01_expressions.py
 ```
 
-All data values, model classes, managers, fields, and roles in those scripts
-come from `app_models`, the generated package. Connection primitives come from
-`type_bridge`.
+The scripts import model classes, step operations and connection factories from
+`app_models`, the generated package.
 
 ## Where schema concepts live
 
@@ -53,7 +54,7 @@ come from `app_models`, the generated package. Connection primitives come from
 - `schema check` reports reserved labels, invalid cardinality, ownership, and
   role-player errors before generation.
 
-Change Split-YAML, review and apply a V2 migration, then regenerate. Do not edit
+Change Split-YAML, review and apply a migration, then regenerate. Do not edit
 the generated packages or recreate their descriptors in application code.
 
 ## One staged program in four languages
@@ -66,9 +67,11 @@ the proxy. It runs on packages generated from
 conformance suite builds and runs all four and compares their plan bytes and
 results (see that directory's README).
 
-## Historical TOML
+## Trace each call end to end
 
-[`advanced/toml_migration`](advanced/toml_migration/) and
-[`basic/schema.toml`](basic/schema.toml) are frozen recovery inputs. They may be
-read by the retained TOML-to-TypeQL converter; they are not active schema or
-model-generation examples.
+[`walkthrough/`](walkthrough) runs purchase, subtype deletion, a 10,000-row
+bulk insert, manager calls and a dependent staged transaction in all four
+SDKs. Set `TYPEDB_ADDRESS` and `TYPEDB_HTTP_PORT`, then run
+`bash scripts/walkthrough.sh` from the repository root. The runner creates
+and removes its own databases, compares plans and results, and checks the
+[worked examples page](../docs/guide/worked-examples.md) against live output.

@@ -20,8 +20,8 @@ def test_c_projected_producer_uses_generated_public_projection_paths() -> None:
     assert '"projected"' in harness and '"projected_foreign"' in harness
     assert "type_bridge_projected_thing_open_v1" in consumer
     assert "projected_person_create_open" in consumer
-    assert "projected_plainzhactivity_create_open" in consumer
-    assert "projected_networkzhlink_create_open" in consumer
+    assert "projected_plain_activity_create_open" in consumer
+    assert "projected_network_link_create_open" in consumer
     assert "projected_interaction_create_open" in consumer
     assert "projected_container_create_open" in consumer
     assert "generated_token_package_mismatch" in consumer
@@ -58,9 +58,9 @@ def test_c_projected_report_is_canonical_bounded_create_new_and_compared() -> No
 def test_c_projected_producer_is_persistently_gated_after_shared_build() -> None:
     check = CHECK.read_text()
     ci = CI.read_text()
-    check_build = 'run_step "build the isolated C ABI shared library"'
+    check_build = 'run_step "build the isolated C ABI shared library as shipped"'
     check_gate = 'run_step "C provider-free Projected parity producer"'
-    ci_build = "- name: Build C ABI shared library"
+    ci_build = "- name: Build C ABI shared library as shipped"
     ci_gate = "- name: Check C provider-free Projected parity producer"
 
     assert check.index(check_build) < check.index(check_gate)
@@ -68,4 +68,4 @@ def test_c_projected_producer_is_persistently_gated_after_shared_build() -> None
     for source in (check, ci):
         gate = source[source.index("C provider-free Projected parity producer") :]
         assert "TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER" in gate
-        assert "--test projected_parity" in gate
+        assert "--no-default-features --test projected_parity" in gate

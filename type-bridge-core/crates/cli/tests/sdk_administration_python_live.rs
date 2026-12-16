@@ -25,7 +25,7 @@ fn result(case: &str, capability: &str, proof: &str, observation: Value) -> Valu
 }
 
 #[test]
-#[ignore = "requires an isolated TypeDB server matching the administration profile matrix and maturin"]
+#[ignore = "requires an isolated TypeDB server matching the administration profile matrix and uv"]
 fn generated_python_emits_complete_administration_report() {
     let server_version = support::requested_administration_server_version_blocking();
     let temporary = tempfile::tempdir().expect("isolated workspace creates");
@@ -84,7 +84,8 @@ fn generated_python_emits_complete_administration_report() {
         std::env::var("PATH").unwrap_or_default()
     );
     let root = repository_root().join("type-bridge-core");
-    let installation = Command::new("maturin")
+    let installation = Command::new("bash")
+        .arg(repository_root().join("scripts/ci/run_maturin.sh"))
         .current_dir(&root)
         .env("VIRTUAL_ENV", &environment)
         .env("PATH", path)
@@ -102,7 +103,7 @@ fn generated_python_emits_complete_administration_report() {
 
     let consumer = temporary.path().join("consumer.py");
     fs::write(&consumer, CONSUMER).expect("consumer writes");
-    let database = format!("sdk_administration_python_{}", std::process::id());
+    let database = support::live_database_name("sdk_administration_python");
     let python_path = format!(
         "{}:{}",
         temporary.path().display(),
@@ -112,6 +113,14 @@ fn generated_python_emits_complete_administration_report() {
         .current_dir(temporary.path())
         .env("PYTHONPATH", python_path)
         .env("TYPE_BRIDGE_SDK_ADMINISTRATION_DATABASE", database)
+        .env(
+            "TYPE_BRIDGE_SDK_ADMINISTRATION_MERGED_HISTORY",
+            support::write_merged_administration_history(temporary.path()),
+        )
+        .env(
+            "TYPE_BRIDGE_SDK_ADMINISTRATION_MERGED_DATABASE",
+            support::live_database_name("sdk_administration_python_merged"),
+        )
         .envs(std::env::vars().filter(|(name, _)| name.starts_with("TYPEDB_")))
         .arg(&consumer)
         .output()
@@ -162,9 +171,9 @@ fn generated_python_emits_complete_administration_report() {
     assert_eq!(report["results"][2]["observation"]["forward_changed"], 2);
     assert_eq!(
         report["results"][3]["observation"]["catalog_fingerprint"],
-        support::sdk_profile_matrix::requested("administration")
-            .expected_history_fingerprint
-            .expect("matrix history fingerprint")
+        support::format2_history_fingerprint(
+            &support::sdk_profile_matrix::requested("administration").semantic_profile
+        )
     );
     if let Some(directory) = std::env::var_os("TYPE_BRIDGE_SDK_ADMINISTRATION_REPORT_DIR") {
         fs::copy(

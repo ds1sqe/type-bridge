@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Full source-tree test suite — Rust + Python + Node + the internal C
-# foundation, unit + integration.
+# Full source-tree test suite — Rust + Python + Node + the C SDK and
+# runtime, unit + integration.
 #
 # Reproduces the CI unit/integration tiers locally. Exact wheel and npm release
 # artifact acceptance remains workflow-only; this script does not build or
@@ -12,8 +12,6 @@
 #   ./test.sh --proxy          additionally run the -m proxy suite (proxy stack)
 #   ./test.sh --tls            additionally run the isolated TLS transport lane
 #   ./test.sh --no-isolated    use an already-running TypeDB instead of managing one
-#   ./test.sh --typedb all     run the live tier on every supported TypeDB line, then the
-#                              two-server profile-upgrade lane
 #
 # Flags compose, e.g. `./test.sh --tls --no-isolated`. Args after `--` are forwarded to the
 # pytest invocations (e.g. `./test.sh -- -k some_test`).
@@ -24,6 +22,7 @@
 set -euo pipefail
 ROOT="$(git rev-parse --show-toplevel)"
 cd "$ROOT"
+source scripts/ci/test_build_target.sh
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -69,19 +68,17 @@ pytest_args=()
 usage() {
     cat <<'EOF'
 Usage: ./test.sh [--no-integration] [--proxy] [--tls] [--no-isolated]
-                 [--typedb <3.11.5|3.12.3|3.13.6|3.14.0|all>] [-- <pytest args>]
+                 [--typedb 3.16.0-rc1] [-- <pytest args>]
 
   --no-integration  Run only the offline tiers (Rust, Python unit, Node unit/dts,
-                    and the internal C foundation).
+                    and the C SDK and runtime).
   --proxy           Additionally run the proxy integration suite (-m proxy).
   --tls             Additionally run dedicated TLS transport tests. In isolated
                     mode this starts a test-only TLS endpoint in front of TypeDB.
   --no-isolated     Use an already-running TypeDB (USE_DOCKER=false) instead of
                     managing a container. Default is isolated: test.sh owns a TypeDB.
-  --typedb LINE     Run the live tier on one supported TypeDB line (default 3.14.0),
-                    or on each line with `all`; `all` then runs the two-server
-                    3.12.3 -> 3.13.6 profile-upgrade lane. The offline tiers run once.
-                    Each line runs on its own isolated server and semantic profile.
+  --typedb LINE     Run the live tier on this supported TypeDB line (default 3.16.0-rc1),
+                    on its own isolated server and semantic profile.
 
 Override assigned ports with TYPEDB_PORT / TYPEDB_HTTP_PORT.  By default, isolated
 mode lets the engine pick free ports per worktree; the derived project name is
@@ -105,7 +102,7 @@ while [[ $# -gt 0 ]]; do
         --no-isolated)    isolated=0 ;;
         --typedb)
             if [[ $# -lt 2 ]]; then
-                printf "${RED}--typedb needs a TypeDB line or 'all'${RESET}\n\n" >&2
+                printf "${RED}--typedb needs a TypeDB line${RESET}\n\n" >&2
                 usage
                 exit 1
             fi
@@ -170,15 +167,12 @@ CALLER_ACCEPTANCE_PROFILE="${TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE:-}"
 
 # ── TypeDB lanes ─────────────────────────────────────────────────────────────
 # Each supported TypeDB line and the semantic profile its live tier runs under.
-# 3.14.0 is the default line; 3.14 shares the 3.13 profile.
-TYPEDB_LANES=(3.11.5 3.12.3 3.13.6 3.14.0)
+# 3.16 is the tested line; it runs the typedb-3.13.6/v1 profile.
+TYPEDB_LANES=(3.16.0-rc1)
 declare -A LANE_PROFILES=(
-    [3.11.5]=typedb-3.11.5/v1
-    [3.12.3]=typedb-3.12.1/v1
-    [3.13.6]=typedb-3.13.6/v1
-    [3.14.0]=typedb-3.13.6/v1
+    [3.16.0-rc1]=typedb-3.13.6/v1
 )
-default_lane="3.14.0"
+default_lane="3.16.0-rc1"
 
 # ── Step runner (mirrors scripts/check.sh) ───────────────────────────────────
 pass=0
@@ -188,6 +182,25 @@ failures=()
 # Keep test binaries and compiler descendants inside the same deadline.
 run_with_timeout() {
     timeout --kill-after=5s "$@"
+}
+
+# drop_databases <name>...: delete these databases from the lane's server.
+drop_databases() {
+    run_with_timeout 2m uv run python - "$TYPEDB_ADDRESS" "$TYPEDB_HTTP_PORT" "$@" <<'PY'
+import sys
+
+from type_bridge import Database
+
+address, port, *names = sys.argv[1:]
+for name in names:
+    database = Database(address=address, database=name, http_port=int(port))
+    database.connect()
+    try:
+        if database.database_exists():
+            database.delete_database()
+    finally:
+        database.close()
+PY
 }
 
 run_step() {
@@ -336,17 +349,6 @@ lane_for_profile() {
     profile_server_version "$1"
 }
 
-# The compose project of one managed server. A single lane keeps the worktree
-# project; multi-server runs suffix it so each server is its own project.
-lane_compose_project() {
-    local suffix="$1"
-    if [[ -z "$suffix" ]]; then
-        compose_project
-    else
-        printf '%s-%s' "$(compose_project)" "${suffix//./-}"
-    fi
-}
-
 # Discover an engine-assigned host port. 'compose port' can return empty
 # immediately after 'up -d' while the port mapping propagates, so we retry up
 # to 3 times with a 1-second gap. Docker may print one line per address family
@@ -489,15 +491,13 @@ stop_all_typedb() {
 }
 trap stop_all_typedb EXIT
 
-# Resolve the lanes this run covers.
-typedb_lanes=()
+# Resolve the lane this run covers.
+typedb_lane=""
 if [[ -n "$typedb_request" ]]; then
-    if [[ "$typedb_request" == all ]]; then
-        typedb_lanes=("${TYPEDB_LANES[@]}")
-    elif [[ ${LANE_PROFILES[$typedb_request]+x} == x ]]; then
-        typedb_lanes=("$typedb_request")
+    if [[ ${LANE_PROFILES[$typedb_request]+x} == x ]]; then
+        typedb_lane="$typedb_request"
     else
-        printf "${RED}--typedb must be one of %s or all, got %s${RESET}\n\n" \
+        printf "${RED}--typedb must be one of %s, got %s${RESET}\n\n" \
             "${TYPEDB_LANES[*]}" "$typedb_request" >&2
         usage
         exit 1
@@ -507,19 +507,10 @@ if [[ -n "$typedb_request" ]]; then
         exit 2
     fi
     # The lane fixes its image and profile; a caller pin would contradict it.
-    # Under `all`, pinned ports or addresses would also be shared by servers.
     lane_pins=()
     [[ -n "$CALLER_TYPEDB_IMAGE" ]] && lane_pins+=(TYPEDB_IMAGE)
     [[ -n "$CALLER_ACCEPTANCE_PROFILE" ]] && lane_pins+=(TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE)
     [[ -n "${TYPE_BRIDGE_MIGRATION_SEMANTIC_PROFILE:-}" ]] && lane_pins+=(TYPE_BRIDGE_MIGRATION_SEMANTIC_PROFILE)
-    if ((${#typedb_lanes[@]} > 1)); then
-        [[ -n "$CALLER_TYPEDB_PORT" ]] && lane_pins+=(TYPEDB_PORT)
-        [[ -n "$CALLER_TYPEDB_HTTP_PORT" ]] && lane_pins+=(TYPEDB_HTTP_PORT)
-        [[ -n "$CALLER_TYPEDB_ADDRESS" ]] && lane_pins+=(TYPEDB_ADDRESS)
-        [[ -n "$CALLER_TYPEDB_TLS_PORT" ]] && lane_pins+=(TYPEDB_TLS_PORT)
-        [[ -n "$CALLER_TYPEDB_TLS_HTTP_PORT" ]] && lane_pins+=(TYPEDB_TLS_HTTP_PORT)
-        [[ -n "$CALLER_TYPEDB_TLS_ADDRESS" ]] && lane_pins+=(TYPEDB_TLS_ADDRESS)
-    fi
     if ((${#lane_pins[@]} > 0)); then
         printf "${RED}%s pin one server or profile; unset them with --typedb %s.${RESET}\n" \
             "${lane_pins[*]}" "$typedb_request" >&2
@@ -528,34 +519,58 @@ if [[ -n "$typedb_request" ]]; then
     unset lane_pins
 elif [[ "$isolated" == 1 && -n "$CALLER_ACCEPTANCE_PROFILE" ]]; then
     # Without --typedb, a requested semantic profile still picks its line.
-    profile_lane="$(lane_for_profile "$CALLER_ACCEPTANCE_PROFILE")"
-    typedb_lanes=("$profile_lane")
-    unset profile_lane
+    typedb_lane="$(lane_for_profile "$CALLER_ACCEPTANCE_PROFILE")"
 elif [[ "$isolated" == 1 ]]; then
-    typedb_lanes=("$default_lane")
-else
-    # --no-isolated: the running server decides the lane after detection.
-    typedb_lanes=("")
+    typedb_lane="$default_lane"
 fi
+# With --no-isolated the lane stays empty: the running server decides it.
 
 # ── Offline tiers (always) ───────────────────────────────────────────────────
+for tool in uv uvx npm node; do
+    if ! command -v "$tool" >/dev/null; then
+        printf 'required tool is unavailable: %s\n' "$tool" >&2
+        exit 1
+    fi
+done
+bash scripts/ci/run_maturin.sh --version
+run_step "npm ci" bash -c "cd '$NODE_DIR' && npm ci"
+if [[ ! -x "$NODE_DIR/node_modules/.bin/tsc" ]]; then
+    printf 'required tsc is unavailable: %s/node_modules/.bin/tsc; run npm ci\n' "$NODE_DIR" >&2
+    exit 1
+fi
 printf "${BOLD}━━━ Rust ━━━${RESET}\n\n"
 export PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1
+target_directory="$(cargo metadata --no-deps --format-version 1 \
+    --manifest-path type-bridge-core/Cargo.toml \
+    | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')"
+case "$(uname -s)" in
+    Darwin) c_shared_filename=libtype_bridge_c.dylib ;;
+    MINGW*|MSYS*|CYGWIN*) c_shared_filename=type_bridge_c.dll ;;
+    *) c_shared_filename=libtype_bridge_c.so ;;
+esac
+export TYPE_BRIDGE_C_SHARED_LIBRARY="$target_directory/debug/$c_shared_filename"
+build_c_library() {
+    cargo build --locked --manifest-path type-bridge-core/Cargo.toml \
+        -p type-bridge-c --lib "$@"
+}
+run_step "build the C ABI shared library" build_c_library
 run_step "cargo test --all-targets" \
     cargo test --manifest-path type-bridge-core/Cargo.toml --all-targets
 
 run_step "released validation-rule wire without feature unification" \
-    env CARGO_TARGET_DIR=type-bridge-core/target/rule-wire-standalone \
+    env CARGO_TARGET_DIR="$(test_build_target rule-wire-standalone)" \
     cargo test --locked \
     --manifest-path type-bridge-core/crates/core/tests/fixtures/rule-wire-standalone/Cargo.toml
 
+# Cargo 1.88 can keep the mutate lock when its cleanup probe finds the download lock busy.
+# --frozen skips the probe so nested Cargo can read the cache (fixed in rust-lang/cargo#15698).
 run_step "generated Rust projection acceptance on MSRV 1.88" \
-    cargo +1.88.0 test --locked \
+    cargo +1.88.0 test --frozen \
     --manifest-path type-bridge-core/Cargo.toml \
     -p type-bridge-schema-codegen --test rust_acceptance \
-    generated_rust_crate_compiles_rejects_invalid_types_and_runs -- --exact
+    generated_step_layer_types_plans_and_refuses_misuse -- --exact
 
-printf "${BOLD}━━━ C foundation (offline, internal) ━━━${RESET}\n\n"
+printf "${BOLD}━━━ C SDK and runtime (offline) ━━━${RESET}\n\n"
 run_step "generated C package and strict installed-compiler checks" \
     cargo test --locked --manifest-path type-bridge-core/Cargo.toml \
     -p type-bridge-schema-codegen --test c_emitter
@@ -566,28 +581,23 @@ run_step "generated C entity and relation CRUD strict C17 consumer" \
 run_step "C runtime, transaction, and cancellation ABI" \
     cargo test --locked --manifest-path type-bridge-core/Cargo.toml \
     -p type-bridge-c --lib --test execution_abi
-run_step "C typed-query, diagnostic, function, remote ABI, and parity corpus" \
+run_step "C diagnostic ABI and typed-query corpus" \
     cargo test --locked --manifest-path type-bridge-core/Cargo.toml \
     -p type-bridge-c \
-    --test query_abi \
     --test query_diagnostic_abi \
-    --test query_function_abi \
-    --test query_remote_abi \
     --test typed_query_corpus
-run_step "build the C ABI shared library" \
-    cargo build --locked --manifest-path type-bridge-core/Cargo.toml \
-    -p type-bridge-c --lib
+# The export audit reads the shared library in the profile directory.
+run_step "C shipped runtime library" build_c_library --no-default-features
 run_step "C schema-package ABI and standalone consumer" \
     env TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER=1 \
     cargo test --locked --manifest-path type-bridge-core/Cargo.toml \
-    -p type-bridge-c --test schema_package_abi
+    -p type-bridge-c --no-default-features --test schema_package_abi
 
 printf "${BOLD}━━━ Python (unit) ━━━${RESET}\n\n"
 run_step "pytest tests/unit/" \
     uv run pytest tests/unit/ --tb=short -q
 
 printf "${BOLD}━━━ Node (build + offline) ━━━${RESET}\n\n"
-run_step "npm ci"            bash -c "cd '$NODE_DIR' && npm ci"
 run_step "npm run build"     bash -c "cd '$NODE_DIR' && npm run build"
 run_step "ordered four-binding generated package compiler smoke" \
     cargo test --locked --manifest-path type-bridge-core/Cargo.toml \
@@ -600,15 +610,16 @@ run_step "npm run test:dts"  bash -c "cd '$NODE_DIR' && npm run test:dts"
 run_step "npm run dts:parity" bash -c "cd '$NODE_DIR' && npm run dts:parity"
 
 # ── Integration tiers (one run per TypeDB lane) ──────────────────────────────
-# Connected migrations need a migration profile, which TypeDB 3.11 lacks.
 run_live_migration_steps() {
     printf "${BOLD}━━━ CLI workspace lifecycle (integration) ━━━${RESET}\n\n"
     for cli_live_test in \
         empty_workspace_to_replayed_history_live \
+        completed_legacy_history_then_evolve_live \
         documented_examples_initial_constraints_apply_and_verify_live \
         verify_never_creates_databases_live \
-        adopt_legacy_history_then_evolve_live \
-        shipped_python_converter_to_native_adoption_live; do
+        divergent_histories_merge_then_apply_and_verify_live \
+        independently_merged_environments_converge_and_rollback_live \
+        unpublished_branch_rebase_then_apply_and_verify_live; do
         if [[ "$cli_live_test" == documented_examples_initial_constraints_apply_and_verify_live \
             && "$lane_profile" != typedb-3.13.6/v1 ]]; then
             printf "${CYAN}Skipping documented examples on profile %s: examples require typedb-3.13.6/v1.${RESET}\n\n" "$lane_profile"
@@ -641,18 +652,43 @@ run_live_migration_steps() {
             TYPE_BRIDGE_SCHEMA_MIGRATION_TYPEDB_DATABASE="type_bridge_local_rollback_${$}" \
             "${migration_profile_env[@]}" \
         bash scripts/ci/run_exact_ignored_rust_test.sh \
-            runner_rolls_back_the_applied_head_and_reapplies_on_3_12_3 \
+            runner_rolls_back_the_applied_head_and_reapplies \
             --manifest-path type-bridge-core/Cargo.toml --locked \
             -p type-bridge-schema-migration-typedb --test live_runner
+    for merge_live_test in \
+        databases_at_two_heads_apply_the_join_and_roll_back_to_their_own_head \
+        independent_merges_apply_each_origin_once_and_restore_each_head \
+        joined_heads_preserve_the_applied_bonus_and_backfill \
+        legacy_v1_arms_apply_and_roll_back_from_both_heads; do
+        run_step "joined history: $merge_live_test" \
+            run_with_timeout 10m \
+            env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
+                TYPE_BRIDGE_SCHEMA_MIGRATION_TYPEDB_DATABASE="type_bridge_local_join_${$}" \
+                "${migration_profile_env[@]}" \
+            bash scripts/ci/run_exact_ignored_rust_test.sh \
+                "$merge_live_test" \
+                --manifest-path type-bridge-core/Cargo.toml --locked \
+                -p type-bridge-schema-migration-typedb --test live_runner
+    done
     run_step "interrupted-plan fenced recovery lifecycle" \
         run_with_timeout 10m \
         env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
             TYPE_BRIDGE_SCHEMA_MIGRATION_TYPEDB_DATABASE="type_bridge_local_recovery_${$}" \
             "${migration_profile_env[@]}" \
         bash scripts/ci/run_exact_ignored_rust_test.sh \
-            control_schema_and_fenced_lease_round_trip_on_3_12_3 \
+            control_schema_and_fenced_lease_round_trip \
             --manifest-path type-bridge-core/Cargo.toml --locked \
             -p type-bridge-schema-migration-typedb --test live_store
+    for upgrade_live_test in \
+        a_history_bridged_from_3_12_replays_from_empty_on_the_paired_server \
+        a_moved_environment_at_the_bridge_parent_records_the_bridge_once; do
+        run_step "2.3.x-bridged history: $upgrade_live_test" \
+            run_with_timeout 10m \
+            env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
+            bash scripts/ci/run_exact_ignored_rust_test.sh "$upgrade_live_test" \
+                --manifest-path type-bridge-core/Cargo.toml --locked \
+                -p type-bridge-schema-migration-typedb --test live_profile_upgrade
+    done
     run_step "racing lease acquirers serialize on the control row" \
         run_with_timeout 10m \
         env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
@@ -678,11 +714,7 @@ run_live_lane() {
     TYPEDB_HTTP_PORT="$CALLER_TYPEDB_HTTP_PORT"
     TYPEDB_ADDRESS="$CALLER_TYPEDB_ADDRESS"
     if [[ "$isolated" == 1 ]]; then
-        if ((${#typedb_lanes[@]} > 1)); then
-            lane_project="$(lane_compose_project "typedb-$requested_server")"
-        else
-            lane_project="$(lane_compose_project "")"
-        fi
+        lane_project="$(compose_project)"
         start_typedb "$requested_server" "$lane_project" "$tls"
         TYPEDB_PORT="$started_port"
         TYPEDB_HTTP_PORT="$started_http_port"
@@ -724,17 +756,8 @@ run_live_lane() {
         && [[ "$lane_matrix_server" == "$typedb_server_version" ]]; then
         lane_in_sdk_matrix=1
     fi
-    # TypeDB 3.11 has no migration profile: connected migrations refuse it.
     lane_migrations=1
-    if [[ "$typedb_server_version" == 3.11.* ]]; then
-        lane_migrations=0
-    fi
-    # Staged purchase plans bind given rows, which TypeDB 3.11 lacks; the V3
-    # staged suites skip there, so run them only where they prove something.
     lane_given_rows=1
-    if [[ "$typedb_server_version" == 3.11.* ]]; then
-        lane_given_rows=0
-    fi
     # Live workspace tests author their manifests on
     # TYPE_BRIDGE_MIGRATION_SEMANTIC_PROFILE; keep it on the lane's profile.
     migration_profile_env=()
@@ -851,9 +874,29 @@ run_live_lane() {
         cargo test --manifest-path type-bridge-core/Cargo.toml \
             -p type-bridge-typedb-runtime -p type-bridge-orm \
             --test transaction_options_live --test staged_transaction_live \
-            --test exact_integer_live
+            --test exact_integer_live --test vector_live
 
-    # The staged V3 suites run on every server of the typedb-3.13.6/v1 profile.
+
+    if [[ "$lane_given_rows" == 1 ]]; then
+        run_step "negated given role IID regression (TypeDB $typedb_server_version)" \
+            run_with_timeout 10m \
+            env TYPE_BRIDGE_TRANSACTION_LIVE_ADDRESS="$TYPEDB_ADDRESS" \
+                TYPE_BRIDGE_TRANSACTION_LIVE_VERSION="$typedb_server_version" \
+                TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
+            cargo test --manifest-path type-bridge-core/Cargo.toml --locked \
+                -p type-bridge-orm --test plan_execute_live \
+                negated_given_role_iid_preserves_the_provider_connection -- --exact
+        run_step "specialized relation manager role matching (TypeDB $typedb_server_version)" \
+            run_with_timeout 10m \
+            env TYPE_BRIDGE_TRANSACTION_LIVE_ADDRESS="$TYPEDB_ADDRESS" \
+                TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
+            bash scripts/ci/run_exact_ignored_rust_test.sh \
+                plan_builders::manager::tests::specialized_role_manager_callers_preserve_exact_and_inclusive_mutations \
+                --manifest-path type-bridge-core/Cargo.toml --locked \
+                -p type-bridge-orm --lib
+    fi
+
+    # The staged suites run on every server of the typedb-3.13.6/v1 profile.
     if [[ "$lane_profile" == typedb-3.13.6/v1 ]]; then
         run_step "staged query-plan/v3 programs resolve at commit (TypeDB $typedb_server_version)" \
             run_with_timeout 10m \
@@ -864,41 +907,28 @@ run_live_lane() {
                 TYPEDB_PASSWORD="${TYPEDB_PASSWORD-password}" \
             cargo test --manifest-path type-bridge-core/Cargo.toml --locked \
                 -p type-bridge-orm --test plan_execute_live
-        # The concurrency guide's snippets and race outcomes are pinned to 3.13.6.
-        if [[ "$typedb_server_version" == "3.13.6" ]]; then
-        run_step "concurrency guide TypeQL snippets (TypeDB 3.13.6)" \
+        run_step "concurrency guide TypeQL snippets (TypeDB $typedb_server_version)" \
             run_with_timeout 5m \
             env TYPE_BRIDGE_CONCURRENCY_LIVE_ADDRESS="$TYPEDB_ADDRESS" \
                 TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
                 TYPEDB_USERNAME="${TYPEDB_USERNAME-admin}" \
                 TYPEDB_PASSWORD="${TYPEDB_PASSWORD-password}" \
             bash scripts/ci/run_exact_ignored_rust_test.sh \
-                concurrency_guide_snippets_run_on_3_13_6 \
+                concurrency_guide_snippets_run_as_documented \
                 --manifest-path type-bridge-core/Cargo.toml --locked \
                 -p type-bridge-typedb-runtime --test concurrency_documentation_live
-        run_step "concurrency guide races as staged plans (TypeDB 3.13.6)" \
+        run_step "concurrency guide races as staged plans (TypeDB $typedb_server_version)" \
             run_with_timeout 10m \
             env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
                 TYPEDB_USERNAME="${TYPEDB_USERNAME-admin}" \
                 TYPEDB_PASSWORD="${TYPEDB_PASSWORD-password}" \
             bash scripts/ci/run_exact_ignored_rust_test.sh \
-                staged_plans_race_like_the_concurrency_guide_on_3_13_6 \
+                staged_plans_race_like_the_concurrency_guide \
                 --manifest-path type-bridge-core/Cargo.toml --locked \
                 -p type-bridge-orm --test plan_race_live
-        fi
-        # The C staged plans and the four-language writes emit SDK conformance
-        # reports, which the profile matrix pairs with one server per profile.
         if [[ "$lane_in_sdk_matrix" == 1 ]]; then
-        run_step "C ABI 1.7 staged contract plans (TypeDB $typedb_server_version)" \
-            run_with_timeout 10m \
-            env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
-                TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER=1 \
-                TYPE_BRIDGE_C_INTG_DATABASE="type_bridge_c_staged_live_${$}" \
-            bash scripts/ci/run_exact_ignored_rust_test.sh \
-                live_c17_consumer_stages_and_commits_contract_v3_plans \
-                --manifest-path type-bridge-core/Cargo.toml --locked \
-                -p type-bridge-c --test schema_package_abi
-        run_step "C ABI 1.7 builder purchase race (TypeDB $typedb_server_version)" \
+        run_step "C library as shipped" build_c_library --no-default-features
+        run_step "C ABI 3.0 builder purchase race (TypeDB $typedb_server_version)" \
             run_with_timeout 10m \
             env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
                 TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER=1 \
@@ -906,22 +936,20 @@ run_live_lane() {
             bash scripts/ci/run_exact_ignored_rust_test.sh \
                 live_c17_consumer_builds_stages_and_races_the_purchase \
                 --manifest-path type-bridge-core/Cargo.toml --locked \
-                -p type-bridge-c --test schema_package_abi
-        # The writes suites (purchase, constraints) in Python, TypeScript, Rust
-        # and C: identical plan bytes, and identical answers, typed failures
-        # and state directly and over the proxy.
+                -p type-bridge-c --no-default-features --test schema_package_abi
+        else
+            printf "${CYAN}C staged plans need a profile in the SDK matrix; skipping TypeDB %s.${RESET}\n\n" \
+                "$typedb_server_version"
+        fi
         writes_output="$(mktemp -d "${TMPDIR:-/tmp}/typebridge-sdk-writes.XXXXXXXXXX")"
         run_step "SDK writes: one staged program in four languages (TypeDB $typedb_server_version)" \
             run_with_timeout 30m \
             uv run python scripts/ci/run_sdk_conformance.py writes \
                 --semantic-profile "$lane_profile" \
+                --expected-server-version "$typedb_server_version" \
                 --address "$TYPEDB_ADDRESS" --http-port "$TYPEDB_HTTP_PORT" \
                 --output "$writes_output/reports"
         rm -rf -- "$writes_output"
-        else
-            printf "${CYAN}C staged plans and SDK writes need a profile in the SDK matrix; skipping TypeDB %s.${RESET}\n\n" \
-                "$typedb_server_version"
-        fi
         # Three processes race staged plans on separate connections. The
         # paused-server case runs only when TB_RACE_CONTAINER names a TypeDB
         # container this run alone owns; it is `docker pause`d mid-commit.
@@ -934,64 +962,77 @@ run_live_lane() {
             uv run pytest tests/live/races -m slow -q -p no:cacheprovider
     fi
 
+    # The ORM integration tests recreate the databases they are named, so
+    # each run names its own and drops them afterwards.
+    orm_databases=("type_bridge_orm_live_${$}" "type_bridge_orm_dynamic_live_${$}")
     run_step "cargo test -p type-bridge-orm --features integration-tests --test integration" \
         run_with_timeout 15m \
         env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
+            TYPE_BRIDGE_RUST_BINDING_INTG_DATABASE="${orm_databases[0]}" \
+            TYPE_BRIDGE_RUST_INTG_DATABASE="${orm_databases[1]}" \
         cargo test --manifest-path type-bridge-core/Cargo.toml \
         -p type-bridge-orm --features integration-tests --test integration -- \
             --nocapture --test-threads=1
+    run_step "cargo test -p type-bridge-orm --features integration-tests --test integration (ignored)" \
+        run_with_timeout 40m \
+        env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
+            TYPE_BRIDGE_RUST_BINDING_INTG_DATABASE="${orm_databases[0]}" \
+            TYPE_BRIDGE_RUST_INTG_DATABASE="${orm_databases[1]}" \
+        cargo test --manifest-path type-bridge-core/Cargo.toml \
+        -p type-bridge-orm --features integration-tests --test integration -- \
+            --ignored --test-threads=1
+    run_step "drop the ORM integration databases" drop_databases "${orm_databases[@]}"
 
-    printf "${BOLD}━━━ Production V2 server (integration) ━━━${RESET}\n\n"
-    run_step "type-bridge-server V1 + V2 live smoke" \
+    printf "${BOLD}━━━ Production staged server (integration) ━━━${RESET}\n\n"
+    run_step "type-bridge-server staged binary live smoke" \
         run_with_timeout 10m \
         env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
         bash scripts/ci/run_exact_ignored_rust_test.sh \
-            production_binary_serves_v1_health_and_v2_query \
+            production_binary_serves_staged_and_removed_routes \
             --manifest-path type-bridge-core/Cargo.toml \
-            -p type-bridge-server --features v2-query \
-            --test v2_query_integration_tests
+            -p type-bridge-server --test raw_integration_tests
 
-    run_step "type-bridge-server fetch write commit failure regression" \
-        run_with_timeout 10m \
-        env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
-        bash scripts/ci/run_exact_ignored_rust_test.sh \
-            fetch_write_commit_failure_reaches_driver_and_v1_query \
-            --manifest-path type-bridge-core/Cargo.toml \
-            -p type-bridge-server --features v2-query \
-            --test v2_query_integration_tests
-
-    run_step "type-bridge-server classified commit certainty regression" \
-        run_with_timeout 10m \
-        env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
-        bash scripts/ci/run_exact_ignored_rust_test.sh \
-            typedb::client::tests::integration_classified_commit_isolation_conflict \
-            --manifest-path type-bridge-core/Cargo.toml \
-            -p type-bridge-server --features v2-query \
-            --lib
-
-    if [[ "$lane_given_rows" == 1 ]]; then
-        run_step "type-bridge-server V3 staged live acceptance" \
+    if [[ "$lane_profile" == typedb-3.13.6/v1 ]]; then
+        run_step "type-bridge-server raw TypeQL HTTP parity and host policy" \
             run_with_timeout 10m \
             env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
-            cargo test --manifest-path type-bridge-core/Cargo.toml \
-                -p type-bridge-server --features v2-query \
-                --test v3_staged_integration_tests -- --ignored
-
-        run_step "Rust SDK plan builder over the V3 staged proxy (live)" \
-            run_with_timeout 10m \
-            env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
-            cargo test --manifest-path type-bridge-core/Cargo.toml \
-                -p type-bridge --test plan_builder_live -- --ignored
+            bash scripts/ci/run_exact_ignored_rust_test.sh \
+                raw_answers_match_typedb_http_and_host_refusal_writes_nothing \
+                --manifest-path type-bridge-core/Cargo.toml \
+                -p type-bridge-server --test raw_integration_tests
     fi
 
-    # Connects without an HTTP port, so discovery takes the band-8 gRPC
-    # fallback and must reach the lane server's own band.
-    run_step "runtime gRPC-only fallback discovery" \
+    if [[ "$lane_given_rows" == 1 ]]; then
+        run_step "type-bridge-server staged live acceptance" \
+            run_with_timeout 10m \
+            env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
+            cargo test --manifest-path type-bridge-core/Cargo.toml \
+                -p type-bridge-server \
+                --test staged_integration_tests -- --ignored
+
+        run_step "Rust SDK step plans, direct and over the staged proxy (live)" \
+            run_with_timeout 10m \
+            env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
+            cargo test --manifest-path type-bridge-core/Cargo.toml \
+                -p type-bridge --test step_live -- --ignored
+
+        # The skipped test waits on the typed pipeline (its ignore reason).
+        run_step "generated Rust step package (live)" \
+            run_with_timeout 30m \
+            env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
+                TB_STEP_LIVE_DATABASE="type_bridge_step_live_${$}" \
+            cargo test --manifest-path type-bridge-core/Cargo.toml \
+                -p type-bridge-schema-codegen --test rust_step_live -- --ignored \
+                --skip put_reuses_stored_subtype_waiting_on_12_2d
+    fi
+
+    # An exact version declaration permits a gRPC-only connection.
+    run_step "runtime declared-version gRPC connection" \
         run_with_timeout 10m \
-        env TYPEDB_GRPC_FALLBACK_ADDRESS="$TYPEDB_ADDRESS" \
-            TYPEDB_GRPC_FALLBACK_VERSION="$typedb_server_version" \
+        env TYPEDB_GRPC_DECLARED_ADDRESS="$TYPEDB_ADDRESS" \
+            TYPEDB_GRPC_DECLARED_VERSION="$typedb_server_version" \
         cargo test --manifest-path type-bridge-core/Cargo.toml \
-            -p type-bridge-typedb-runtime --test grpc_fallback_live
+            -p type-bridge-typedb-runtime --test declared_version_live
 
     printf "${BOLD}━━━ Generated Rust projection (integration) ━━━${RESET}\n\n"
     if [[ -n "$sdk_report_dir" ]]; then
@@ -1007,7 +1048,7 @@ run_live_lane() {
         run_with_timeout 10m \
         env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
             TYPE_BRIDGE_RUST_PROJECTION_INTG_DATABASE="type_bridge_rust_projection_live_${$}" \
-            ACCEPTANCE_TARGET_DIR="$ROOT/type-bridge-core/target/tmp_projection_live_target" \
+            ACCEPTANCE_TARGET_DIR="$(test_build_target tmp_projection_live_target)" \
             "${sdk_rust_env[@]}" \
         bash scripts/ci/run_exact_ignored_rust_test.sh \
             generated_rust_projection_round_trips_exact_live_models \
@@ -1016,6 +1057,7 @@ run_live_lane() {
 
     if [[ "$lane_in_sdk_matrix" == 1 ]]; then
         printf "${BOLD}━━━ C runtime transactions (integration) ━━━${RESET}\n\n"
+        run_step "C library as shipped" build_c_library --no-default-features
         run_step "compiled C17 runtime and transaction lifecycle" \
             run_with_timeout 10m \
             env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
@@ -1024,7 +1066,38 @@ run_live_lane() {
             bash scripts/ci/run_exact_ignored_rust_test.sh \
                 live_c17_consumer_exercises_profile_server_transaction_lifecycle \
                 --manifest-path type-bridge-core/Cargo.toml --locked \
-                -p type-bridge-c --test schema_package_abi
+                -p type-bridge-c --no-default-features --test schema_package_abi
+
+        # The proxy half of the C step stories runs through the smoke server.
+        run_step "build the staged smoke server" \
+            cargo build --locked --manifest-path type-bridge-core/Cargo.toml \
+                -p type-bridge-server --example staged_smoke_server
+        # Wide manager writes whose last piece clashes on an `@unique` value
+        # roll back whole, directly and over the smoke server.
+        wide_proxy_trace="$(mktemp "${TMPDIR:-/tmp}/typebridge-wide-proxy.XXXXXXXXXX")"
+        run_step "wide manager writes roll back their last piece over a proxy" \
+            run_with_timeout 15m \
+            env TYPE_BRIDGE_TRANSACTION_LIVE_ADDRESS="$TYPEDB_ADDRESS" \
+                TYPE_BRIDGE_TRANSACTION_LIVE_VERSION="$typedb_server_version" \
+                TYPE_BRIDGE_TRANSACTION_LIVE_DATABASE="type_bridge_wide_proxy_${$}" \
+                TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
+                SMOKE_PORT="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')" \
+                SMOKE_TRACE_FILE="$wide_proxy_trace" \
+                TYPE_BRIDGE_SMOKE_SERVER="${CARGO_TARGET_DIR:-$PWD/type-bridge-core/target}/debug/examples/staged_smoke_server" \
+            bash scripts/ci/run_exact_ignored_rust_test.sh \
+                plan_builders::bulk_write::program::static_stack::proxy_live::wide_manager_proxy_preserves_plural_roots_and_rolls_back_last_piece \
+                --manifest-path type-bridge-core/Cargo.toml --locked \
+                -p type-bridge-orm --lib
+        rm -f -- "$wide_proxy_trace"
+        run_step "drop the wide proxy database" drop_databases "type_bridge_wide_proxy_${$}"
+        run_step "compiled C17 step plans, direct and over a proxy" \
+            run_with_timeout 30m \
+            env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
+                TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER=1 \
+                TYPE_BRIDGE_SMOKE_SERVER="${CARGO_TARGET_DIR:-$PWD/type-bridge-core/target}/debug/examples/staged_smoke_server" \
+                TB_STAGED_DATABASE_PREFIX="type_bridge_c_steps_${$}_" \
+            cargo test --manifest-path type-bridge-core/Cargo.toml --locked \
+                -p type-bridge-c --no-default-features --test step_abi -- --ignored
 
         printf "${BOLD}━━━ Generated C entity and relation CRUD (integration) ━━━${RESET}\n\n"
         if [[ -n "$sdk_report_dir" ]]; then
@@ -1033,14 +1106,14 @@ run_live_lane() {
                     TYPE_BRIDGE_SDK_QUERIES_PROOF_RUN_NONCE="$sdk_c_nonce" \
                 cargo test --locked --manifest-path type-bridge-core/Cargo.toml \
                     -p type-bridge-c --lib \
-                    query::tests::sdk_queries_c_deterministic_proof_fragment \
+                    query::queries_proof::sdk_queries_c_deterministic_proof_fragment \
                     -- --exact
         fi
         run_step "compiled generated C17 Person and Membership CRUD lifecycle" \
             run_with_timeout 10m \
             env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
                 TYPE_BRIDGE_C_PROJECTION_INTG_DATABASE="type_bridge_c_projection_live_${$}" \
-                ACCEPTANCE_TARGET_DIR="$ROOT/type-bridge-core/target/tmp_c_projection_live_target" \
+                ACCEPTANCE_TARGET_DIR="$(test_build_target tmp_c_projection_live_target)" \
                 "${sdk_c_env[@]}" \
             bash scripts/ci/run_exact_ignored_rust_test.sh \
                 live_c17_generated_person_and_membership_crud_round_trips_on_profile_server \
@@ -1053,17 +1126,6 @@ run_live_lane() {
 
     if [[ "$lane_migrations" == 1 ]]; then
         run_live_migration_steps
-    else
-        printf "${CYAN}Connected migrations refuse TypeDB %s (no migration profile); skipping the CLI workspace and recovery lifecycles.${RESET}\n\n" \
-            "$typedb_server_version"
-        printf "${BOLD}━━━ Unsupported-server migration refusal (integration) ━━━${RESET}\n\n"
-        run_step "unsupported migration apply creates no databases" \
-            run_with_timeout 10m \
-            env TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
-            bash scripts/ci/run_exact_ignored_rust_test.sh \
-                unsupported_server_apply_creates_neither_database_live \
-                --manifest-path type-bridge-core/Cargo.toml \
-                -p type-bridge-cli --test e2e_workspace_live
     fi
 
     printf "${BOLD}━━━ Python (integration) ━━━${RESET}\n\n"
@@ -1084,6 +1146,7 @@ run_live_lane() {
     run_step "pytest -m integration" \
         run_with_timeout 20m \
         env USE_DOCKER=false TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
+            TYPE_BRIDGE_EXPECTED_SERVER_VERSION="$typedb_server_version" \
             "${sdk_python_env[@]}" \
         uv run pytest -m integration --tb=short "${pytest_args[@]}"
 
@@ -1229,8 +1292,8 @@ run_tls_transport_steps() {
                 TYPE_BRIDGE_TLS_LIVE_REQUIRED=1 \
                 TYPE_BRIDGE_TLS_NATIVE_ROOTS=1 \
                 TYPE_BRIDGE_TLS_EXPECTED_SERVER_VERSION="$lane_server" \
-                TYPE_BRIDGE_TLS_EXPECTED_DRIVER_BAND=9 \
-                TYPE_BRIDGE_TLS_EXPECTED_DRIVER_VERSION=3.14.0 \
+                TYPE_BRIDGE_TLS_EXPECTED_DRIVER_BAND=10 \
+                TYPE_BRIDGE_TLS_EXPECTED_DRIVER_VERSION=3.16.0-rc0 \
             cargo test --manifest-path type-bridge-core/Cargo.toml \
                 -p type-bridge-typedb-runtime --test tls_live \
                 -- --nocapture --test-threads=1
@@ -1243,19 +1306,11 @@ run_tls_transport_steps() {
                 SSL_CERT_FILE="$fixture_root_ca" \
                 TYPE_BRIDGE_RUST_PROJECTION_TLS=1 \
                 TYPE_BRIDGE_RUST_PROJECTION_INTG_DATABASE="type_bridge_rust_projection_tls_${$}" \
-                ACCEPTANCE_TARGET_DIR="$ROOT/type-bridge-core/target/tmp_projection_live_target" \
+                ACCEPTANCE_TARGET_DIR="$(test_build_target tmp_projection_live_target)" \
             bash scripts/ci/run_exact_ignored_rust_test.sh \
                 generated_rust_projection_round_trips_exact_live_models \
                 --manifest-path type-bridge-core/Cargo.toml \
                 -p type-bridge-schema-codegen --test rust_projection_live
-
-        run_step "TLS ordered generated Python + Node manager parity" \
-            run_with_timeout 20m \
-            env TYPEDB_TLS_ADDRESS="$tls_address" \
-                TYPEDB_TLS_HTTP_PORT="$tls_http_port" \
-                TYPEDB_TLS_ROOT_CA="$tls_root_ca" \
-                RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-stable}" \
-            uv run python scripts/ci/run_generated_live.py manager-tls
     else
         printf "${CYAN}External TLS runtime proof is custom-root only; native-root and exact-topology assertions require the isolated lane.${RESET}\n\n"
         run_step "TLS runtime HTTP + gRPC lifecycle (external custom-root)" \
@@ -1279,18 +1334,6 @@ run_tls_transport_steps() {
             --manifest-path type-bridge-core/Cargo.toml \
             -p type-bridge-cli --test e2e_workspace_live
 
-    run_step "TLS Python local query + HTTPS remote envelope" \
-        run_with_timeout 10m \
-        env TYPEDB_TLS_ADDRESS="$tls_address" \
-            TYPEDB_TLS_HTTP_PORT="$tls_http_port" \
-            TYPEDB_TLS_ROOT_CA="$tls_root_ca" \
-            SMOKE_TLS_CERT="$fixture_server_cert" \
-            SMOKE_TLS_KEY="$fixture_server_key" \
-            SMOKE_TLS_ROOT_CA="$fixture_root_ca" \
-        uv run pytest \
-            tests/integration/queries/test_query_v2_binding_smoke.py::test_prepared_plan_executes_locally_and_remotely \
-            -m integration --tb=short -q
-
     run_step "TLS generated Python application parity" \
         run_with_timeout 10m \
         env USE_DOCKER=false \
@@ -1301,20 +1344,8 @@ run_tls_transport_steps() {
             SMOKE_TLS_KEY="$fixture_server_key" \
             SMOKE_TLS_ROOT_CA="$fixture_root_ca" \
         uv run pytest \
-            tests/integration/schema/test_generated_projection_live.py::test_generated_package_preserves_application_operation_outcomes_live \
+            tests/integration/schema/test_generated_projection_live.py::test_generated_delete_answers_stored_values_and_players_live \
             -m integration --tb=short -q
-
-    run_step "TLS Node local query + HTTPS remote envelope" \
-        run_with_timeout 10m \
-        env TYPE_BRIDGE_NODE_NATIVE_PATH="$node_native" \
-            TYPEDB_TLS_ADDRESS="$tls_address" \
-            TYPEDB_TLS_HTTP_PORT="$tls_http_port" \
-            TYPEDB_TLS_ROOT_CA="$tls_root_ca" \
-            SMOKE_TLS_CERT="$fixture_server_cert" \
-            SMOKE_TLS_KEY="$fixture_server_key" \
-            NODE_EXTRA_CA_CERTS="$fixture_root_ca" \
-        node "$NODE_DIR/scripts/run-integration.js" \
-            tests/integration/queries/query-v2-smoke.test.js
 
     run_step "TLS generated Node application parity" \
         run_with_timeout 10m \
@@ -1333,9 +1364,7 @@ run_tls_transport_steps() {
 run_lane_tls() {
     printf "${BOLD}━━━ TLS transport (opt-in) ━━━${RESET}\n\n"
     if [[ "$lane_in_sdk_matrix" != 1 ]]; then
-        # The TLS lane asserts the band-9 driver identity and applies a
-        # workspace migration; TypeDB 3.11 is served by band 8 and refuses
-        # migrations.
+        # TLS acceptance requires a profile in the SDK matrix.
         printf "${CYAN}Skipping TLS transport on TypeDB %s: it needs a profile in the SDK matrix.${RESET}\n\n" \
             "$typedb_server_version"
     elif [[ "$isolated" != 1 ]]; then
@@ -1359,63 +1388,11 @@ run_lane_tls() {
     fi
 }
 
-# ── Two-server profile-upgrade lane (--typedb all) ───────────────────────────
-# A history applied on 3.12.3 moves to 3.13.6 through a profile bridge. Both
-# servers run at once as separate compose projects; the tests move databases
-# with the TypeDB driver's export and import.
-run_upgrade_lane() {
-    local from_project to_project from_port from_http_port to_port to_http_port
-    printf "${BOLD}━━━ Profile upgrade 3.12.3 -> 3.13.6 (two servers) ━━━${RESET}\n\n"
-    local lane_pass_start="$pass"
-    lane_fail_start="$fail"
-    lane_label="upgrade"
-    from_project="$(lane_compose_project upgrade-3.12.3)"
-    to_project="$(lane_compose_project upgrade-3.13.6)"
-    start_typedb 3.12.3 "$from_project" 0
-    from_port="$started_port"
-    from_http_port="$started_http_port"
-    start_typedb 3.13.6 "$to_project" 0
-    to_port="$started_port"
-    to_http_port="$started_http_port"
-
-    local upgrade_env=(
-        "TYPE_BRIDGE_MIGRATION_UPGRADE_FROM=localhost:$from_port"
-        "TYPE_BRIDGE_MIGRATION_UPGRADE_FROM_HTTP_PORT=$from_http_port"
-        "TYPE_BRIDGE_MIGRATION_UPGRADE_TO=localhost:$to_port"
-        "TYPE_BRIDGE_MIGRATION_UPGRADE_TO_HTTP_PORT=$to_http_port"
-    )
-    run_step "connected history crosses a profile bridge and replays on 3.13.6" \
-        run_with_timeout 10m \
-        env "${upgrade_env[@]}" \
-        bash scripts/ci/run_exact_ignored_rust_test.sh \
-            runner_upgrades_a_3_12_history_to_3_13_at_a_profile_bridge_and_replays_it \
-            --manifest-path type-bridge-core/Cargo.toml --locked \
-            -p type-bridge-schema-migration-typedb --test live_profile_upgrade
-    run_step "CLI upgrade-profile moves a 3.12 history to 3.13" \
-        run_with_timeout 10m \
-        env "${upgrade_env[@]}" \
-        bash scripts/ci/run_exact_ignored_rust_test.sh \
-            upgrade_profile_moves_a_3_12_history_to_3_13_live \
-            --manifest-path type-bridge-core/Cargo.toml \
-            -p type-bridge-cli --test e2e_workspace_live
-
-    lane_summaries+=("Profile upgrade 3.12.3 -> 3.13.6: $((pass - lane_pass_start)) passed, $((fail - lane_fail_start)) failed")
-    stop_typedb "$from_project"
-    stop_typedb "$to_project"
-    lane_label=""
-}
-
 if [[ "$integration" == 1 ]]; then
     if [[ "$isolated" == 1 ]]; then
         detect_compose
     fi
-    for typedb_lane in "${typedb_lanes[@]}"; do
-        run_live_lane "$typedb_lane"
-    done
-    unset typedb_lane
-    if [[ "$typedb_request" == all ]]; then
-        run_upgrade_lane
-    fi
+    run_live_lane "$typedb_lane"
 elif [[ "$tls" == 1 ]]; then
     printf "${CYAN}Skipping TLS transport: --no-integration disables live tiers.${RESET}\n\n"
 fi

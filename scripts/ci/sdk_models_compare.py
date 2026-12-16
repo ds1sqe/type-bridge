@@ -35,10 +35,13 @@ from sdk_conformance_common import (  # noqa: E402, F401
     contract_path,
     for_profile,
     for_report_profile,
+    less_gaps,
     profile_matrix,
     report_parser,
+    validate_binding_gaps,
     validate_report_schema,
 )
+from sdk_plan_parity import compare_oracle_answers  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST_RELATIVE = "tests/contracts/sdk_conformance/manifest.json"
@@ -46,7 +49,7 @@ CATALOG_RELATIVE = "tests/contracts/sdk_conformance/models/catalog.json"
 JOURNEY_RELATIVE = "tests/contracts/sdk_conformance/models/journey.json"
 REPORT_SCHEMA_RELATIVE = "tests/contracts/sdk_conformance/models/report-schema.json"
 SCHEMA_RELATIVE = "tests/contracts/sdk_conformance/models/schema.yaml"
-PROVIDER_SCHEMA_RELATIVE = "tests/contracts/sdk_conformance/models/provider-3.12.1.tql"
+PROVIDER_SCHEMA_RELATIVE = "tests/contracts/sdk_conformance/models/provider.tql"
 
 REPORT_FORMAT = "typebridge.sdk-models-report/v1"
 SUMMARY_FORMAT = "typebridge.sdk-models-comparison/v1"
@@ -124,11 +127,6 @@ EXPECTED_SELECTED_PROOFS = (
         "data_operation_structured_diagnostic",
     ),
     (
-        "sdk.manager.filter",
-        "direct_runtime",
-        "manager_field_token_filter",
-    ),
-    (
         "sdk.model.constraints",
         "diagnostic",
         "projected_constraint_validation",
@@ -169,11 +167,6 @@ EXPECTED_SELECTED_PROOFS = (
         "complete_connection_policy",
     ),
     (
-        "sdk.runtime.explicit-close",
-        "lifecycle",
-        "data_resource_lifecycle",
-    ),
-    (
         "sdk.runtime.timeout-resource-limits",
         "direct_runtime",
         "data_operation_resource_limits",
@@ -202,7 +195,6 @@ EXPECTED_MANIFEST_TRANSITION_CASES = (
     "sdk.crud.entity-batch-update-delete",
     "sdk.crud.relation-batch-update-delete",
     "sdk.transaction.borrowed",
-    "sdk.manager.filter",
     "sdk.projection.field-name-identity",
     "sdk.model.integer-key-polymorphic-role",
     "sdk.model.inherited-relation-role",
@@ -217,7 +209,6 @@ EVIDENCE_ONLY_CASES = frozenset(
     {
         "sdk.diagnostic.all-workflows",
         "sdk.runtime.cancellation",
-        "sdk.runtime.explicit-close",
         "sdk.runtime.timeout-resource-limits",
     }
 )
@@ -270,7 +261,7 @@ EXPECTED_OBSERVATION_FIELDS = {
         }
     ),
     "borrowed_transaction_lifecycle": frozenset(
-        {"read", "commit_visibility", "rollback_visibility", "poison", "post_rollback"}
+        {"commit_visibility", "rollback_visibility", "poison"}
     ),
     "complete_connection_policy": frozenset(
         {
@@ -311,24 +302,10 @@ EXPECTED_OBSERVATION_FIELDS = {
             "deterministic_field_order",
         }
     ),
-    "data_resource_lifecycle": frozenset(
-        {
-            "resources",
-            "close_contract",
-            "parent_child",
-            "session_rules",
-            "result_survival",
-            "cancellation_close_idempotent",
-            "projected_value_close_idempotent",
-            "projected_thing_close_idempotent",
-        }
-    ),
     "entity_batch_insert_put": frozenset(
         {"empty", "insert", "duplicate_key", "put", "late_failure"}
     ),
-    "entity_batch_update_delete_atomic": frozenset(
-        {"update", "duplicate_target", "delete_failure", "delete_success"}
-    ),
+    "entity_batch_update_delete_atomic": frozenset({"update", "delete_success"}),
     "field_name_identity": frozenset(
         {
             "generated_tokens",
@@ -363,19 +340,6 @@ EXPECTED_OBSERVATION_FIELDS = {
             "relation_as_player",
         }
     ),
-    "manager_field_token_filter": frozenset(
-        {
-            "model",
-            "field_token",
-            "operator_literal",
-            "operator_outcomes",
-            "conjunction",
-            "terminals",
-            "first",
-            "rejections",
-            "borrowed_read",
-        }
-    ),
     "ordered_distinct_collections": frozenset(
         {
             "owns",
@@ -404,9 +368,7 @@ EXPECTED_OBSERVATION_FIELDS = {
     "relation_batch_insert_put": frozenset(
         {"empty", "insert", "duplicate_key", "put", "late_failure"}
     ),
-    "relation_batch_update_delete_atomic": frozenset(
-        {"update", "duplicate_target", "delete_failure", "delete_success"}
-    ),
+    "relation_batch_update_delete_atomic": frozenset({"update", "delete_success"}),
     "token_package_fencing": frozenset(
         {"accepted_local", "rejections", "rejected_token_states", "provider_text_exposed"}
     ),
@@ -414,7 +376,6 @@ EXPECTED_OBSERVATION_FIELDS = {
         {
             "model",
             "identity_kind",
-            "surface",
             "insert",
             "get_by_identity",
             "update_by_identity",
@@ -426,7 +387,6 @@ EXPECTED_OBSERVATION_FIELDS = {
         {
             "model",
             "identity_kind",
-            "surface",
             "insert",
             "get_by_identity",
             "update_by_identity",
@@ -450,6 +410,7 @@ class Contracts:
     selected: tuple[tuple[str, str, str], ...]
     manifest_transition_cases: tuple[str, ...]
     observations: dict[str, dict[str, Any]]
+    binding_gaps: tuple[dict[str, Any], ...]
     projection_targets: dict[str, str]
     report_producers: dict[str, dict[str, str]]
     authority_state: str
@@ -466,7 +427,9 @@ def _validate_report_schema(value: Any) -> None:
     validate_report_schema(value, REPORT_FORMAT, REPORT_BINDINGS, len(EXPECTED_SELECTED_PROOFS))
 
 
-def _validate_journey(value: Any) -> dict[str, dict[str, Any]]:
+def _validate_journey(
+    value: Any,
+) -> tuple[dict[str, dict[str, Any]], tuple[dict[str, Any], ...]]:
     journey = _exact_object(
         value,
         {
@@ -478,6 +441,7 @@ def _validate_journey(value: Any) -> dict[str, dict[str, Any]]:
             "create_order",
             "cleanup_order",
             "expected_observations",
+            "binding_gaps",
         },
         "journey",
     )
@@ -572,7 +536,18 @@ def _validate_journey(value: Any) -> dict[str, dict[str, Any]]:
                 f"observation {name!r} top-level fields are not frozen",
             )
         _inspect_observation(observation, f"journey observation {name}")
-    return observations
+    return observations, validate_binding_gaps(
+        journey["binding_gaps"], observations, REPORT_BINDINGS
+    )
+
+
+def _less_gaps(
+    contracts: Contracts,
+    observation_ref: str,
+    observation: dict[str, Any],
+    binding: str | None = None,
+) -> dict[str, Any]:
+    return less_gaps(contracts.binding_gaps, observation_ref, observation, binding)
 
 
 def _validate_catalog(
@@ -874,7 +849,7 @@ def load_contracts() -> Contracts:
     report_schema = _load_json(report_schema_path, "report schema")
     schema = LoadedJson(schema_path, schema_path.read_bytes(), None)
     provider_schema = LoadedJson(provider_path, provider_path.read_bytes(), None)
-    observations = _validate_journey(journey.value)
+    observations, binding_gaps = _validate_journey(journey.value)
     _validate_report_schema(report_schema.value)
     return Contracts(
         manifest=manifest,
@@ -888,6 +863,7 @@ def load_contracts() -> Contracts:
         selected=selected,
         manifest_transition_cases=manifest_transition_cases,
         observations=observations,
+        binding_gaps=binding_gaps,
         projection_targets=projection_targets,
         report_producers=report_producers,
         authority_state=authority_state,
@@ -1041,7 +1017,8 @@ def _validate_report(report: LoadedJson, contracts: Contracts) -> dict[str, Any]
                 f"{binding} rows for {observation_ref!r} differ",
             )
     for observation_ref, observation in by_ref.items():
-        if observation != contracts.observations[observation_ref]:
+        expected = contracts.observations[observation_ref]
+        if observation != _less_gaps(contracts, observation_ref, expected, binding):
             raise ContractError(
                 "observation_mismatch",
                 f"{binding} observation {observation_ref!r} differs from the journey",
@@ -1051,11 +1028,30 @@ def _validate_report(report: LoadedJson, contracts: Contracts) -> dict[str, Any]
         "semantic_fingerprint": semantic_fingerprint,
         "projection_target": target,
         "projection_fingerprint": projection_fingerprint,
-        "results": normalized,
+        # The bindings are compared with each other on what all of them report.
+        "results": [
+            result
+            | {
+                "observation": _less_gaps(
+                    contracts, observation_ref, contracts.observations[observation_ref]
+                )
+            }
+            for result, (_, _, observation_ref) in zip(normalized, contracts.selected, strict=True)
+        ],
     }
 
 
 def _derive_summary(reports: dict[str, dict[str, Any]], contracts: Contracts) -> dict[str, Any]:
+    observation_refs = {
+        (case_id, proof_kind): observation_ref
+        for case_id, proof_kind, observation_ref in contracts.selected
+    }
+
+    def oracle_row(row: dict[str, Any]) -> dict[str, Any]:
+        observation_ref = observation_refs[(row["case_id"], row["proof_kind"])]
+        return row | {"observation": _less_gaps(contracts, observation_ref, row["observation"])}
+
+    compare_oracle_answers("models", reports, adjust=oracle_row)
     first = reports[REPORT_BINDINGS[0]]
     passed_proofs = [
         {
@@ -1153,6 +1149,7 @@ def _derive_summary(reports: dict[str, dict[str, Any]], contracts: Contracts) ->
         },
         "passed_proofs": passed_proofs,
         "current_gaps": current_gaps,
+        "binding_gaps": list(contracts.binding_gaps),
         "pending_manifest_promotions": pending_promotions,
         "uncovered_required_proofs": uncovered,
     }

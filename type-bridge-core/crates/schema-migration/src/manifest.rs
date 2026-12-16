@@ -1,12 +1,15 @@
 //! Closed, replay-verified canonical schema migration manifests.
 
+use crate::function_dependencies::apply_delta;
+use crate::function_dependencies::plan_schema_operations;
 use std::collections::BTreeSet;
+use type_bridge_contract::error_code::ErrorCode;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use type_bridge_contract::capability::CapabilitySet;
 use type_bridge_contract::codec::{from_canonical_json, to_canonical_json};
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::limits::{MAX_CANONICAL_COLLECTION_LEN, StructuralLimits};
 use type_bridge_contract::managed_scope::{ManagedScopeBinding, SemanticProfileBinding};
@@ -18,6 +21,8 @@ use type_bridge_contract::migration_assertion::{
     AssertionExpectation, decode_migration_assertion_plan,
 };
 use type_bridge_contract::migration_backfill::decode_attribute_backfill_plan;
+use type_bridge_contract::migration_data::{DataProgram, DataStep};
+use type_bridge_contract::query_plan::decode_query_plan;
 use type_bridge_contract::schema::{
     DeclaredIdentityFingerprint, DeclaredSchema, decode_schema_delta,
 };
@@ -31,9 +36,8 @@ use type_bridge_query::{
 };
 use type_bridge_schema::{
     DeltaError, ManagedDeltaContext, RequiredSafetyCondition, SafetyClass, SafetyCondition,
-    SafetyConditionDomainIndex, SafetyDerivationProfile, apply_delta,
-    classify_schema_operation_safety, derive_safety_conditions_with_domain_index,
-    managed_schema_state, plan_schema_operations, resolve,
+    SafetyConditionDomainIndex, SafetyDerivationProfile,
+    derive_safety_conditions_with_domain_index, managed_schema_state, resolve,
 };
 
 use crate::legacy::{
@@ -58,6 +62,7 @@ pub struct SchemaMigrationDraft {
     legacy_parents: Vec<LegacyMigrationReference>,
     legacy_applied_set: Option<LegacyAppliedSetDigest>,
     profile_bridge: Option<MigrationProfile>,
+    join: bool,
 }
 
 impl SchemaMigrationDraft {
@@ -72,24 +77,21 @@ impl SchemaMigrationDraft {
     {
         let steps = steps.into_iter().map(Into::into).collect::<Vec<_>>();
         if steps.len() > MAX_CANONICAL_COLLECTION_LEN {
-            return Err(failure(
-                DiagnosticCategory::ResourceLimit,
-                "migration_manifest_step_limit",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_MANIFEST_STEP_LIMIT,
                 "migration draft exceeds the canonical step-count ceiling",
             ));
         }
         parents.sort();
         if parents.windows(2).any(|pair| pair[0] == pair[1]) {
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_manifest_duplicate_parent",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_MANIFEST_DUPLICATE_PARENT,
                 "migration draft contains a duplicate parent identity",
             ));
         }
         if parents.iter().any(|parent| parent == &id) {
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_manifest_self_parent",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_MANIFEST_SELF_PARENT,
                 "migration draft cannot name itself as a parent",
             ));
         }
@@ -97,9 +99,8 @@ impl SchemaMigrationDraft {
         for step in &steps {
             step.validate()?;
             if !step_ids.insert(step.id().clone()) {
-                return Err(failure(
-                    DiagnosticCategory::InvalidContract,
-                    "migration_manifest_duplicate_step_id",
+                return Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_MANIFEST_DUPLICATE_STEP_ID,
                     "migration draft contains a duplicate step identity",
                 ));
             }
@@ -111,7 +112,23 @@ impl SchemaMigrationDraft {
             legacy_parents: Vec::new(),
             legacy_applied_set: None,
             profile_bridge: None,
+            join: false,
         })
+    }
+
+    /// Construct the step-free join of two or more parents (format v2).
+    ///
+    /// Build it against the first (smallest) parent's verified target schema.
+    /// Its source and target are that one state; history graph validation
+    /// requires every parent to reach it exactly. A database applies the join
+    /// after one of its parents, so the join records which parent path ran.
+    pub fn join(id: MigrationId, parents: Vec<MigrationId>) -> Result<Self, Diagnostic> {
+        if parents.len() < 2 {
+            return Err(join_shape_failure());
+        }
+        let mut draft = Self::new(id, parents, Vec::<MigrationStep>::new())?;
+        draft.join = true;
+        Ok(draft)
     }
 
     /// Construct the zero-operation profile-upgrade bridge draft.
@@ -120,15 +137,16 @@ impl SchemaMigrationDraft {
     /// the context it is built under. It carries no steps and exactly one
     /// parent: its source state is the parent's target under `from`, and its
     /// target state is the same declared schema under the newer profile.
+    /// A retired `from` (see [`MigrationProfile::is_retired`]) is accepted for
+    /// history replay and test construction only; the CLI refuses to author it.
     pub fn profile_bridge(
         id: MigrationId,
         parent: MigrationId,
         from: MigrationProfile,
     ) -> Result<Self, Diagnostic> {
         if parent == id {
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_manifest_self_parent",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_MANIFEST_SELF_PARENT,
                 "migration draft cannot name itself as a parent",
             ));
         }
@@ -139,6 +157,7 @@ impl SchemaMigrationDraft {
             legacy_parents: Vec::new(),
             legacy_applied_set: None,
             profile_bridge: Some(from),
+            join: false,
         })
     }
 
@@ -153,16 +172,14 @@ impl SchemaMigrationDraft {
         legacy_applied_set: LegacyAppliedSetDigest,
     ) -> Result<Self, Diagnostic> {
         if legacy_parents.is_empty() {
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_manifest_empty_legacy_frontier",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_MANIFEST_EMPTY_LEGACY_FRONTIER,
                 "a legacy-frontier bridge must name at least one legacy parent",
             ));
         }
         if legacy_parents.len() > MAX_CANONICAL_COLLECTION_LEN {
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_manifest_legacy_frontier_too_large",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_MANIFEST_LEGACY_FRONTIER_TOO_LARGE,
                 "legacy-frontier bridge exceeds the canonical collection ceiling",
             ));
         }
@@ -171,9 +188,8 @@ impl SchemaMigrationDraft {
             .windows(2)
             .any(|pair| pair[0].id() == pair[1].id())
         {
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_manifest_duplicate_legacy_parent",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_MANIFEST_DUPLICATE_LEGACY_PARENT,
                 "legacy-frontier bridge names a legacy identity twice",
             ));
         }
@@ -184,6 +200,7 @@ impl SchemaMigrationDraft {
             legacy_parents,
             legacy_applied_set: Some(legacy_applied_set),
             profile_bridge: None,
+            join: false,
         })
     }
 
@@ -313,6 +330,11 @@ impl VerifiedSchemaMigrationManifest {
         self.profile_bridge.is_some()
     }
 
+    /// Return whether this manifest is a step-free join (format v2).
+    pub const fn is_join(&self) -> bool {
+        matches!(self.format, MigrationFormat::V2)
+    }
+
     /// Return the older profile a profile-upgrade bridge moves from (bridge only).
     pub const fn profile_bridge(&self) -> Option<&MigrationProfileBridge> {
         self.profile_bridge.as_ref()
@@ -387,8 +409,47 @@ impl VerifiedSchemaMigrationManifest {
     }
 }
 
+/// The spelling identifies a candidate. The graph must also confirm ownership.
+pub(crate) fn arm_join_name(name: &str) -> Option<&str> {
+    let (join, ordinal) = name.rsplit_once("-arm-")?;
+    (!join.is_empty() && !ordinal.is_empty() && ordinal.bytes().all(|b| b.is_ascii_digit()))
+        .then_some(join)
+}
+
+pub(crate) fn require_authored_name(name: &str) -> Result<(), Diagnostic> {
+    if arm_join_name(name).is_some() {
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_GENERATION_RESERVED_NAME,
+            ErrorCode::MIGRATION_GENERATION_RESERVED_NAME.message(),
+        )
+        .with_detail("name", name.to_owned()));
+    }
+    Ok(())
+}
+
 /// Replay a trusted draft against an exact declared source and managed context.
 pub fn build_verified_manifest(
+    draft: SchemaMigrationDraft,
+    context: (&DeclaredSchema, &ManagedDeltaContext),
+) -> Result<VerifiedSchemaMigrationManifest, Diagnostic> {
+    require_authored_name(draft.id().name().as_str())?;
+    build_new_manifest(draft, context)
+}
+
+/// Both ordinary authoring and the merge generator require current step formats.
+pub(crate) fn build_new_manifest(
+    draft: SchemaMigrationDraft,
+    context: (&DeclaredSchema, &ManagedDeltaContext),
+) -> Result<VerifiedSchemaMigrationManifest, Diagnostic> {
+    for step in &draft.steps {
+        if let Some((_, plan)) = step.as_backfill() {
+            plan.require_new_authoring()?;
+        }
+    }
+    rebuild_verified_manifest(draft, context)
+}
+
+fn rebuild_verified_manifest(
     draft: SchemaMigrationDraft,
     context: (&DeclaredSchema, &ManagedDeltaContext),
 ) -> Result<VerifiedSchemaMigrationManifest, Diagnostic> {
@@ -397,9 +458,8 @@ pub fn build_verified_manifest(
         managed_schema_state(source_schema, delta_context).map_err(delta_diagnostic)?;
     let managed_scope = ManagedScopeBinding::exclusive(delta_context.scope_id().clone())?;
     if source_state.scope() != &managed_scope {
-        return Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_manifest_scope_mismatch",
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_MANIFEST_SCOPE_MISMATCH,
             "managed source state does not match the verification scope binding",
         ));
     }
@@ -416,6 +476,7 @@ pub fn build_verified_manifest(
         legacy_parents,
         legacy_applied_set,
         profile_bridge,
+        join,
     } = draft;
     let profile_bridge = profile_bridge
         .map(|from| {
@@ -424,31 +485,27 @@ pub fn build_verified_manifest(
         .transpose()?;
     if legacy_parents.is_empty() {
         if legacy_applied_set.is_some() {
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_manifest_legacy_applied_set_without_bridge",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_MANIFEST_LEGACY_APPLIED_SET_WITHOUT_BRIDGE,
                 "an ordinary migration cannot carry a legacy applied-set digest",
             ));
         }
-        if steps.is_empty() && profile_bridge.is_none() {
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_manifest_empty_program",
-                "a migration without schema steps is valid only as a legacy-frontier or profile bridge",
+        if steps.is_empty() && profile_bridge.is_none() && !join {
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_MANIFEST_EMPTY_PROGRAM,
+                "a migration without schema steps is valid only as a join, a legacy-frontier or a profile bridge",
             ));
         }
     } else {
         if legacy_applied_set.is_none() {
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_manifest_legacy_applied_set_missing",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_MANIFEST_LEGACY_APPLIED_SET_MISSING,
                 "a legacy-frontier bridge requires its complete applied-set digest",
             ));
         }
         if !steps.is_empty() || !parents.is_empty() {
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_manifest_bridge_not_zero_operation",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_MANIFEST_BRIDGE_NOT_ZERO_OPERATION,
                 "a legacy-frontier bridge carries no steps and no canonical parents",
             ));
         }
@@ -460,11 +517,40 @@ pub fn build_verified_manifest(
     let mut pending_assertions = Vec::new();
 
     for step in &steps {
+        if let Some(data) = step.as_data() {
+            if !pending_assertions.is_empty() {
+                return Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_MANIFEST_ASSERTION_BEFORE_DATA,
+                    "assertion steps must be immediately followed by a schema delta",
+                ));
+            }
+            step.validate()?;
+            step.required_capabilities()
+                .ensure_supported_by(delta_context.available_capabilities())?;
+            let intermediate =
+                managed_schema_state(&current_schema, delta_context).map_err(delta_diagnostic)?;
+            for program in std::iter::once(data.forward()).chain(data.reverse()) {
+                if let DataProgram::Plan { plan } = program {
+                    decode_query_plan(&to_canonical_json(plan)?, &current_schema)?;
+                    if plan.managed_semantics() != intermediate.managed_semantic_schema() {
+                        return Err(Diagnostic::new(
+                            ErrorCode::MIGRATION_DATA_PLAN_SCHEMA_MISMATCH,
+                            "data plan does not bind its historical intermediate schema",
+                        ));
+                    }
+                }
+            }
+            for capability in step.required_capabilities().iter().cloned() {
+                required_capabilities.insert(capability);
+            }
+            safety = safety.max(SafetyClass::Opaque);
+            reversible &= data.reverse().is_some();
+            continue;
+        }
         if let Some((contract, plan)) = step.as_backfill() {
             if !pending_assertions.is_empty() {
-                return Err(failure(
-                    DiagnosticCategory::InvalidContract,
-                    "migration_manifest_assertion_before_backfill",
+                return Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_MANIFEST_ASSERTION_BEFORE_BACKFILL,
                     "assertion steps must be immediately followed by a schema delta",
                 ));
             }
@@ -477,9 +563,8 @@ pub fn build_verified_manifest(
                 || contract.source_semantics() != intermediate_state.managed_semantic_schema()
                 || contract.target_semantics() != intermediate_state.managed_semantic_schema()
             {
-                return Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_manifest_backfill_schema_mismatch",
+                return Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_MANIFEST_BACKFILL_SCHEMA_MISMATCH,
                     "backfill plan does not bind the exact historical intermediate schema",
                 ));
             }
@@ -500,9 +585,8 @@ pub fn build_verified_manifest(
         };
         let delta = schema_step.delta();
         if delta.source().scope() != &managed_scope || delta.target().scope() != &managed_scope {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_manifest_scope_mismatch",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_MANIFEST_SCOPE_MISMATCH,
                 "schema step crosses the verified managed scope lineage",
             ));
         }
@@ -511,23 +595,21 @@ pub fn build_verified_manifest(
             .ensure_supported_by(delta_context.available_capabilities())?;
 
         let target_schema = apply_delta(&current_schema, delta, delta_context).map_err(|_| {
-            failure(
-                DiagnosticCategory::Integrity,
-                "migration_manifest_step_chain_mismatch",
+            Diagnostic::new(
+                ErrorCode::MIGRATION_MANIFEST_STEP_CHAIN_MISMATCH,
                 "schema step source does not chain from the preceding verified target",
             )
         })?;
-        let planned = plan_schema_operations(&current_schema, &target_schema).map_err(|_| {
-            failure(
-                DiagnosticCategory::Integrity,
-                "migration_manifest_dependency_plan_invalid",
-                "schema step cannot be reproduced by the dependency planner",
-            )
-        })?;
+        let planned = plan_schema_operations(&current_schema, &target_schema, delta_context)
+            .map_err(|_| {
+                Diagnostic::new(
+                    ErrorCode::MIGRATION_MANIFEST_DEPENDENCY_PLAN_INVALID,
+                    "schema step cannot be reproduced by the dependency planner",
+                )
+            })?;
         if planned != delta.operations() {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_manifest_dependency_plan_mismatch",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_MANIFEST_DEPENDENCY_PLAN_MISMATCH,
                 "schema step operations are not in the canonical dependency plan",
             ));
         }
@@ -554,17 +636,15 @@ pub fn build_verified_manifest(
 
         if let Some(reverse) = schema_step.contract().reverse() {
             let restored = apply_delta(&target_schema, reverse, delta_context).map_err(|_| {
-                failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_manifest_inverse_replay_mismatch",
+                Diagnostic::new(
+                    ErrorCode::MIGRATION_MANIFEST_INVERSE_REPLAY_MISMATCH,
                     "schema step inverse does not replay from its verified target",
                 )
             })?;
-            let planned_reverse =
-                plan_schema_operations(&target_schema, &restored).map_err(|_| {
-                    failure(
-                        DiagnosticCategory::Integrity,
-                        "migration_manifest_inverse_plan_invalid",
+            let planned_reverse = plan_schema_operations(&target_schema, &restored, delta_context)
+                .map_err(|_| {
+                    Diagnostic::new(
+                        ErrorCode::MIGRATION_MANIFEST_INVERSE_PLAN_INVALID,
                         "schema step inverse has no dependency-safe plan",
                     )
                 })?;
@@ -572,9 +652,8 @@ pub fn build_verified_manifest(
                 || restored.canonical_identity_bytes()?
                     != current_schema.canonical_identity_bytes()?
             {
-                return Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_manifest_inverse_replay_mismatch",
+                return Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_MANIFEST_INVERSE_REPLAY_MISMATCH,
                     "schema step inverse does not restore the exact declared source",
                 ));
             }
@@ -591,9 +670,8 @@ pub fn build_verified_manifest(
     }
 
     if !pending_assertions.is_empty() {
-        return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_manifest_orphan_assertion",
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_MANIFEST_ORPHAN_ASSERTION,
             "assertion steps must be immediately followed by a schema delta",
         ));
     }
@@ -617,7 +695,11 @@ pub fn build_verified_manifest(
     };
     let plan_fingerprint = MigrationPlanFingerprint::compute(&steps)?;
     Ok(VerifiedSchemaMigrationManifest {
-        format: MigrationFormat::V1,
+        format: if join {
+            MigrationFormat::V2
+        } else {
+            MigrationFormat::V1
+        },
         id,
         legacy_parents,
         legacy_applied_set,
@@ -650,17 +732,15 @@ fn validate_profile_bridge_draft(
     }
     let to = MigrationProfile::for_semantic_profile(delta_context.semantic_profile()).ok_or_else(
         || {
-            failure(
-                DiagnosticCategory::UnsupportedCapability,
-                "schema_lowering_semantic_profile_unsupported",
+            Diagnostic::new(
+                ErrorCode::SCHEMA_LOWERING_SEMANTIC_PROFILE_UNSUPPORTED,
                 "no schema-transition registry exists for the semantic profile",
             )
         },
     )?;
     if from >= to {
-        return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_manifest_profile_bridge_not_upgrade",
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_MANIFEST_PROFILE_BRIDGE_NOT_UPGRADE,
             "a profile bridge must move from a strictly older profile than its own",
         )
         .with_detail(
@@ -672,10 +752,16 @@ fn validate_profile_bridge_draft(
     MigrationProfileBridge::resolve(from)
 }
 
+fn join_shape_failure() -> Diagnostic {
+    Diagnostic::new(
+        ErrorCode::MIGRATION_MANIFEST_JOIN_SHAPE,
+        "a join carries at least two parents, no steps and no bridge members",
+    )
+}
+
 fn profile_bridge_shape_failure() -> Diagnostic {
-    failure(
-        DiagnosticCategory::InvalidContract,
-        "migration_manifest_profile_bridge_shape",
+    Diagnostic::new(
+        ErrorCode::MIGRATION_MANIFEST_PROFILE_BRIDGE_SHAPE,
         "a profile bridge carries no steps, no legacy parents and exactly one parent",
     )
 }
@@ -691,17 +777,15 @@ fn validate_backfill_historical_schema(
             .next()
             .map(|diagnostic| diagnostic.diagnostic().clone())
             .unwrap_or_else(|| {
-                failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_manifest_backfill_resolution_failed",
+                Diagnostic::new(
+                    ErrorCode::MIGRATION_MANIFEST_BACKFILL_RESOLUTION_FAILED,
                     "backfill historical schema resolution failed without a diagnostic",
                 )
             })
     })?;
     let owner = resolved.types().get(plan.owner()).ok_or_else(|| {
-        failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_manifest_backfill_owner_missing",
+        Diagnostic::new(
+            ErrorCode::MIGRATION_MANIFEST_BACKFILL_OWNER_MISSING,
             "backfill owner does not exist in the historical intermediate schema",
         )
     })?;
@@ -710,10 +794,42 @@ fn validate_backfill_historical_schema(
         ("destination", plan.destination()),
         ("partition", plan.partition().stable_attribute()),
     ] {
-        if !owner.owns().contains_key(attribute) {
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_manifest_backfill_attribute_not_owned",
+        let attribute_type = type_bridge_contract::id::TypeId::new(
+            type_bridge_contract::id::TypeKind::Attribute,
+            attribute.label().as_str(),
+        )?;
+        let resolved_attribute = resolved.types().get(&attribute_type);
+        if role != "partition"
+            && plan.mode() == type_bridge_contract::query_plan::TypeMatchMode::IsaExact
+            && resolved_attribute.is_some_and(|attribute| attribute.is_abstract())
+        {
+            return Err(Diagnostic::new(
+                ErrorCode::QUERY_PLAN_ABSTRACT_EXACT_OWNERSHIP,
+                "abstract ownership labels require isa, not isa!",
+            ));
+        }
+        let source_owned = role == "source"
+            && resolved_attribute.is_some_and(|attribute_type| {
+                std::iter::once(plan.owner())
+                    .chain(owner.subtypes())
+                    .any(|candidate| {
+                        resolved.types().get(candidate).is_some_and(|candidate| {
+                            candidate.is_constructible()
+                                && candidate.owns().keys().any(|owned| {
+                                    owned == attribute
+                                        || (plan.mode()
+                                            == type_bridge_contract::query_plan::TypeMatchMode::Isa
+                                            && attribute_type
+                                                .subtypes()
+                                                .iter()
+                                                .any(|subtype| subtype.label() == owned.label()))
+                                })
+                        })
+                    })
+            });
+        if !source_owned && !owner.owns().contains_key(attribute) {
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_MANIFEST_BACKFILL_ATTRIBUTE_NOT_OWNED,
                 "backfill attribute is not effectively owned by the historical owner",
             )
             .with_detail("attribute_role", role)
@@ -724,9 +840,8 @@ fn validate_backfill_historical_schema(
         .key_attributes()
         .contains(plan.partition().stable_attribute())
     {
-        return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_manifest_backfill_partition_not_key",
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_MANIFEST_BACKFILL_PARTITION_NOT_KEY,
             "backfill partition attribute must be an effective key of the historical owner",
         ));
     }
@@ -740,12 +855,11 @@ pub fn decode_verified_manifest(
 ) -> Result<VerifiedSchemaMigrationManifest, Diagnostic> {
     let candidate = from_canonical_json::<ManifestCandidate>(bytes)?;
     candidate.validate_header()?;
-    let draft = candidate.to_draft()?;
-    let verified = build_verified_manifest(draft, context)?;
+    let draft = candidate.to_draft(context)?;
+    let verified = rebuild_verified_manifest(draft, context)?;
     if encode_verified_manifest(&verified)? != bytes {
-        return Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_manifest_verification_mismatch",
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_MANIFEST_VERIFICATION_MISMATCH,
             "manifest claims do not equal the replay-derived verified encoding",
         ));
     }
@@ -823,9 +937,8 @@ fn verified_forward_safety(
             // possible instances. Retain a Conditional manifest floor rather
             // than relabeling the transition as generally additive.
             SafetyClass::BackfillRequired => Ok(SafetyClass::Conditional),
-            _ => Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_manifest_invalid_resolved_safety",
+            _ => Err(Diagnostic::new(
+                ErrorCode::MIGRATION_MANIFEST_INVALID_RESOLVED_SAFETY,
                 "verifier resolution targets an operation outside the resolvable safety classes",
             )),
         };
@@ -837,9 +950,8 @@ fn verified_forward_safety(
         | SafetyClass::Conditional
         | SafetyClass::Destructive => Ok(safety),
         SafetyClass::BackfillRequired | SafetyClass::Opaque | SafetyClass::Unsupported => {
-            Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_manifest_unresolved_safety",
+            Err(Diagnostic::new(
+                ErrorCode::MIGRATION_MANIFEST_UNRESOLVED_SAFETY,
                 "migration manifest cannot carry unresolved backfill, opaque, or unsupported work",
             ))
         }
@@ -894,9 +1006,8 @@ pub(crate) fn verify_assertion_coverage(
                 SafetyClass::Conditional => {
                     operation_requires_assertion = true;
                     if matches!(condition.condition(), SafetyCondition::Unresolvable { .. }) {
-                        return Err(failure(
-                            DiagnosticCategory::InvalidContract,
-                            "migration_manifest_unresolvable_conditional_assertion",
+                        return Err(Diagnostic::new(
+                            ErrorCode::MIGRATION_MANIFEST_UNRESOLVABLE_CONDITIONAL_ASSERTION,
                             "conditional schema work has no canonical assertion representation",
                         ));
                     }
@@ -918,17 +1029,14 @@ pub(crate) fn verify_assertion_coverage(
         if discharged {
             discharged_operation_indices.push(operation_index);
         }
-        effective_safety = effective_safety.max(verified_forward_safety(
-            classify_schema_operation_safety(operation),
-            discharged,
-        )?);
+        effective_safety =
+            effective_safety.max(verified_forward_safety(derived.policy(), discharged)?);
     }
 
     let expected: &[RequiredSafetyCondition] = if assertions.is_empty() {
         if !required.is_empty() {
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_manifest_missing_assertion",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_MANIFEST_MISSING_ASSERTION,
                 "conditional schema work is missing verifier-derived assertions",
             ));
         }
@@ -938,20 +1046,18 @@ pub(crate) fn verify_assertion_coverage(
     } else if assertions.len() == with_destructive_guards.len() {
         &with_destructive_guards
     } else {
-        return Err(failure(
-            DiagnosticCategory::InvalidContract,
+        return Err(Diagnostic::new(
             if assertions.len() < required.len() {
-                "migration_manifest_missing_assertion"
+                ErrorCode::MIGRATION_MANIFEST_MISSING_ASSERTION
             } else {
-                "migration_manifest_extra_assertion"
+                ErrorCode::MIGRATION_MANIFEST_EXTRA_ASSERTION
             },
             "assertion count does not equal canonical verifier-derived coverage",
         ));
     };
     if expected.is_empty() && !assertions.is_empty() {
-        return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_manifest_extra_assertion",
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_MANIFEST_EXTRA_ASSERTION,
             "schema delta has no verifier-derived assertion requirement",
         ));
     }
@@ -962,9 +1068,8 @@ pub(crate) fn verify_assertion_coverage(
             .next()
             .map(|diagnostic| diagnostic.diagnostic().clone())
             .unwrap_or_else(|| {
-                failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_manifest_assertion_resolution_failed",
+                Diagnostic::new(
+                    ErrorCode::MIGRATION_MANIFEST_ASSERTION_RESOLUTION_FAILED,
                     "assertion source resolution failed without a diagnostic",
                 )
             })
@@ -974,9 +1079,8 @@ pub(crate) fn verify_assertion_coverage(
     for (actual, condition) in assertions.iter().zip(expected) {
         let validated = lower_condition_to_plan(condition, &context, StructuralLimits::CANONICAL)?;
         let (contract, plan, expected) = actual.as_assertion().ok_or_else(|| {
-            failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_manifest_assertion_order_mismatch",
+            Diagnostic::new(
+                ErrorCode::MIGRATION_MANIFEST_ASSERTION_ORDER_MISMATCH,
                 "assertion coverage contains a non-assertion step",
             )
         })?;
@@ -984,9 +1088,8 @@ pub(crate) fn verify_assertion_coverage(
             || plan.canonical_bytes()? != validated.plan().canonical_bytes()?
             || plan.fingerprint()? != validated.plan().fingerprint()?
         {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_manifest_assertion_plan_mismatch",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_MANIFEST_ASSERTION_PLAN_MISMATCH,
                 "persisted assertion does not equal verifier-derived canonical plan",
             ));
         }
@@ -996,9 +1099,8 @@ pub(crate) fn verify_assertion_coverage(
             AssertionExpectation::NoRows,
         )?;
         if &rebuilt != *actual {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_manifest_assertion_contract_mismatch",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_MANIFEST_ASSERTION_CONTRACT_MISMATCH,
                 "persisted assertion contract differs from verifier-derived claims",
             ));
         }
@@ -1026,16 +1128,14 @@ fn reject_reverse_assertion_requirement(
                     | "migration_manifest_unresolvable_conditional_assertion"
             ) =>
         {
-            Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_manifest_reverse_requires_assertions",
+            Err(Diagnostic::new(
+                ErrorCode::MIGRATION_MANIFEST_REVERSE_REQUIRES_ASSERTIONS,
                 "claimed reverse requires assertions that are not represented",
             ))
         }
         Err(error) if error.code().as_str() == "migration_manifest_unresolved_safety" => {
-            Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_manifest_reverse_unresolved_safety",
+            Err(Diagnostic::new(
+                ErrorCode::MIGRATION_MANIFEST_REVERSE_UNRESOLVED_SAFETY,
                 "claimed reverse has unresolved non-assertion migration work",
             ))
         }
@@ -1051,21 +1151,12 @@ pub(crate) fn delta_diagnostic(error: DeltaError) -> Diagnostic {
             .next()
             .map(|diagnostic| diagnostic.diagnostic().clone())
             .unwrap_or_else(|| {
-                failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_manifest_schema_verification_failed",
+                Diagnostic::new(
+                    ErrorCode::MIGRATION_MANIFEST_SCHEMA_VERIFICATION_FAILED,
                     "schema verification failed without a diagnostic",
                 )
             }),
     }
-}
-
-fn failure(category: DiagnosticCategory, code: &'static str, message: &'static str) -> Diagnostic {
-    Diagnostic::new(
-        category,
-        DiagnosticCode::new(code).expect("static manifest diagnostic code is canonical"),
-        message,
-    )
 }
 
 #[derive(Serialize)]
@@ -1235,16 +1326,14 @@ impl ManifestCandidate {
             || self.contract.codec != MANIFEST_CODEC
             || self.contract.delta_ir != MANIFEST_DELTA_IR
         {
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_manifest_contract_mismatch",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_MANIFEST_CONTRACT_MISMATCH,
                 "manifest contract metadata is not supported",
             ));
         }
         if !self.resources.is_empty() {
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_manifest_resources_not_empty",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_MANIFEST_RESOURCES_NOT_EMPTY,
                 "schema-only manifest resources must be exactly empty",
             ));
         }
@@ -1252,7 +1341,26 @@ impl ManifestCandidate {
         Ok(())
     }
 
-    fn to_draft(&self) -> Result<SchemaMigrationDraft, Diagnostic> {
+    fn to_draft(
+        &self,
+        context: (&DeclaredSchema, &ManagedDeltaContext),
+    ) -> Result<SchemaMigrationDraft, Diagnostic> {
+        if MigrationFormat::new(&self.format)? == MigrationFormat::V2 {
+            if self.profile_bridge.is_some()
+                || !self.legacy_parents.is_empty()
+                || self.legacy_applied_set.is_some()
+                || !self.steps.is_empty()
+            {
+                return Err(join_shape_failure());
+            }
+            return SchemaMigrationDraft::join(
+                self.id.rebuild()?,
+                self.parents
+                    .iter()
+                    .map(MigrationIdCandidate::rebuild)
+                    .collect::<Result<Vec<_>, _>>()?,
+            );
+        }
         if let Some(bridge) = &self.profile_bridge {
             if !self.legacy_parents.is_empty()
                 || self.legacy_applied_set.is_some()
@@ -1265,9 +1373,8 @@ impl ManifestCandidate {
             };
             let from_id = SemanticProfileId::new(bridge.from_semantic_profile.id.as_str())?;
             let from = MigrationProfile::for_semantic_profile(&from_id).ok_or_else(|| {
-                failure(
-                    DiagnosticCategory::UnsupportedCapability,
-                    "migration_manifest_profile_bridge_unsupported_profile",
+                Diagnostic::new(
+                    ErrorCode::MIGRATION_MANIFEST_PROFILE_BRIDGE_UNSUPPORTED_PROFILE,
                     "a profile bridge names a profile without a schema-transition registry",
                 )
             })?;
@@ -1279,9 +1386,8 @@ impl ManifestCandidate {
         }
         if !self.legacy_parents.is_empty() {
             if !self.parents.is_empty() || !self.steps.is_empty() {
-                return Err(failure(
-                    DiagnosticCategory::InvalidContract,
-                    "migration_manifest_bridge_not_zero_operation",
+                return Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_MANIFEST_BRIDGE_NOT_ZERO_OPERATION,
                     "a legacy-frontier bridge carries no steps and no canonical parents",
                 ));
             }
@@ -1294,9 +1400,8 @@ impl ManifestCandidate {
                 self.legacy_applied_set
                     .as_ref()
                     .ok_or_else(|| {
-                        failure(
-                            DiagnosticCategory::InvalidContract,
-                            "migration_manifest_legacy_applied_set_missing",
+                        Diagnostic::new(
+                            ErrorCode::MIGRATION_MANIFEST_LEGACY_APPLIED_SET_MISSING,
                             "a legacy-frontier bridge requires its complete applied-set digest",
                         )
                     })?
@@ -1304,9 +1409,8 @@ impl ManifestCandidate {
             );
         }
         if self.legacy_applied_set.is_some() {
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_manifest_legacy_applied_set_without_bridge",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_MANIFEST_LEGACY_APPLIED_SET_WITHOUT_BRIDGE,
                 "an ordinary migration cannot carry a legacy applied-set digest",
             ));
         }
@@ -1316,10 +1420,19 @@ impl ManifestCandidate {
                 .iter()
                 .map(MigrationIdCandidate::rebuild)
                 .collect::<Result<Vec<_>, _>>()?,
-            self.steps
-                .iter()
-                .map(rebuild_step_candidate)
-                .collect::<Result<Vec<_>, _>>()?,
+            {
+                let mut current = context.0.clone();
+                let mut steps = Vec::with_capacity(self.steps.len());
+                for candidate in &self.steps {
+                    let step = rebuild_step_candidate(candidate, &current)?;
+                    if let Some(delta) = step.as_schema_delta() {
+                        current = apply_delta(&current, delta.delta(), context.1)
+                            .map_err(delta_diagnostic)?;
+                    }
+                    steps.push(step);
+                }
+                steps
+            },
         )
     }
 }
@@ -1392,9 +1505,8 @@ impl LegacyAppliedSetCandidate {
         if self.algorithm != LEGACY_APPLIED_SET_ALGORITHM
             || self.canonicalization != LEGACY_APPLIED_SET_CANONICALIZATION
         {
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_manifest_legacy_applied_set_contract",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_MANIFEST_LEGACY_APPLIED_SET_CONTRACT,
                 "legacy applied-set binding carries unsupported digest vocabulary",
             ));
         }
@@ -1405,9 +1517,8 @@ impl LegacyAppliedSetCandidate {
 impl LegacyParentCandidate {
     fn rebuild(&self) -> Result<LegacyMigrationReference, Diagnostic> {
         if self.checksum.algorithm != LEGACY_CHECKSUM_ALGORITHM {
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_manifest_legacy_checksum_algorithm",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_MANIFEST_LEGACY_CHECKSUM_ALGORITHM,
                 "legacy parent checksum carries an unsupported algorithm tag",
             ));
         }
@@ -1471,9 +1582,8 @@ impl SchemaStepCandidate {
             reverse,
         )?;
         if to_canonical_json(self)? != trusted.canonical_bytes()? {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_manifest_step_contract_mismatch",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_MANIFEST_STEP_CONTRACT_MISMATCH,
                 "schema step claims do not match the trusted delta-derived contract",
             ));
         }
@@ -1481,15 +1591,17 @@ impl SchemaStepCandidate {
     }
 }
 
-fn rebuild_step_candidate(value: &Value) -> Result<MigrationStep, Diagnostic> {
+fn rebuild_step_candidate(
+    value: &Value,
+    schema: &DeclaredSchema,
+) -> Result<MigrationStep, Diagnostic> {
     let kind = value
         .as_object()
         .and_then(|object| object.get("kind"))
         .and_then(Value::as_str)
         .ok_or_else(|| {
-            failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_manifest_missing_step_kind",
+            Diagnostic::new(
+                ErrorCode::MIGRATION_MANIFEST_MISSING_STEP_KIND,
                 "migration step requires a closed kind discriminator",
             )
         })?;
@@ -1498,9 +1610,9 @@ fn rebuild_step_candidate(value: &Value) -> Result<MigrationStep, Diagnostic> {
         "schema_delta" => from_canonical_json::<SchemaStepCandidate>(&bytes)?.rebuild(),
         "assertion" => from_canonical_json::<AssertionStepCandidate>(&bytes)?.rebuild(),
         "backfill" => from_canonical_json::<BackfillStepCandidate>(&bytes)?.rebuild(),
-        _ => Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_manifest_unknown_step_kind",
+        "data" => from_canonical_json::<DataStepCandidate>(&bytes)?.rebuild(schema),
+        _ => Err(Diagnostic::new(
+            ErrorCode::MIGRATION_MANIFEST_UNKNOWN_STEP_KIND,
             "migration step kind is not in the closed step vocabulary",
         )),
     }
@@ -1517,9 +1629,8 @@ struct BackfillStepCandidate {
 impl BackfillStepCandidate {
     fn rebuild(&self) -> Result<MigrationStep, Diagnostic> {
         if self.kind != "backfill" {
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_manifest_backfill_kind_mismatch",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_MANIFEST_BACKFILL_KIND_MISMATCH,
                 "persisted backfill kind is not supported",
             ));
         }
@@ -1527,9 +1638,8 @@ impl BackfillStepCandidate {
         let trusted =
             MigrationStep::backfill(MigrationStepId::new(self.contract.id.clone())?, plan)?;
         if to_canonical_json(self)? != trusted.canonical_bytes()? {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_manifest_backfill_contract_mismatch",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_MANIFEST_BACKFILL_CONTRACT_MISMATCH,
                 "backfill step claims do not match the trusted plan-derived contract",
             ));
         }
@@ -1549,9 +1659,8 @@ struct AssertionStepCandidate {
 impl AssertionStepCandidate {
     fn rebuild(&self) -> Result<MigrationStep, Diagnostic> {
         if self.kind != "assertion" || self.expected != "no_rows" {
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_manifest_assertion_kind_mismatch",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_MANIFEST_ASSERTION_KIND_MISMATCH,
                 "persisted assertion kind or expectation is not supported",
             ));
         }
@@ -1562,9 +1671,8 @@ impl AssertionStepCandidate {
             AssertionExpectation::NoRows,
         )?;
         if to_canonical_json(self)? != trusted.canonical_bytes()? {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_manifest_assertion_contract_mismatch",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_MANIFEST_ASSERTION_CONTRACT_MISMATCH,
                 "assertion step claims do not match the trusted plan-derived contract",
             ));
         }
@@ -1622,10 +1730,61 @@ fn parse_safety(value: &str) -> Result<SafetyClass, Diagnostic> {
         "destructive" => Ok(SafetyClass::Destructive),
         "opaque" => Ok(SafetyClass::Opaque),
         "unsupported" => Ok(SafetyClass::Unsupported),
-        _ => Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_manifest_unknown_safety",
+        _ => Err(Diagnostic::new(
+            ErrorCode::MIGRATION_MANIFEST_UNKNOWN_SAFETY,
             "manifest safety classification is not in the closed eight-class vocabulary",
         )),
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct DataStepCandidate {
+    kind: String,
+    step: DataStepBodyCandidate,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct DataStepBodyCandidate {
+    id: String,
+    forward: DataProgramCandidate,
+    reverse: Option<DataProgramCandidate>,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum DataProgramCandidate {
+    Plan { plan: Value },
+    Typeql { text: String },
+    User { step_id: String },
+}
+impl DataProgramCandidate {
+    fn rebuild(self, schema: &DeclaredSchema) -> Result<DataProgram, Diagnostic> {
+        Ok(match self {
+            Self::Plan { plan } => DataProgram::Plan {
+                plan: Box::new(decode_query_plan(&to_canonical_json(&plan)?, schema)?),
+            },
+            Self::Typeql { text } => DataProgram::Typeql { text },
+            Self::User { step_id } => DataProgram::User {
+                step_id: MigrationStepId::new(step_id)?,
+            },
+        })
+    }
+}
+impl DataStepCandidate {
+    fn rebuild(self, schema: &DeclaredSchema) -> Result<MigrationStep, Diagnostic> {
+        if self.kind != "data" {
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_DATA_KIND_MISMATCH,
+                "data step has the wrong kind",
+            ));
+        }
+        Ok(MigrationStep::Data(DataStep::new(
+            MigrationStepId::new(self.step.id)?,
+            self.step.forward.rebuild(schema)?,
+            self.step
+                .reverse
+                .map(|value| value.rebuild(schema))
+                .transpose()?,
+        )?))
     }
 }

@@ -1,0 +1,48 @@
+format: typebridge.schema/v2
+attributes:
+  code: { value: string }
+  title: { value: string }
+  nick: { value: string }
+  tag: { value: string }
+  weight: { value: integer }
+  at: { value: datetime }
+  badge: { value: string }
+  recorded-at: { value: datetime-tz }
+  exact: { value: string }
+entities:
+  party:
+    abstract: true
+    owns:
+      code: { key: true }
+      title: { card: 1 }
+      nick: { card: { min: 0, max: 1 } }
+      tag: { card: { min: 0, max: 3 } }
+  staff:
+    sub: party
+    owns: { weight: { card: 1 }, at: { card: 1 } }
+  chief:
+    sub: staff
+    owns: { badge: { card: 1 } }
+  vendor: { sub: party }
+  robot:
+    owns: { badge: { key: true } }
+  memo:
+    owns: { nick: { card: 1 } }
+  observation:
+    owns: { recorded-at: { key: true }, exact: { card: { min: 0, max: 1 } } }
+relations:
+  roster:
+    relates: { member: { card: 1 } }
+plays:
+  party: { roster: { member: {} } }
+  robot: { roster: { member: {} } }
+functions:
+  staff-weight:
+    parameters: [{ name: staff, type: staff }]
+    returns: { scalar: integer }
+    body:
+      typeql: |-
+        match
+          $staff has weight $weight;
+          let $value = $weight;
+        return first $value;

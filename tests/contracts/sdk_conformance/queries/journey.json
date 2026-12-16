@@ -2,7 +2,7 @@
   "format": "typebridge.sdk-queries-journey/v1",
   "fixture_id": "queries",
   "version": 2,
-  "semantic_profile": "typedb-3.12.1/v1",
+  "semantic_profile": "typedb-3.13.6/v1",
   "records": {
     "people": [
       {
@@ -174,15 +174,13 @@
     },
     "selection_shapes": {
       "positional": ["query-ada", ["query-ada", "query-dana"]],
-      "named": {"origin": "query-ada", "participants": ["query-ada", "query-dana"]},
-      "collected_distinct": true,
-      "collection_order": "identifier_asc"
+      "collected_distinct": true
     },
     "terminals": {
       "one": "query-dana",
       "first": "query-ada",
       "rows": ["query-ada", "query-dana"],
-      "page": {"items": ["query-ada"], "offset": 0, "limit": 1, "total": 2},
+      "page": {"items": ["query-ada"], "offset": 0, "limit": 1},
       "count": 2,
       "exists": true
     },
@@ -252,7 +250,7 @@
         "exchange_count": 0,
         "partial_result": false
       },
-      "during_decode": {
+      "after_reply": {
         "category": "cancelled",
         "code": "provider_cancelled",
         "exchange_count": 1,
@@ -283,19 +281,17 @@
       }
     },
     "structured_query_diagnostic": {
-      "category": "invalid_input",
-      "query_category": "cardinality",
-      "code": "not_unique",
-      "message": "The typed query result does not satisfy the requested cardinality",
-      "path": [{"kind": "result"}],
+      "category": "cardinality",
+      "code": "query_model_exactly_one",
+      "message": "The query did not select exactly one result",
+      "path": [],
       "details": {"actual": {"kind": "count", "value": "2"}},
       "redacted": true
     },
     "remote_structured_diagnostic": {
-      "category": "integrity",
-      "query_category": "result_decode",
+      "category": "provider",
       "code": "remote_application_failure",
-      "message": "Typed query evidence does not match the validated request invocation",
+      "message": "The application's remote transport failed",
       "path": [
         {"kind": "contract_field", "value": "plan"},
         {"kind": "index", "value": 2},
@@ -308,21 +304,8 @@
         "subject": {"kind": "query_identity", "value": "person"}
       },
       "redacted": true,
-      "claim_consumed": true
-    },
-    "query_resource_lifecycle": {
-      "lanes": ["direct", "remote"],
-      "query": {
-        "ancestor_usable_after_descendant_close": true,
-        "close_idempotent": true,
-        "descendant_usable_after_ancestor_close": true,
-        "handle_invalidated": true,
-        "post_close_io_count": 0,
-        "post_close_rejected": true,
-        "session_usable_after_query_close": true,
-        "sibling_usable": true
-      },
-      "result_usable_after_query_close": true
+      "replayed_reply_refused": true
     }
-  }
+  },
+  "binding_gaps": []
 }

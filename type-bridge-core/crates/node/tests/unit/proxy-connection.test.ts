@@ -5,12 +5,11 @@ import net = require("node:net");
 import path = require("node:path");
 import test = require("node:test");
 
-import { QueryV2Authority } from "../../typescript/index.js";
-import { loadNative } from "../../typescript/native.js";
-import {
-  ProxyConnection,
-  QueryExecutionResourceLimits,
-} from "../../typescript/runtime-projection.js";
+import { PlanAuthority, TypeBridgeError, debug, setDebugListener, type DebugEvent } from "../../typescript/index.js";
+import { loadNative } from "../../typescript/internal/native.js";
+import { ProxyConnection, QueryExecutionResourceLimits } from "../../typescript/runtime-projection.js";
+import { planAuthorityHandle } from "../../typescript/internal/plan-internals.js";
+import { proxyTransaction } from "../../typescript/internal/staging.js";
 
 interface Corpus {
   readonly declared_b64: string;
@@ -20,12 +19,12 @@ interface Corpus {
 }
 
 const corpus = JSON.parse(fs.readFileSync(
-  path.resolve(process.cwd(), "../../../tests/fixtures/query-v2-remote-failures.json"),
+  path.resolve(process.cwd(), "../../../tests/fixtures/plan-authority.json"),
   "utf8",
 )) as Corpus;
 
-function authority(): QueryV2Authority {
-  return new QueryV2Authority(
+function authority(): PlanAuthority {
+  return new PlanAuthority(
     Buffer.from(corpus.declared_b64, "base64"),
     corpus.scope,
     corpus.profile,
@@ -33,7 +32,7 @@ function authority(): QueryV2Authority {
 }
 
 /** A valid advertisement, keys sorted the way the contract codec writes them. */
-function advertisement(): Uint8Array {
+function advertisement(capabilities: readonly string[] = corpus.capabilities): Uint8Array {
   const privateKey = crypto.createPrivateKey({
     key: Buffer.concat([
       Buffer.from("302e020100300506032b657004220420", "hex"),
@@ -52,7 +51,7 @@ function advertisement(): Uint8Array {
     .update(publicKey)
     .digest("hex");
   return Buffer.from(JSON.stringify({
-    capabilities: corpus.capabilities,
+    capabilities,
     executor: { epoch: "node-proxy-epoch-0001", identity: "node-proxy-executor" },
     format: "typebridge.query-remote-capabilities/v1",
     reply_key: publicKey.toString("hex"),
@@ -149,7 +148,7 @@ test("a proxy connection without answer limits runs at the proxy defaults", asyn
       native.DEFAULT_PROXY_QUERY_ATTRIBUTE_VALUES,
       native.DEFAULT_PROXY_QUERY_COLLECTION_MEMBERS,
       native.DEFAULT_PROXY_QUERY_ROLE_PLAYERS,
-      native.DEFAULT_PROXY_QUERY_STATEMENTS,
+      undefined,
     ],
   );
   assert.notEqual(limits.items, new QueryExecutionResourceLimits().items);
@@ -157,8 +156,8 @@ test("a proxy connection without answer limits runs at the proxy defaults", asyn
 
 test("proxy connect rejects JavaScript type confusion before native work", async () => {
   await assert.rejects(
-    ProxyConnection.connect({} as QueryV2Authority, "http://proxy:8080"),
-    /QueryV2Authority/,
+    ProxyConnection.connect({} as PlanAuthority, "http://proxy:8080"),
+    /PlanAuthority/,
   );
   await assert.rejects(
     ProxyConnection.connect(authority(), "http://proxy:8080", {
@@ -171,12 +170,12 @@ test("proxy connect rejects JavaScript type confusion before native work", async
 test("a staged proxy transaction fetches the staged advertisement at open", async () => {
   const endpoint = await closedEndpoint();
   const connection = await ProxyConnection.connect(authority(), endpoint, {
-    advertisement: advertisement(),
+    advertisement: advertisement([]),
     answerLimits: new QueryExecutionResourceLimits({ timeoutMilliseconds: 5_000n }),
   });
-  // The pinned V2 advertisement does not cover `/v3/capabilities`, so an
+  // The empty bootstrap advertisement does not cover `/v3/capabilities`, so an
   // unreachable server fails the open as a redacted provider operation.
-  const failure = await connection.transaction("write").then(
+  const failure = await proxyTransaction(connection, "write").then(
     () => assert.fail("staged transaction unexpectedly opened"),
     (error: unknown) => error,
   );
@@ -184,12 +183,95 @@ test("a staged proxy transaction fetches the staged advertisement at open", asyn
   assert.ok(!`${String(failure)}`.includes(new URL(endpoint).port));
 });
 
-test("a staged proxy transaction refuses an unknown kind before any exchange", async () => {
+test("every pair of people staged on a pinned proxy warns the listener with the lint's code", async () => {
+  // Both advertisements are pinned, so the transaction opens and stages
+  // without reaching the endpoint; nothing is committed.
   const connection = await ProxyConnection.connect(authority(), await closedEndpoint(), {
     advertisement: advertisement(),
+    stagedAdvertisement: advertisement(),
   });
-  await assert.rejects(
-    connection.transaction("bogus" as "read"),
-    /unknown transaction kind 'bogus'/,
-  );
+  const transaction = await proxyTransaction(connection, "read");
+  const native = loadNative() as unknown as {
+    NodeStepThing: { exact(type: string): { field(attribute: string): unknown } };
+    stepSelect(kinds: string[], things: null[], values: unknown[]): unknown;
+    NodeStepProgram: { withAuthority(authority: unknown, step: unknown): { stage(transaction: unknown): unknown } };
+  };
+  // Two people's names with nothing linking the people: TypeDB answers every pair.
+  const person = JSON.stringify({ kind: "entity", label: "smoke-person" });
+  const [first, second] = [native.NodeStepThing.exact(person), native.NodeStepThing.exact(person)];
+  const pairs = native.stepSelect(["value", "value"], [null, null], [first.field("smoke-name"), second.field("smoke-name")]);
+  const program = native.NodeStepProgram.withAuthority(planAuthorityHandle(authority()), pairs);
+  const events: DebugEvent[] = [];
+  setDebugListener((event) => events.push(event));
+  try {
+    program.stage(transaction.nativeHandle());
+    await debug.flush();
+  } finally {
+    setDebugListener(null);
+    transaction.close();
+  }
+  const lints = events.filter((event) => event.name === "type_bridge.plan.lint");
+  assert.deepEqual(lints.map((event) => [event.level, event.fields.code]), [["WARN", "lint_disconnected"]]);
 });
+
+test("a derived proxy handle only tightens the connection's answer limits", async () => {
+  const connection = await ProxyConnection.connect(authority(), await closedEndpoint(), {
+    advertisement: advertisement(),
+    answerLimits: new QueryExecutionResourceLimits({ items: 100n, timeoutMilliseconds: 5_000n }),
+  });
+  const narrow = connection.withLimits(new QueryExecutionResourceLimits({ items: 10n }));
+  assert.equal(narrow.answerLimits.items, 10n);
+  assert.equal(narrow.answerLimits.timeoutMilliseconds, 5_000n);
+  // Looser than the derived handle: clamped dimension by dimension, never widened.
+  const loose = narrow.withLimits(new QueryExecutionResourceLimits({ items: 1_000n, timeoutMilliseconds: 60_000n }));
+  assert.equal(loose.answerLimits.items, 10n);
+  assert.equal(loose.answerLimits.timeoutMilliseconds, 5_000n);
+  assert.equal(connection.answerLimits.items, 100n);
+  assert.equal(loose.admissionWindowMilliseconds, connection.admissionWindowMilliseconds);
+});
+
+test("admission window defaults and round-trips independently of execution", async () => {
+  const endpoint = await closedEndpoint();
+  const defaults = await ProxyConnection.connect(authority(), endpoint, { advertisement: advertisement() });
+  assert.equal(defaults.admissionWindowMilliseconds, 60_000n);
+  const configured = await ProxyConnection.connect(authority(), endpoint, {
+    advertisement: advertisement(), admissionWindowMilliseconds: 1234n,
+  });
+  assert.equal(configured.admissionWindowMilliseconds, 1234n);
+  await assert.rejects(ProxyConnection.connect(authority(), endpoint, { admissionWindowMilliseconds: 0n }));
+});
+
+test("query policy intersects independent staged server ceilings", async () => {
+  const { QueryLimits } = await import("../../typescript/runtime-projection.js");
+  const raw = JSON.parse(Buffer.from(advertisement()).toString("utf8"));
+  const { reply_key, reply_key_id, ...prefix } = raw;
+  prefix.capabilities = [...new Set([...prefix.capabilities, "query.plan.v3", "query.remote.envelope-v3"])].sort();
+  const pinned = Buffer.from(JSON.stringify({ ...prefix,
+    query_limits: { bindings: 768, boolean_terms: 300, selected_slots: 256 },
+    reply_key, reply_key_id,
+  }));
+  const connection = await ProxyConnection.connect(authority(), await closedEndpoint(), {
+    advertisement: pinned,
+    queryLimits: new QueryLimits({ bindings: 1024n, boolean_terms: 512n, input_rows: 13n }),
+  });
+  assert.equal(connection.queryLimits.get("bindings"), 768n);
+  assert.equal(connection.queryLimits.get("boolean_terms"), 300n);
+  assert.equal(connection.queryLimits.get("input_rows"), 13n);
+  assert.equal(connection.queryLimits.get("selected_slots"), 16n);
+});
+
+test("invalid staged query policy is refused before proxy I/O", async () => {
+  const { QueryLimits } = await import("../../typescript/runtime-projection.js");
+  await assert.rejects(ProxyConnection.connect(authority(), await closedEndpoint(), {
+    queryLimits: new QueryLimits({ bindings: 8n }),
+  }), /selected_slots/);
+});
+
+test("invalid staged query policy is refused before direct I/O", async () => {
+  const { QueryLimits } = await import("../../typescript/runtime-projection.js");
+  const { Database } = await import("../../typescript/index.js");
+  assert.throws(() => Database.connect("127.0.0.1:1", "app", {
+    queryLimits: new QueryLimits({ bindings: 8n }),
+  }), /selected_slots/);
+});
+

@@ -10,7 +10,8 @@
   "statuses": [
     "accepted_live",
     "accepted_offline",
-    "uniform_unsupported"
+    "uniform_unsupported",
+    "removed_in_3_0"
   ],
   "operations": [
     {
@@ -27,7 +28,7 @@
                 "Import a generated package emitted now or supplied as immutable test evidence",
                 "prepare_generated_live_fixture.sh",
                 "schema-authority.json",
-                "importlib.import_module(\"generated_v2\")"
+                "importlib.import_module(\"generated_package\")"
               ]
             }
           ]
@@ -88,10 +89,10 @@
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "ValDatetimeTz.create",
-                "ValDecimal.create",
-                "Aliases.create(\"alpha\")",
-                "Event.reference(insertedEvent.iid, {})"
+                "valDatetimeTz: later.valDatetime",
+                "valDecimal: \"3.5\"",
+                "aliases: [key(\"alpha\"), key(special)]",
+                "Container.insert({ item: Event.where(Event.iid.eq(event.iid)) })"
               ]
             }
           ]
@@ -103,9 +104,9 @@
               "mode": "live",
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
-                "ValDatetimeTz::new",
-                "ValDecimal::new",
-                "optional absence read",
+                "DateTimeTz::try_new(\"2026-08-14T12:34:56Z\")",
+                "Decimal::try_new(\"3.5\")",
+                ".set(Person::NICKNAME, None)",
                 "container insert with a relation player"
               ]
             }
@@ -155,8 +156,8 @@
               "anchors": [
                 "Attribute-value @regex, @range, and @values.",
                 "Owns-edge @range differs for the same attribute under two owners.",
-                "values_violation",
-                "regex_violation"
+                "values_constraint_violation",
+                "regex_constraint_violation"
               ]
             }
           ]
@@ -168,56 +169,52 @@
       "status": "accepted_live",
       "support": {
         "python": {
-          "surface": "generated_manager",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "tests/integration/schema/test_generated_projection_live.py",
               "anchors": [
-                "person_manager.put(person)",
-                "person_manager.get_by_iid(person.iid)",
-                "person_manager.update(person)",
-                "person_manager.get_by_iid(\"not-a-valid-iid\") is None",
-                "mutation_edge.nickname = None",
-                "cleared_ownerships.aliases == ()",
-                "person_manager.delete(transaction_person)",
-                "person_manager.count() == 4"
+                "created = tx.stage(m.Counter.insert(counter_value=3).one())",
+                "db.write(m.Counter.put(counter_value=3))",
+                "updated = clean_db.write(employee.all().set(rank=employee.rank + 1))",
+                "scan = m.Person.where(iid == m.Person.iid)",
+                "pin = m.Person.get(\"A\")",
+                "removed = db.write(m.Counter.all().delete())",
+                "assert db.read(m.Counter.all().count()) == 2"
               ]
             }
           ]
         },
         "node": {
-          "surface": "generated_manager",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "personManager.put",
-                "personManager.getByIid",
-                "personManager.update",
-                "const specialAlias =",
-                "clearedOwnerships.aliases, []",
-                "personManager.delete(transactionPersonIid)",
-                "personManager.count(), 4n"
+                "tx.stage(person(\"ada\", 3n, {",
+                "const stored = await target.read(adaKey.one());",
+                "await target.write(right.set({ score: large }));",
+                "binding.set({ nick: null })",
+                "await database.write(Item.put(coke));",
+                "Vendor.get(vendor.code.value).delete().count()"
               ]
             }
           ]
         },
         "rust": {
-          "surface": "generated_entity_manager",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
-                "generated_entity_crud_batches_and_scalar_domains",
-                "db.entities::<Person>().put",
-                ".get_by_iid(&iid)",
-                ".update(",
-                "special ownership replacement",
-                "cleared_ownerships.aliases().is_empty()",
-                "db.entities::<Person>().delete(&iid)"
+                "generated_entity_crud_and_scalar_domains",
+                "Person::get(\"p-100\")",
+                ".set(Person::NICKNAME, None)",
+                ".aliases([\"f2b03-public-alpha\", special_alias])",
+                "person.delete().count()"
               ]
             }
           ]
@@ -237,40 +234,37 @@
               "anchors": [
                 "person_manager.insert_many(batch_people)",
                 "person_manager.put_many(batch_people)",
-                "batch_manager.insert_many([]) == []",
-                "batch_manager.put_many([]) == []"
+                "_sdk_models_provider_calls(lambda: rows(\"insert\", []))",
+                "put = rows(\"put\", refs)"
               ]
             }
           ]
         },
         "node": {
-          "surface": "generated_manager",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "personManager.insertMany(batchPeople)",
-                "personManager.putMany(insertedBatch)",
-                "personManager.insertMany([])",
-                "personManager.putMany([])"
+                "Observation.insert([",
+                "Robot.put([fresh, { badge: route }])",
+                "Observation.insert([])",
+                "Observation.put([])"
               ]
             }
           ]
         },
         "rust": {
-          "surface": "generated_entity_manager",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
-              "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
+              "path": "type-bridge-core/crates/schema-codegen/tests/rust_step_live.rs",
               "anchors": [
-                ".insert_many(vec![",
-                ".put_many(vec![",
-                "person insert_many",
-                "employee put_many",
-                "empty person insert batch",
-                "empty person put batch"
+                "Company::insert_many((0..10_000)",
+                "Letter::put_many([Letter::put(\"a\"), Letter::put(\"a\")])",
+                "let empty = Letter::insert_many([]);"
               ]
             }
           ]
@@ -295,41 +289,69 @@
                 "filtered_networks.exists() is True",
                 "network_manager.delete(network)"
               ]
+            },
+            {
+              "mode": "live",
+              "path": "tests/integration/schema/test_generated_projection_live.py",
+              "anchors": [
+                "tx.stage(target.unlink(member=ada))",
+                "relinked = tx.stage(target.link(member=dana))"
+              ]
             }
-          ]
+          ],
+          "status": "gap",
+          "reason": "Steps have no one-step role set, which TypeDB spells update $r links (member: $p) for a role of cardinality one; the models lane unlinks and links in one write. The rest of the operation runs."
         },
         "node": {
-          "surface": "generated_manager",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "networkManager.insert",
-                "networkManager.put",
-                "networkManager.update",
-                "networkManager.getByIid",
-                "filteredNetworks.exists(), true",
-                "networkManager.delete(insertedNetwork)"
+                "NetworkLink.insert(values).one()",
+                "await target.write(link.set({ nickname: \"updated\" }));",
+                "await target.write(link.link({ participant: graceKey }));",
+                "const [deleted] = await target.write(link.delete());"
+              ]
+            },
+            {
+              "mode": "live",
+              "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
+              "anchors": [
+                "tx.stage(target.unlink({ member: ada }));",
+                "tx.stage<MembershipRow[]>(target.link({ member: dana }))"
               ]
             }
-          ]
+          ],
+          "status": "gap",
+          "reason": "Steps have no one-step role set, which TypeDB spells update $r links (member: $p) for a role of cardinality one; the models lane unlinks and links in one write. The rest of the operation runs."
         },
         "rust": {
-          "surface": "generated_relation_manager",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
-                "keyed network insert",
-                "keyed network put hit",
-                "network update replaces attributes and roles",
-                "network relation lifecycle count",
-                "keyed network cleanup"
+                "generated_relation_lifecycle_and_queries",
+                "NetworkLink::get(\"link-keyed\")",
+                "keyed.set(NetworkLink::NICKNAME, \"renamed\")",
+                "keyed.link(NetworkLink::PARTICIPANT, &c)",
+                "keyed.unlink(NetworkLink::PARTICIPANT, &a)"
+              ]
+            },
+            {
+              "mode": "live",
+              "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
+              "anchors": [
+                "write.stage(target.unlink(Membership::MEMBER, &ada))",
+                "write.stage(target.link(Membership::MEMBER, &dana))"
               ]
             }
-          ]
+          ],
+          "status": "gap",
+          "reason": "Steps have no one-step role set, which TypeDB spells update $r links (member: $p) for a role of cardinality one; the models lane unlinks and links in one write. The rest of the operation runs."
         }
       }
     },
@@ -346,39 +368,42 @@
               "anchors": [
                 "network_manager.insert_many(relation_batch)",
                 "network_manager.put_many(relation_batch)",
-                "network_batch_manager.insert_many([]) == []",
-                "network_batch_manager.put_many([]) == []"
+                "_sdk_models_provider_calls(lambda: links(\"insert\"))",
+                "put = links(\"put\", forward, back)"
               ]
             }
           ]
         },
         "node": {
-          "surface": "generated_manager",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "networkManager.insertMany",
-                "networkManager.putMany(relationBatch)",
-                "membershipManager.insertMany([])",
-                "membershipManager.putMany([])"
+                "const rosters = () => Roster.insert([",
+                "NetworkLink.put([values])",
+                "Robot.insert(robotIds.map("
               ]
             }
           ]
         },
         "rust": {
-          "surface": "generated_relation_manager",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
-                "employment insert_many by typed key reference",
-                "network relation put_many",
-                "network relation batch count",
-                "empty relation insert batch",
-                "empty relation put batch"
+                "Employment::insert_many([Employment::insert(&b), Employment::insert(&c)])"
+              ]
+            },
+            {
+              "mode": "live",
+              "path": "type-bridge-core/crates/schema-codegen/tests/rust_step_live.rs",
+              "anchors": [
+                "Ownership::insert_many([",
+                "Letter::put_many(["
               ]
             }
           ]
@@ -394,36 +419,31 @@
       ],
       "support": {
         "python": {
-          "surface": "generated_entity_and_relation_managers",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "tests/integration/schema/test_generated_projection_live.py",
               "anchors": [
-                "batch_manager.update_many(batch_people)",
-                "person_manager.delete_many([batch_people[0], strict_missing], strict=True)",
-                "network_batch_manager.update_many(networks)",
-                "network_batch_manager.delete_many(relation_delete_batch)",
-                "batch_manager.update_many([]) == []",
-                "network_batch_manager.delete_many([]) == []",
-                "second update cancelled"
+                "update = counters.set(counter_value=counter.counter_value * 2)",
+                "removed = db.write(m.Counter.all().delete())",
+                "(membership,) = clean_db.write(m.Membership.exact().delete())",
+                "tx.stage(m.Company.insert([m.Company(cid=\"pending\"), a]))",
+                "assert db.read(m.Company.get(\"before\")) == []"
               ]
             }
           ]
         },
         "rust": {
-          "surface": "generated_entity_and_relation_managers",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
-                "generated_lifecycle_hooks_and_atomic_mutation_batches",
-                ".update_many(vec![",
-                ".delete_many(&[first_employment_iid, second_employment_iid])",
-                "empty person update batch",
-                "empty relation delete batch",
-                "first_after_rollback.aliases()[0].value()"
+                ".write(targets().set(Counter::COUNTER_VALUE, 22))",
+                ".write(targets().set(NetworkLink::NICKNAME, \"Ada\"))",
+                "let deleted = db.write(targets().delete()).await.expect(\"links delete\");"
               ]
             }
           ]
@@ -432,52 +452,31 @@
     },
     {
       "id": "lifecycle_hook_ordering_cancellation_and_post_failure",
-      "status": "accepted_live",
+      "status": "removed_in_3_0",
       "required_bindings": [
-        "python",
         "rust"
       ],
       "support": {
-        "python": {
-          "surface": "generated_entity_and_relation_manager_hooks",
-          "evidence": [
-            {
-              "mode": "live",
-              "path": "tests/integration/schema/test_generated_projection_live.py",
-              "anchors": [
-                "class TraceHook(generated.CrudHook)",
-                "(\"second\", \"post_put\", \"parity-hooked\")",
-                "class PutOnlyTraceHook(generated.CrudHook)",
-                "generated.CrudEvent.PRE_PUT",
-                "generated CRUD post-hook failed for post_insert",
-                "raise generated.HookCancelled(\"insert cancelled\")",
-                "class RelationBatchTraceHook(generated.CrudHook)"
-              ]
-            }
-          ]
-        },
         "rust": {
           "surface": "generated_entity_and_relation_manager_hooks",
           "evidence": [
             {
-              "mode": "live",
-              "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
+              "mode": "offline",
+              "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live.rs",
               "anchors": [
-                "RecordingLifecycleHook::new(\"second\"",
-                ".only(type_bridge::CrudOperation::Update)",
-                ".rejecting(\"cancel-b\")",
-                ".failing_after()",
-                "post-hook failure is non-fatal after atomic update",
-                "relation delete batch with hooks"
+                "const CONSUMER_TESTS: [&str; 13]"
               ]
             }
           ]
         }
-      }
+      },
+      "replacements": [
+        "Application code around db.write and write_transaction step statements; 3.0 has no manager hook registry"
+      ]
     },
     {
       "id": "python_filtered_callback_update_and_filtered_delete",
-      "status": "accepted_live",
+      "status": "removed_in_3_0",
       "required_bindings": [
         "python"
       ],
@@ -486,19 +485,20 @@
           "surface": "generated_filtered_manager",
           "evidence": [
             {
-              "mode": "live",
-              "path": "tests/integration/schema/test_generated_projection_live.py",
+              "mode": "offline",
+              "path": "type-bridge-core/crates/schema-codegen/tests/acceptance/check.py",
               "anchors": [
-                ").update_with(lambda value:",
-                "callback failure sentinel",
-                "filtered-relation",
-                ").delete()",
-                "second delete cancelled"
+                "\"manager\",",
+                "assert not any(hasattr(api.Person, n) for n in {members!r})"
               ]
             }
           ]
         }
-      }
+      },
+      "replacements": [
+        "Explicit-IID update/update_many and delete/delete_many operations",
+        "filter(...).update(...) and filter(...).delete() terminals (06.10)"
+      ]
     },
     {
       "id": "python_cross_type_attribute_owner_lookup",
@@ -526,7 +526,7 @@
     },
     {
       "id": "python_key_fallback_update_delete_without_iid",
-      "status": "accepted_live",
+      "status": "removed_in_3_0",
       "required_bindings": [
         "python"
       ],
@@ -535,22 +535,20 @@
           "surface": "generated_entity_and_relation_managers",
           "evidence": [
             {
-              "mode": "live",
-              "path": "tests/integration/schema/test_generated_projection_live.py",
+              "mode": "offline",
+              "path": "type-bridge-core/crates/schema-codegen/tests/acceptance/check.py",
               "anchors": [
-                "assert person_manager.update(detached_update) is detached_update",
-                "assert person_manager.delete(detached_delete) is detached_delete",
-                "assert person_manager.delete(missing_delete) is missing_delete",
-                "assert person_manager.delete_many([missing_delete]) == []",
-                "assert membership_manager.update(detached_membership_update)",
-                "assert membership_manager.delete(detached_membership_delete)",
-                "assert membership_manager.delete(missing_membership) is missing_membership",
-                "assert network_manager.update(detached_network)"
+                "\"manager\",",
+                "\"get_by_iid\","
               ]
             }
           ]
         }
-      }
+      },
+      "replacements": [
+        "Explicit-IID update/update_many and delete/delete_many operations",
+        "filter(...).update(...) and filter(...).delete() terminals (06.10)"
+      ]
     },
     {
       "id": "borrowed_write_commit_rollback_and_reusable_read",
@@ -572,32 +570,31 @@
           ]
         },
         "node": {
-          "surface": "generated_manager_and_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "rollbackTransaction.rollback()",
-                "Person.manager(writeTransaction)",
-                "new QuerySession(readTransaction)",
-                "transactionQuery.countBy"
+                "const cause = new Error(\"user boom\");",
+                "tx.stage(person(first).one()), tx.stage(person(second).one())",
+                "const [page, total] = await target.read((tx: any) => [",
+                "tx.stage(robot.one()),"
               ]
             }
           ]
         },
         "rust": {
-          "surface": "generated_transaction_managers_and_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
                 "generated_write_transaction_commit_rollback_and_drop",
-                "multi-operation commit",
+                "multi-statement commit",
                 "explicit rollback",
-                "F4 second read count",
-                "F4 read transaction closes"
+                "a staged read answers at commit"
               ]
             }
           ]
@@ -624,21 +621,20 @@
           ]
         },
         "node": {
-          "surface": "generated_manager",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "score__gte: Score.create(3n)",
-                "scoreGte__eq",
-                "fooBar: FooBar.create(7n)"
+                "Person.fooBar.eq(7n), Person.scoreGte.eq(8n)",
+                "Person.score.ge(5n)"
               ]
             }
           ]
         },
         "rust": {
-          "surface": "generated_typed_query_and_accessors",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
@@ -646,7 +642,7 @@
               "anchors": [
                 "foo__bar()",
                 "score__gte()",
-                "score.ge(70_i64)"
+                "Employee::RANK.ge(6)"
               ]
             }
           ]
@@ -673,30 +669,28 @@
           ]
         },
         "node": {
-          "surface": "generated_direct_and_remote_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                ".isPresent()",
-                ".isMissing()",
-                "personVariable.iidIn([insertedPerson.iid, insertedBatch[0].iid])"
+                "Person.aliases.isPresent().not()",
+                "Person.iid.in([ada.iid, linus.iid])"
               ]
             }
           ]
         },
         "rust": {
-          "surface": "generated_direct_and_remote_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
-                "aliases.is_present()",
-                "nickname.is_missing()",
-                "person_binding.iid_in([worker_a.iid(), worker_b.iid()])",
-                "F4 remote worker IID set rows"
+                "Person::NICKNAME.is_present()",
+                "!Person::NICKNAME.is_present()",
+                "Counter::all().where_iids("
               ]
             }
           ]
@@ -725,23 +719,22 @@
           ]
         },
         "node": {
-          "surface": "generated_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "session.subtypes(Party)",
-                "[Manager.typeKey, insertedManager.iid]",
-                "session.subtypes(Membership)",
-                "subtype_relation: [Employment.typeKey, insertedPerson.iid, false]",
-                "assert.deepEqual(await queryProgram(remoteSession, oneRemoteExchange), direct)"
+                "Chief.exact().where(Chief.iid.eq(chief.iid))",
+                "assert.equal(leaf.constructor, chief.constructor);",
+                "assert.deepEqual(memberships.map(typeOf).sort(), [\"employment\", \"membership\"]);",
+                "assert.equal(Object.hasOwn(subtype, \"member\"), false);"
               ]
             }
           ]
         },
         "rust": {
-          "surface": "generated_query_and_subtype_manager",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
@@ -770,41 +763,42 @@
               "anchors": [
                 "identifier_field.starts_with",
                 "identifier_field.contains",
-                "identifier_field.regex",
-                "~identifier_field.neq",
+                "identifier_field.like",
+                "~identifier_field.ne",
                 "same_person_var.field"
               ]
             }
           ]
         },
         "node": {
-          "surface": "generated_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "identifierField.startsWith",
-                "identifierField.contains",
-                "identifierField.regex",
-                "identifierField.ne(identifierValue).not()",
-                ".eqField(personVariable.field(Person.identifier))"
+                "Person.identifier.startsWith(\"ada-\").and(Person.identifier.contains(\"a-\"))",
+                "Person.nickname.like(\"^a.a$\")",
+                "Person.identifier.ne(key(\"grace\")).not()",
+                "Person.score.lt(Person.scoreGte)",
+                "Person.valBool.eq(true)"
               ]
             }
           ]
         },
         "rust": {
-          "surface": "generated_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
-                "identifier.starts_with",
-                "identifier.contains",
-                "identifier.regex",
-                "score.ge(70_i64)",
-                "identifier.eq_field(member_identifier)"
+                "Party::PARTY_NAME.starts_with(\"man\")",
+                "Party::PARTY_NAME.contains(\"anag\")",
+                "Party::PARTY_NAME.like(\"^manager$\")",
+                "!Party::PARTY_NAME.ne(\"manager\")",
+                "Employee::RANK.ge(6)",
+                "person.score().gt(person.foo__bar())"
               ]
             }
           ]
@@ -822,7 +816,7 @@
               "mode": "live",
               "path": "tests/integration/schema/test_generated_projection_live.py",
               "anchors": [
-                "generated.Employment.employee).connects(person_var)",
+                "generated.Employment.employee).links(person_var)",
                 "generated.EventRef(event.iid)",
                 "stored_employment.employee.iid"
               ]
@@ -830,29 +824,29 @@
           ]
         },
         "node": {
-          "surface": "generated_query_and_models",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "eventVariable.role(Event.subject).connects(personVariable)",
-                "Event.reference(insertedEvent.iid, {})",
-                "storedEmployment.employee.iid"
+                "select(adaKey, Event.where(Event.subject.eq(adaKey)))",
+                "Container.insert({ item: Event.where(Event.iid.eq(event.iid)) })",
+                "assert.ok(subtype.employee.iid.equals(ada.iid));"
               ]
             }
           ]
         },
         "rust": {
-          "surface": "generated_query_and_models",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
-                "employee_role.connects(person_binding)",
-                "PersonRef::from_key",
-                "container insert with a relation player"
+                "Interaction::ACTOR.eq(&shared_nickname)",
+                "Container::insert().item(&events)",
+                "Membership::MEMBER.eq(&Robot::all())"
               ]
             }
           ]
@@ -879,29 +873,32 @@
           ]
         },
         "node": {
-          "surface": "generated_direct_and_remote_query",
+          "surface": "generated_steps",
+          "status": "gap",
+          "reason": "Node steps have no bounded reachability; the cross and its sort run on steps.",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "session.reachable(",
-                "assert.deepEqual(await queryProgram(remoteSession, oneRemoteExchange), direct)",
-                ".allowCrossJoin(crossLeft, crossRight)"
+                "const pairs = await target.read(cross(Person.get(second), Interaction.where(",
+                "cross(left, right).sort(left.identifier, right.identifier)",
+                "Bounded reachability has no step spelling in Node"
               ]
             }
           ]
         },
         "rust": {
-          "surface": "generated_direct_and_remote_query",
+          "surface": "generated_steps",
+          "status": "gap",
+          "reason": "Rust steps have no bounded reachability, and cross rows have no sort; the cross itself runs on steps.",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
-                "F5 bounded reachability predicate",
-                "explicit cross-join permission",
-                "F4 remote explicit cross-join permission"
+                "cross((&a, &b)).one()",
+                "Not spelled on steps, so not run here: bounded reachability"
               ]
             }
           ]
@@ -922,68 +919,50 @@
                 "network_session.query_as",
                 ".collect()",
                 ".distinct()",
-                ".order_by(participant_var.field"
+                ".sort(participant_var.field"
               ]
             },
             {
               "mode": "offline",
-              "path": "type-bridge-core/crates/schema-codegen/tests/acceptance/positive.py",
+              "path": "type-bridge-core/crates/schema-codegen/tests/acceptance/step_plans.py",
               "anchors": [
-                "sixteen = query_session.query(",
-                "sixteen.one()"
+                "select(i, p)",
+                "select(i, collect(p), optional(p))"
               ]
             }
           ]
         },
         "node": {
-          "surface": "generated_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "queryNamed({ person: personVariable })",
-                "collectedPersonVariable.collect().distinct()",
-                "pageBy(personVariable"
+                "const grouped = select(ours, collect(activity)).sort(ours.identifier);",
+                "select(ours.identifier, optional(activity), activity.nickname)"
               ]
             },
             {
               "mode": "offline",
-              "path": "type-bridge-core/crates/schema-codegen/tests/typescript_acceptance/positive.ts",
+              "path": "type-bridge-core/crates/schema-codegen/tests/typescript_acceptance/steps_check.ts",
               "anchors": [
-                "const sixteenQuery = querySession.query(",
-                "void sixteenQuery"
+                "select(target, collect(lines))",
+                "select(target, optional(lines), target.score"
               ]
             }
           ]
         },
         "rust": {
-          "surface": "generated_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
-                "PersonGraph::select",
-                ".collect()",
-                ".distinct()",
-                "F4 local collection order"
-              ]
-            },
-            {
-              "mode": "offline",
-              "path": "type-bridge-core/crates/schema-codegen/tests/rust_acceptance/positive.rs",
-              "anchors": [
-                "let sixteen = session.query((",
-                "let _ = sixteen.count_by(person)"
-              ]
-            },
-            {
-              "mode": "offline",
-              "path": "type-bridge-core/crates/schema-codegen/tests/rust_acceptance/negative.rs",
-              "anchors": [
-                "struct TooManySelectedOutputs",
-                "q: Person"
+                "select((&kept, &robot, &target)).one()",
+                "select((&participants(), &participant))",
+                "select((&activities, &person)).one()"
               ]
             }
           ]
@@ -1002,7 +981,7 @@
               "path": "tests/integration/schema/test_generated_projection_live.py",
               "anchors": [
                 "matching_people.one()",
-                "all_people_query.first",
+                "sorted_people_query.first",
                 "offset=1",
                 ".page_by(",
                 "remote_people.count_by",
@@ -1012,35 +991,32 @@
           ]
         },
         "node": {
-          "surface": "generated_direct_and_remote_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "await terminal(() => pairQuery.one())",
-                "allPeopleQuery.first",
-                "offset: 1n",
-                ".pageBy(personVariable",
-                "pairQuery.countBy(personVariable)",
-                "pairQuery.existsBy(personVariable)"
+                "tx.stage(ours.sort(Person.identifier.desc()).offset(1).limit(1)),",
+                "tx.stage(ours.count()),",
+                "await target.read(Party.get(\"missing\").first())",
+                "await target.read(Robot.get(robotId).one())",
+                "binding.tag.isPresent()).exists()"
               ]
             }
           ]
         },
         "rust": {
-          "surface": "generated_direct_and_remote_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
                 ".one()",
-                ".first(party_name.asc())",
-                "RowsOptions::new(2).offset(1)",
-                ".page_by(",
-                "F4 remote distinct root count",
-                "F4 remote distinct root exists"
+                "Party::all().sort(Party::PARTY_NAME)",
+                "by_name.offset(1).limit(1)",
+                "sorted(people.clone()).offset(offset).limit(limit)"
               ]
             }
           ]
@@ -1058,53 +1034,43 @@
               "mode": "live",
               "path": "tests/integration/schema/test_generated_projection_live.py",
               "anchors": [
-                "generated.aggregate.count()",
-                "generated.aggregate.sum(score_field)",
-                "generated.aggregate.median(score_field)",
+                "generated.count(person_var)",
+                "generated.sum_(score_field)",
+                "generated.median(score_field)",
                 "person_var.field(generated.Person.val_bool)",
                 "direct_field_group.value is True",
                 "direct_tuple_field_grouped = all_people_query.group_by(",
                 "(bool_group.value, score_group.value, values)",
-                ".group_by(person_var, aggregate_employment_var)"
+                ".group_by(aggregate_employment_var)"
               ]
             }
           ]
         },
         "node": {
-          "surface": "generated_direct_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "aggregate.count()",
-                "aggregate.sum(scoreField)",
-                "aggregate.median(scoreField)",
-                "personVariable.field(Person.valBool)",
-                "field_grouped: fieldGrouped.map(([group, values]: any) => [group.value, values])",
-                "const tupleGrouped = await terminal(() => allPeopleQuery",
-                "boolGroup.value",
-                "scoreGroup.value",
-                ".groupBy(personVariable, eventVariable)"
+                "mean(Person.score), median(Person.score), std(Person.score)",
+                "team.groupBy(Person.valBool).reduce(count(), sum(Person.score))",
+                "people.groupBy(people.score, people.scoreGte).reduce(count())"
               ]
             }
           ]
         },
         "rust": {
-          "surface": "generated_direct_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
-                "aggregate::count()",
-                "score.sum()",
-                "score.median()",
-                ".group_by_field(val_bool)",
-                "field_grouped[0].0.value()",
-                ".group_by_fields((val_bool, score))",
-                "tuple_field_grouped[0].0.1.value()",
-                ".group_by(person_binding)"
+                "std(Person::SCORE)",
+                "group_by(Person::VAL_BOOL)",
+                "group_by((Person::VAL_BOOL, Person::SCORE))",
+                "grouping by a model"
               ]
             }
           ]
@@ -1132,32 +1098,27 @@
           ]
         },
         "node": {
-          "surface": "generated_remote_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "new ExchangeConnection(advertisement, exchange)",
-                "await terminal(() => pairQuery.one())",
-                "personQuery.rows(ordered)",
-                ".pageBy(personVariable, { limit: 10n, includeTotal: true })",
-                "named: named.person.iid"
+                "for (const [target, route] of [[database, \"direct\"], [proxy, \"proxy\"]] as const) {",
+                "assert.deepEqual(refusals[1], refusals[0]);"
               ]
             }
           ]
         },
         "rust": {
-          "surface": "generated_remote_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
-                "ProxyDatabase<AppSchema>",
-                "F4 remote collected page",
-                "assert_eq!(observed_page, expected_page)",
-                "F4 public selected/read/remote lifecycle: passed"
+                "async fn one_program(connection: &Connection<AppSchema>)",
+                "assert_eq!(one_program(&proxy).await, direct_observed)"
               ]
             }
           ]
@@ -1175,11 +1136,11 @@
               "mode": "offline",
               "path": "type-bridge-core/crates/schema-codegen/tests/acceptance/runtime_check.py",
               "anchors": [
-                "generated_remote_session = QuerySession(",
-                "except MatchRequestError as error:",
-                "assert error.code == \"remote_application_failure\"",
-                "\"kind\": \"text_list\"",
-                "assert generated_remote_exchanges == 1"
+                "remote_db = generated_package.connect_proxy(",
+                "remote_failure = _refused_remote_read(remote_db)",
+                "\"code\": \"remote_application_failure\",",
+                "\"kind\": \"query_identity_list\"",
+                "assert len(staged_server.requests) == 1"
               ]
             }
           ]
@@ -1191,10 +1152,11 @@
               "mode": "offline",
               "path": "type-bridge-core/crates/schema-codegen/tests/typescript_acceptance/runtime_check.mjs",
               "anchors": [
-                "const generatedRemoteSession = new QuerySession(",
-                "assert.equal(error.code, \"remote_application_failure\")",
-                "expected: { kind: \"text_list\", value: [\"person\", \"employee\"] }",
-                "assert.equal(generatedRemoteExchanges, 1)"
+                "const remoteDb = await connectProxy(",
+                "const remoteFailure = await refusedRemoteRead(remoteDb)",
+                "code: \"remote_application_failure\",",
+                "kind: \"query_identity_list\"",
+                "assert.equal(stagedServer.requests.length, 1)"
               ]
             }
           ]
@@ -1206,9 +1168,9 @@
               "mode": "offline",
               "path": "type-bridge-core/crates/rust/src/remote.rs",
               "anchors": [
-                "generated_remote_query_preserves_complete_authenticated_structured_diagnostic",
-                "RemoteQueryFailureV2::bound(",
-                "error.diagnostic_path()",
+                "observe_sdk_queries_remote_structured_diagnostic",
+                "StagedOutcome::Failed {",
+                "\"category\": error.category().as_str(),",
                 "crate::ErrorDetail::QueryIdentityList",
                 "assert_eq!(exchanges.lock().unwrap().len(), 1)"
               ]
@@ -1237,55 +1199,28 @@
           ]
         },
         "node": {
-          "surface": "generated_remote_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "const reducers = await terminal(() => allPeopleQuery.aggregate(personVariable, [",
-                "reducers: reducers.slice(0, 6),",
-                "assert.deepEqual(await queryProgram(remoteSession, oneRemoteExchange), direct)",
-                "assert.equal(requests.length, requestsBefore + 1)"
+                "for (const [target, route] of [[database, \"direct\"], [proxy, \"proxy\"]] as const) {",
+                "mean(Person.score), median(Person.score), std(Person.score)",
+                "team.groupBy(Person.valBool).reduce(count(), sum(Person.score))"
               ]
             }
           ]
         },
         "rust": {
-          "surface": "generated_remote_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
-                "let remote_stats: (",
-                ".expect(\"F4 remote aggregate\")",
-                "let remote_tuple_grouped =",
-                "let remote_binding_grouped ="
-              ]
-            }
-          ]
-        }
-      }
-    },
-    {
-      "id": "python_retained_raw_query_builder_generated_models",
-      "status": "accepted_offline",
-      "required_bindings": [
-        "python"
-      ],
-      "support": {
-        "python": {
-          "surface": "retained_root_query_builder_with_generated_projection",
-          "evidence": [
-            {
-              "mode": "offline",
-              "path": "type-bridge-core/crates/schema-codegen/tests/acceptance/runtime_check.py",
-              "anchors": [
-                "QueryBuilder.match_entity(",
-                "QueryBuilder.insert_entity(person, \"$person\")",
-                "QueryBuilder.match_relation(",
-                "raw QueryBuilder accepted an uninstalled model class"
+                "\"grouped\": grouped",
+                "assert_eq!(one_program(&proxy).await, direct_observed)"
               ]
             }
           ]
@@ -1311,28 +1246,29 @@
           ]
         },
         "node": {
-          "surface": "generated_models_managers_and_direct_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "const integerKeyValues = [-42n, 1n, 100n, 9999n] as const",
-                "const polymorphicActorRows = await querySession",
-                "assert.equal(survivingInteraction.actor, null)"
+                "const robotIds = [-42n, 1n, 100n, 9999n];",
+                "Interaction.where(Interaction.actor.eq(named)",
+                "assert.equal(survivor.actor, null);"
               ]
             }
           ]
         },
         "rust": {
-          "surface": "generated_models_managers_and_direct_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
                 "generated_integer_keys_and_polymorphic_role_parity",
-                "assert!(surviving.actor().is_none())",
+                "Interaction::ACTOR.eq(&shared_nickname)",
+                "Deleting the robot leaves its interaction without the optional actor.",
                 "generated integer keys and polymorphic role parity: passed"
               ]
             }
@@ -1352,36 +1288,36 @@
               "path": "tests/integration/schema/test_generated_projection_live.py",
               "anchors": [
                 "generated.PlainActivity(participant=person)",
-                "plain_activity_var.role(generated.PlainActivity.participant).connects(",
+                "plain_activity_var.role(generated.PlainActivity.participant).links(",
                 "plain_activity_manager.delete(plain_activity)"
               ]
             }
           ]
         },
         "node": {
-          "surface": "generated_relation_manager_and_direct_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "PlainActivity.create({ participant: insertedPerson })",
-                "plainActivityVariable.role(PlainActivity.participant).connects(plainParticipantVariable)",
-                "plainActivityManager.delete(insertedPlainActivity)"
+                "PlainActivity.insert({ participant: adaKey })",
+                "PlainActivity.where(PlainActivity.participant.eq(adaKey))",
+                "await target.write(joined.delete());"
               ]
             }
           ]
         },
         "rust": {
-          "surface": "generated_relation_manager_and_direct_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
                 "generated_plain_inherited_abstract_role_parity",
-                "plain-inherited abstract role create input",
-                "plain-inherited abstract role predicate"
+                "PlainActivity::insert(&person)",
+                "plain activity row"
               ]
             }
           ]
@@ -1400,7 +1336,7 @@
               "path": "tests/integration/schema/test_generated_projection_live.py",
               "anchors": [
                 "detached_counter = generated.Counter",
-                "attached IID or projected key",
+                "^generated manager update and delete require an attached TypeDB IID$",
                 "queried_counter = counter_query.one()",
                 "counter_query.rows(limit=2)"
               ]
@@ -1408,31 +1344,30 @@
           ]
         },
         "node": {
-          "surface": "generated_entity_manager_and_direct_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "const detachedCounter = Counter.create",
-                "attached TypeDB IID",
-                "assert.equal((await counterQuery.one()).iid, insertedCounter.iid)",
-                "counterQuery.rows({ limit: 2n })"
+                "Counter.insert({ counterValue: 42n })",
+                "Counter.where(Counter.iid.eq(counter.iid))",
+                "Counter.where(Counter.counterValue.eq(42n)).limit(2)",
+                "await target.write(byIid.delete())"
               ]
             }
           ]
         },
         "rust": {
-          "surface": "generated_entity_manager_and_direct_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
                 "generated_unkeyed_entity_iid_lifecycle_and_singular_query",
-                "CounterCreate::new(CounterValue::new(42)",
-                "singular keyless counter result",
-                "missing_stable_unique_key"
+                "Counter::insert(42)",
+                "two keyless counters are not one"
               ]
             }
           ]
@@ -1458,29 +1393,29 @@
           ]
         },
         "node": {
-          "surface": "generated_manager_and_direct_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "const scalarDomainPerson = await querySession",
-                ".field(Person.valDatetimeTz)",
-                "valDuration: ValDuration.create(\"PT3S\")"
+                "Person.valDuration.eq(\"PT3S\")",
+                "Person.valDatetimeTz.ge(later.valDatetime)",
+                "Person.valDecimal.ge(\"3.5\")"
               ]
             }
           ]
         },
         "rust": {
-          "surface": "generated_direct_query",
+          "surface": "generated_steps",
           "evidence": [
             {
               "mode": "live",
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
               "anchors": [
-                "scalar-domain predicates",
-                "QueryDateTimeTz::new",
-                ".field(PersonType::val_duration).eq("
+                "A condition on each scalar domain finds the person it wrote.",
+                "Person::VAL_DATETIME_TZ.ge(",
+                "Person::VAL_DURATION.eq(Duration::try_new(\"P1D\")"
               ]
             }
           ]
@@ -1498,9 +1433,9 @@
               "mode": "offline",
               "path": "type-bridge-core/crates/schema-codegen/tests/acceptance/runtime_check.py",
               "anchors": [
-                "projection match session accepted an unprojected type",
-                "generated query accepted a foreign-package model",
-                "generated query accepted a foreign-package field token"
+                "lambda: Employment(employee=foreign_person),",
+                "connect requires this generated package's DirectConnectionPolicy",
+                "step accepted an operand from another registry"
               ]
             }
           ]
@@ -1512,17 +1447,17 @@
               "mode": "offline",
               "path": "type-bridge-core/crates/schema-codegen/tests/typescript_acceptance/runtime_check.mjs",
               "anchors": [
-                "AliasesTampered",
-                "/fingerprint|canonical/i",
-                "installRuntimeProjection"
+                "OrderedMembership.create({ member: [foreignPerson] })",
+                "\"generated_token_package_mismatch\"",
+                "/connect requires this generated package's DirectConnectionPolicy/"
               ]
             },
             {
               "mode": "live",
               "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
               "anchors": [
-                "querySession.var(foreign.Person)",
-                "exact package model token"
+                "code: \"generated_token_package_mismatch\"",
+                "assert.throws(() => Person.where(foreign.Person.identifier.eq(\"p\")), mismatch);"
               ]
             }
           ]
@@ -1534,10 +1469,10 @@
               "mode": "offline",
               "path": "type-bridge-core/crates/schema-codegen/tests/rust_acceptance.rs",
               "anchors": [
-                "negative generated consumer unexpectedly compiled",
-                "query-cross-owner-field",
-                "query-role-rejects-non-player",
-                "query-equality-rejects-wrong-domain"
+                "wrong-value-type",
+                "other-model-condition",
+                "wrong-role-condition",
+                "compare-with-a-wrong-value"
               ]
             }
           ]

@@ -1,0 +1,5 @@
+define attribute display-name;
+
+define display-name, value string;
+
+define person, owns display-name;

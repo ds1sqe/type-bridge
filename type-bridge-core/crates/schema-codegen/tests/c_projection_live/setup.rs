@@ -3,7 +3,7 @@ use std::io::{self, Write};
 
 use type_bridge_orm::{ConnectOptions, Database, TxType};
 
-const PROVIDER_SCHEMA: &str = include_str!("../acceptance/provider-3.12.1.tql");
+const PROVIDER_SCHEMA: &str = include_str!("../acceptance/provider.tql");
 
 fn required(name: &str) -> String {
     env::var(name)
@@ -13,15 +13,17 @@ fn required(name: &str) -> String {
 }
 
 fn connect_options() -> ConnectOptions {
-    ConnectOptions {
-        http_port: required("TYPEDB_HTTP_PORT")
+    {
+let mut options = ConnectOptions::default();
+options.http_port = required("TYPEDB_HTTP_PORT")
             .parse::<u16>()
             .ok()
             .filter(|port| *port != 0)
-            .expect("TYPEDB_HTTP_PORT must be an integer from 1 through 65535"),
-        tls: false,
-        server_version: None,
-    }
+            .expect("TYPEDB_HTTP_PORT must be an integer from 1 through 65535");
+options.tls = false;
+options.server_version = None;
+options
+}
 }
 
 #[tokio::main]
@@ -49,7 +51,7 @@ async fn main() {
     // The harness selects the exact server from the SDK profile matrix.
     let expected = required("TYPE_BRIDGE_EXPECTED_SERVER_VERSION");
     assert_eq!(
-        format!("{}.{}.{}", version.major, version.minor, version.patch),
+        version.to_string(),
         expected,
         "the generated C entity journey requires the profile's exact TypeDB server",
     );
@@ -78,6 +80,19 @@ async fn main() {
             println!("generated C provider schema setup: passed");
         }
         "cleanup" => {
+            // A migration journey leaves a companion journal, and a bare
+            // connection refuses to delete a database while it exists.
+            let journal = database.derived_journal_database();
+            if journal
+                .database_exists()
+                .await
+                .expect("the companion journal cleanup probe succeeds")
+            {
+                journal
+                    .delete_database()
+                    .await
+                    .expect("the companion journal database is deleted");
+            }
             if database
                 .database_exists()
                 .await

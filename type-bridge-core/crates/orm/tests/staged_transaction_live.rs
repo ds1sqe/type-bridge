@@ -1,4 +1,4 @@
-//! Opt-in proof of staged atomic execution against TypeDB 3.13.6.
+//! Opt-in proof of staged atomic execution against TypeDB 3.16.
 #![cfg(feature = "typedb")]
 use type_bridge_orm::session::backend::QueryResult;
 use type_bridge_orm::session::staged::{StagedQuery, TransactionOptions};
@@ -9,8 +9,10 @@ async fn staged_atomicity_and_rollback_reuse() {
     let Ok(address) = std::env::var("TYPE_BRIDGE_TRANSACTION_LIVE_ADDRESS") else {
         return;
     };
+    let prefix = std::env::var("TYPE_BRIDGE_TRANSACTION_LIVE_PREFIX")
+        .unwrap_or_else(|_| "tb_staged_".into());
     let name = format!(
-        "tb_staged_{}_{}",
+        "{prefix}{}_{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -22,18 +24,20 @@ async fn staged_atomicity_and_rollback_reuse() {
         &name,
         &std::env::var("TYPEDB_USERNAME").unwrap_or_else(|_| "admin".into()),
         &std::env::var("TYPEDB_PASSWORD").unwrap_or_else(|_| "password".into()),
-        ConnectOptions {
-            http_port: std::env::var("TYPEDB_HTTP_PORT")
+        {
+            let mut options = ConnectOptions::default();
+            options.http_port = std::env::var("TYPEDB_HTTP_PORT")
                 .unwrap_or_else(|_| "8000".into())
                 .parse()
-                .expect("valid TypeDB HTTP port"),
-            tls: false,
-            server_version: Some(
+                .expect("valid TypeDB HTTP port");
+            options.tls = false;
+            options.server_version = Some(
                 std::env::var("TYPE_BRIDGE_TRANSACTION_LIVE_VERSION")
-                    .unwrap_or_else(|_| "3.13.6".into())
+                    .unwrap_or_else(|_| "3.16.0-rc1".into())
                     .parse()
                     .unwrap(),
-            ),
+            );
+            options
         },
     )
     .await

@@ -3,10 +3,8 @@
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import importlib.util
-import inspect
 import json
 import os
 import stat
@@ -39,7 +37,7 @@ class ProducerError(RuntimeError):
         self.code = code
 
 
-def _canonical(value: object) -> bytes:
+def _canonical_json(value: object) -> bytes:
     try:
         text = json.dumps(
             value,
@@ -50,7 +48,11 @@ def _canonical(value: object) -> bytes:
         )
     except (RecursionError, TypeError, ValueError) as error:
         raise ProducerError("invalid_report_value", "report cannot be canonicalized") from error
-    return f"{text}\n".encode()
+    return text.encode()
+
+
+def _canonical(value: object) -> bytes:
+    return _canonical_json(value) + b"\n"
 
 
 def _bounded_regular_bytes(path: Path, label: str) -> bytes:
@@ -107,172 +109,6 @@ def _publish_report(path: Path, report: object) -> None:
         raise ProducerError("output_exists", "report destination already exists") from error
     except OSError as error:
         raise ProducerError("output_write_failed", "report could not be written") from error
-
-
-_ED_FIELD = 2**255 - 19
-_ED_ORDER = 2**252 + 27742317777372353535851937790883648493
-_ED_D = (-121665 * pow(121666, _ED_FIELD - 2, _ED_FIELD)) % _ED_FIELD
-_ED_I = pow(2, (_ED_FIELD - 1) // 4, _ED_FIELD)
-_SIGNING_SEED = b"\x42" * 32
-
-
-def _ed_xrecover(y: int) -> int:
-    xx = ((y * y - 1) * pow(_ED_D * y * y + 1, _ED_FIELD - 2, _ED_FIELD)) % _ED_FIELD
-    x = pow(xx, (_ED_FIELD + 3) // 8, _ED_FIELD)
-    if (x * x - xx) % _ED_FIELD:
-        x = (x * _ED_I) % _ED_FIELD
-    return _ED_FIELD - x if x & 1 else x
-
-
-_ED_BASE_Y = (4 * pow(5, _ED_FIELD - 2, _ED_FIELD)) % _ED_FIELD
-_ED_BASE_X = _ed_xrecover(_ED_BASE_Y)
-_ED_BASE = (_ED_BASE_X, _ED_BASE_Y, 1, (_ED_BASE_X * _ED_BASE_Y) % _ED_FIELD)
-_ED_IDENTITY = (0, 1, 1, 0)
-
-
-def _ed_add(
-    left: tuple[int, int, int, int], right: tuple[int, int, int, int]
-) -> tuple[int, int, int, int]:
-    x1, y1, z1, t1 = left
-    x2, y2, z2, t2 = right
-    a = ((y1 - x1) * (y2 - x2)) % _ED_FIELD
-    b = ((y1 + x1) * (y2 + x2)) % _ED_FIELD
-    c = (2 * _ED_D * t1 * t2) % _ED_FIELD
-    d = (2 * z1 * z2) % _ED_FIELD
-    e = b - a
-    f = d - c
-    g = d + c
-    h = b + a
-    return (
-        (e * f) % _ED_FIELD,
-        (g * h) % _ED_FIELD,
-        (f * g) % _ED_FIELD,
-        (e * h) % _ED_FIELD,
-    )
-
-
-def _ed_scale(point: tuple[int, int, int, int], scalar: int) -> tuple[int, int, int, int]:
-    result = _ED_IDENTITY
-    addend = point
-    while scalar:
-        if scalar & 1:
-            result = _ed_add(result, addend)
-        addend = _ed_add(addend, addend)
-        scalar >>= 1
-    return result
-
-
-def _ed_encode(point: tuple[int, int, int, int]) -> bytes:
-    x, y, z, _ = point
-    inverse = pow(z, _ED_FIELD - 2, _ED_FIELD)
-    x = (x * inverse) % _ED_FIELD
-    y = (y * inverse) % _ED_FIELD
-    return (y | ((x & 1) << 255)).to_bytes(32, "little")
-
-
-_SIGNING_HASH = hashlib.sha512(_SIGNING_SEED).digest()
-_SIGNING_SCALAR_BYTES = bytearray(_SIGNING_HASH[:32])
-_SIGNING_SCALAR_BYTES[0] &= 248
-_SIGNING_SCALAR_BYTES[31] &= 63
-_SIGNING_SCALAR_BYTES[31] |= 64
-_SIGNING_SCALAR = int.from_bytes(_SIGNING_SCALAR_BYTES, "little")
-_SIGNING_PUBLIC_KEY = _ed_encode(_ed_scale(_ED_BASE, _SIGNING_SCALAR))
-_SIGNING_KEY_ID = hashlib.sha256(
-    b"typebridge.query.remote-reply-key-id/v1\0" + _SIGNING_PUBLIC_KEY
-).hexdigest()
-
-
-def _ed_sign(message: bytes) -> bytes:
-    nonce = (
-        int.from_bytes(hashlib.sha512(_SIGNING_HASH[32:] + message).digest(), "little") % _ED_ORDER
-    )
-    encoded_nonce = _ed_encode(_ed_scale(_ED_BASE, nonce))
-    challenge = (
-        int.from_bytes(
-            hashlib.sha512(encoded_nonce + _SIGNING_PUBLIC_KEY + message).digest(), "little"
-        )
-        % _ED_ORDER
-    )
-    scalar = (nonce + challenge * _SIGNING_SCALAR) % _ED_ORDER
-    return encoded_nonce + scalar.to_bytes(32, "little")
-
-
-def _fingerprint(domain: bytes, canonicalization: bytes, payload: bytes) -> str:
-    digest = hashlib.sha256()
-    digest.update(b"typebridge.fingerprint/v1\0")
-    for field in (domain, canonicalization):
-        digest.update(struct.pack(">Q", len(field)))
-        digest.update(field)
-    digest.update(b"\0")
-    digest.update(struct.pack(">Q", len(payload)))
-    digest.update(payload)
-    return digest.hexdigest()
-
-
-_REMOTE_CAPABILITIES = [
-    "query.execution.batch-identity-rebind",
-    "query.execution.same-snapshot-hydration",
-    "query.input.given-rows",
-    "query.operation.distinct-count",
-    "query.operation.distinct-exists",
-    "query.operation.exactly-one",
-    "query.operation.page",
-    "query.order.stable-collection",
-    "query.order.stable-root",
-    "query.order.stable-selected",
-    "query.output.collect",
-    "query.output.collect-distinct",
-    "query.output.hydrated",
-    "query.output.named",
-    "query.output.rows",
-    "query.pattern.has",
-    "query.pattern.iid",
-    "query.pattern.isa",
-    "query.pattern.isa-subtypes",
-    "query.plan",
-    "query.plan.v2",
-    "query.remote.envelope-v2",
-    "query.remote.structured-diagnostic",
-    "query.stage.distinct",
-    "query.stage.limit",
-    "query.stage.offset",
-    "query.stage.require",
-    "query.stage.select",
-    "query.stage.sort",
-]
-
-
-def _remote_advertisement() -> bytes:
-    return _canonical(
-        {
-            "capabilities": _REMOTE_CAPABILITIES,
-            "executor": {
-                "epoch": "python-projected-epoch-0001",
-                "identity": "python-projected-executor",
-            },
-            "format": "typebridge.query-remote-capabilities/v1",
-            "reply_key": _SIGNING_PUBLIC_KEY.hex(),
-            "reply_key_id": _SIGNING_KEY_ID,
-        }
-    ).rstrip(b"\n")
-
-
-def _remote_signed_reply(payload: dict[str, object], advertisement: bytes) -> bytes:
-    payload_bytes = _canonical(payload).rstrip(b"\n")
-    advertisement_fingerprint = _fingerprint(
-        b"typebridge.query.remote-capabilities",
-        b"typebridge.query-remote-capabilities/v1",
-        advertisement,
-    )
-    prefix = (
-        f'{{"advertisement":"{advertisement_fingerprint}",'
-        '"format":"typebridge.query-remote-signed-reply/v1",'
-        f'"key":"{_SIGNING_PUBLIC_KEY.hex()}","key_id":"{_SIGNING_KEY_ID}","payload":'
-    ).encode()
-    digest = hashlib.sha256(
-        b"typebridge.query.remote-reply-signature/v1\0" + prefix + payload_bytes + b"}"
-    ).digest()
-    return prefix + payload_bytes + b',"signature":"' + _ed_sign(digest).hex().encode() + b'"}'
 
 
 def _type_id(kind: str, label: str) -> dict[str, str]:
@@ -338,120 +174,6 @@ def _report_scalar(kind: str, value: object) -> dict[str, object]:
     return wire
 
 
-def _person_node(
-    node_id: int,
-    iid: str,
-    *,
-    identifier: str,
-    nickname: str,
-    aliases: Sequence[str],
-    score: int,
-    foo_bar: int | None = None,
-    score_gte: int | None = None,
-) -> dict[str, object]:
-    scalars = dict(_ADA_SCALARS)
-    scalars["long"] = score
-    scalars["string"] = nickname
-    return {
-        "attributes": [
-            {
-                "attribute": "aliases",
-                "values": [_wire_scalar("string", alias) for alias in aliases],
-            },
-            {
-                "attribute": "foo__bar",
-                "values": [] if foo_bar is None else [_wire_scalar("long", foo_bar)],
-            },
-            {"attribute": "identifier", "values": [_wire_scalar("string", identifier)]},
-            {"attribute": "nickname", "values": [_wire_scalar("string", nickname)]},
-            {"attribute": "score", "values": [_wire_scalar("long", score)]},
-            {
-                "attribute": "score__gte",
-                "values": [] if score_gte is None else [_wire_scalar("long", score_gte)],
-            },
-            {"attribute": "val_bool", "values": [_wire_scalar("boolean", scalars["boolean"])]},
-            {
-                "attribute": "val_constrained",
-                "values": [_wire_scalar("long", score)],
-            },
-            {"attribute": "val_date", "values": [_wire_scalar("date", scalars["date"])]},
-            {
-                "attribute": "val_datetime",
-                "values": [_wire_scalar("datetime", scalars["datetime"])],
-            },
-            {
-                "attribute": "val_datetime_tz",
-                "values": [_wire_scalar("datetime_tz", scalars["datetime_tz"])],
-            },
-            {
-                "attribute": "val_decimal",
-                "values": [_wire_scalar("decimal", scalars["decimal"])],
-            },
-            {
-                "attribute": "val_double",
-                "values": [_wire_scalar("double", scalars["double"])],
-            },
-            {
-                "attribute": "val_duration",
-                "values": [_wire_scalar("duration", scalars["duration"])],
-            },
-        ],
-        "concrete": _type_id("entity", "person"),
-        "id": node_id,
-        "iid": iid,
-        "kind": "entity",
-        "roles": [],
-    }
-
-
-def _robot_node(node_id: int, iid: str, key: int) -> dict[str, object]:
-    return {
-        "attributes": [
-            {"attribute": "nickname", "values": []},
-            {"attribute": "robot_id", "values": [_wire_scalar("long", key)]},
-            {"attribute": "val_constrained", "values": [_wire_scalar("long", 38)]},
-        ],
-        "concrete": _type_id("entity", "robot"),
-        "id": node_id,
-        "iid": iid,
-        "kind": "entity",
-        "roles": [],
-    }
-
-
-def _reference(kind: str, label: str, node: int) -> dict[str, object]:
-    return {"declared": _type_id(kind, label), "node": node}
-
-
-def _role(
-    declaring_relation: str,
-    label: str,
-    players: Sequence[dict[str, object]],
-) -> dict[str, object]:
-    return {
-        "players": list(players),
-        "role": {"declaring_relation": declaring_relation, "label": label},
-    }
-
-
-def _relation_node(
-    node_id: int,
-    iid: str,
-    label: str,
-    *,
-    attributes: Sequence[dict[str, object]] = (),
-    roles: Sequence[dict[str, object]] = (),
-) -> dict[str, object]:
-    return {
-        "attributes": list(attributes),
-        "concrete": _type_id("relation", label),
-        "id": node_id,
-        "iid": iid,
-        "kind": "relation",
-        "roles": list(roles),
-    }
-
-
 def _make_person(
     package: Any,
     identifier: str = "data-ada",
@@ -462,7 +184,7 @@ def _make_person(
     **extra: object,
 ) -> object:
     values: dict[str, object] = {
-        "aliases": tuple(package.Aliases(alias) for alias in aliases),
+        "aliases": [package.Aliases(alias) for alias in aliases],
         "foo__bar": package.FooBar(1),
         "identifier": package.Identifier(identifier),
         "nickname": package.Nickname(nickname),
@@ -481,12 +203,6 @@ def _make_person(
     return package.Person(**values)
 
 
-def _raw_model(model: type[object], values: Mapping[str, object]) -> object:
-    instance = model.__new__(model)
-    instance.initialize_runtime_values(values)
-    return instance
-
-
 def _expect_rejection(
     action: Any,
     *,
@@ -501,10 +217,10 @@ def _expect_rejection(
             raise AssertionError(
                 f"expected {exception_names}, received {type(error).__name__}"
             ) from error
-        if category is not None and getattr(error, "sdk_category", None) != category:
+        if category is not None and getattr(error, "category", None) != category:
             raise AssertionError(
                 f"expected rejection category {category}, received "
-                f"{getattr(error, 'sdk_category', None)}"
+                f"{getattr(error, 'category', None)}"
             ) from error
         if code is not None and getattr(error, "code", None) != code:
             raise AssertionError(
@@ -540,41 +256,26 @@ def _attribute_values(person: object) -> dict[str, dict[str, object]]:
     return observations
 
 
-def _has_annotation(token: object, kind: str) -> bool:
-    fact = getattr(token, "fact", None)
-    if not isinstance(fact, Mapping):
-        return False
-    annotations = fact.get("annotations")
-    if not isinstance(annotations, Sequence):
-        return False
-    for annotation in annotations:
-        if not isinstance(annotation, Mapping):
-            continue
-        identity = annotation.get("id")
-        if not isinstance(identity, Mapping):
-            continue
-        annotation_kind = identity.get("kind")
-        if isinstance(annotation_kind, Mapping) and annotation_kind.get("kind") == kind:
-            return True
-    return False
+def _facts(package: Any) -> dict[str, dict[str, Any]]:
+    """Each model's member facts by member name, from the runtime projection."""
+    projection = json.loads(package.RUNTIME_PROJECTION_JSON)
+    return {
+        model["id"]["label"]: {
+            fact["target_name"]: fact
+            for fact in model["query_tokens"]["fields"] + model["query_tokens"]["roles"]
+        }
+        for model in projection["models"]
+        if "query_tokens" in model
+    }
 
 
-def _token_observation(token: object, binding_name: str) -> dict[str, str]:
-    fact = getattr(token, "fact", None)
-    if not isinstance(fact, Mapping):
-        raise AssertionError("generated field token has no frozen fact")
-    identity = fact.get("id")
-    if not isinstance(identity, Mapping):
-        raise AssertionError("generated field token has no owns identity")
-    owner = identity.get("owner")
-    attribute = identity.get("attribute")
-    if (
-        not isinstance(owner, Mapping)
-        or not isinstance(owner.get("kind"), str)
-        or not isinstance(owner.get("label"), str)
-        or not isinstance(attribute, str)
-    ):
-        raise AssertionError("generated owns identity is malformed")
+def _has_annotation(fact: Mapping[str, Any], kind: str) -> bool:
+    return any(annotation["id"]["kind"]["kind"] == kind for annotation in fact["annotations"])
+
+
+def _token_observation(fact: Mapping[str, Any], binding_name: str) -> dict[str, str]:
+    owner = fact["id"]["owner"]
+    attribute = fact["id"]["attribute"]
     return {
         "binding_name": binding_name,
         "canonical_attribute": f"attribute:{attribute}",
@@ -583,291 +284,98 @@ def _token_observation(token: object, binding_name: str) -> dict[str, str]:
     }
 
 
-def _hydrated_rows_reply(
-    request: bytes,
-    advertisement: bytes,
-    graph: dict[str, object],
-    declared: dict[str, str],
-    node: int,
-) -> bytes:
-    decoded = json.loads(request)
-    if not isinstance(decoded, dict) or not isinstance(decoded.get("plan"), dict):
-        raise AssertionError("generated remote request is malformed")
-    plan = _canonical(decoded["plan"]).rstrip(b"\n")
-    return _remote_signed_reply(
-        {
-            "format": "typebridge.query-remote-response/v2",
-            "nonce": decoded["nonce"],
-            "outcome": {
-                "graph": graph,
-                "kind": "hydrated_rows",
-                "rows": [
-                    {
-                        "slots": [
-                            {
-                                "kind": "singular",
-                                "value": {"declared": declared, "node": node},
-                            }
-                        ]
-                    }
-                ],
-            },
-            "plan": _fingerprint(b"typebridge.query.plan", b"typebridge.query-plan-c14n/v2", plan),
-            "request": _fingerprint(
-                b"typebridge.query.remote-request",
-                b"typebridge.query-remote-request/v2",
-                request,
-            ),
-        },
-        advertisement,
+def _stored(like: bytes, record: dict[str, object]) -> bytes:
+    """Seal `record` as a store keeps it, under the schema and profile of `like`.
+
+    Python gives a model value an iid only by decoding a stored record; the
+    other SDKs hydrate one from an iid and field values instead.
+    """
+    envelope = json.loads(like)
+    seal = envelope.pop("fingerprint")
+    envelope["record"] = record
+
+    def field(value: bytes) -> bytes:
+        return struct.pack(">Q", len(value)) + value
+
+    digest = hashlib.sha256(
+        b"typebridge.fingerprint/v1\0"
+        + field(seal["domain"].encode())
+        + field(seal["canonicalization"].encode())
+        + b"\1"  # a semantic profile follows
+        + field(seal["semantic_profile"].encode())
+        + field(_canonical_json(envelope))
     )
+    envelope["fingerprint"] = seal | {"digest": digest.hexdigest()}
+    return _canonical_json(envelope)
 
 
-async def _hydrate_exact(
-    package: Any,
-    model: type[object],
-    graph: dict[str, object],
-    root_node: int,
-    *,
-    expose_validated_handle: bool = False,
-) -> object:
-    advertisement = _remote_advertisement()
-    exchanges = 0
-    declared = json.loads(model.__type_id__)
-    if not isinstance(declared, dict):
-        raise AssertionError("generated model identity is malformed")
+class _Store:
+    """The records a store keeps; a value is read back by decoding its record.
 
-    async def exchange(request: bytes) -> bytes:
-        nonlocal exchanges
-        exchanges += 1
-        return _hydrated_rows_reply(
-            request,
-            advertisement,
-            graph,
-            declared,
-            root_node,
-        )
+    A relation's stored record embeds each player's stored record, so a
+    player is stored before the relations it plays in.
+    """
 
-    session = package.QuerySession(
-        package.ExchangeConnection(advertisement, exchange),
-        resources=package.QueryExecutionResourceLimits(
-            items=8,
-            bytes=1 << 20,
-            collection_members=16,
-            graph_nodes=16,
-            attribute_values=128,
-            role_players=64,
-        ),
-    )
-    original_materializer = package.Query.materialize_row
-    if expose_validated_handle:
-        package.Query.materialize_row = lambda _query, row: row.slot(0).thing(0)
-    try:
-        result = await session.query(session.exact(model)).one()
-    finally:
-        package.Query.materialize_row = original_materializer
-        session.close()
-    if exchanges != 1:
-        raise AssertionError("generated hydration did not use exactly one caller transport")
-    return result
+    def __init__(self) -> None:
+        self._records: list[dict[str, Any]] = []
+
+    def read(self, value: Any, iid: str) -> Any:
+        envelope = value.encode_create()
+        record = json.loads(envelope)["record"]
+        record.update(kind=record["kind"].replace("_create", "_snapshot"), iid=iid)
+        for role in record.get("roles", ()):
+            for player in role["member"].get("values", ()):
+                reference = player["reference"]
+                if "iid" not in reference:  # named by its key: embed what is stored
+                    stored = self._named(reference)
+                    reference["iid"] = stored["iid"]
+                    player.update(form="complete", fields=stored["fields"])
+        self._records.append(record)
+        return type(value).decode_snapshot(_stored(envelope, record))
+
+    def _named(self, reference: Mapping[str, Any]) -> dict[str, Any]:
+        for record in self._records:
+            values = {
+                json.dumps(field["identity"], sort_keys=True): field["member"].get("values")
+                for field in record["fields"]
+            }
+            if record["type"] == reference["type"] and all(
+                values.get(json.dumps(key["identity"], sort_keys=True)) == [key["value"]]
+                for key in reference["keys"]
+            ):
+                return record
+        raise AssertionError("a role player was not stored before its relation")
 
 
-def _ada_node(node_id: int = 0, iid: str = "0x01") -> dict[str, object]:
-    return _person_node(
-        node_id,
-        iid,
-        identifier="data-ada",
-        nickname="Ada",
-        aliases=("analyst", "mathematician"),
-        score=38,
-        foo_bar=1,
-        score_gte=2,
-    )
-
-
-def _dana_node(node_id: int = 1, iid: str = "0x02") -> dict[str, object]:
-    return _person_node(
-        node_id,
-        iid,
-        identifier="data-dana",
-        nickname="Dana",
-        aliases=(),
-        score=41,
-    )
-
-
-async def _hydrated_observations(package: Any) -> dict[str, object]:
-    ada = await _hydrate_exact(package, package.Person, {"nodes": [_ada_node()]}, 0)
-    negative_robot = await _hydrate_exact(
-        package,
-        package.Robot,
-        {"nodes": [_robot_node(0, "0x01", -7)]},
-        0,
-    )
-    positive_robot = await _hydrate_exact(
-        package,
-        package.Robot,
-        {"nodes": [_robot_node(0, "0x01", 7)]},
-        0,
-    )
-    plain = await _hydrate_exact(
-        package,
-        package.PlainActivity,
-        {
-            "nodes": [
-                _ada_node(),
-                _relation_node(
-                    1,
-                    "0x10",
-                    "plain-activity",
-                    roles=[
-                        _role(
-                            "plain-activity",
-                            "participant",
-                            [_reference("entity", "person", 0)],
-                        )
-                    ],
-                ),
-            ]
-        },
-        1,
-    )
-    link = await _hydrate_exact(
-        package,
-        package.NetworkLink,
-        {
-            "nodes": [
-                _ada_node(),
-                _dana_node(),
-                _relation_node(
-                    2,
-                    "0x10",
-                    "network-link",
-                    attributes=[
-                        {
-                            "attribute": "identifier",
-                            "values": [_wire_scalar("string", "network-link-ordered")],
-                        },
-                        {"attribute": "nickname", "values": []},
-                    ],
-                    roles=[
-                        _role(
-                            "network-link",
-                            "destination",
-                            [_reference("entity", "person", 1)],
-                        ),
-                        _role(
-                            "network-link",
-                            "origin",
-                            [_reference("entity", "person", 0)],
-                        ),
-                        _role(
-                            "network-link",
-                            "participant",
-                            [
-                                _reference("entity", "person", 0),
-                                _reference("entity", "person", 1),
-                            ],
-                        ),
-                    ],
-                ),
-            ]
-        },
-        2,
-    )
-
-    async def interaction(
-        identifier: str,
-        actor: dict[str, object] | None,
-    ) -> object:
-        nodes = [_ada_node()]
-        actor_reference: list[dict[str, object]] = []
-        if actor is not None:
-            actor_node = dict(actor)
-            actor_type = actor_node["concrete"]
-            assert isinstance(actor_type, dict)
-            actor_index = 0
-            if actor_type["label"] != "person":
-                actor_index = 1
-                actor_node["id"] = actor_index
-                actor_node["iid"] = "0x02"
-                nodes.append(actor_node)
-            actor_reference = [
-                _reference(
-                    str(actor_type["kind"]),
-                    str(actor_type["label"]),
-                    actor_index,
-                )
-            ]
-        relation_id = len(nodes)
-        nodes.append(
-            _relation_node(
-                relation_id,
-                "0x10",
-                "interaction",
-                attributes=[
-                    {
-                        "attribute": "identifier",
-                        "values": [_wire_scalar("string", identifier)],
-                    },
-                    {"attribute": "nickname", "values": []},
-                ],
-                roles=[
-                    _role("interaction", "actor", actor_reference),
-                    _role(
-                        "interaction",
-                        "target",
-                        [_reference("entity", "person", 0)],
-                    ),
-                ],
-            )
-        )
-        return await _hydrate_exact(
-            package,
-            package.Interaction,
-            {"nodes": nodes},
-            relation_id,
-        )
-
-    interaction_person = await interaction("interaction-person", _ada_node())
-    interaction_robot = await interaction("interaction-robot", _robot_node(0, "0x00", 7))
-    interaction_absent = await interaction("interaction-absent", None)
-    container = await _hydrate_exact(
-        package,
-        package.Container,
-        {
-            "nodes": [
-                _relation_node(0, "0x01", "event"),
-                _relation_node(
-                    1,
-                    "0x10",
-                    "container",
-                    roles=[
-                        _role(
-                            "container",
-                            "item",
-                            [_reference("relation", "event", 0)],
-                        )
-                    ],
-                ),
-            ]
-        },
-        1,
+def _hydrated_observations(constructed: Mapping[str, Any]) -> dict[str, Any]:
+    store = _Store()
+    names = (
+        "ada",
+        "dana",
+        "negative_robot",
+        "positive_robot",
+        "plain",
+        "link",
+        "interaction_person",
+        "interaction_robot",
+        "interaction_absent",
+        "container",
     )
     return {
-        "ada": ada,
-        "container": container,
-        "interaction_absent": interaction_absent,
-        "interaction_person": interaction_person,
-        "interaction_robot": interaction_robot,
-        "link": link,
-        "negative_robot": negative_robot,
-        "plain": plain,
-        "positive_robot": positive_robot,
+        name: store.read(constructed[name], f"0x{index:02x}") for index, name in enumerate(names, 1)
     }
 
 
-def _constructed_observations(package: Any) -> dict[str, object]:
+def _stored_event(package: Any, iid: str) -> Any:
+    """An event the store holds, as a reference to it reads."""
+    reference = {"iid": iid, "keys": [], "type": _type_id("relation", "event")}
+    like = _make_person(package).encode_create()
+    return package.EventRef.decode_reference(
+        _stored(like, {"kind": "reference", "reference": reference})
+    )
+
+
+def _constructed_observations(package: Any) -> dict[str, Any]:
     ada = _make_person(package)
     dana = _make_person(
         package,
@@ -891,7 +399,7 @@ def _constructed_observations(package: Any) -> dict[str, object]:
         identifier=package.Identifier("network-link-ordered"),
         destination=dana,
         origin=ada,
-        participant=(ada, dana),
+        participant=[ada, dana],
     )
     interaction_person = package.Interaction(
         identifier=package.Identifier("interaction-person"),
@@ -907,9 +415,7 @@ def _constructed_observations(package: Any) -> dict[str, object]:
         identifier=package.Identifier("interaction-absent"),
         target=ada,
     )
-    event = package.Event(subject=ada)
-    event.attach_runtime_iid("0x20")
-    container = package.Container(item=(event,))
+    container = package.Container(item=[_stored_event(package, "0x20")])
     return {
         "ada": ada,
         "container": container,
@@ -926,35 +432,29 @@ def _constructed_observations(package: Any) -> dict[str, object]:
 
 def _constraint_observation(
     package: Any,
-    constructed: Mapping[str, object],
+    constructed: Mapping[str, Any],
+    facts: Mapping[str, Mapping[str, Any]],
 ) -> tuple[dict[str, object], Exception, Exception]:
-    provider_calls = 0
+    """Every rejection family is refused locally; no connection exists here.
+
+    A value built with pydantic's `model_construct` skips validation, so its
+    encode is where the projection's own required-member checks refuse it.
+    """
     families: set[str] = set()
 
-    def rejected(
-        family: str,
-        action: Any,
-        *,
-        exception_names: Sequence[str] = (),
-        category: str | None = None,
-        code: str | None = None,
-    ) -> Exception:
-        before = provider_calls
-        error = _expect_rejection(
-            action,
-            exception_names=exception_names,
-            category=category,
-            code=code,
-        )
-        if provider_calls != before:
-            raise AssertionError(f"{family} rejection crossed the provider boundary")
+    def rejected(family: str, action: Any, **expected: Any) -> Exception:
+        error = _expect_rejection(action, **expected)
         families.add(family)
         return error
 
-    actor = _raw_model(package.Actor, {})
+    def without(value: Any, member: str) -> dict[str, object]:
+        return {name: getattr(value, name) for name in type(value).model_fields if name != member}
+
+    pydantic = {"exception_names": ("ValidationError",)}
+    ada = constructed["ada"]
     rejected(
         "abstract_constructibility",
-        lambda: package.Actor.__runtime_projection__.validate_create(package.Actor, actor),
+        lambda: package.Actor(),
         category="invalid_input",
         code="model_not_constructible",
     )
@@ -964,21 +464,21 @@ def _constraint_observation(
         category="invalid_input",
         code="values_constraint_violation",
     )
-    if "party_name" in inspect.signature(package.Person).parameters:
+    if "party_name" in package.Person.model_fields:
         raise AssertionError("person exposed a non-constructible ownership")
     rejected(
         "field_constructibility",
         lambda: _make_person(package, party_name=package.PartyName("Ada")),
-        exception_names=("TypeError",),
+        **pydantic,
     )
 
-    nickname_fact = package.Person.nickname.fact
-    if nickname_fact["declaring_id"]["owner"] != _type_id("entity", "actor"):
+    if facts["person"]["nickname"]["declaring_id"]["owner"] != _type_id("entity", "actor"):
         raise AssertionError("person did not retain inherited nickname ownership")
     rejected(
         "inherited_owns",
         lambda: _make_person(package, nickname=package.Score(38)),
-        exception_names=("TypeError",),
+        category="invalid_input",
+        code="wrong_scalar_domain",
     )
 
     playing_identity = json.dumps(
@@ -994,41 +494,32 @@ def _constraint_observation(
     rejected(
         "inherited_plays",
         lambda: package.PlainActivity(participant=constructed["positive_robot"]),
-        exception_names=("TypeError",),
+        **pydantic,
     )
 
-    role = package.PlainActivity.participant.fact["role"]
+    role = facts["plain-activity"]["participant"]["role"]
     if role != {"declaring_relation": "base-activity", "label": "participant"}:
         raise AssertionError("plain activity lost its inherited role identity")
-    raw_plain = _raw_model(package.PlainActivity, {})
     inherited_relates = rejected(
         "inherited_relates",
-        lambda: package.PlainActivity.__runtime_projection__.validate_create(
-            package.PlainActivity, raw_plain
-        ),
+        lambda: package.PlainActivity.model_construct().encode_create(),
         category="invalid_input",
         code="missing_required_role",
     )
-    inherited_path = getattr(inherited_relates, "path", None)
-    if not isinstance(inherited_path, list) or inherited_path[-1].get("value") != role:
+    if inherited_relates.path[-1]["value"] != role:
         raise AssertionError("inherited role rejection lost its declaring identity")
 
     rejected(
         "invalid_player_type",
         lambda: package.Event(subject=constructed["positive_robot"]),
-        exception_names=("TypeError",),
+        **pydantic,
     )
 
-    if package.Person.identifier.fact["key"] is not True:
+    if facts["person"]["identifier"]["key"] is not True:
         raise AssertionError("person identifier lost its key fact")
-    person_without_key = dict(constructed["ada"].runtime_values())
-    person_without_key.pop("identifier")
-    raw_person_without_key = _raw_model(package.Person, person_without_key)
     rejected(
         "key",
-        lambda: package.Person.__runtime_projection__.validate_create(
-            package.Person, raw_person_without_key
-        ),
+        lambda: package.Person.model_construct(**without(ada, "identifier")).encode_create(),
         category="invalid_input",
         code="missing_required_field",
     )
@@ -1036,7 +527,6 @@ def _constraint_observation(
     rejected(
         "maximum_cardinality",
         lambda: _make_person(package, aliases=("one", "two", "three", "four")),
-        exception_names=("ProjectedCardinalityError",),
         category="invalid_input",
         code="field_cardinality_violation",
     )
@@ -1045,8 +535,8 @@ def _constraint_observation(
         lambda: package.NetworkLink(
             identifier=package.Identifier("network-link-duplicate"),
             destination=constructed["dana"],
-            origin=constructed["ada"],
-            participant=(constructed["ada"], constructed["ada"]),
+            origin=ada,
+            participant=[ada, ada],
         ),
         category="invalid_input",
         code="ordered_distinct_duplicate",
@@ -1058,20 +548,24 @@ def _constraint_observation(
         code="ordered_distinct_duplicate",
     )
 
-    person_without_score = dict(constructed["ada"].runtime_values())
-    person_without_score.pop("score")
-    raw_person_without_score = _raw_model(package.Person, person_without_score)
     rejected(
         "ownership_cardinality",
-        lambda: package.Person.__runtime_projection__.validate_create(
-            package.Person, raw_person_without_score
-        ),
+        lambda: package.Person.model_construct(**without(ada, "score")).encode_create(),
         category="invalid_input",
         code="missing_required_field",
     )
-    range_error = rejected(
+    attribute_error = rejected(
         "range",
         lambda: package.ValConstrained(81),
+        category="invalid_input",
+        code="range_constraint_violation",
+    )
+    assert attribute_error.path == [
+        {"kind": "type", "value": _type_id("attribute", "val_constrained")}
+    ]
+    range_error = rejected(
+        "range",
+        lambda: _make_person(package, val_constrained=81),
         category="invalid_input",
         code="range_constraint_violation",
     )
@@ -1082,34 +576,26 @@ def _constraint_observation(
         code="regex_constraint_violation",
     )
 
-    raw_counter = _raw_model(package.Counter, {})
     rejected(
         "required_cardinality",
-        lambda: package.Counter.__runtime_projection__.validate_create(
-            package.Counter, raw_counter
-        ),
+        lambda: package.Counter.model_construct().encode_create(),
         category="invalid_input",
         code="missing_required_field",
     )
     rejected(
         "role_cardinality",
         lambda: package.Container(
-            item=(
-                package.EventRef("0x01"),
-                package.EventRef("0x02"),
-                package.EventRef("0x03"),
-            )
+            item=[_stored_event(package, iid) for iid in ("0x01", "0x02", "0x03")]
         ),
-        exception_names=("ProjectedCardinalityError",),
         category="invalid_input",
         code="role_cardinality_violation",
     )
-    if "member" in inspect.signature(package.Employment).parameters:
+    if "member" in package.Employment.model_fields:
         raise AssertionError("employment exposed its specialized-away role")
     rejected(
         "role_constructibility",
-        lambda: package.Employment(member=constructed["ada"]),
-        exception_names=("TypeError",),
+        lambda: package.Employment(member=ada),
+        **pydantic,
     )
     rejected(
         "scalar_domain",
@@ -1141,39 +627,32 @@ def _constraint_observation(
     if families != expected_families:
         raise AssertionError("projected rejection-family ledger is incomplete")
 
-    scalar_models = (
-        package.ValBool,
-        package.ValDate,
-        package.ValDatetime,
-        package.ValDatetimeTz,
-        package.ValDecimal,
-        package.ValDouble,
-        package.ValDuration,
-        package.Score,
-        package.Nickname,
+    scalar_labels = (
+        "val_bool",
+        "val_date",
+        "val_datetime",
+        "val_datetime_tz",
+        "val_decimal",
+        "val_double",
+        "val_duration",
+        "score",
+        "nickname",
     )
-    scalar_domains = sorted(
-        model.__projection__["declaration"]["value_type"] for model in scalar_models
-    )
-    if len(set(scalar_domains)) != len(scalar_models):
+    declarations = {
+        model["id"]["label"]: model["declaration"]
+        for model in json.loads(package.RUNTIME_PROJECTION_JSON)["models"]
+    }
+    scalar_domains = sorted(declarations[label]["value_type"] for label in scalar_labels)
+    if len(set(scalar_domains)) != len(scalar_labels):
         raise AssertionError("generated package did not expose all nine scalar domains")
 
-    if package.Person.aliases.fact["unique"] is not True:
+    if facts["person"]["aliases"]["unique"] is not True:
         raise AssertionError("generated projection did not retain provider-owned uniqueness")
-    range_path = getattr(range_error, "path", None)
-    range_details = getattr(range_error, "details", None)
-    if (
-        not isinstance(range_path, list)
-        or len(range_path) != 1
-        or not isinstance(range_path[0].get("value"), dict)
-        or not isinstance(range_details, dict)
-    ):
-        raise AssertionError("representative range diagnostic is malformed")
-    range_type = range_path[0]["value"]
-    actual = range_details.get("actual")
-    maximum = range_details.get("maximum")
-    if not isinstance(actual, dict) or not isinstance(maximum, dict):
-        raise AssertionError("representative range diagnostic lost its bounds")
+    range_path, field_path = range_error.path
+    range_type = range_path["value"]
+    field = field_path["value"]
+    actual = range_error.details["actual"]
+    maximum = range_error.details["maximum"]
 
     return (
         {
@@ -1194,8 +673,8 @@ def _constraint_observation(
                 for family in sorted(families)
             ],
             "representative_diagnostic": {
-                "category": getattr(range_error, "sdk_category"),
-                "code": getattr(range_error, "code"),
+                "category": range_error.category,
+                "code": range_error.code,
                 "details": {
                     "actual": {"kind": actual["kind"], "value": str(actual["value"])},
                     "maximum": {
@@ -1205,11 +684,15 @@ def _constraint_observation(
                 },
                 "path": [
                     {
-                        "kind": "type",
+                        "kind": range_path["kind"],
                         "value": f"{range_type['kind']}:{range_type['label']}",
-                    }
+                    },
+                    {
+                        "kind": field_path["kind"],
+                        "value": f"{field['owner']['label']}:{field['attribute']}",
+                    },
                 ],
-                "provider_calls": provider_calls,
+                "provider_calls": 0,
             },
             "scalar_domains": scalar_domains,
         },
@@ -1218,24 +701,19 @@ def _constraint_observation(
     )
 
 
-async def _foreign_hydration_rejection(
-    package: Any,
-    foreign: Any,
-) -> tuple[Exception, bool]:
-    validated_handle = await _hydrate_exact(
-        foreign,
-        foreign.Person,
-        {"nodes": [_ada_node()]},
-        0,
-        expose_validated_handle=True,
-    )
-    public_result_published = isinstance(validated_handle, foreign.Person)
+def _foreign_record_rejection(package: Any, foreign: Any) -> tuple[Exception, bool]:
+    """The local package's public decode refuses a foreign package's record.
+
+    It is refused by its schema identity, before any value is published.
+    """
+    record = foreign.Identifier("data-ada").encode_attribute()
+    published: list[object] = []
     error = _expect_rejection(
-        lambda: package.Person.__runtime_projection__.hydrate_thing(validated_handle),
-        category="integrity",
-        code="generated_token_package_mismatch",
+        lambda: published.append(package.Identifier.decode_attribute(record)),
+        category="invalid_input",
+        code="projected_record_schema_mismatch",
     )
-    return error, public_result_published
+    return error, bool(published)
 
 
 def _duplicate_observation(error: Exception) -> tuple[int, int]:
@@ -1260,9 +738,12 @@ def _duplicate_observation(error: Exception) -> tuple[int, int]:
 def _build_report(
     root: Path, package: Any, foreign: Any, semantic_profile: str
 ) -> dict[str, object]:
+    facts = _facts(package)
     constructed = _constructed_observations(package)
-    hydrated = asyncio.run(_hydrated_observations(package))
-    constraints, scalar_duplicate, player_duplicate = _constraint_observation(package, constructed)
+    hydrated = _hydrated_observations(constructed)
+    constraints, scalar_duplicate, player_duplicate = _constraint_observation(
+        package, constructed, facts
+    )
     local_construction = type(constructed["ada"]) is package.Person
     local_hydration = type(hydrated["ada"]) is package.Person
     if not local_construction or not local_hydration:
@@ -1276,24 +757,26 @@ def _build_report(
     if authored_scalars != constructed_scalars or constructed_scalars != hydrated_scalars:
         raise AssertionError("canonical scalar construction and hydration diverged")
 
-    foo_token = package.Person.foo__bar
-    score_gte_token = package.Person.score__gte
+    foo_fact = facts["person"]["foo__bar"]
+    score_gte_fact = facts["person"]["score__gte"]
     generated_tokens = [
-        _token_observation(foo_token, "foo__bar"),
-        _token_observation(score_gte_token, "score__gte"),
+        _token_observation(foo_fact, "foo__bar"),
+        _token_observation(score_gte_fact, "score__gte"),
     ]
     token_identities_distinct = (
-        foo_token is not score_gte_token and foo_token.fact["id"] != score_gte_token.fact["id"]
+        package.Person.foo__bar is not package.Person.score__gte
+        and foo_fact["id"] != score_gte_fact["id"]
     )
+    # A field's token is a value of its own package's attribute class.
     package_branded = (
-        foo_token.owner is package.Person
-        and foreign.Person.foo__bar.owner is foreign.Person
-        and foo_token.owner is not foreign.Person.foo__bar.owner
+        type(package.Person.foo__bar) is package.FooBar
+        and type(foreign.Person.foo__bar) is foreign.FooBar
+        and package.FooBar is not foreign.FooBar
     )
     if not token_identities_distinct or not package_branded:
         raise AssertionError("generated field token identities are not exact and package-owned")
 
-    inherited_role = package.PlainActivity.participant.fact["role"]
+    inherited_role = facts["plain-activity"]["participant"]["role"]
     constructed_plain = constructed["plain"]
     hydrated_plain = hydrated["plain"]
     inherited_constructed = (
@@ -1374,17 +857,20 @@ def _build_report(
     ):
         raise AssertionError("ordered projected collections did not preserve caller order")
 
-    aliases_mode = package.Person.aliases.fact["multiplicity"].get("collection_mode")
-    participant_mode = package.NetworkLink.participant.fact["multiplicity"].get("collection_mode")
+    aliases_fact = facts["person"]["aliases"]
+    participant_fact = facts["network-link"]["participant"]
+    item_fact = facts["container"]["item"]
+    aliases_mode = aliases_fact["multiplicity"].get("collection_mode")
+    participant_mode = participant_fact["multiplicity"].get("collection_mode")
     if aliases_mode != "ordered_list" or participant_mode != "ordered_list":
         raise AssertionError("ordered collection mode was not retained")
-    if not _has_annotation(package.Person.aliases, "distinct") or not _has_annotation(
-        package.NetworkLink.participant, "distinct"
+    if not _has_annotation(aliases_fact, "distinct") or not _has_annotation(
+        participant_fact, "distinct"
     ):
         raise AssertionError("ordered-distinct projection facts were not retained")
     unordered_default = (
-        package.Container.item.fact["multiplicity"].get("collection_mode") is None
-        and package.Container.item.fact["multiplicity"]["container"] == "sequence"
+        item_fact["multiplicity"].get("collection_mode") is None
+        and item_fact["multiplicity"]["container"] == "sequence"
     )
     if not unordered_default:
         raise AssertionError("legacy unordered collection compatibility changed")
@@ -1397,9 +883,7 @@ def _build_report(
         category="integrity",
         code="generated_token_package_mismatch",
     )
-    hydration_rejection, public_result_published = asyncio.run(
-        _foreign_hydration_rejection(package, foreign)
-    )
+    hydration_rejection, public_result_published = _foreign_record_rejection(package, foreign)
     if public_result_published:
         raise AssertionError("foreign hydration published a generated model before rejection")
     diagnostic_text = f"{construction_rejection}\n{hydration_rejection}"
@@ -1450,7 +934,7 @@ def _build_report(
                     "value": str(positive_hydrated),
                 },
             ],
-            "optional_role": package.Interaction.actor.fact["role"]["label"],
+            "optional_role": facts["interaction"]["actor"]["role"]["label"],
             "polymorphic_players_observed": polymorphic_players,
             "present": [
                 {
@@ -1473,15 +957,15 @@ def _build_report(
                 "owner_model": _model_label(hydrated_container),
                 "player_model": _model_label(relation_player_hydrated),
                 "preserved": relation_player_preserved,
-                "role": package.Container.item.fact["role"]["label"],
+                "role": item_fact["role"]["label"],
             },
         },
         "ordered_distinct_collections": {
             "owns": {
                 "authored": authored_aliases,
                 "constructed": constructed_aliases,
-                "distinct": _has_annotation(package.Person.aliases, "distinct"),
-                "field": package.Person.aliases.fact["id"]["attribute"],
+                "distinct": _has_annotation(aliases_fact, "distinct"),
+                "field": aliases_fact["id"]["attribute"],
                 "hydrated": hydrated_aliases,
                 "mode": aliases_mode,
             },
@@ -1490,7 +974,7 @@ def _build_report(
                     "key": constructed["ada"].identifier.value,
                     "model": _model_label(constructed["ada"]),
                 },
-                "category": getattr(player_duplicate, "sdk_category"),
+                "category": getattr(player_duplicate, "category"),
                 "code": getattr(player_duplicate, "code"),
                 "duplicate_index": player_second,
                 "first_index": player_first,
@@ -1499,14 +983,14 @@ def _build_report(
             "relates": {
                 "authored": authored_participants,
                 "constructed": constructed_participants,
-                "distinct": _has_annotation(package.NetworkLink.participant, "distinct"),
+                "distinct": _has_annotation(participant_fact, "distinct"),
                 "hydrated": hydrated_participants,
                 "mode": participant_mode,
-                "role": package.NetworkLink.participant.fact["role"]["label"],
+                "role": participant_fact["role"]["label"],
             },
             "scalar_duplicate": {
                 "canonical_value": constructed["ada"].aliases[0].value,
-                "category": getattr(scalar_duplicate, "sdk_category"),
+                "category": getattr(scalar_duplicate, "category"),
                 "code": getattr(scalar_duplicate, "code"),
                 "duplicate_index": scalar_second,
                 "first_index": scalar_first,
@@ -1522,12 +1006,12 @@ def _build_report(
             },
             "foreign_rejections": {
                 "construction": {
-                    "category": getattr(construction_rejection, "sdk_category"),
+                    "category": getattr(construction_rejection, "category"),
                     "code": getattr(construction_rejection, "code"),
                     "rejected_before_provider_io": True,
                 },
                 "hydration": {
-                    "category": getattr(hydration_rejection, "sdk_category"),
+                    "category": getattr(hydration_rejection, "category"),
                     "code": getattr(hydration_rejection, "code"),
                     "public_result_published": public_result_published,
                 },

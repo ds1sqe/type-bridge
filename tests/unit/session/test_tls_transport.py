@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import pickle
-import sys
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,6 +11,7 @@ from unittest.mock import MagicMock
 
 import pytest
 import type_bridge_core
+from type_bridge_core import TypeBridgeError
 
 import type_bridge.typedb_driver as typedb_driver
 from type_bridge.session import Database
@@ -45,7 +45,7 @@ def test_rust_database_preserves_exact_https_inference_and_normalizes_address(
     expected_address: str,
     expected_tls: bool | None,
 ) -> None:
-    import type_bridge._rust_runtime as rust_runtime
+    import type_bridge._native as rust_runtime
 
     calls: list[tuple[str, dict[str, object]]] = []
 
@@ -64,12 +64,12 @@ def test_rust_database_preserves_exact_https_inference_and_normalizes_address(
 
     monkeypatch.setattr(
         rust_runtime,
-        "rust_core",
-        lambda: SimpleNamespace(PyRustDatabase=FakeRustDatabase),
+        "core_module",
+        lambda: SimpleNamespace(PyDatabase=FakeRustDatabase),
     )
 
     db = Database(address=address, database="tls_unit", tls=tls)
-    rust_runtime.rust_database_for(db)
+    rust_runtime.core_database_for(db)
 
     assert calls[0][0] == expected_address
     assert calls[0][1].get("tls") is expected_tls
@@ -78,18 +78,18 @@ def test_rust_database_preserves_exact_https_inference_and_normalizes_address(
 def test_mixed_case_https_never_downgrades_to_a_plaintext_host(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import type_bridge._rust_runtime as rust_runtime
+    import type_bridge._native as rust_runtime
     import type_bridge.session as session
 
     rust_host = MagicMock()
     monkeypatch.setattr(
         rust_runtime,
-        "rust_core",
-        lambda: SimpleNamespace(PyRustDatabase=rust_host),
+        "core_module",
+        lambda: SimpleNamespace(PyDatabase=rust_host),
     )
     database = Database(address="HTTPS://db.example:1729", database="tls_unit")
     with pytest.raises(ValueError) as rust_error:
-        rust_runtime.rust_database_for(database)
+        rust_runtime.core_database_for(database)
     assert str(rust_error.value) == (
         "mixed-case HTTPS scheme does not enable TLS; use lowercase https:// "
         "or pass tls=True explicitly"
@@ -109,7 +109,7 @@ def test_custom_root_is_forwarded_only_with_explicit_tls(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    import type_bridge._rust_runtime as rust_runtime
+    import type_bridge._native as rust_runtime
 
     calls: list[dict[str, object]] = []
 
@@ -122,14 +122,14 @@ def test_custom_root_is_forwarded_only_with_explicit_tls(
 
     monkeypatch.setattr(
         rust_runtime,
-        "rust_core",
-        lambda: SimpleNamespace(PyRustDatabase=FakeRustDatabase),
+        "core_module",
+        lambda: SimpleNamespace(PyDatabase=FakeRustDatabase),
     )
     root = tmp_path / "root.pem"
     root.write_bytes(VALID_ROOT_CA)
     db = Database(tls=True, tls_root_ca=root)
 
-    rust_runtime.rust_database_for(db)
+    rust_runtime.core_database_for(db)
 
     assert len(calls) == 1
     assert calls[0]["http_port"] == typedb_driver.DEFAULT_HTTP_PORT
@@ -187,8 +187,8 @@ def test_python_custom_root_fifo_rejects_without_blocking(tmp_path: Path) -> Non
     worker.join(timeout=2)
     assert not worker.is_alive(), "opening a FIFO must not block the Python caller"
     assert len(outcome) == 1
-    assert isinstance(outcome[0], ValueError)
-    assert "tls_custom_root_ca_not_file" in str(outcome[0])
+    assert isinstance(outcome[0], TypeBridgeError)
+    assert outcome[0].code == "tls_custom_root_ca_not_file"
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX symlink contract")
@@ -242,11 +242,11 @@ def test_malformed_root_rejects_before_python_native_host_with_version_override(
 
     database = Database(
         database="tls_unit",
-        server_version="3.12.0",
+        server_version="3.16.0",
         tls=True,
         tls_root_ca=invalid,
     )
-    with pytest.raises(ValueError, match="tls_custom_root_ca_invalid_pem"):
+    with pytest.raises(TypeBridgeError, match="tls_custom_root_ca_invalid_pem"):
         _ = database.driver
 
     options.assert_not_called()
@@ -256,24 +256,24 @@ def test_malformed_root_rejects_before_python_native_host_with_version_override(
 def test_low_level_python_tls_configuration_errors_are_typed(tmp_path: Path) -> None:
     missing = tmp_path / "missing-root.pem"
     with pytest.raises(ValueError, match="requires explicit tls=True"):
-        type_bridge_core.PyRustDatabase.connect(
+        type_bridge_core.PyDatabase.connect(
             "127.0.0.1:1",
             "tls_unit",
-            server_version="3.12.0",
+            server_version="3.16.0",
             tls_root_ca=str(missing),
         )
     with pytest.raises(TypeError, match="tls must be True, False, or None"):
-        type_bridge_core.PyRustDatabase.connect(
+        type_bridge_core.PyDatabase.connect(
             "127.0.0.1:1",
             "tls_unit",
-            server_version="3.12.0",
+            server_version="3.16.0",
             tls=1,  # type: ignore[arg-type]
         )
-    with pytest.raises(ValueError, match="tls_custom_root_ca_unreadable"):
-        type_bridge_core.PyRustDatabase.connect(
+    with pytest.raises(TypeBridgeError, match="tls_custom_root_ca_unreadable"):
+        type_bridge_core.PyDatabase.connect(
             "127.0.0.1:1",
             "tls_unit",
-            server_version="3.12.0",
+            server_version="3.16.0",
             tls=True,
             tls_root_ca=str(missing),
         )
@@ -288,7 +288,7 @@ def test_driver_options_lower_custom_roots_for_each_driver_api(
     custom_tls = object()
     tls_config = MagicMock()
     tls_config.enabled_with_root_ca.return_value = custom_tls
-    banded_version = "3.11.5" if sys.version_info < (3, 14) else "3.14.0"
+    banded_version = "3.16.0"
     monkeypatch.setattr(typedb_driver, "driver_version", lambda: banded_version)
     monkeypatch.setattr(typedb_driver, "_load_tls_config", lambda: tls_config)
 
@@ -300,7 +300,7 @@ def test_driver_options_lower_custom_roots_for_each_driver_api(
 def test_custom_root_version_probe_uses_typed_native_path(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    probe = MagicMock(return_value="3.12.0")
+    probe = MagicMock(return_value="3.16.0")
     monkeypatch.setattr(typedb_driver._core, "server_version", probe)
 
     assert (
@@ -310,7 +310,7 @@ def test_custom_root_version_probe_uses_typed_native_path(
             tls=True,
             tls_root_ca="root.pem",
         )
-        == "3.12.0"
+        == "3.16.0"
     )
     probe.assert_called_once_with("db.example.com:1729", 8443, True, "root.pem")
 
@@ -344,7 +344,7 @@ def test_direct_python_driver_uses_the_same_exact_inference(
     option_calls: list[dict[str, object]] = []
     driver_calls: list[str] = []
 
-    monkeypatch.setattr(session.typedb_driver, "driver_version", lambda: "3.12.0")
+    monkeypatch.setattr(session.typedb_driver, "driver_version", lambda: "3.16.0")
     monkeypatch.setattr(
         session,
         "create_driver_options",
@@ -361,7 +361,7 @@ def test_direct_python_driver_uses_the_same_exact_inference(
     fake_type_db.driver.side_effect = fake_driver
     monkeypatch.setattr(session, "TypeDB", fake_type_db)
 
-    db = Database(address=address, database="tls_unit", server_version="3.12.0", tls=tls)
+    db = Database(address=address, database="tls_unit", server_version="3.16.0", tls=tls)
     _ = db.driver
 
     assert driver_calls == ["db.example.com:1729"]
@@ -378,7 +378,7 @@ def test_direct_python_driver_pins_one_custom_root_snapshot(
     configured.write_bytes(VALID_ROOT_CA)
     observed: list[tuple[str, Path, bytes]] = []
 
-    monkeypatch.setattr(session.typedb_driver, "driver_version", lambda: "3.12.0")
+    monkeypatch.setattr(session.typedb_driver, "driver_version", lambda: "3.16.0")
     monkeypatch.setattr(
         session.typedb_driver,
         "_ensure_driver_interpreter_supported",
@@ -396,7 +396,7 @@ def test_direct_python_driver_pins_one_custom_root_snapshot(
         snapshot = Path(tls_root_ca)
         observed.append(("probe", snapshot, snapshot.read_bytes()))
         configured.write_bytes(b"replacement is not a certificate")
-        return "3.12.0"
+        return "3.16.0"
 
     def options(*, is_tls_enabled: bool, tls_root_ca: str) -> object:
         assert is_tls_enabled
@@ -434,7 +434,7 @@ def test_rust_connect_and_lazy_python_driver_share_one_custom_root_snapshot(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    import type_bridge._rust_runtime as rust_runtime
+    import type_bridge._native as rust_runtime
     import type_bridge.session as session
 
     configured = tmp_path / "configured-root.pem"
@@ -461,10 +461,10 @@ def test_rust_connect_and_lazy_python_driver_share_one_custom_root_snapshot(
 
     monkeypatch.setattr(
         rust_runtime,
-        "rust_core",
-        lambda: SimpleNamespace(PyRustDatabase=FakeRustDatabase),
+        "core_module",
+        lambda: SimpleNamespace(PyDatabase=FakeRustDatabase),
     )
-    monkeypatch.setattr(session.typedb_driver, "driver_version", lambda: "3.12.0")
+    monkeypatch.setattr(session.typedb_driver, "driver_version", lambda: "3.16.0")
     monkeypatch.setattr(
         session.typedb_driver,
         "_ensure_driver_interpreter_supported",
@@ -488,11 +488,11 @@ def test_rust_connect_and_lazy_python_driver_share_one_custom_root_snapshot(
     database = Database(
         address="localhost:1729",
         database="tls_unit",
-        server_version="3.12.0",
+        server_version="3.16.0",
         tls=True,
         tls_root_ca=configured,
     )
-    rust_runtime.rust_database_for(database)
+    rust_runtime.core_database_for(database)
     configured.write_bytes(b"replacement is not a certificate")
     _ = database.driver
 
@@ -511,7 +511,7 @@ def test_python_driver_and_later_rust_connect_share_one_custom_root_snapshot(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    import type_bridge._rust_runtime as rust_runtime
+    import type_bridge._native as rust_runtime
     import type_bridge.session as session
 
     configured = tmp_path / "configured-root.pem"
@@ -519,7 +519,7 @@ def test_python_driver_and_later_rust_connect_share_one_custom_root_snapshot(
     python_observed: list[bytes] = []
     rust_observed: list[bytes] = []
 
-    monkeypatch.setattr(session.typedb_driver, "driver_version", lambda: "3.12.0")
+    monkeypatch.setattr(session.typedb_driver, "driver_version", lambda: "3.16.0")
     monkeypatch.setattr(
         session.typedb_driver,
         "_ensure_driver_interpreter_supported",
@@ -546,19 +546,19 @@ def test_python_driver_and_later_rust_connect_share_one_custom_root_snapshot(
 
     monkeypatch.setattr(
         rust_runtime,
-        "rust_core",
-        lambda: SimpleNamespace(PyRustDatabase=FakeRustDatabase),
+        "core_module",
+        lambda: SimpleNamespace(PyDatabase=FakeRustDatabase),
     )
 
     database = Database(
         database="tls_unit",
-        server_version="3.12.0",
+        server_version="3.16.0",
         tls=True,
         tls_root_ca=configured,
     )
     _ = database.driver
     configured.write_bytes(b"replacement is not a certificate")
-    rust_runtime.rust_database_for(database)
+    rust_runtime.core_database_for(database)
 
     assert python_observed == rust_observed == [VALID_ROOT_CA]
     database.close()
@@ -579,7 +579,7 @@ def test_second_backend_rejects_connection_identity_mutation(
     tmp_path: Path,
     mutation: object,
 ) -> None:
-    import type_bridge._rust_runtime as rust_runtime
+    import type_bridge._native as rust_runtime
     import type_bridge.session as session
 
     root = tmp_path / "root.pem"
@@ -594,8 +594,8 @@ def test_second_backend_rejects_connection_identity_mutation(
 
     monkeypatch.setattr(
         rust_runtime,
-        "rust_core",
-        lambda: SimpleNamespace(PyRustDatabase=FakeRustDatabase),
+        "core_module",
+        lambda: SimpleNamespace(PyDatabase=FakeRustDatabase),
     )
     native_host = MagicMock()
     monkeypatch.setattr(session, "TypeDB", native_host)
@@ -604,11 +604,11 @@ def test_second_backend_rejects_connection_identity_mutation(
         database="tls_unit",
         username="admin",
         password="password",
-        server_version="3.12.0",
+        server_version="3.16.0",
         tls=True,
         tls_root_ca=root,
     )
-    rust_runtime.rust_database_for(database)
+    rust_runtime.core_database_for(database)
     mutation(database, tmp_path)  # type: ignore[operator]
 
     with pytest.raises(
@@ -630,7 +630,7 @@ def test_failed_first_connect_discards_snapshot_for_corrected_retry(
     configured.write_bytes(VALID_ROOT_CA)
     observed: list[bytes] = []
 
-    monkeypatch.setattr(session.typedb_driver, "driver_version", lambda: "3.12.0")
+    monkeypatch.setattr(session.typedb_driver, "driver_version", lambda: "3.16.0")
     monkeypatch.setattr(
         session.typedb_driver,
         "_ensure_driver_interpreter_supported",
@@ -650,7 +650,7 @@ def test_failed_first_connect_discards_snapshot_for_corrected_retry(
 
     database = Database(
         database="tls_unit",
-        server_version="3.12.0",
+        server_version="3.16.0",
         tls=True,
         tls_root_ca=configured,
     )
@@ -669,7 +669,7 @@ def test_close_waits_for_inflight_rust_connect_and_then_cleans_snapshot(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    import type_bridge._rust_runtime as rust_runtime
+    import type_bridge._native as rust_runtime
 
     root = tmp_path / "root.pem"
     root.write_bytes(VALID_ROOT_CA)
@@ -689,19 +689,19 @@ def test_close_waits_for_inflight_rust_connect_and_then_cleans_snapshot(
 
     monkeypatch.setattr(
         rust_runtime,
-        "rust_core",
-        lambda: SimpleNamespace(PyRustDatabase=FakeRustDatabase),
+        "core_module",
+        lambda: SimpleNamespace(PyDatabase=FakeRustDatabase),
     )
     database = Database(
         database="tls_unit",
-        server_version="3.12.0",
+        server_version="3.16.0",
         tls=True,
         tls_root_ca=root,
     )
 
     def connect() -> None:
         try:
-            rust_runtime.rust_database_for(database)
+            rust_runtime.core_database_for(database)
         except BaseException as error:  # noqa: BLE001 - thread assertion transport
             failures.append(error)
 
@@ -718,7 +718,7 @@ def test_close_waits_for_inflight_rust_connect_and_then_cleans_snapshot(
 
     assert not failures
     assert close_finished.is_set()
-    assert not hasattr(database, "_rust_backend_database")
+    assert not hasattr(database, "_native_database")
     assert database._tls_root_ca_snapshot is None
 
 
@@ -736,7 +736,7 @@ def test_close_waits_for_inflight_python_host_and_then_closes_it(
     failures: list[BaseException] = []
     driver = MagicMock()
 
-    monkeypatch.setattr(session.typedb_driver, "driver_version", lambda: "3.12.0")
+    monkeypatch.setattr(session.typedb_driver, "driver_version", lambda: "3.16.0")
     monkeypatch.setattr(
         session.typedb_driver,
         "_ensure_driver_interpreter_supported",
@@ -763,7 +763,7 @@ def test_close_waits_for_inflight_python_host_and_then_closes_it(
     monkeypatch.setattr(session, "TypeDB", fake_type_db)
     database = Database(
         database="tls_unit",
-        server_version="3.12.0",
+        server_version="3.16.0",
         tls=True,
         tls_root_ca=root,
     )
@@ -816,3 +816,123 @@ def test_pristine_database_pickle_and_legacy_state_restore_tls_defaults() -> Non
     assert legacy.tls_root_ca is None
     assert legacy._current_connection_identity().address == "legacy.example:1729"
     legacy.close()
+
+
+def test_rust_database_captures_full_query_policy_in_prepared_connection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import type_bridge._native as rust_runtime
+
+    limits = type_bridge_core.QueryLimits(bindings=1024, boolean_terms=512)
+    calls: list[dict[str, object]] = []
+
+    class FakeRustDatabase:
+        @staticmethod
+        def connect(*args: object, **kwargs: object) -> object:
+            calls.append(kwargs)
+            return _CurrentRustDatabaseHandle()
+
+    monkeypatch.setattr(
+        rust_runtime, "core_module", lambda: SimpleNamespace(PyDatabase=FakeRustDatabase)
+    )
+    database = Database(query_limits=limits)
+    rust_runtime.core_database_for(database)
+    assert calls[0]["query_limits"] is limits
+    assert database._prepared_connection_options().identity.query_limits is limits
+    database.query_limits = type_bridge_core.QueryLimits(bindings=512)
+    with pytest.raises(ValueError, match="settings changed"):
+        database._prepared_connection_options()
+
+
+def test_pristine_database_pickle_preserves_independent_query_policy() -> None:
+    limits = type_bridge_core.QueryLimits(bindings=1024, boolean_terms=512)
+    restored = pickle.loads(pickle.dumps(Database(query_limits=limits)))
+    assert restored.query_limits.get("bindings") == 1024
+    assert restored.query_limits.get("boolean_terms") == 512
+    assert restored.query_limits.get("selected_slots") == limits.get("selected_slots")
+
+
+@pytest.mark.parametrize("mode", ["disabled", "native_roots", "custom_root"])
+def test_generated_connection_retains_tls_identity_and_root_snapshot(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, mode: str
+) -> None:
+    import runpy
+
+    source = (
+        Path(__file__).parents[3] / "type-bridge-core/crates/schema-codegen/src/python/runtime.py"
+    )
+    runtime = runpy.run_path(str(source))
+    connect = runtime["connect"]
+    native = _CurrentRustDatabaseHandle()
+    root = tmp_path / "configured.pem"
+    root.write_bytes(VALID_ROOT_CA)
+    native_paths: list[str | None] = []
+
+    def connect_direct(*args: object) -> object:
+        native_paths.append(str(args[6]) if args[6] is not None else None)
+        if mode == "custom_root":
+            assert Path(str(args[6])).read_bytes() == VALID_ROOT_CA
+            root.write_bytes(b"replaced after native connect")
+        return native
+
+    connect.__globals__["_package_runtime_projection"] = SimpleNamespace(
+        connect_direct=connect_direct
+    )
+    policy = runtime["DirectConnectionPolicy"](
+        "localhost:1729",
+        "generated",
+        tls=runtime["DirectTlsMode"](mode),
+        tls_root_ca=str(root) if mode == "custom_root" else None,
+    )
+    database = connect(policy)
+    observed: list[tuple[bool, bytes | None]] = []
+
+    def driver_options(*, is_tls_enabled: bool, tls_root_ca: str | None = None) -> object:
+        observed.append((is_tls_enabled, Path(tls_root_ca).read_bytes() if tls_root_ca else None))
+        return object()
+
+    monkeypatch.setattr("type_bridge.session.create_driver_options", driver_options)
+    monkeypatch.setattr(
+        "type_bridge.session.typedb_driver.server_version", lambda *a, **kw: "3.16.0"
+    )
+    monkeypatch.setattr("type_bridge.session.TypeDB.driver", MagicMock())
+    try:
+        _ = database.driver
+        assert observed == [(mode != "disabled", VALID_ROOT_CA if mode == "custom_root" else None)]
+        assert getattr(database, "_native_database") is native
+        assert (native_paths[0] is not None) == (mode == "custom_root")
+    finally:
+        database.close()
+
+
+@pytest.mark.parametrize(
+    "credentials",
+    [{"username": "admin"}, {"password": "password"}, {"username": ""}, {"password": ""}],
+)
+def test_generated_connection_rejects_partial_credentials_before_native_dispatch(
+    credentials: dict[str, str],
+) -> None:
+    import runpy
+
+    source = (
+        Path(__file__).parents[3] / "type-bridge-core/crates/schema-codegen/src/python/runtime.py"
+    )
+    runtime = runpy.run_path(str(source))
+    connect = runtime["connect"]
+    native = MagicMock(return_value=_CurrentRustDatabaseHandle())
+    connect.__globals__["_package_runtime_projection"] = SimpleNamespace(connect_direct=native)
+    policy = runtime["DirectConnectionPolicy"]("localhost:1729", "generated", **credentials)
+    with pytest.raises(ValueError, match="username.*password"):
+        connect(policy)
+    native.assert_not_called()
+
+
+def test_root_snapshot_failure_redacts_the_private_configured_path(tmp_path: Path) -> None:
+    from type_bridge.session import _snapshot_tls_root_ca
+
+    private = tmp_path / "password-private-secret-key.pem"
+    with pytest.raises(TypeBridgeError) as refused:
+        _snapshot_tls_root_ca(str(private))
+    assert "tls_custom_root_ca_unreadable" in str(refused.value)
+    assert str(private) not in str(refused.value)
+    assert "private-secret" not in str(refused.value)

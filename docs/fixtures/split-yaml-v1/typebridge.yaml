@@ -6,11 +6,11 @@ schema:
   managed-scope: reference-fixture
 
 compatibility:
-  semantic-profile: typedb-3.12.1/v1
+  semantic-profile: typedb-3.13.6/v1
   require: [schema.doc-meta]
 
 migrations:
-  directory: migrations/v2
+  directory: migrations
   app-label: reference
   destructive: require-approval
 

@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+use type_bridge_contract::error_code::ErrorCode;
 
 use type_bridge_contract::codec::to_canonical_json;
 use type_bridge_contract::diagnostic::Diagnostic;
@@ -12,83 +13,27 @@ use type_bridge_contract::projection::{
 use type_bridge_contract::value::ValueTypeTag;
 
 use crate::{
-    EmbeddedAuthority, GeneratedPackage, MIGRATION_HISTORY_BUNDLE_RESOURCE,
-    documentation_annotation, invalid, model_documentation, projection_uses_ordered_collections,
+    EmbeddedAuthority, GeneratedPackage, MIGRATION_HISTORY_BUNDLE_RESOURCE, RoleUse,
+    abstract_role_players, documentation_annotation, model_documentation,
 };
 
-const PUBLIC_RUNTIME_NAMES: &[&str] = &[
-    "CrudEvent",
-    "CrudHook",
-    "FieldToken",
-    "FunctionRef",
-    "HookCancelled",
-    "ProjectedManagerComparison",
-    "ProjectedModelFilter",
-    "ProjectedModelManager",
-    "ProjectedModelNotFoundError",
-    "RoleToken",
-];
-const PUBLIC_QUERY_NAMES: &[&str] = &[
-    "Aggregate",
-    "BoundField",
-    "BoundRole",
-    "BoundVar",
-    "Collected",
-    "ExchangeConnection",
-    "FunctionCall",
-    "FunctionInput",
-    "GroupedQuery",
-    "Page",
-    "Predicate",
-    "ProxyConnection",
-    "Query",
-    "QueryCancellation",
-    "QueryConnection",
-    "QueryExecutionResourceLimits",
-    "QueryLimits",
-    "QueryOrder",
-    "QuerySession",
-    "RemoteGroupedQuery",
-    "RemoteQuery",
-    "RemoteQueryLimits",
-    "RemoteQuerySession",
-    "SubtypeBoundVar",
-    "aggregate",
-    "connect_proxy",
-];
-const PUBLIC_SCHEMA_NAMES: &[&str] = &[
-    "MIGRATION_HISTORY_RESOURCE",
-    "MigrationCatalog",
-    "PLAYING_FACTS",
-    "PROJECTION_FINGERPRINT_JSON",
-    "RUNTIME_PROJECTION_JSON",
-    "SEMANTIC_SCHEMA_FINGERPRINT_JSON",
-    "open_migration_catalog",
-    "schema_authority",
-];
-const MODEL_RESERVED_NAMES: &[&str] = &[
-    "value",
-    "iid",
-    "__model_form__",
-    "__projection__",
-    "__runtime_projection__",
-    "__type_id__",
-    "_attribute_value",
-    "_iid",
-    "_values",
-    "attach_runtime_iid",
-    "initialize_runtime_attribute",
-    "initialize_runtime_reference",
-    "initialize_runtime_values",
-    "manager",
-    "query",
-    "runtime_attribute_value",
-    "runtime_values",
-];
+#[path = "plan.rs"]
+mod plan;
+
+use type_bridge_contract::projection::PYTHON_MODEL_RESERVED_NAMES as MODEL_RESERVED_NAMES;
+use type_bridge_contract::projection::{
+    PYTHON_PUBLIC_QUERY_NAMES as PUBLIC_QUERY_NAMES,
+    PYTHON_PUBLIC_RUNTIME_NAMES as PUBLIC_RUNTIME_NAMES,
+    PYTHON_PUBLIC_SCHEMA_NAMES as PUBLIC_SCHEMA_NAMES,
+};
 
 macro_rules! canonical_text {
     ($value:expr) => {{ String::from_utf8(to_canonical_json($value)?).expect("canonical JSON output is UTF-8") }};
 }
+
+#[path = "models.rs"]
+mod models;
+pub(super) use models::member_escapes;
 
 pub(super) fn render(
     projection: &RuntimeProjection,
@@ -100,27 +45,20 @@ pub(super) fn render(
     py_typed: &[u8],
 ) -> Result<GeneratedPackage, Diagnostic> {
     validate_projection(projection)?;
-    let ordered = projection_uses_ordered_collections(projection);
-    GeneratedPackage::try_new([
+    let mut files = vec![
         (
             "_authority.py".to_owned(),
-            finish(render_authority(authority)?),
-        ),
-        (
-            "__init__.py".to_owned(),
-            finish(render_init(projection, false, ordered)),
-        ),
-        (
-            "__init__.pyi".to_owned(),
-            finish(render_init(projection, true, ordered)),
+            finish(String::from(
+                "from importlib.resources import files as _files\nfrom typing import Final as _Final\n\nSCHEMA_AUTHORITY_BYTES: _Final[bytes] = _files(__package__).joinpath(\"typebridge\", \"authority.json\").read_bytes()\n",
+            )),
         ),
         (
             "_models.py".to_owned(),
-            finish(render_models(projection, false, ordered)?),
+            finish(render_models(projection, false)?),
         ),
         (
             "_models.pyi".to_owned(),
-            finish(render_models(projection, true, ordered)?),
+            finish(render_models(projection, true)?),
         ),
         ("_runtime.py".to_owned(), runtime_source.to_vec()),
         ("_runtime.pyi".to_owned(), runtime_stub.to_vec()),
@@ -129,14 +67,54 @@ pub(super) fn render(
         ("_schema.py".to_owned(), finish(render_schema(projection)?)),
         ("py.typed".to_owned(), py_typed.to_vec()),
         (MIGRATION_HISTORY_BUNDLE_RESOURCE.to_owned(), Vec::new()),
-    ])
-}
-
-fn render_authority(authority: &EmbeddedAuthority) -> Result<String, Diagnostic> {
-    Ok(format!(
-        "from __future__ import annotations\n\nfrom typing import Final as _Final\n\nSCHEMA_AUTHORITY_BYTES: _Final[bytes] = {}.encode(\"utf-8\")\n",
-        python_string(&authority.canonical_envelope_json)?,
-    ))
+    ];
+    // Recorder names stay separate from schema names (a schema can define Plan).
+    let legacy = finish(render_legacy(projection));
+    files.push(("_legacy/__init__.py".into(), legacy.clone()));
+    files.push(("_legacy/__init__.pyi".into(), legacy));
+    files.push((
+        "_legacy/_adapters.py".into(),
+        b"from type_bridge.plan import (
+    Count as Count,
+    Documents as Documents,
+    Exists as Exists,
+    ExecutionProgramExplanation as ExecutionProgramExplanation,
+    Expr as Expr,
+    Matched as Matched,
+    Pending as Pending,
+    Plan as Plan,
+    PlanBuilder as PlanBuilder,
+    PlanAnswer as PlanAnswer,
+    PlanCondition as PlanCondition,
+    PlanInput as PlanInput,
+    Rows as Rows,
+    StagedResultRef as StagedResultRef,
+    Transaction as Transaction,
+    Value as Value,
+)
+from type_bridge.session import Database as Database
+from type_bridge_core import ProxyConnection as ProxyConnection, blocking as blocking
+"
+        .to_vec(),
+    ));
+    let mut bindings = String::new();
+    for id in projection.emission().model_shells() {
+        if matches!(id.kind(), TypeKind::Entity | TypeKind::Relation) {
+            render_binding_stub(&mut bindings, projection, &projection.models()[id])?;
+        }
+    }
+    if !bindings.is_empty() {
+        let mut header = String::new();
+        if bindings.contains("_BoundRole[Never]") {
+            header.push_str("from typing import Never\n");
+        }
+        render_model_query_imports(&mut header, &bindings);
+        header.push_str("from . import _models  # pyright: ignore[reportPrivateUsage]\n\n");
+        header.push_str(&bindings);
+        files.push(("_binding_types.pyi".into(), finish(header)));
+    }
+    files.extend(models::emit(projection, authority)?);
+    GeneratedPackage::try_new(files)
 }
 
 fn finish(mut source: String) -> Vec<u8> {
@@ -147,78 +125,34 @@ fn finish(mut source: String) -> Vec<u8> {
     source.into_bytes()
 }
 
-fn render_init(projection: &RuntimeProjection, stub: bool, ordered: bool) -> String {
-    let mut output = String::from(
-        "from ._runtime import CrudEvent as CrudEvent\n\
-         from ._runtime import CrudHook as CrudHook\n\
-         from ._runtime import FieldToken as FieldToken\n\
-         from ._runtime import FunctionRef as FunctionRef\n\
-         from ._runtime import HookCancelled as HookCancelled\n\
-         from ._runtime import ProjectedManagerComparison as ProjectedManagerComparison\n\
-         from ._runtime import ProjectedModelFilter as ProjectedModelFilter\n\
-         from ._runtime import ProjectedModelManager as ProjectedModelManager\n\
-         from ._runtime import ProjectedModelNotFoundError as ProjectedModelNotFoundError\n\
-         from ._runtime import RoleToken as RoleToken\n\
-         from ._runtime import decode_archive as decode_archive\n\
-         from ._runtime import decode_archive_controlled as decode_archive_controlled\n\
-         from ._runtime import encode_archive as encode_archive\n\
-         from ._runtime import encode_archive_controlled as encode_archive_controlled\n",
-    );
-    if ordered {
-        output.push_str(
-            "from ._runtime import DirectConnectionPolicy as DirectConnectionPolicy\n\
-             from ._runtime import DirectTlsMode as DirectTlsMode\n\
-             from ._runtime import connect as connect\n",
-        );
-    }
-    let query_imports = "from ._query import Aggregate as Aggregate\n\
-         from ._query import BoundField as BoundField\n\
-         from ._query import BoundRole as BoundRole\n\
-         from ._query import BoundVar as BoundVar\n\
-         from ._query import Collected as Collected\n\
-         from ._query import ExchangeConnection as ExchangeConnection\n\
-         from ._query import FunctionCall as FunctionCall\n\
-         from ._query import FunctionInput as FunctionInput\n\
-         from ._query import GroupedQuery as GroupedQuery\n\
-         from ._query import Page as Page\n\
-         from ._query import Predicate as Predicate\n\
-         from ._query import ProxyConnection as ProxyConnection\n\
-         from ._query import Query as Query\n\
-         from ._query import QueryCancellation as QueryCancellation\n\
-         from ._query import QueryConnection as QueryConnection\n\
-         from ._query import QueryExecutionResourceLimits as QueryExecutionResourceLimits\n\
-         from ._query import QueryLimits as QueryLimits\n\
-         from ._query import QueryOrder as QueryOrder\n\
-         from ._query import QuerySession as QuerySession\n\
-         from ._query import RemoteGroupedQuery as RemoteGroupedQuery\n\
-         from ._query import RemoteQuery as RemoteQuery\n\
-         from ._query import RemoteQueryLimits as RemoteQueryLimits\n\
-         from ._query import RemoteQuerySession as RemoteQuerySession\n\
-         from ._query import SubtypeBoundVar as SubtypeBoundVar\n\
-         from ._query import aggregate as aggregate\n\
-         from ._query import connect_proxy as connect_proxy\n";
-    if stub || !ordered {
-        output.push_str(query_imports);
-    }
+const ARCHIVE_NAMES: &[&str] = &[
+    "decode_archive",
+    "decode_archive_controlled",
+    "encode_archive",
+    "encode_archive_controlled",
+];
+
+fn schema_api(stub: bool) -> String {
+    let mut output = String::new();
     if stub {
         output.push_str(
-            "from collections.abc import Mapping\nfrom typing import Final\nfrom type_bridge_core import MigrationCatalog as MigrationCatalog\nfrom type_bridge_core import QueryV2Authority as _QueryV2Authority\n\n\
+            "from collections.abc import Mapping\nfrom typing import Final\nfrom type_bridge_core import MigrationCatalog as MigrationCatalog\nfrom type_bridge_core import PlanAuthority as _PlanAuthority\n\n\
              MIGRATION_HISTORY_RESOURCE: Final[str]\n\
              SEMANTIC_SCHEMA_FINGERPRINT_JSON: Final[str]\n\
              PROJECTION_FINGERPRINT_JSON: Final[str]\n\
              RUNTIME_PROJECTION_JSON: Final[str]\n\
              PLAYING_FACTS: Final[Mapping[str, object]]\n\n\
              def open_migration_catalog() -> MigrationCatalog: ...\n\
-             def schema_authority() -> _QueryV2Authority:\n\
-             \x20\x20\x20\x20\"\"\"This package's verified schema authority; build plans with `plan.build(schema_authority())`.\"\"\"\n",
+             def schema_authority() -> _PlanAuthority:\n\
+             \x20\x20\x20\x20\"\"\"Return this package's verified schema authority.\"\"\"\n",
         );
     } else {
         output.push_str(
             "from pathlib import Path as _Path\n\
              from type_bridge_core import MigrationCatalog as MigrationCatalog\n\
-             from type_bridge_core import QueryV2Authority as _QueryV2Authority\n\
+             from type_bridge_core import PlanAuthority as _PlanAuthority\n\
              from type_bridge_core import open_migration_catalog as _open_migration_catalog\n\
-             from type_bridge_core import query_v2_authority_from_schema_authority as _query_v2_authority_from_schema_authority\n\
+             from type_bridge_core import plan_authority_from_schema_authority as _plan_authority_from_schema_authority\n\
              from ._authority import SCHEMA_AUTHORITY_BYTES as _SCHEMA_AUTHORITY_BYTES\n\
              from ._schema import PLAYING_FACTS as PLAYING_FACTS\n\
              from ._schema import PROJECTION_FINGERPRINT_JSON as PROJECTION_FINGERPRINT_JSON\n\
@@ -226,22 +160,48 @@ fn render_init(projection: &RuntimeProjection, stub: bool, ordered: bool) -> Str
              from ._schema import SEMANTIC_SCHEMA_FINGERPRINT_JSON as SEMANTIC_SCHEMA_FINGERPRINT_JSON\n\n\
              MIGRATION_HISTORY_RESOURCE = \"typebridge/migration-history.json\"\n\n\
              def open_migration_catalog() -> MigrationCatalog:\n\
+             \x20\x20\x20\x20from .models import _registry  # pyright: ignore[reportPrivateUsage]\n\
              \x20\x20\x20\x20history = (_Path(__file__).parent / MIGRATION_HISTORY_RESOURCE).read_bytes()\n\
-             \x20\x20\x20\x20return _open_migration_catalog(_SCHEMA_AUTHORITY_BYTES, history)\n\n\
-             _schema_authority: list[_QueryV2Authority] = []\n\n\
-             def schema_authority() -> _QueryV2Authority:\n\
-             \x20\x20\x20\x20\"\"\"This package's verified schema authority; build plans with `plan.build(schema_authority())`.\"\"\"\n\
+             \x20\x20\x20\x20return _open_migration_catalog(_SCHEMA_AUTHORITY_BYTES, history, _registry)\n\n\
+             _schema_authority: list[_PlanAuthority] = []\n\n\
+             def schema_authority() -> _PlanAuthority:\n\
+             \x20\x20\x20\x20\"\"\"Return this package's verified schema authority.\"\"\"\n\
              \x20\x20\x20\x20if not _schema_authority:\n\
              \x20\x20\x20\x20\x20\x20\x20\x20_schema_authority.append(\n\
-             \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20_query_v2_authority_from_schema_authority(\n\
+             \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20_plan_authority_from_schema_authority(\n\
              \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20_SCHEMA_AUTHORITY_BYTES, SEMANTIC_SCHEMA_FINGERPRINT_JSON.encode(\"utf-8\")\n\
              \x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20)\n\
              \x20\x20\x20\x20\x20\x20\x20\x20)\n\
              \x20\x20\x20\x20return _schema_authority[0]\n",
         );
     }
+    output
+}
+
+fn reexport(output: &mut String, module: &str, name: &str) {
+    writeln!(output, "from {module} import {name} as {name}").unwrap();
+}
+
+fn export_list(output: &mut String, mut names: Vec<String>) {
+    names.sort();
+    output.push_str("\n__all__: tuple[str, ...] = (\n");
+    for name in names {
+        writeln!(output, "    \"{name}\",").unwrap();
+    }
+    output.push_str(")\n");
+}
+
+fn render_legacy(projection: &RuntimeProjection) -> String {
+    let mut output = String::from("from . import _adapters as _adapters\n");
+    for name in PUBLIC_RUNTIME_NAMES.iter().chain(ARCHIVE_NAMES) {
+        reexport(&mut output, ".._runtime", name);
+    }
+    for name in PUBLIC_SCHEMA_NAMES {
+        reexport(&mut output, "..", name);
+    }
     let mut exports = PUBLIC_RUNTIME_NAMES
         .iter()
+        .chain(ARCHIVE_NAMES)
         .chain(PUBLIC_QUERY_NAMES)
         .chain(PUBLIC_SCHEMA_NAMES)
         .map(|name| (*name).to_owned())
@@ -250,6 +210,11 @@ fn render_init(projection: &RuntimeProjection, stub: bool, ordered: bool) -> Str
         let model = &projection.models()[id];
         import(&mut output, model.target_name().as_str());
         exports.push(model.target_name().as_str().to_owned());
+        if matches!(model.id().kind(), TypeKind::Entity | TypeKind::Relation) {
+            let name = format!("{}Handle", model.target_name().as_str());
+            import(&mut output, &name);
+            exports.push(name);
+        }
         if let Some(reference) = model.reference_read().target_name() {
             import(&mut output, reference.as_str());
             exports.push(reference.as_str().to_owned());
@@ -309,31 +274,28 @@ fn render_init(projection: &RuntimeProjection, stub: bool, ordered: bool) -> Str
         import(&mut output, &name);
         exports.push(name);
     }
-    if ordered && !stub {
-        output.push_str(query_imports);
+    for name in PUBLIC_QUERY_NAMES {
+        reexport(&mut output, ".._query", name);
     }
-    exports.sort();
-    output.push_str("\n__all__ = (\n");
-    for name in exports {
-        let _ = writeln!(output, "    \"{name}\",");
-    }
-    output.push_str(")\n");
+    export_list(&mut output, exports);
     output
 }
 
 fn import(output: &mut String, name: &str) {
-    let _ = writeln!(output, "from ._models import {name} as {name}");
+    reexport(output, ".._models", name);
 }
 
 fn render_schema(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
     let semantic = canonical_text!(projection.semantic_fingerprint());
     let fingerprint = canonical_text!(projection.projection_fingerprint());
-    let complete = canonical_text!(projection);
     let mut output = String::from(
         "from __future__ import annotations\n\n\
-         from types import MappingProxyType as _MappingProxyType\nfrom typing import Final\n\
-         from ._runtime import load_mapping as _load_mapping\n\n",
+         from collections.abc import Mapping as _Mapping\nfrom importlib.resources import files as _files\nfrom types import MappingProxyType as _MappingProxyType\nfrom typing import Final\n",
     );
+    if !projection.playing_facts().is_empty() {
+        output.push_str("from ._runtime import load_mapping as _load_mapping\n");
+    }
+    output.push('\n');
     let _ = writeln!(
         output,
         "SEMANTIC_SCHEMA_FINGERPRINT_JSON: Final[str] = {}",
@@ -344,12 +306,10 @@ fn render_schema(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
         "PROJECTION_FINGERPRINT_JSON: Final[str] = {}",
         python_string(&fingerprint)?
     );
-    let _ = writeln!(
-        output,
-        "RUNTIME_PROJECTION_JSON: Final[str] = {}",
-        python_string(&complete)?
+    output.push_str("RUNTIME_PROJECTION_JSON: Final[str] = _files(__package__).joinpath(\"typebridge\", \"runtime-projection.json\").read_text(encoding=\"utf-8\")\n");
+    output.push_str(
+        "\nPLAYING_FACTS: Final[_Mapping[str, _Mapping[str, object]]] = _MappingProxyType({\n",
     );
-    output.push_str("\nPLAYING_FACTS = _MappingProxyType({\n");
     for (id, playing) in projection.playing_facts() {
         if let Some(documentation) = documentation_annotation(playing.annotations()) {
             render_python_doc_comment(&mut output, "    ", documentation);
@@ -367,20 +327,10 @@ fn render_schema(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
     Ok(output)
 }
 
-fn render_models(
-    projection: &RuntimeProjection,
-    stub: bool,
-    ordered: bool,
-) -> Result<String, Diagnostic> {
+fn render_models(projection: &RuntimeProjection, stub: bool) -> Result<String, Diagnostic> {
     let mut body = String::new();
     for id in projection.emission().model_shells() {
-        render_model(
-            &mut body,
-            projection,
-            &projection.models()[id],
-            stub,
-            ordered,
-        )?;
+        render_model(&mut body, projection, &projection.models()[id], stub)?;
     }
     for id in projection.emission().structs() {
         render_struct(&mut body, &projection.structs()[id], stub)?;
@@ -402,6 +352,7 @@ fn render_models(
                     model.target_name().as_str(),
                     python_string(&metadata)?
                 );
+                plan::roles(&mut body, model);
             }
         }
         body.push_str("_install_runtime_projection(\n    _RUNTIME_PROJECTION_JSON,\n    _SEMANTIC_SCHEMA_FINGERPRINT_JSON,\n    _PROJECTION_FINGERPRINT_JSON,\n    [\n");
@@ -428,6 +379,47 @@ fn render_models(
         body.push_str("    ],\n)\n");
         body.push('\n');
     }
+    if !stub {
+        body.push_str("from ._query import install_binding_members as _install_binding_members\n");
+    }
+    for id in projection.emission().model_shells() {
+        if matches!(id.kind(), TypeKind::Entity | TypeKind::Relation) {
+            let model = &projection.models()[id];
+            if stub {
+                let name = model.target_name().as_str();
+                writeln!(
+                    body,
+                    "from ._binding_types import Subtypes{name} as _Subtypes{name}"
+                )
+                .unwrap();
+                if !model.declaration().is_abstract() {
+                    writeln!(
+                        body,
+                        "from ._binding_types import Exact{name} as _Exact{name}"
+                    )
+                    .unwrap();
+                }
+            } else {
+                let field_names = model
+                    .query_tokens()
+                    .fields()
+                    .values()
+                    .map(|field| field.target_name().as_str())
+                    .collect::<Vec<_>>();
+                let role_names = model
+                    .query_tokens()
+                    .roles()
+                    .values()
+                    .map(|role| role.target_name().as_str())
+                    .collect::<Vec<_>>();
+                let _ = writeln!(
+                    body,
+                    "_install_binding_members({}, {field_names:?}, {role_names:?})",
+                    model.target_name().as_str()
+                );
+            }
+        }
+    }
     let mut function_body = String::new();
     let mut emitted_inputs = BTreeSet::new();
     let mut emitted_calls = BTreeSet::new();
@@ -441,7 +433,7 @@ fn render_models(
             &mut emitted_calls,
         )?;
     }
-    let defer_query_imports = ordered && !stub;
+    let defer_query_imports = !stub;
     if defer_query_imports {
         render_model_query_imports(&mut body, &function_body);
         body.push('\n');
@@ -461,6 +453,9 @@ fn render_model_header(body: &str, stub: bool, defer_query_imports: bool) -> Str
     let mut collections = Vec::new();
     if body.contains("Iterator[") {
         collections.push("Iterator");
+    }
+    if body.contains("Iterable[") {
+        collections.push("Iterable");
     }
     if body.contains("Sequence[") {
         collections.push("Sequence");
@@ -489,6 +484,24 @@ fn render_model_header(body: &str, stub: bool, defer_query_imports: bool) -> Str
         output.push_str("from decimal import Decimal\n");
     }
     let mut typing = Vec::new();
+    if body.contains("ClassVar[") {
+        typing.push("ClassVar");
+    }
+    if body.contains("TypedDict") {
+        typing.push("TypedDict");
+    }
+    if body.contains("Required[") {
+        typing.push("Required");
+    }
+    if body.contains("@overload") {
+        typing.push("overload");
+    }
+    if body.contains("cast(") {
+        typing.push("cast");
+    }
+    if body.contains("Literal[") {
+        typing.push("Literal");
+    }
     if body.contains("Final[") {
         typing.push("Final");
     }
@@ -498,20 +511,77 @@ fn render_model_header(body: &str, stub: bool, defer_query_imports: bool) -> Str
     if !typing.is_empty() {
         let _ = writeln!(output, "from typing import {}", typing.join(", "));
     }
+    if body.contains("iid: _Iid") {
+        output.push_str("from type_bridge_core import Iid as _Iid\n");
+    }
     let mut runtime = Vec::new();
+    if body.contains("_PlanHandle[") {
+        let plan = [
+            ("Plan as _Plan", "_Plan["),
+            ("Handle as _PlanHandle", "_PlanHandle["),
+            ("Value as _PlanValue", "_PlanValue["),
+            ("Expr as _PlanExpr", "_PlanExpr["),
+            ("PlanInput as _PlanInput", "_PlanInput["),
+        ]
+        .into_iter()
+        .filter_map(|(import, usage)| body.contains(usage).then_some(import))
+        .collect::<Vec<_>>();
+        let _ = writeln!(output, "from type_bridge.plan import {}", plan.join(", "));
+        if !stub {
+            let calls = [
+                ("_match as _plan_match", "_plan_match("),
+                ("_insert as _plan_insert", "_plan_insert("),
+                ("_bulk_insert as _plan_bulk_insert", "_plan_bulk_insert("),
+                ("_MISSING as _PLAN_MISSING", "_PLAN_MISSING"),
+            ]
+            .into_iter()
+            .filter_map(|(import, usage)| body.contains(usage).then_some(import))
+            .collect::<Vec<_>>();
+            let _ = writeln!(
+                output,
+                "from type_bridge.plan import {}  # pyright: ignore[reportPrivateUsage]",
+                calls.join(", ")
+            );
+            runtime.push("plan_authority as _plan_authority");
+        }
+    }
     if body.contains("FunctionRef") {
         runtime.push("FunctionRef");
     }
     if body.contains("_function_ref_for_projection(") {
         runtime.push("function_ref_for_projection as _function_ref_for_projection");
     }
-    if body.contains("(_Attribute)") {
+    if body.contains("(_Attribute)") || body.contains("value: _Attribute)") {
         runtime.push("AttributeBase as _Attribute");
     }
-    if body.contains("(_LongAttribute)") {
+    if body.contains("_TextAttribute") {
+        runtime.push("TextAttributeBase as _TextAttribute");
+    }
+    if body.contains("_OrderedAttribute") {
+        runtime.push("OrderedAttributeBase as _OrderedAttribute");
+    }
+    if body.contains("(_BooleanAttribute)") {
+        runtime.push("BooleanAttributeBase as _BooleanAttribute");
+    }
+    if body.contains("(_DateAttribute)") {
+        runtime.push("DateAttributeBase as _DateAttribute");
+    }
+    if body.contains("(_DateTimeAttribute)") {
+        runtime.push("DateTimeAttributeBase as _DateTimeAttribute");
+    }
+    if body.contains("(_DateTimeTzAttribute)") {
+        runtime.push("DateTimeTzAttributeBase as _DateTimeTzAttribute");
+    }
+    if body.contains("(_DecimalAttribute)") {
+        runtime.push("DecimalAttributeBase as _DecimalAttribute");
+    }
+    if body.contains("_DurationAttribute") {
+        runtime.push("DurationAttributeBase as _DurationAttribute");
+    }
+    if body.contains("(_LongAttribute)") || body.contains("value: _LongAttribute)") {
         runtime.push("LongAttributeBase as _LongAttribute");
     }
-    if body.contains("(_DoubleAttribute)") {
+    if body.contains("(_DoubleAttribute)") || body.contains("value: _DoubleAttribute)") {
         runtime.push("DoubleAttributeBase as _DoubleAttribute");
     }
     if body.contains("(_Entity)") {
@@ -540,6 +610,7 @@ fn render_model_header(body: &str, stub: bool, defer_query_imports: bool) -> Str
     }
     if body.contains("_CREATE_ABSENT") {
         runtime.push("CREATE_ABSENT as _CREATE_ABSENT");
+        runtime.push("CreateAbsent as _CreateAbsent");
     }
     if body.contains("_initialize_attribute(") {
         runtime.push("initialize_attribute as _initialize_attribute");
@@ -576,6 +647,12 @@ fn render_model_header(body: &str, stub: bool, defer_query_imports: bool) -> Str
 
 fn render_model_query_imports(output: &mut String, body: &str) {
     let mut query = Vec::new();
+    if body.contains("_BoundField[") {
+        query.push("BoundField as _BoundField");
+    }
+    if body.contains("_BoundRole[") {
+        query.push("BoundRole as _BoundRole");
+    }
     if body.contains("_BoundVar[") {
         query.push("BoundVar as _BoundVar");
     }
@@ -601,18 +678,16 @@ fn render_model(
     projection: &RuntimeProjection,
     model: &ModelProjection,
     stub: bool,
-    ordered: bool,
 ) -> Result<(), Diagnostic> {
     let name = model.target_name().as_str();
     let documentation = model_documentation(model);
     let base = match model.declaration().parent() {
         Some(parent) => projection.models()[parent].target_name().as_str(),
         None => match model.id().kind() {
-            TypeKind::Attribute => match model.declaration().value_type() {
-                Some(ValueTypeTag::Long) => "_LongAttribute",
-                Some(ValueTypeTag::Double) => "_DoubleAttribute",
-                _ => "_Attribute",
-            },
+            TypeKind::Attribute => model
+                .declaration()
+                .value_type()
+                .map_or("_Attribute", python_query_attribute_base),
             TypeKind::Entity => "_Entity",
             TypeKind::Relation => "_Relation",
             TypeKind::Struct => {
@@ -624,12 +699,32 @@ fn render_model(
     if let Some(documentation) = &documentation {
         let _ = writeln!(output, "    {}", python_string(documentation)?);
     }
+    if stub && matches!(model.id().kind(), TypeKind::Entity | TypeKind::Relation) {
+        // Binding types carry the exact schema model, including on subclasses.
+        let override_note = if model.declaration().parent().is_some() {
+            "  # pyright: ignore[reportIncompatibleVariableOverride]"
+        } else {
+            ""
+        };
+        let exact = if model.declaration().is_abstract() {
+            "None".to_owned()
+        } else {
+            format!("type[_Exact{name}]")
+        };
+        let _ = writeln!(
+            output,
+            "    __query_exact_binding__: ClassVar[{exact}]{override_note}"
+        );
+        let _ = writeln!(
+            output,
+            "    __query_subtypes_binding__: ClassVar[type[_Subtypes{name}]]{override_note}"
+        );
+    }
     if !stub {
         let id = canonical_text!(model.id());
         let _ = writeln!(output, "    __type_id__ = {}", python_string(&id)?);
         output.push_str("    __model_form__ = \"complete\"\n");
-        if ordered
-            && model.declaration().parent().is_none()
+        if model.declaration().parent().is_none()
             && matches!(model.id().kind(), TypeKind::Entity | TypeKind::Relation)
         {
             output.push_str("    __slots__ = (\"__weakref__\",)\n");
@@ -647,6 +742,7 @@ fn render_model(
     } else if !stub {
         output.push_str("    pass\n");
     }
+    plan::model(output, projection, model, stub)?;
     output.push('\n');
 
     if let Some(reference) = model.reference_read().target_name() {
@@ -664,7 +760,7 @@ fn render_model(
             let id = canonical_text!(model.id());
             let _ = writeln!(output, "    __type_id__ = {}", python_string(&id)?);
             output.push_str("    __model_form__ = \"reference\"\n");
-            if ordered && inherited_reference.is_none() {
+            if inherited_reference.is_none() {
                 output.push_str("    __slots__ = (\"__weakref__\",)\n");
             } else {
                 output.push_str("    __slots__ = ()\n");
@@ -673,6 +769,7 @@ fn render_model(
         render_reference_constructor(output, projection, model, stub)?;
         output.push('\n');
     }
+    plan::handle(output, projection, model, stub)?;
     Ok(())
 }
 
@@ -685,25 +782,59 @@ fn render_attribute_constructor(
         .declaration()
         .value_type()
         .ok_or_else(|| facet_error("attribute projection has no scalar value type"))?;
+    let scalar = scalar_type(value_type);
+    let input = scalar_input_type(value_type);
     if stub {
-        let scalar = scalar_type(value_type);
         let _ = writeln!(
             output,
             "    @property\n    def value(self) -> {scalar}: ..."
         );
+        if matches!(
+            value_type,
+            ValueTypeTag::Date
+                | ValueTypeTag::DateTime
+                | ValueTypeTag::DateTimeTz
+                | ValueTypeTag::Duration
+        ) {
+            output.push_str("    @property\n    def canonical(self) -> str: ...\n");
+        }
         let _ = writeln!(
             output,
-            "    def __init__(self, value: {scalar}) -> None: ..."
+            "    def __init__(self, value: {input}) -> None: ..."
         );
     } else {
-        let scalar = scalar_type(value_type);
         let _ = writeln!(
             output,
-            "    def __init__(self, value: {scalar}) -> None:\n        _initialize_attribute(self, value, \"{}\")",
+            "    def __init__(self, value: {input}) -> None:\n        _initialize_attribute(self, value, \"{}\")",
             scalar_tag(value_type)
         );
     }
     Ok(())
+}
+
+fn scalar_input_type(tag: ValueTypeTag) -> String {
+    let scalar = scalar_type(tag);
+    match tag {
+        ValueTypeTag::Date
+        | ValueTypeTag::DateTime
+        | ValueTypeTag::DateTimeTz
+        | ValueTypeTag::Duration => format!("{scalar} | str"),
+        ValueTypeTag::Vector { .. } => format!("{scalar} | list[float]"),
+        _ => scalar.to_owned(),
+    }
+}
+
+fn field_input_type(
+    projection: &RuntimeProjection,
+    value: &ProjectedTypeRef,
+) -> Result<String, Diagnostic> {
+    let base = projected_type(projection, value)?;
+    if let ProjectedTypeRef::Model(model) = value
+        && let Some(tag) = projection.models()[model.id()].declaration().value_type()
+    {
+        return Ok(format!("{base} | {}", scalar_input_type(tag)));
+    }
+    Ok(base)
 }
 
 fn scalar_tag(tag: ValueTypeTag) -> &'static str {
@@ -717,7 +848,49 @@ fn scalar_tag(tag: ValueTypeTag) -> &'static str {
         ValueTypeTag::DateTimeTz => "datetime_tz",
         ValueTypeTag::Decimal => "decimal",
         ValueTypeTag::Duration => "duration",
+        ValueTypeTag::Vector { .. } => "vector",
     }
+}
+
+fn render_binding_stub(
+    output: &mut String,
+    projection: &RuntimeProjection,
+    model: &ModelProjection,
+) -> Result<(), Diagnostic> {
+    let owner = model.target_name().as_str();
+    let _ = writeln!(output, "class _Members{owner}:");
+    for (id, field) in model.query_tokens().fields() {
+        let attribute = TypeId::new(TypeKind::Attribute, id.attribute().label().as_str())?;
+        let attr = projection.models()[&attribute].target_name();
+        let _ = writeln!(
+            output,
+            "    @property\n    def {}(self) -> _BoundField[_models.{}, _models.{owner}]: ...",
+            field.target_name().as_str(),
+            attr.as_str()
+        );
+    }
+    for role in model.query_tokens().roles().values() {
+        let bindings = compatible_role_bindings(projection, role.accepted_players(), "_models.")?;
+        let _ = writeln!(
+            output,
+            "    @property\n    def {}(self) -> _BoundRole[{bindings}]: ...",
+            role.target_name().as_str()
+        );
+    }
+    if model.query_tokens().fields().is_empty() && model.query_tokens().roles().is_empty() {
+        output.push_str("    ...\n");
+    }
+    if !model.declaration().is_abstract() {
+        let _ = writeln!(
+            output,
+            "class Exact{owner}(_Members{owner}, _BoundVar[_models.{owner}]): ..."
+        );
+    }
+    let _ = writeln!(
+        output,
+        "class Subtypes{owner}(_Members{owner}, _SubtypeBoundVar[_models.{owner}]): ...\n"
+    );
+    Ok(())
 }
 
 fn render_descriptors(
@@ -749,7 +922,7 @@ fn render_descriptors(
             .iter()
             .find(|field| field.token() == id)
             .map(|field| {
-                projected_type(projection, field.value())
+                field_input_type(projection, field.value())
                     .map(|base| apply_multiplicity(base, field.multiplicity(), Position::Create))
             })
             .transpose()?
@@ -758,11 +931,29 @@ fn render_descriptors(
             render_python_doc_comment(output, "    ", documentation);
         }
         let attribute = TypeId::new(TypeKind::Attribute, id.attribute().label().as_str())?;
+        let tag = projection.models()[&attribute]
+            .declaration()
+            .value_type()
+            .ok_or_else(|| facet_error("plan field has no scalar domain"))?;
+        // A redeclared field specializes the descriptor's owner to this model.
+        let override_note = if model.declaration().parent().is_some_and(|parent| {
+            projection.models()[parent]
+                .query_tokens()
+                .fields()
+                .values()
+                .any(|field| field.target_name() == token.target_name())
+        }) {
+            "  # pyright: ignore[reportIncompatibleVariableOverride]"
+        } else {
+            ""
+        };
         let _ = writeln!(
             output,
-            "    {}: _FieldDescriptor[{owner}, {}, {read}, {assign}]",
+            "    {}: _FieldDescriptor[{owner}, {}, {read}, {assign}, {}, {}]{override_note}",
             token.target_name().as_str(),
-            projection.models()[&attribute].target_name().as_str()
+            projection.models()[&attribute].target_name().as_str(),
+            scalar_type(tag),
+            plan::domain(tag),
         );
     }
     for (id, token) in model
@@ -802,7 +993,7 @@ fn render_descriptors(
         } else {
             &logical
         };
-        let compatible = compatible_role_bindings(projection, token.accepted_players())?;
+        let compatible = compatible_role_bindings(projection, token.accepted_players(), "")?;
         if let Some(documentation) = documentation_annotation(token.annotations()) {
             render_python_doc_comment(output, "    ", documentation);
         }
@@ -828,7 +1019,7 @@ fn render_constructor(
             .target_name()
             .as_str();
         let annotation = apply_multiplicity(
-            projected_type(projection, field.value())?,
+            field_input_type(projection, field.value())?,
             field.multiplicity(),
             Position::Create,
         );
@@ -840,7 +1031,12 @@ fn render_constructor(
         } else {
             default_value(field.multiplicity())
         };
-        parameters.push(format!("{name}: {annotation}{default}"));
+        let absent = if default == " = _CREATE_ABSENT" {
+            " | _CreateAbsent"
+        } else {
+            ""
+        };
+        parameters.push(format!("{name}: {annotation}{absent}{default}"));
         names.push((name, default == " = _CREATE_ABSENT"));
     }
     for (id, role) in model.create().roles() {
@@ -858,7 +1054,12 @@ fn render_constructor(
         } else {
             default_value(role.multiplicity())
         };
-        parameters.push(format!("{name}: {annotation}{default}"));
+        let absent = if default == " = _CREATE_ABSENT" {
+            " | _CreateAbsent"
+        } else {
+            ""
+        };
+        parameters.push(format!("{name}: {annotation}{absent}{default}"));
         names.push((name, default == " = _CREATE_ABSENT"));
     }
     let signature = if parameters.is_empty() {
@@ -918,9 +1119,9 @@ fn render_reference_constructor(
         }
     }
     let signature = if parameters.is_empty() {
-        "self, iid: str".to_owned()
+        "self, iid: _Iid".to_owned()
     } else {
-        format!("self, iid: str, *, {}", parameters.join(", "))
+        format!("self, iid: _Iid, *, {}", parameters.join(", "))
     };
     let _ = writeln!(output, "    def __init__({signature}) -> None:");
     if stub {
@@ -1099,14 +1300,14 @@ fn render_function(
                 if stub {
                     let _ = writeln!(
                         output,
-                        "type {alias} = _FunctionInput[{}]\ndef {constructor}(session: _QuerySession, value: {}) -> {alias}: ...",
+                        "type {alias} = _FunctionInput[{}]\ndef {constructor}(session: _QuerySession[bool], value: {}) -> {alias}: ...",
                         scalar_type(domain),
                         python_attribute_base(domain)
                     );
                 } else {
                     let _ = writeln!(
                         output,
-                        "{alias} = _FunctionInput[{}]\ndef {constructor}(session: _QuerySession, value: {}) -> {alias}:\n    return session._function_input(value, {})",
+                        "{alias} = _FunctionInput[{}]\ndef {constructor}(session: _QuerySession[bool], value: {}) -> {alias}:\n    return session._function_input(value, {})",
                         scalar_type(domain),
                         python_attribute_base(domain),
                         scalar_type(domain)
@@ -1151,7 +1352,7 @@ fn render_function(
             .map(|parameter| parameter.target_name().as_str())
             .collect::<Vec<_>>()
             .join(", ");
-        let signature = std::iter::once("session: _QuerySession".to_owned())
+        let signature = std::iter::once("session: _QuerySession[bool]".to_owned())
             .chain(function_parameters)
             .collect::<Vec<_>>()
             .join(", ");
@@ -1184,6 +1385,9 @@ fn scalar_domain_name(tag: ValueTypeTag) -> &'static str {
         ValueTypeTag::DateTimeTz => "DateTimeTz",
         ValueTypeTag::Decimal => "Decimal",
         ValueTypeTag::Duration => "Duration",
+        ValueTypeTag::Vector { .. } => {
+            unreachable!("vector signatures are refused before rendering")
+        }
     }
 }
 
@@ -1198,6 +1402,21 @@ fn scalar_domain_function_name(tag: ValueTypeTag) -> &'static str {
         ValueTypeTag::DateTimeTz => "date_time_tz",
         ValueTypeTag::Decimal => "decimal",
         ValueTypeTag::Duration => "duration",
+        ValueTypeTag::Vector { .. } => {
+            unreachable!("vector signatures are refused before rendering")
+        }
+    }
+}
+
+fn python_query_attribute_base(tag: ValueTypeTag) -> &'static str {
+    match tag {
+        ValueTypeTag::Boolean => "_BooleanAttribute",
+        ValueTypeTag::Date => "_DateAttribute",
+        ValueTypeTag::DateTime => "_DateTimeAttribute",
+        ValueTypeTag::DateTimeTz => "_DateTimeTzAttribute",
+        ValueTypeTag::Decimal => "_DecimalAttribute",
+        ValueTypeTag::Duration => "_DurationAttribute",
+        other => python_attribute_base(other),
     }
 }
 
@@ -1205,7 +1424,14 @@ fn python_attribute_base(tag: ValueTypeTag) -> &'static str {
     match tag {
         ValueTypeTag::Long => "_LongAttribute",
         ValueTypeTag::Double => "_DoubleAttribute",
-        _ => "_Attribute",
+        ValueTypeTag::String => "_TextAttribute",
+        ValueTypeTag::Boolean => "_Attribute",
+        ValueTypeTag::Date
+        | ValueTypeTag::DateTime
+        | ValueTypeTag::DateTimeTz
+        | ValueTypeTag::Decimal => "_OrderedAttribute",
+        ValueTypeTag::Duration => "_DurationAttribute",
+        ValueTypeTag::Vector { .. } => "_Attribute",
     }
 }
 
@@ -1300,16 +1526,23 @@ fn projected_union(
 fn compatible_role_bindings(
     projection: &RuntimeProjection,
     accepted_players: &BTreeSet<TypeId>,
+    prefix: &str,
 ) -> Result<String, Diagnostic> {
+    // An exact abstract binding can hydrate any concrete descendant.
+    let abstract_players =
+        abstract_role_players(projection, accepted_players, RoleUse::Write).map_err(facet_error)?;
     let mut bindings = BTreeSet::new();
     for player in accepted_players {
         let projected = projection
             .models()
             .get(player)
             .ok_or_else(|| facet_error("role token references an absent player model"))?;
-        bindings.insert(format!("_BoundVar[{}]", projected.target_name().as_str()));
         bindings.insert(format!(
-            "_SubtypeBoundVar[{}]",
+            "_BoundVar[{prefix}{}]",
+            projected.target_name().as_str()
+        ));
+        bindings.insert(format!(
+            "_SubtypeBoundVar[{prefix}{}]",
             projected.target_name().as_str()
         ));
         for ancestor in projected.complete_read().nominal_upcasts() {
@@ -1317,8 +1550,14 @@ fn compatible_role_bindings(
                 .models()
                 .get(ancestor)
                 .ok_or_else(|| facet_error("role token references an absent nominal ancestor"))?;
+            if abstract_players.contains(ancestor.id()) {
+                bindings.insert(format!(
+                    "_BoundVar[{prefix}{}]",
+                    ancestor.target_name().as_str()
+                ));
+            }
             bindings.insert(format!(
-                "_SubtypeBoundVar[{}]",
+                "_SubtypeBoundVar[{prefix}{}]",
                 ancestor.target_name().as_str()
             ));
         }
@@ -1344,6 +1583,11 @@ fn apply_multiplicity(
     match (multiplicity.container(), position, multiplicity.required()) {
         (ProjectedContainer::Scalar, _, true) => base,
         (ProjectedContainer::Scalar, _, false) => format!("{base} | None"),
+        (ProjectedContainer::Sequence, Position::Create, _)
+            if base.split(" | ").any(|ty| ty == "str") =>
+        {
+            format!("list[{base}] | tuple[{base}, ...]")
+        }
         (ProjectedContainer::Sequence, Position::Create, _) => format!("Sequence[{base}]"),
         (ProjectedContainer::Sequence, Position::Read, _) => format!("tuple[{base}, ...]"),
     }
@@ -1369,6 +1613,7 @@ fn scalar_type(tag: ValueTypeTag) -> &'static str {
         ValueTypeTag::DateTime | ValueTypeTag::DateTimeTz => "datetime",
         ValueTypeTag::Decimal => "Decimal",
         ValueTypeTag::Duration => "timedelta",
+        ValueTypeTag::Vector { .. } => "tuple[float, ...]",
     }
 }
 
@@ -1422,6 +1667,13 @@ fn validate_projection(projection: &RuntimeProjection) -> Result<(), Diagnostic>
         }
         emitted.insert(id.clone());
         register_name(&mut public, model.target_name().as_str(), "model")?;
+        if matches!(model.id().kind(), TypeKind::Entity | TypeKind::Relation) {
+            register_name(
+                &mut public,
+                &format!("{}Handle", model.target_name().as_str()),
+                "plan handle",
+            )?;
+        }
         if let Some(reference) = model.reference_read().target_name() {
             register_name(&mut public, reference.as_str(), "reference model")?;
         }
@@ -1564,9 +1816,9 @@ fn register_name(
 }
 
 fn facet_error(message: &'static str) -> Diagnostic {
-    invalid("python_emitter_facet_mismatch", message)
+    Diagnostic::new(ErrorCode::PYTHON_EMITTER_FACET_MISMATCH, message)
 }
 
 fn name_error(message: impl Into<String>) -> Diagnostic {
-    invalid("python_emitter_name_collision", message)
+    Diagnostic::new(ErrorCode::PYTHON_EMITTER_NAME_COLLISION, message)
 }

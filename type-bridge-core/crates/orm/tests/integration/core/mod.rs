@@ -1,13 +1,14 @@
 mod answer_limits;
 mod attributes;
+mod counted_rows;
 mod entities;
 mod filters;
+mod json_records;
 mod migration_assertion_v2;
 mod multivalue_attributes;
 mod mutations;
+mod optional_write_blocks;
 mod projected_batch_executor;
-mod query_v2;
-mod query_v2_parity;
 mod relation_roles;
 mod relations;
 mod schema_acceptance_v2;

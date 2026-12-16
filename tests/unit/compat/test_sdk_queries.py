@@ -33,7 +33,6 @@ comparator = _load_comparator()
 EVIDENCE_ONLY_SELECTED_CASES = {
     "sdk.diagnostic.all-workflows",
     "sdk.runtime.cancellation",
-    "sdk.runtime.explicit-close",
     "sdk.runtime.timeout-resource-limits",
 }
 FOUR_LIVE_PROFILE = "current_and_c_live_future_planned"
@@ -148,7 +147,7 @@ def _write_authority(root: Path, *, promoted: bool) -> None:
         "canonicalization": "typebridge.schema-canonical-json/v1",
         "digest": "a" * 64,
         "domain": "typebridge.schema.semantic",
-        "semantic_profile": "typedb-3.12.1/v1",
+        "semantic_profile": "typedb-3.13.6/v1",
     }
     projection_fingerprints = {}
     for index, binding in enumerate(comparator.REPORT_BINDINGS, start=11):
@@ -157,14 +156,14 @@ def _write_authority(root: Path, *, promoted: bool) -> None:
             "canonicalization": "typebridge.binding-projection/v1",
             "digest": f"{index:x}" * 64,
             "domain": "typebridge.binding.projection",
-            "semantic_profile": "typedb-3.12.1/v1",
+            "semantic_profile": "typedb-3.13.6/v1",
         }
     catalog = {
         "format": comparator.CATALOG_FORMAT,
         "fixture": {
             "id": "queries",
             "version": 2,
-            "semantic_profile": "typedb-3.12.1/v1",
+            "semantic_profile": "typedb-3.13.6/v1",
             "schema_path": comparator.SCHEMA_RELATIVE,
             "provider_schema_path": comparator.PROVIDER_SCHEMA_RELATIVE,
         },
@@ -190,7 +189,12 @@ def _valid_report(binding: str, contracts: Any) -> dict[str, Any]:
             {
                 "capability_id": contracts.cases[case_id]["capability"]["id"],
                 "case_id": case_id,
-                "observation": copy.deepcopy(contracts.observations[observation_ref]),
+                "observation": comparator._less_gaps(
+                    contracts,
+                    observation_ref,
+                    copy.deepcopy(contracts.observations[observation_ref]),
+                    binding,
+                ),
                 "outcome": "passed",
                 "proof_kind": proof_kind,
             }
@@ -218,7 +222,7 @@ def _valid_report(binding: str, contracts: Any) -> dict[str, Any]:
                 "sha256": contracts.schema.sha256,
             },
             "semantic_fingerprint": copy.deepcopy(contracts.semantic_fingerprint),
-            "semantic_profile": "typedb-3.12.1/v1",
+            "semantic_profile": "typedb-3.13.6/v1",
             "version": 2,
         },
         "format": comparator.REPORT_FORMAT,
@@ -289,7 +293,7 @@ def test_artifact_reports_pass_only_as_explicit_pending_manifest_promotions(
 
     summary = comparator.compare_reports(_write_reports(tmp_path, contracts))
 
-    assert len(summary["passed_proofs"]) == 34
+    assert len(summary["passed_proofs"]) == 33
     assert [promotion["case_id"] for promotion in summary["pending_manifest_promotions"]] == list(
         comparator.EXPECTED_MANIFEST_TRANSITION_CASES
     )
@@ -310,6 +314,73 @@ def test_artifact_reports_pass_only_as_explicit_pending_manifest_promotions(
     encoded = comparator.canonical_json_bytes(summary).decode()
     assert '"accepted":true' not in encoded
     assert "full_support" not in encoded
+
+
+def test_a_binding_gap_drops_the_field_for_its_bindings_only(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Rust cannot yet spell the page window; the other three still report it.
+    gap = {
+        "observation_ref": "terminals",
+        "path": "/page",
+        "bindings": ["rust"],
+        "reason": "Rust has no step window yet",
+    }
+    _write_authority(tmp_path, promoted=False)
+    journey_path = tmp_path / comparator.JOURNEY_RELATIVE
+    journey = json.loads(journey_path.read_text(encoding="utf-8"))
+    journey["binding_gaps"] = [gap]
+    _write_json(journey_path, journey)
+    monkeypatch.setattr(comparator, "ROOT", tmp_path)
+    contracts = comparator.load_contracts()
+
+    summary = comparator.compare_reports(_write_reports(tmp_path, contracts))
+
+    assert summary["binding_gaps"] == [gap]
+    rust = _valid_report("rust", contracts)
+    node = _valid_report("node", contracts)
+    terminals = [result for result in rust["results"] if result["case_id"] == "sdk.query.terminals"]
+    assert terminals and all("page" not in result["observation"] for result in terminals)
+    assert all(
+        "page" in result["observation"]
+        for result in node["results"]
+        if result["case_id"] == "sdk.query.terminals"
+    )
+
+    # A gapped binding that reports the field anyway no longer matches.
+    reports = {binding: _valid_report(binding, contracts) for binding in comparator.REPORT_BINDINGS}
+    reports["rust"] = node | {"binding": "rust"}
+    reports["rust"]["fixture"] = rust["fixture"]
+    with pytest.raises(comparator.ContractError, match="observation_mismatch"):
+        comparator.compare_reports(_write_report_values(tmp_path, reports))
+
+
+@pytest.mark.parametrize(
+    "gap",
+    [
+        {"observation_ref": "terminals", "path": "/total", "bindings": ["rust"], "reason": "r"},
+        {"observation_ref": "terminals", "path": "page", "bindings": ["rust"], "reason": "r"},
+        {"observation_ref": "terminals", "path": "", "bindings": [], "reason": "r"},
+        {"observation_ref": "terminals", "path": "", "bindings": ["kotlin"], "reason": "r"},
+        {"observation_ref": "terminals", "path": "", "bindings": ["c"], "reason": " "},
+        {"observation_ref": "unknown", "path": "", "bindings": ["c"], "reason": "r"},
+    ],
+)
+def test_a_binding_gap_must_name_a_journey_field_and_its_bindings(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    gap: dict[str, Any],
+) -> None:
+    _write_authority(tmp_path, promoted=False)
+    journey_path = tmp_path / comparator.JOURNEY_RELATIVE
+    journey = json.loads(journey_path.read_text(encoding="utf-8"))
+    journey["binding_gaps"] = [gap]
+    _write_json(journey_path, journey)
+    monkeypatch.setattr(comparator, "ROOT", tmp_path)
+
+    with pytest.raises(comparator.ContractError, match="invalid_binding_gap"):
+        comparator.load_contracts()
 
 
 def test_final_promoted_reports_have_no_pending_manifest_transition(

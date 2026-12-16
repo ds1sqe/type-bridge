@@ -7,6 +7,9 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[path = "../../../../tests/support/build_target.rs"]
+mod build_target;
+
 static STAGE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 struct Stage(PathBuf);
@@ -50,9 +53,8 @@ fn write_consumer(root: &Path, name: &str, source: &str) -> PathBuf {
     fs::write(
         root.join("Cargo.toml"),
         format!(
-            "[package]\nname = {name:?}\nversion = \"0.0.0\"\nedition = \"2024\"\npublish = false\n\n[dependencies]\ntype-bridge-orm = {{ path = {:?}, default-features = false }}\ntype-bridge-orm-derive = {{ path = {:?} }}\ntype-bridge-core-lib = {{ path = {:?} }}\n\n[workspace]\n",
+            "[package]\nname = {name:?}\nversion = \"0.0.0\"\nedition = \"2024\"\npublish = false\n\n[dependencies]\ntype-bridge-orm = {{ path = {:?}, default-features = false }}\ntype-bridge-core-lib = {{ path = {:?} }}\n\n[workspace]\n",
             crates.join("orm"),
-            crates.join("orm-derive"),
             crates.join("core"),
         ),
     )
@@ -68,8 +70,10 @@ fn cargo_check(manifest: &Path) -> Output {
         .arg(manifest)
         .env(
             "CARGO_TARGET_DIR",
-            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../target/generated_only_public_surface"),
+            build_target::test_build_target(
+                "generated_only_public_surface",
+                &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"),
+            ),
         )
         .output()
         .expect("external consumer cargo check starts")
@@ -154,30 +158,6 @@ fn main() {}
             "registry",
             "relation",
             "schema",
-        ],
-    );
-
-    assert_rejected(
-        &stage,
-        "removed-derive-macros",
-        r#"#[derive(type_bridge_orm_derive::TypeBridgeAttribute)]
-struct Name(String);
-
-#[derive(type_bridge_orm_derive::TypeBridgeEntity)]
-struct Person;
-
-#[derive(type_bridge_orm_derive::TypeBridgeRelation)]
-struct Membership;
-
-type_bridge_orm_derive::include_schema!("schema.tql");
-
-fn main() {}
-"#,
-        &[
-            "TypeBridgeAttribute",
-            "TypeBridgeEntity",
-            "TypeBridgeRelation",
-            "include_schema",
         ],
     );
 

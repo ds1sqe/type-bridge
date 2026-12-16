@@ -16,8 +16,10 @@ HARNESS = PRODUCER.parents[1] / "rust_acceptance.rs"
 
 def test_rust_projected_producer_uses_real_generated_projection_paths() -> None:
     source = PRODUCER.read_text()
-    assert "ProxyDatabase::connect" in source
-    assert "RemoteQueryResponseV2::new" in source
+    assert "SCHEMA.decode_snapshot(&bytes)" in source
+    assert "SCHEMA.encode_create(" in source
+    assert "ProxyExchange" not in source
+    assert "__legacy" not in source
     assert "SCHEMA.generated_projection_validator()" in source
     assert "foreign::Person" in source
     assert "create_new(true)" in source
@@ -27,17 +29,14 @@ def test_rust_projected_producer_uses_real_generated_projection_paths() -> None:
 
 def test_rust_projected_foreign_fence_is_derived_from_runtime_diagnostics() -> None:
     source = PRODUCER.read_text()
-    assert "foreign::CounterCreate::new" in source
+    assert "foreign::Counter::new" in source
     assert "ProjectedCreate::try_new" in source
     assert ".validate_for(local)" in source
-    assert "claimed.decode(&response)" in source
-    assert "ProjectedQueryOrigin::remote_unbound()" in source
-    assert "materialize_borrowed_with_budget" in source
-    assert "thing.validate_for(local)" in source
+    assert "SCHEMA.decode_attribute::<Identifier>(&foreign_record)" in source
     assert '"category": hydrated.foreign_fence.construction.category().as_str()' in source
     assert '"code": hydrated.foreign_fence.construction.code().as_str()' in source
     assert '"category": hydrated.foreign_fence.hydration.category().as_str()' in source
-    assert '"code": hydrated.foreign_fence.hydration.code().as_str()' in source
+    assert '"code": hydrated.foreign_fence.hydration.code(),' in source
     assert "generated_token_package_mismatch" not in source
     assert "SdkExecutionDiagnostic::generated_token_package_mismatch" not in source
     assert "ProjectedThing::try_new" not in source
@@ -59,7 +58,7 @@ def test_rust_projected_harness_proves_nominal_foreign_fence_and_canonical_repor
     negative = NEGATIVE.read_text()
     harness = HARNESS.read_text()
     assert "foreign::PersonRef" in negative
-    assert "generated::PlainActivityCreate" in negative
+    assert "generated::PlainActivity::new" in negative
     assert "foreign::Person" in negative and "generated::Person" in negative
     assert "generated_rust_projected_parity_producer" in harness
     assert "_load_report" in harness

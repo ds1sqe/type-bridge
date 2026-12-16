@@ -46,8 +46,8 @@ def ensure_supported(driver: str, server: str) -> None:
     decision is entirely core's.
 
     Args:
-        driver: Installed driver version string (e.g. ``"3.11.5"``).
-        server: Detected server version string (e.g. ``"3.11.5"``).
+        driver: Installed driver version string (e.g. ``"3.16.0-rc0"``).
+        server: Detected server version string (e.g. ``"3.16.0-rc0"``).
 
     Raises:
         UnsupportedVersionError: When the pair is below the admission floor or crosses
@@ -57,41 +57,31 @@ def ensure_supported(driver: str, server: str) -> None:
     try:
         _check_supported(driver, server)
     except type_bridge_core.VersionError as exc:
-        raise UnsupportedVersionError(str(exc)) from exc
+        raise UnsupportedVersionError(exc.message, exc.code, exc.category) from exc
 
 
 def ensure_runtime_supported(server: str) -> None:
     """Check the embedded runtime's version admission for the detected server.
 
-    Every TypeBridge transaction executes through the Rust runtime's own
-    typedb-driver, and the default build embeds drivers covering the full
-    measured lines (3.11–3.14; confirmed 3.12, 3.13 and 3.14 servers normally
-    negotiate embedded band 9, with band 8 retained for discovery/fallback).
-    Newer versions are admitted using the newest measured assumptions and
-    are not tested or supported by this TypeBridge release. The runtime emits
-    one warning per connection to a newer line. Core makes
-    the decision using band-set intersection —
-    the band set is derived from the compiled features in the Rust runtime
-    (``check_server_supported`` reads them directly), so any admitted server
-    is accepted by the default build.  This wrapper only reframes the failure
-    — the "install a different typedb-driver" remediation does not apply to a
-    driver compiled into the wheel.
+    TypeBridge 3.0 embeds one driver and supports only TypeDB 3.16 from
+    ``3.16.0-rc0``. Connections refuse older servers. Newer lines are
+    untested and unsupported. The runtime admits them with one warning
+    per connection. Installing a different Python driver does not change
+    the embedded driver.
 
     Args:
         server: Detected server version string.
 
     Raises:
         UnsupportedVersionError: When the server is below the admission floor
-            or (in a non-default single-band build) its band is not compiled in.
-            The message names the admission floor and gives wheel-appropriate
-            remediation.
+            or the embedded driver cannot serve it.
     """
     try:
         _check_server_supported(server)
     except type_bridge_core.VersionError as exc:
         min_v = min_supported_version()
         raise UnsupportedVersionError(
-            f"TypeBridge's embedded runtime does not support server {server}: {exc} "
+            f"TypeBridge's embedded runtime does not support server {server}: {exc.message} "
             f"(minimum admitted version {min_v}; use a type-bridge release "
             f"with a compatible embedded protocol driver)"
         ) from exc

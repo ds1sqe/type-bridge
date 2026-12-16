@@ -1,23 +1,16 @@
 """TypeDB driver compatibility helpers.
 
-This module re-exports the TypeDB driver components so users can import everything
-from type_bridge instead of mixing imports from typedb.driver.
-
-Example:
-    from type_bridge import Database, Credentials, TypeDB
-
-    # Instead of:
-    # from typedb.driver import Credentials, TypeDB
-    # from type_bridge import Database
+Import driver-specific types from this module when using the optional Python driver.
 """
 
 from __future__ import annotations
 
 import importlib.metadata
 import os
+import re
 import sys
 from enum import Enum
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Never
 
 import type_bridge_core as _core
 
@@ -32,7 +25,7 @@ _MISSING_DRIVER_MESSAGE = (
 )
 
 if TYPE_CHECKING:
-    from typedb.driver import Credentials, DriverOptions, TypeDB
+    from typedb.driver import Credentials, DriverOptions, DriverTlsConfig, TypeDB
 
     class TransactionType(Enum):
         """Stable static surface for the optional driver's transaction enum."""
@@ -46,23 +39,23 @@ else:
     except ModuleNotFoundError:
 
         class TransactionType(Enum):
-            """Rust-safe fallback transaction type for the default backend."""
+            """Native transaction type when the external Python driver is unavailable."""
 
             READ = "read"
             WRITE = "write"
             SCHEMA = "schema"
 
         class _UnavailableDriverClass:
-            def __init__(self, *args: Any, **kwargs: Any) -> None:
+            def __init__(self, *args: object, **kwargs: object) -> None:
                 del args, kwargs
                 raise_missing_typedb_driver()
 
-            def __getattr__(self, name: str) -> Any:
+            def __getattr__(self, name: str) -> Never:
                 del name
                 raise_missing_typedb_driver()
 
         class _UnavailableTypeDB:
-            def __getattr__(self, name: str) -> Any:
+            def __getattr__(self, name: str) -> Never:
                 del name
                 raise_missing_typedb_driver()
 
@@ -71,18 +64,18 @@ else:
         TypeDB = _UnavailableTypeDB()
 
 
-def raise_missing_typedb_driver() -> None:
+def raise_missing_typedb_driver() -> Never:
     """Raise the optional-driver error for direct Python driver use."""
     raise ImportError(_MISSING_DRIVER_MESSAGE)
 
 
-def _load_tls_config() -> Any:
+def _load_tls_config() -> type[DriverTlsConfig]:
     """Import and return ``DriverTlsConfig`` from a supported typedb driver.
 
     Isolated so tests can patch ``type_bridge.typedb_driver._load_tls_config``
-    without needing a real band-8/band-9 driver installed.
+    without needing a real driver installed.
     """
-    from typedb.driver import DriverTlsConfig  # type: ignore[attr-defined]
+    from typedb.driver import DriverTlsConfig
 
     return DriverTlsConfig
 
@@ -92,17 +85,17 @@ def _ensure_driver_interpreter_supported(installed: str) -> int | None:
 
     Driver metadata import can succeed even when its bundled native library is
     incompatible with the running interpreter. Keep this check ahead of every
-    native constructor so a manually installed 3.11 wheel cannot crash
-    CPython 3.14 before TypeBridge can report the supported band-9 driver path.
+    native constructor so a manually installed retired wheel cannot crash
+    CPython 3.14 before TypeBridge can report the supported driver line.
     """
     import type_bridge.version as _version  # local import avoids circular dependency
 
     driver_band = _version.band(installed)
-    if sys.version_info >= (3, 14) and driver_band != 9:
+    if sys.version_info >= (3, 14) and driver_band != 10:
         raise _version.UnsupportedVersionError(
             f"Installed typedb-driver {installed!r} has no compatible native wheel "
             "for CPython 3.14. Install `type-bridge[typedb-driver]` "
-            "(a band-9 driver line) and target TypeDB 3.12, 3.13 or 3.14."
+            "(the 3.16 driver line) and target TypeDB 3.16 or newer."
         )
     return driver_band
 
@@ -124,10 +117,10 @@ def create_driver_options(
     *,
     tls_root_ca: str | os.PathLike[str] | None = None,
 ) -> DriverOptions:
-    """Create TypeDB driver options for the retained driver lines.
+    """Create TypeDB driver options for TypeDB 3.16.
 
     The same band map that drives the version gate drives option construction.
-    Supported 3.11, 3.12, 3.13 and 3.14 drivers all use the positional
+    Supported 3.16 drivers use the positional
     ``DriverOptions(tls_config)`` form.
 
     Args:
@@ -148,9 +141,7 @@ def create_driver_options(
     root_ca_path = None if tls_root_ca is None else _root_ca_path(tls_root_ca)
 
     installed = driver_version()
-    b = _ensure_driver_interpreter_supported(installed)
-
-    if b in (8, 9):
+    if _ensure_driver_interpreter_supported(installed) == 10:
         driver_tls_config = _load_tls_config()
         if root_ca_path is not None:
             tls_config = driver_tls_config.enabled_with_root_ca(root_ca_path)
@@ -166,8 +157,8 @@ def create_driver_options(
     max_l = _version.max_supported_line()
     if sys.version_info >= (3, 14):
         remediation = (
-            "Install `type-bridge[typedb-driver]` (a band-9 driver line on "
-            "CPython 3.14) and target TypeDB 3.12, 3.13 or 3.14."
+            "Install `type-bridge[typedb-driver]` (the 3.16 driver line on "
+            "CPython 3.14) and target TypeDB 3.16 or newer."
         )
     else:
         remediation = (
@@ -185,32 +176,36 @@ def driver_version() -> str:
     """Return the installed typedb-driver package version.
 
     This is the one version fact Python computes itself: a Python-runtime
-    metadata query that Rust cannot observe.  The result matches whatever
-    ``typedb-driver`` release is installed in the current environment.
+    metadata query that Rust cannot observe.  The result names whatever
+    ``typedb-driver`` release is installed in the current environment, with a
+    PEP 440 pre-release (``3.16.0rc0``) spelled as the SemVer pre-release the
+    version gate reads (``3.16.0-rc0``).
     """
-    return importlib.metadata.version("typedb-driver")
+    return _semver_spelling(importlib.metadata.version("typedb-driver"))
+
+
+_PEP440_PRERELEASE = re.compile(r"^(\d+\.\d+\.\d+)(a|b|rc)(\d+)$")
+
+
+def _semver_spelling(version: str) -> str:
+    match = _PEP440_PRERELEASE.fullmatch(version)
+    return version if match is None else f"{match[1]}-{match[2]}{match[3]}"
 
 
 def embedded_driver_version() -> str:
     """Return the typedb-driver version compiled into the Rust runtime.
 
-    Every ORM transaction executes through the embedded Rust drivers; their
-    accepted-band set is gated independently of the optional installed Python
-    driver. The latter is consulted only for direct ``typedb.driver`` access.
-    Delegates to ``type_bridge_core.embedded_driver_version``.
-
-    Returns the band-8 (3.11.x) pin for back-compat.  Use
-    :func:`embedded_driver_versions` to get all compiled-in bands.
+    ORM transactions use the embedded Rust driver. The optional Python
+    driver is used only for direct ``typedb.driver`` access.
     """
     return _core.embedded_driver_version()
 
 
 def embedded_driver_versions() -> dict[int, str]:
-    """Return all driver versions compiled into the Rust runtime, keyed by band.
+    """Return the embedded driver version keyed by protocol band.
 
     Delegates to ``type_bridge_core.embedded_driver_versions``.  The default
-    build returns ``{8: "3.11.5", 9: "3.14.0"}``; a
-    single-band build returns only the one entry for its compiled band.
+    build returns ``{10: "3.16.0-rc0"}``.
     """
     return _core.embedded_driver_versions()
 

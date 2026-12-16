@@ -18,9 +18,8 @@ use type_bridge_schema::{
     managed_schema_state,
 };
 use type_bridge_schema_migration::{
-    MigrationDriftFinding, MigrationHistoryGraph, SchemaMigrationDraft,
-    VerifiedSchemaMigrationManifest, build_verified_manifest, typedb_3_12_1_profile,
-    verify_migration_state,
+    MigrationDriftFinding, MigrationHistoryGraph, MigrationProfile, SchemaMigrationDraft,
+    VerifiedSchemaMigrationManifest, build_verified_manifest, verify_migration_state,
 };
 
 fn migration_id(name: &str) -> MigrationId {
@@ -64,7 +63,10 @@ fn declared(labels: &[&str]) -> DeclaredSchema {
 }
 
 fn capabilities() -> CapabilitySet {
-    let mut capabilities = typedb_3_12_1_profile().required_capabilities.clone();
+    let mut capabilities = MigrationProfile::Typedb3_13_6
+        .profile()
+        .required_capabilities
+        .clone();
     for capability in BUILTIN_SCHEMA_CAPABILITY_IDS {
         capabilities.insert(CapabilityId::new(*capability).expect("builtin capability"));
     }
@@ -81,7 +83,7 @@ fn capabilities() -> CapabilitySet {
 fn context() -> ManagedDeltaContext {
     ManagedDeltaContext::new(
         ManagedScopeId::new("example-schema").expect("fixture scope"),
-        SemanticProfileId::new("typedb-3.12.1/v1").expect("fixture profile"),
+        SemanticProfileId::new("typedb-3.13.6/v1").expect("fixture profile"),
         capabilities(),
     )
 }

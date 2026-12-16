@@ -10,20 +10,23 @@ CLI rather than assemble these contracts directly.
 
 ```toml
 [dependencies]
-type-bridge-schema-migration = "2.3.4"
+type-bridge-schema-migration = "3.0.0"
 ```
 
 Start with the verified manifest and plan builders in the
-[crate API](https://docs.rs/type-bridge-schema-migration/2.3.4). Execute only a
+[crate API](https://docs.rs/type-bridge-schema-migration/3.0.0). Execute only a
 verified plan under the matching managed scope and lowering profile; use
 [`type-bridge-schema-migration-typedb`](https://crates.io/crates/type-bridge-schema-migration-typedb)
 for the TypeDB-backed provider.
 
 This crate has no optional features. It is released in lockstep with TypeBridge
-2.3.4 and requires Rust 1.88+. The shipped lowering profiles are pinned to TypeDB
-3.12.1 and 3.13.6, which share one rule set; the wider runtime supports TypeDB
-3.11.x–3.14.x where capabilities allow.
+3.0.0 and requires Rust 1.88+. The active profile is `typedb-3.13.6/v1`.
+The retired `typedb-3.12.1/v1` profile shares its lowering rules and only
+replays recorded history.
+
+TypeBridge 3.0 supports only TypeDB 3.16, starting with `3.16.0-rc0`.
+Older servers are unsupported and refused at connect.
 
 [Repository](https://github.com/ds1sqe/type-bridge) ·
-[API documentation](https://docs.rs/type-bridge-schema-migration/2.3.4) ·
+[API documentation](https://docs.rs/type-bridge-schema-migration/3.0.0) ·
 [MIT license](https://github.com/ds1sqe/type-bridge/blob/master/LICENSE)

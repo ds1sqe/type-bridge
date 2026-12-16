@@ -39,7 +39,6 @@ def _evidence(binding: str = "rust") -> dict[str, Any]:
         "round_trip": True,
         "foreign_schema_code": "projected_record_schema_mismatch",
         "direct_remote_equal": True,
-        "detached_mutation_code": "projected_snapshot_detached",
         "serialization_cancellation": {
             "code": "projected_codec_cancelled",
             "partial_output": False,
@@ -132,13 +131,11 @@ def composition_inputs(tmp_path: Path, binding: str = "rust") -> dict[str, Path]
     }
     live = {
         "binding": binding,
-        "detached_mutation_code": "projected_snapshot_detached",
         "direct_remote_equal": True,
         "entity_snapshot_b64": base64.b64encode(b"entity").decode(),
         "format": assembler.LIVE_FORMAT,
         "relation_snapshot_b64": base64.b64encode(b"relation").decode(),
         "remote_exchange_count": 1,
-        "rebound_mutation": True,
     }
     cleanup = {
         "binding": binding,

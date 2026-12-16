@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use granit_parser::{Event, Parser, Placement, ScalarStyle, Span, StructureStyle};
-use type_bridge_contract::diagnostic::DiagnosticCategory;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::schema::{
     DocumentFingerprint, DocumentId, SchemaDiagnostic, SchemaDiagnostics, SourceSpan,
 };
@@ -52,7 +52,7 @@ pub(crate) fn parse_document_with_limits(
 ) -> Result<SchemaDocument, SchemaDiagnostics> {
     if source.len() > limits.max_document_bytes() {
         return Err(resource_diagnostic(
-            "schema_document_size_limit",
+            ErrorCode::SCHEMA_DOCUMENT_SIZE_LIMIT,
             format!(
                 "schema document `{}` exceeds the limit of {} bytes",
                 id.as_str(),
@@ -71,8 +71,7 @@ pub(crate) fn parse_document_with_limits(
     for item in Parser::new_from_str(&source) {
         let (event, span) = item.map_err(|error| {
             diagnostic(
-                DiagnosticCategory::InvalidContract,
-                "malformed_yaml",
+                ErrorCode::MALFORMED_YAML,
                 format!("invalid YAML in `{}`: {}", id.as_str(), error.info()),
                 None,
             )
@@ -80,21 +79,19 @@ pub(crate) fn parse_document_with_limits(
         let source_span = source_span(&id, &span)?;
 
         match event {
-            Event::Nothing | Event::StreamStart | Event::StreamEnd | Event::DocumentEnd => {}
+            Event::StreamStart | Event::StreamEnd | Event::DocumentEnd => {}
             Event::DocumentStart(_, version) => {
                 document_count += 1;
                 if document_count > 1 {
                     return Err(diagnostic(
-                        DiagnosticCategory::InvalidContract,
-                        "multiple_yaml_documents",
+                        ErrorCode::MULTIPLE_YAML_DOCUMENTS,
                         "a schema source must contain exactly one YAML document",
                         Some(source_span),
                     ));
                 }
                 if version.is_some() {
                     return Err(diagnostic(
-                        DiagnosticCategory::InvalidContract,
-                        "yaml_directive_not_supported",
+                        ErrorCode::YAML_DIRECTIVE_NOT_SUPPORTED,
                         "YAML directives are not supported by schema documents",
                         Some(source_span),
                     ));
@@ -102,8 +99,7 @@ pub(crate) fn parse_document_with_limits(
             }
             Event::Alias(_) => {
                 return Err(diagnostic(
-                    DiagnosticCategory::InvalidContract,
-                    "yaml_alias_not_supported",
+                    ErrorCode::YAML_ALIAS_NOT_SUPPORTED,
                     "YAML aliases are not supported by schema documents",
                     Some(source_span),
                 ));
@@ -117,8 +113,7 @@ pub(crate) fn parse_document_with_limits(
                 reject_anchor_or_tag(anchor, tag.is_some(), source_span.clone())?;
                 let raw = span.slice(&source).ok_or_else(|| {
                     diagnostic(
-                        DiagnosticCategory::Integrity,
-                        "yaml_source_span_unavailable",
+                        ErrorCode::YAML_SOURCE_SPAN_UNAVAILABLE,
                         "the YAML parser did not retain a stable scalar source span",
                         Some(source_span.clone()),
                     )
@@ -146,13 +141,20 @@ pub(crate) fn parse_document_with_limits(
                 });
             }
             Event::MappingEnd => structural.push(StructuralEvent::MappingEnd(source_span)),
+            // Event is non-exhaustive; an event this parser does not model must not be skipped.
+            _ => {
+                return Err(diagnostic(
+                    ErrorCode::YAML_EVENT_NOT_SUPPORTED,
+                    "the YAML source contains a construct schema documents do not support",
+                    Some(source_span),
+                ));
+            }
         }
     }
 
     if document_count == 0 {
         return Err(diagnostic(
-            DiagnosticCategory::InvalidContract,
-            "empty_yaml_document",
+            ErrorCode::EMPTY_YAML_DOCUMENT,
             "a schema source must contain one YAML document",
             None,
         ));
@@ -162,8 +164,7 @@ pub(crate) fn parse_document_with_limits(
     let root = cursor.parse_node(1, false)?;
     if cursor.index != cursor.events.len() {
         return Err(diagnostic(
-            DiagnosticCategory::InvalidContract,
-            "trailing_yaml_content",
+            ErrorCode::TRAILING_YAML_CONTENT,
             "unexpected structural content follows the root YAML node",
             Some(cursor.events[cursor.index].span().clone()),
         ));
@@ -173,8 +174,7 @@ pub(crate) fn parse_document_with_limits(
         YamlNode::Mapping(mapping) => mapping,
         other => {
             return Err(diagnostic(
-                DiagnosticCategory::InvalidContract,
-                "yaml_root_not_mapping",
+                ErrorCode::YAML_ROOT_NOT_MAPPING,
                 "the schema document root must be a mapping",
                 Some(other.span().clone()),
             ));
@@ -208,8 +208,7 @@ impl Cursor {
     ) -> Result<YamlNode, SchemaDiagnostics> {
         let current = self.events.get(self.index).cloned().ok_or_else(|| {
             diagnostic(
-                DiagnosticCategory::InvalidContract,
-                "unexpected_yaml_end",
+                ErrorCode::UNEXPECTED_YAML_END,
                 "unexpected end of YAML structure",
                 None,
             )
@@ -217,7 +216,7 @@ impl Cursor {
 
         if depth > self.limits.max_depth() {
             return Err(resource_diagnostic(
-                "schema_yaml_depth_limit",
+                ErrorCode::SCHEMA_YAML_DEPTH_LIMIT,
                 format!(
                     "YAML nesting exceeds the limit of {}",
                     self.limits.max_depth()
@@ -227,14 +226,14 @@ impl Cursor {
         }
         self.nodes = self.nodes.checked_add(1).ok_or_else(|| {
             resource_diagnostic(
-                "schema_yaml_node_limit",
+                ErrorCode::SCHEMA_YAML_NODE_LIMIT,
                 "YAML node count overflowed",
                 Some(current.span().clone()),
             )
         })?;
         if self.nodes > self.limits.max_nodes() {
             return Err(resource_diagnostic(
-                "schema_yaml_node_limit",
+                ErrorCode::SCHEMA_YAML_NODE_LIMIT,
                 format!(
                     "YAML node count exceeds the limit of {}",
                     self.limits.max_nodes()
@@ -253,7 +252,7 @@ impl Cursor {
                 self.index += 1;
                 if raw.len() > self.limits.max_scalar_source_bytes() {
                     return Err(resource_diagnostic(
-                        "schema_yaml_scalar_limit",
+                        ErrorCode::SCHEMA_YAML_SCALAR_LIMIT,
                         format!(
                             "YAML scalar source token exceeds the limit of {} bytes",
                             self.limits.max_scalar_source_bytes()
@@ -263,8 +262,7 @@ impl Cursor {
                 }
                 if style == YamlScalarStyle::Plain && ambiguous_plain_scalar(&value) {
                     return Err(diagnostic(
-                        DiagnosticCategory::InvalidContract,
-                        "ambiguous_plain_yaml_scalar",
+                        ErrorCode::AMBIGUOUS_PLAIN_YAML_SCALAR,
                         format!(
                             "plain scalar `{value}` is ambiguous; quote it to preserve string semantics"
                         ),
@@ -273,8 +271,7 @@ impl Cursor {
                 }
                 if mapping_key && value == "<<" {
                     return Err(diagnostic(
-                        DiagnosticCategory::InvalidContract,
-                        "yaml_merge_key_not_supported",
+                        ErrorCode::YAML_MERGE_KEY_NOT_SUPPORTED,
                         "YAML merge keys are not supported by schema documents",
                         Some(span),
                     ));
@@ -297,8 +294,7 @@ impl Cursor {
                         Some(_) => items.push(self.parse_node(depth + 1, false)?),
                         None => {
                             return Err(diagnostic(
-                                DiagnosticCategory::InvalidContract,
-                                "unterminated_yaml_sequence",
+                                ErrorCode::UNTERMINATED_YAML_SEQUENCE,
                                 "YAML sequence has no closing event",
                                 Some(span),
                             ));
@@ -326,8 +322,7 @@ impl Cursor {
                                 YamlNode::Scalar(key) => key,
                                 other => {
                                     return Err(diagnostic(
-                                        DiagnosticCategory::InvalidContract,
-                                        "non_string_yaml_key",
+                                        ErrorCode::NON_STRING_YAML_KEY,
                                         "schema document mapping keys must be strings",
                                         Some(other.span().clone()),
                                     ));
@@ -335,8 +330,7 @@ impl Cursor {
                             };
                             if let Some(first) = keys.get(key.value()) {
                                 return Err(diagnostic_with_related(
-                                    DiagnosticCategory::InvalidContract,
-                                    "duplicate_yaml_key",
+                                    ErrorCode::DUPLICATE_YAML_KEY,
                                     format!("YAML mapping key `{}` is duplicated", key.value()),
                                     key.span().clone(),
                                     first.clone(),
@@ -349,8 +343,7 @@ impl Cursor {
                         }
                         None => {
                             return Err(diagnostic(
-                                DiagnosticCategory::InvalidContract,
-                                "unterminated_yaml_mapping",
+                                ErrorCode::UNTERMINATED_YAML_MAPPING,
                                 "YAML mapping has no closing event",
                                 Some(span),
                             ));
@@ -360,8 +353,7 @@ impl Cursor {
             }
             StructuralEvent::SequenceEnd(span) | StructuralEvent::MappingEnd(span) => {
                 Err(diagnostic(
-                    DiagnosticCategory::InvalidContract,
-                    "unexpected_yaml_collection_end",
+                    ErrorCode::UNEXPECTED_YAML_COLLECTION_END,
                     "unexpected YAML collection closing event",
                     Some(span),
                 ))
@@ -373,8 +365,7 @@ impl Cursor {
 fn source_span(id: &DocumentId, span: &Span) -> Result<SourceSpan, SchemaDiagnostics> {
     let range = span.byte_range().ok_or_else(|| {
         diagnostic(
-            DiagnosticCategory::Integrity,
-            "yaml_source_span_unavailable",
+            ErrorCode::YAML_SOURCE_SPAN_UNAVAILABLE,
             "the YAML parser did not retain stable byte offsets",
             None,
         )
@@ -411,16 +402,14 @@ fn reject_anchor_or_tag(
 ) -> Result<(), SchemaDiagnostics> {
     if anchor != 0 {
         return Err(diagnostic(
-            DiagnosticCategory::InvalidContract,
-            "yaml_anchor_not_supported",
+            ErrorCode::YAML_ANCHOR_NOT_SUPPORTED,
             "YAML anchors are not supported by schema documents",
             Some(span),
         ));
     }
     if has_tag {
         return Err(diagnostic(
-            DiagnosticCategory::InvalidContract,
-            "yaml_tag_not_supported",
+            ErrorCode::YAML_TAG_NOT_SUPPORTED,
             "YAML tags are not supported by schema documents",
             Some(span),
         ));
@@ -474,7 +463,8 @@ fn comment_placement(placement: Placement) -> CommentPlacement {
     match placement {
         Placement::Above => CommentPlacement::Above,
         Placement::Right => CommentPlacement::Right,
-        Placement::Free => CommentPlacement::Free,
         Placement::Last => CommentPlacement::Last,
+        // Placement is non-exhaustive; an unknown kind has no obvious neighbour.
+        _ => CommentPlacement::Free,
     }
 }

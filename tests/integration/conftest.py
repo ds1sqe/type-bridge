@@ -12,7 +12,8 @@ from tests.utils.typedb_lifecycle import (
     start_typedb_container,
     stop_typedb_container,
 )
-from type_bridge import Credentials, Database, TypeDB, create_driver_options
+from type_bridge import Database
+from type_bridge.typedb_driver import Credentials, TypeDB, create_driver_options
 
 
 def _database(database: str) -> Database:
@@ -62,8 +63,6 @@ def typedb_driver(docker_typedb):
         ConnectionError: If TypeDB server is not running
     """
     try:
-        # Address passed positionally: the band-8 driver renamed the keyword
-        # (address -> addresses); the positional form works on every band.
         driver = TypeDB.driver(
             TEST_DB_ADDRESS,
             credentials=Credentials(username="admin", password="password"),

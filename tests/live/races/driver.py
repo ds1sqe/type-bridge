@@ -1,20 +1,20 @@
-"""Race staged plans from separate processes on a live TypeDB (#253).
+"""Race staged statements from separate processes on a live TypeDB (#253).
 
 Each racer is a `spawn` process with its own connection and staged
-transaction. It builds its plans, stages them, waits on a barrier with the
-other racers, and then commits. A staged transaction opens nothing until
+block. It builds its statements, stages them, waits on a barrier with the
+other racers, and then commits. A staged block opens nothing until
 commit, so the barrier releases three commits that overlap on the server.
 When the host is slow they can still run one after another; every scenario
 accepts the serial outcome too and checks its invariant on the final state.
 
-The plans use hand-made tokens for the schema in `workspace/` and a
-query-only authority over the workspace's declared schema, which
-`type-bridge schema export-declared` writes.
+The statements are step values of `race_models`, the package
+`type-bridge schema generate` writes for the schema in `workspace/`; the
+test puts it on `sys.path`, and spawned racers inherit that path.
 """
 
 from __future__ import annotations
 
-import json
+import importlib
 import multiprocessing
 import os
 import subprocess
@@ -22,27 +22,29 @@ import threading
 import time
 import uuid
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from multiprocessing.synchronize import Barrier
 from pathlib import Path
 from queue import Empty
+from types import ModuleType
 from typing import Any, Protocol
 
-from type_bridge_core import PyRustDatabase, QueryV2Authority, query_v2_query_only_authority
+from type_bridge_core import PyDatabase
 
-from type_bridge.plan import Count, Matched, Plan
+from type_bridge import TypeBridgeError
+from type_bridge.session import Database
+from type_bridge.steps import Plan, ReadPlan, StepConnection
 
 WORKSPACE = Path(__file__).parent / "workspace"
-SCOPE = "live-races"
 PROCESSES = 3
 DEFAULT_ROUNDS = 5
 BARRIER_SECONDS = 120.0
 RESULT_SECONDS = 300.0
 
 # The workspace schema as TypeDB receives it. It must match
-# workspace/schema/fragments/races.yaml: the query-only authority trusts
-# that declaration and does not check the live schema.
+# workspace/schema/fragments/races.yaml: the generated package trusts that
+# declaration and does not check the live schema.
 SCHEMA_TYPEQL = """define
 attribute item-id, value string; attribute stock, value integer; attribute price, value integer;
 attribute account-id, value string; attribute balance, value integer;
@@ -70,20 +72,18 @@ def rounds(environ: Mapping[str, str]) -> int:
 
 @dataclass(frozen=True)
 class Target:
-    """One live TypeDB database and the declared schema its racers trust."""
+    """One live TypeDB database."""
 
     address: str
     http_port: int
     database: str
-    declared: bytes
-    profile: str
 
 
 @dataclass(frozen=True)
 class Outcome:
     """One racer's commit, as plain data that crosses the process boundary.
 
-    `kind` is `committed` (with each staged plan's matched count),
+    `kind` is `committed` (with each staged statement's matched count),
     `conflict` (CommitConflict), `rejected` (CommitRejected or a typed
     query-phase failure), `unknown` (CommitOutcomeUnknown) or `error`.
     """
@@ -112,7 +112,7 @@ class _Failure(Protocol):
 
 def classify(error: BaseException) -> Outcome:
     """Map an SDK commit error to an Outcome by its class and typed failure."""
-    from type_bridge.failure import CommitConflict, CommitOutcomeUnknown, CommitRejected
+    from type_bridge import CommitConflict, CommitOutcomeUnknown, CommitRejected
 
     failure: _Failure | None = getattr(error, "failure", None)
     if isinstance(error, CommitOutcomeUnknown):
@@ -128,7 +128,7 @@ def classify(error: BaseException) -> Outcome:
         code=failure.code if failure is not None else None,
         phase=failure.phase if failure is not None else None,
         error_class=type(error).__name__,
-        retry_safe=failure.retry_safe if failure is not None else None,
+        retry_safe=getattr(error, "retry_safe", None),
         detail=f"{type(error).__name__}: {error}",
     )
 
@@ -139,146 +139,95 @@ def tally(outcomes: Iterable[Outcome]) -> Counter[str]:
 
 
 def winners(outcomes: Iterable[Outcome]) -> int:
-    """Racers that committed and whose first plan matched."""
+    """Racers that committed and whose first statement matched."""
     return sum(1 for o in outcomes if o.kind == "committed" and o.matched and o.matched[0] > 0)
 
 
-# ------------------------------------------------------------------ tokens
-# The generated token shapes, hand-made for the workspace schema.
+# -------------------------------------------------------------- statements
 
 
-def _model(kind: str, label: str) -> type[Any]:
-    name = label.title().replace("-", "")
-    return type(name, (), {"__type_id__": json.dumps({"kind": kind, "label": label})})
+def models() -> ModuleType:
+    """The generated `race_models` package."""
+    return importlib.import_module("race_models")
 
 
-Item = _model("entity", "item")
-Account = _model("entity", "account")
-Doctor = _model("entity", "doctor")
-Shift = _model("entity", "shift")
-Purchase = _model("relation", "purchase")
-Assignment = _model("relation", "assignment")
-
-
-@dataclass(frozen=True)
-class _Token:
-    owner: type[Any]
-    fact: Mapping[str, object]
-
-
-def _field(owner: type[Any], attribute: str) -> _Token:
-    return _Token(owner, {"id": {"owner": json.loads(owner.__type_id__), "attribute": attribute}})
-
-
-def _role(owner: type[Any], relation: str, label: str) -> _Token:
-    return _Token(owner, {"role": {"declaring_relation": relation, "label": label}})
-
-
-# ------------------------------------------------------------------- plans
-
-
-def purchase(authority: QueryV2Authority, order: str, account: str) -> Plan:
-    """The one-query purchase of item I1: stock and balance checked and taken."""
-    plan = Plan.builder()
-    item = plan.exact(Item)
-    buyer = plan.exact(Account)
-    stock = plan.field(item, _field(Item, "stock"))
-    price = plan.field(item, _field(Item, "price"))
-    balance = plan.field(buyer, _field(Account, "balance"))
-    plan.where_(plan.field(item, _field(Item, "item-id")).eq("I1"))
-    plan.where_(plan.field(buyer, _field(Account, "account-id")).eq(account))
-    plan.where_(stock.gt(0)).where_(balance.ge(price))
-    plan.update(item, _field(Item, "stock"), plan.let_("next_stock", stock - 1))
-    plan.update(buyer, _field(Account, "balance"), plan.let_("next_balance", balance - price))
-    (
-        plan.insert(Purchase)
-        .field(_field(Purchase, "order-id"), order)
-        .player(_role(Purchase, "purchase", "buyer"), buyer)
-        .player(_role(Purchase, "purchase", "item"), item)
+def purchase(order: str, account: str) -> Plan[int]:
+    """The one-statement purchase of item I1: stock and balance checked and taken."""
+    m = models()
+    item = m.Item.exact().where(m.Item.item_id == "I1", m.Item.stock > 0)
+    buyer = m.Account.exact().where(
+        m.Account.account_id == account, m.Account.balance >= item.price
     )
-    return plan.build(authority)
+    return m.plan(
+        item,
+        buyer,
+        item.set(stock=item.stock - 1),
+        buyer.set(balance=buyer.balance - item.price),
+        m.Purchase.insert(order_id=order, buyer=buyer, item=item),
+    ).count()
 
 
-def off_call(authority: QueryV2Authority, doctor: str, colleague: str, *, touch: bool) -> Plan:
+def off_call(doctor: str, colleague: str, *, touch: bool) -> Plan[int]:
     """Take `doctor` off call while `colleague` is on call.
 
     The check reads the colleague's on-call ownership and writes nothing
-    there, so concurrent racers write-skew. With `touch` the plan also
+    there, so concurrent racers write-skew. With `touch` the statement also
     rewrites that ownership with its own value, which takes its lock.
     """
-    plan = Plan.builder()
-    me = plan.exact(Doctor)
-    other = plan.exact(Doctor)
-    on_call = _field(Doctor, "on-call")
-    plan.where_(plan.field(me, _field(Doctor, "name")).eq(doctor))
-    plan.where_(plan.field(other, _field(Doctor, "name")).eq(colleague))
-    plan.where_(plan.field(me, on_call).eq(True))
-    other_on_call = plan.field(other, on_call)
-    plan.where_(other_on_call.eq(True))
-    plan.update(me, on_call, False)
+    m = models()
+    me = m.Doctor.exact().where(m.Doctor.name == doctor, m.Doctor.on_call == True)  # noqa: E712
+    other = m.Doctor.exact().where(m.Doctor.name == colleague, m.Doctor.on_call == True)  # noqa: E712
     if touch:
-        plan.update(other, on_call, other_on_call)
-    return plan.build(authority)
+        return m.plan(me, other, me.set(on_call=False), other.set(on_call=other.on_call)).count()
+    return m.plan(me, other, me.set(on_call=False)).count()
 
 
-def assign(authority: QueryV2Authority, doctor: str, shift: str) -> Plan:
+def assign(doctor: str, shift: str) -> Plan[int]:
     """Assign `doctor` to `shift`; `plays assignee @card(0..1)` is the rule."""
-    plan = Plan.builder()
-    assignee = plan.exact(Doctor)
-    target = plan.exact(Shift)
-    plan.where_(plan.field(assignee, _field(Doctor, "name")).eq(doctor))
-    plan.where_(plan.field(target, _field(Shift, "shift-id")).eq(shift))
-    (
-        plan.insert(Assignment)
-        .player(_role(Assignment, "assignment", "assignee"), assignee)
-        .player(_role(Assignment, "assignment", "target"), target)
-    )
-    return plan.build(authority)
+    m = models()
+    return m.Assignment.insert(
+        assignee=m.Doctor.exact().where(m.Doctor.name == doctor),
+        target=m.Shift.exact().where(m.Shift.shift_id == shift),
+    ).count()
 
 
-def claim_key(authority: QueryV2Authority, stock: int) -> Plan:
+def claim_key(stock: int) -> Plan[int]:
     """Insert item K1; `item-id @key` lets one racer have it."""
-    plan = Plan.builder()
-    plan.insert(Item).field(_field(Item, "item-id"), "K1").field(_field(Item, "stock"), stock)
-    return plan.build(authority)
+    return models().Item.insert(item_id="K1", stock=stock).count()
 
 
-def bulk_items(authority: QueryV2Authority, prefix: str, rows: int) -> Plan:
-    """Insert `rows` items with ids `prefix0`, `prefix1`, ..."""
-    plan = Plan.builder()
-    item_id = plan.input("item_id", "string")
-    plan.insert(Item).field(_field(Item, "item-id"), item_id)
-    for number in range(rows):
-        plan.row([item_id.value(f"{prefix}{number}")])
-    return plan.build(authority)
+def bulk_items(prefix: str, rows: int) -> Plan[list[Any]]:
+    """Insert `rows` items with ids `prefix0`, `prefix1`, ...; it answers the items."""
+    m = models()
+    return m.Item.insert([m.Item(item_id=f"{prefix}{number}") for number in range(rows)])
 
 
-def count_of(authority: QueryV2Authority, model: type[Any], **equal: str | int | bool) -> Plan:
-    """Count `model` instances whose fields equal the given values."""
-    plan = Plan.builder()
-    thing = plan.exact(model)
-    for attribute, value in equal.items():
-        plan.where_(plan.field(thing, _field(model, attribute.replace("_", "-"))).eq(value))
-    return plan.count().build(authority)
+def count_of(model: Any, **equal: str | int | bool) -> ReadPlan[int]:
+    """Count exact `model` instances whose fields equal the given values."""
+    conditions = [getattr(model, attribute) == value for attribute, value in equal.items()]
+    things = model.exact()
+    return (things.where(*conditions) if conditions else things).count()
 
 
 # --------------------------------------------------------------- scenarios
 
 DOCTORS = ("alice", "bob", "carol")
+# The commit paths raced on one stock update, outside the scenarios.
+ORDINARY_MODES = ("raw-transaction", "step-write", "step-block")
 
 
 @dataclass(frozen=True)
 class Scenario:
-    """Seed TypeQL, and the plans racer `index` stages."""
+    """Seed TypeQL, and the statements racer `index` stages."""
 
     seed: tuple[str, ...]
-    plans: Callable[[QueryV2Authority, int], list[Plan]]
+    statements: Callable[[int], list[Plan[int]]]
 
 
-def _skew(authority: QueryV2Authority, index: int, *, touch: bool) -> list[Plan]:
+def _skew(index: int, *, touch: bool) -> list[Plan[int]]:
     # Cyclic: racer i reads doctor i+1 and takes doctor i off call.
     me, colleague = DOCTORS[index], DOCTORS[(index + 1) % len(DOCTORS)]
-    return [off_call(authority, me, colleague, touch=touch)]
+    return [off_call(me, colleague, touch=touch)]
 
 
 DOCTOR_SEED = tuple(
@@ -294,47 +243,52 @@ SCENARIOS: dict[str, Scenario] = {
                 for i in range(PROCESSES)
             ),
         ),
-        lambda authority, i: [purchase(authority, f"O{i}", f"A{i}")],
+        lambda i: [purchase(f"O{i}", f"A{i}")],
     ),
-    "skew": Scenario(DOCTOR_SEED, lambda authority, i: _skew(authority, i, touch=False)),
-    "touch": Scenario(DOCTOR_SEED, lambda authority, i: _skew(authority, i, touch=True)),
+    "skew": Scenario(DOCTOR_SEED, lambda i: _skew(i, touch=False)),
+    "touch": Scenario(DOCTOR_SEED, lambda i: _skew(i, touch=True)),
     "plays-card": Scenario(
         (
             'insert $d isa doctor, has name "alice", has on-call true;',
             *(f'insert $s isa shift, has shift-id "S{i}";' for i in range(PROCESSES + 1)),
         ),
-        lambda authority, i: [assign(authority, "alice", f"S{i}")],
+        lambda i: [assign("alice", f"S{i}")],
     ),
-    "key": Scenario((), lambda authority, i: [claim_key(authority, i)]),
+    "key": Scenario((), lambda i: [claim_key(i)]),
 }
 
 
 # -------------------------------------------------------------- live setup
 
 
-def connect(target: Target) -> PyRustDatabase:
-    return PyRustDatabase.connect(target.address, target.database, http_port=target.http_port)
+def connect(target: Target) -> PyDatabase:
+    """A bare connection, for raw TypeQL and database administration."""
+    return PyDatabase.connect(target.address, target.database, http_port=target.http_port)
 
 
-def authority_for(db: PyRustDatabase, target: Target) -> QueryV2Authority:
-    return query_v2_query_only_authority(db, target.declared, SCOPE, target.profile)
+def connect_steps(target: Target) -> Database:
+    """A connection of the generated package, for its statements."""
+    m = models()
+    policy = m.DirectConnectionPolicy(target.address, target.database, http_port=target.http_port)
+    return m.connect(policy)
 
 
 def fresh_database(base: Target, label: str, seed: Iterable[str]) -> Target:
     """Create a database with the schema and seed; return its target."""
-    name = f"tb_race_{label.replace('-', '_')}_{os.getpid()}_{uuid.uuid4().hex[:8]}"
-    target = Target(base.address, base.http_port, name, base.declared, base.profile)
+    prefix = os.environ.get("TB_RACE_DATABASE_PREFIX", "tb_race_")
+    name = f"{prefix}{label.replace('-', '_')}_{os.getpid()}_{uuid.uuid4().hex[:8]}"
+    target = Target(base.address, base.http_port, name)
     db = connect(target)
     try:
         db.create_database()
         schema = db.transaction("schema")
-        schema.execute(SCHEMA_TYPEQL)
+        schema.execute_query(SCHEMA_TYPEQL)
         schema.commit()
         queries = list(seed)
         if queries:
             write = db.transaction("write")
             for query in queries:
-                write.execute(query)
+                write.execute_query(query)
             write.commit()
     finally:
         db.close()
@@ -356,8 +310,9 @@ def drop_database(target: Target) -> None:
         try:
             db.delete_database()
             return
-        except RuntimeError:
-            if time.monotonic() >= deadline:
+        except TypeBridgeError as error:
+            # Database deletion exposes DBD2 only as a provider operation failure.
+            if error.code != "provider_operation_failed" or time.monotonic() >= deadline:
                 raise
         finally:
             db.close()
@@ -365,67 +320,105 @@ def drop_database(target: Target) -> None:
 
 
 def read_counts(
-    target: Target, plans: Mapping[str, Callable[[QueryV2Authority], Plan]]
+    target: Target, statements: Mapping[str, Callable[[ModuleType], ReadPlan[int]]]
 ) -> dict[str, int]:
-    """Run count plans in one staged read transaction."""
-    db = connect(target)
+    """Run count statements in one staged read block."""
+    db = connect_steps(target)
     try:
-        authority = authority_for(db, target)
-        with db.staged_transaction("read") as tx:
-            pending = {name: tx.stage(build(authority)) for name, build in plans.items()}
-        counts: dict[str, int] = {}
-        for name, answer in pending.items():
-            result = answer.result()
-            assert isinstance(result, Count), f"{name} answered {result!r}"
-            counts[name] = result.count
-        return counts
+        with db.read() as tx:
+            pending = {name: tx.stage(build(models())) for name, build in statements.items()}
+        return {name: answer.result() for name, answer in pending.items()}
     finally:
         db.close()
 
 
-def commit_alone(target: Target, plans: Callable[[QueryV2Authority], list[Plan]]) -> Outcome:
-    """Stage and commit plans in one transaction, with no racer."""
-    db = connect(target)
-    try:
-        authority = authority_for(db, target)
-        tx = db.staged_transaction("write")
-        try:
-            pending = [tx.stage(plan) for plan in plans(authority)]
-            return _commit(tx, pending)
-        finally:
-            tx.close()
-    finally:
-        db.close()
+def _matched(answer: object) -> int:
+    """A count answers itself; a write answering models, their number."""
+    return answer if isinstance(answer, int) else len(answer) if isinstance(answer, list) else -1
 
 
-def _commit(tx: Any, pending: list[Any]) -> Outcome:
+def _commit(
+    db: StepConnection,
+    statements: Sequence[Plan[object]],
+    before_commit: Callable[[], object] = lambda: None,
+    after_commit: Callable[[], object] = lambda: None,
+) -> Outcome:
+    """Stage the statements and bracket the write block's exit before reading results."""
     try:
-        tx.commit()
+        with db.write() as tx:
+            pending = [tx.stage(statement) for statement in statements]
+            before_commit()
     except Exception as error:  # noqa: BLE001 - the typed failure is the outcome
         return classify(error)
-    matched = []
-    for answer in pending:
-        result = answer.result()
-        matched.append(result.count if isinstance(result, Matched) else -1)
-    return Outcome("committed", matched=tuple(matched))
+    finally:
+        after_commit()
+    return Outcome("committed", matched=tuple(_matched(answer.result()) for answer in pending))
+
+
+def commit_alone(target: Target, statements: Callable[[], Sequence[Plan[object]]]) -> Outcome:
+    """Stage and commit statements in one block, with no racer."""
+    db = connect_steps(target)
+    try:
+        return _commit(db, statements())
+    finally:
+        db.close()
 
 
 # ------------------------------------------------------------------ racing
 
 
-def _racer(target: Target, scenario: str, index: int, barrier: Barrier, results: Any) -> None:
-    outcome = Outcome("error", detail="racer did not finish")
-    try:
-        db = connect(target)
+def _ordinary_racer(target: Target, mode: str, index: int, barrier: Barrier) -> Outcome:
+    """Race an eager raw transaction, a one-statement write or a staged block."""
+    if mode == "raw-transaction":
+        native = connect(target)
         try:
-            tx = db.staged_transaction("write")
+            tx = native.transaction("write")
             try:
-                plans = SCENARIOS[scenario].plans(authority_for(db, target), index)
-                pending = [tx.stage(plan) for plan in plans]
+                tx.execute_query(
+                    f'match $i isa item, has item-id "I1"; update $i has stock {index + 10};'
+                )
                 barrier.wait(BARRIER_SECONDS)
-                outcome = _commit(tx, pending)
+                tx.commit()
             finally:
                 tx.close()
+        except Exception as error:  # noqa: BLE001 - inspect the SDK's actual exception class
+            return classify(error)
+        finally:
+            native.close()
+        return Outcome("committed", matched=(1,))
+    m = models()
+    item = m.Item.exact().where(m.Item.item_id == "I1")
+    restock: Plan[int] = item.set(stock=index + 10).count()
+    db = connect_steps(target)
+    try:
+        if mode == "step-block":
+            return _commit(db, [restock], lambda: barrier.wait(BARRIER_SECONDS))
+        barrier.wait(BARRIER_SECONDS)
+        try:
+            matched = db.write(restock)
+        except Exception as error:  # noqa: BLE001 - inspect the SDK's actual exception class
+            return classify(error)
+        return Outcome("committed", matched=(matched,))
+    finally:
+        db.close()
+
+
+def _racer(
+    target: Target,
+    scenario: str,
+    index: int,
+    barrier: Barrier,
+    results: Any,
+) -> None:
+    outcome = Outcome("error", detail="racer did not finish")
+    try:
+        if scenario in ORDINARY_MODES:
+            outcome = _ordinary_racer(target, scenario, index, barrier)
+            return
+        db = connect_steps(target)
+        try:
+            statements = SCENARIOS[scenario].statements(index)
+            outcome = _commit(db, statements, lambda: barrier.wait(BARRIER_SECONDS))
         finally:
             db.close()
     except Exception as error:  # noqa: BLE001 - reported to the parent as an error outcome
@@ -466,17 +459,17 @@ def race(target: Target, scenario: str) -> list[Outcome]:
 
 # ----------------------------------------------------------- paused server
 
-# One plan holds at most 4096 input rows; 25 plans of 4000 make a commit
-# long enough (seconds) to pause the server inside it.
-BULK_PLANS = 25
+# One statement holds at most 4096 input rows; 25 statements of 4000 make
+# a commit long enough (seconds) to pause the server inside it.
+BULK_STATEMENTS = 25
 BULK_ROWS = 4000
-BULK_ITEMS = BULK_PLANS * BULK_ROWS
+BULK_ITEMS = BULK_STATEMENTS * BULK_ROWS
 PAUSE_ATTEMPTS = 12
 COMMIT_SECONDS = 180.0
 
 
-def _bulk(authority: QueryV2Authority) -> list[Plan]:
-    return [bulk_items(authority, f"P{plan}-", BULK_ROWS) for plan in range(BULK_PLANS)]
+def _bulk() -> list[Plan[list[Any]]]:
+    return [bulk_items(f"P{number}-", BULK_ROWS) for number in range(BULK_STATEMENTS)]
 
 
 def next_pause(
@@ -495,42 +488,71 @@ def next_pause(
 
 
 def timed_commit(target: Target) -> tuple[Outcome, float]:
-    """Commit the bulk plans unpaused; return the outcome and its seconds."""
-    started = time.perf_counter()
-    outcome = commit_alone(target, _bulk)
-    return outcome, time.perf_counter() - started
+    """Time the unpaused write block's exit, from staging complete to commit return.
+
+    Reading 100,000 models with result() can take another 14 seconds after
+    the server answered. Including that time aims the pause at the client.
+    """
+    statements = _bulk()
+    times: list[float] = []
+
+    def mark() -> None:
+        times.append(time.perf_counter())
+
+    db = connect_steps(target)
+    try:
+        outcome = _commit(db, statements, before_commit=mark, after_commit=mark)
+    finally:
+        db.close()
+    if len(times) < 2:  # staging failed: nothing was committed or timed
+        return outcome, 0.0
+    return outcome, times[1] - times[0]
 
 
 def commit_while_paused(target: Target, container: str, delay: float) -> tuple[Outcome, float]:
     """Start the bulk commit, `docker pause` the container after `delay`
     seconds, and unpause it once the commit has returned. Returns the
-    outcome and the seconds the commit took."""
+    outcome and the seconds the commit took.
+
+    As in the baseline, time from the staging barrier through the write
+    block's exit, excluding the client's result materialisation.
+    """
+    statements = _bulk()
+    staged = threading.Barrier(2)
     box: dict[str, Outcome] = {}
     finished: list[float] = []
+    db = connect_steps(target)
 
     def commit() -> None:
-        box["outcome"] = _commit(tx, pending)
-        finished.append(time.perf_counter())
-
-    db = connect(target)
-    try:
-        tx = db.staged_transaction("write")
         try:
-            pending = [tx.stage(plan) for plan in _bulk(authority_for(db, target))]
-            started = time.perf_counter()
-            thread = threading.Thread(target=commit, daemon=True)
-            thread.start()
-            time.sleep(delay)
-            subprocess.run(["docker", "pause", container], check=True, capture_output=True)
-            try:
-                thread.join(COMMIT_SECONDS)
-            finally:
-                subprocess.run(["docker", "unpause", container], check=True, capture_output=True)
-            thread.join(COMMIT_SECONDS)
-            if thread.is_alive():
-                raise AssertionError("the paused commit never returned")
+            box["outcome"] = _commit(
+                db,
+                statements,
+                before_commit=lambda: staged.wait(BARRIER_SECONDS),
+                after_commit=lambda: finished.append(time.perf_counter()),
+            )
         finally:
-            tx.close()
+            # Staging failed before the barrier: release the waiting caller.
+            staged.abort()
+
+    try:
+        thread = threading.Thread(target=commit, daemon=True)
+        thread.start()
+        try:
+            staged.wait(BARRIER_SECONDS)
+        except threading.BrokenBarrierError:
+            thread.join(COMMIT_SECONDS)
+            raise AssertionError(f"the bulk statements did not stage: {box}") from None
+        started = time.perf_counter()
+        time.sleep(delay)
+        subprocess.run(["docker", "pause", container], check=True, capture_output=True)
+        try:
+            thread.join(COMMIT_SECONDS)
+        finally:
+            subprocess.run(["docker", "unpause", container], check=True, capture_output=True)
+        thread.join(COMMIT_SECONDS)
+        if thread.is_alive():
+            raise AssertionError("the paused commit never returned")
     finally:
         db.close()
     return box["outcome"], finished[0] - started

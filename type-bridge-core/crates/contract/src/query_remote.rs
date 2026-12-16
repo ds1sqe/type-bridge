@@ -14,13 +14,12 @@ use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::codec::{from_canonical_json_with_limits, to_canonical_json_with_limits};
-use crate::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use crate::diagnostic::Diagnostic;
 use crate::fingerprint::{CanonicalizationVersion, Fingerprint, FingerprintDomain};
 use crate::id::TypeId;
 use crate::limits::{
     MAX_REMOTE_ENVELOPE_BYTES, QueryLimits, REMOTE_ENVELOPE_CODEC_LIMITS, answer_limit_field,
 };
-use crate::query_plan::{QueryPlan, decode_query_plan_with_limits};
 use crate::value::CanonicalValue;
 
 /// The authenticated outer reply format used for both successes and failures.
@@ -39,6 +38,9 @@ const EXECUTOR_COMPONENT_MAX_BYTES: usize = 128;
 pub const DEFAULT_REMOTE_DEADLINE_MS: u64 = 30 * 1_000;
 /// Longest caller deadline admitted by the first remote format: five minutes.
 pub const MAX_REMOTE_DEADLINE_MS: u64 = 5 * 60 * 1_000;
+/// Default request delivery window; independent of execution duration.
+pub const DEFAULT_ADMISSION_WINDOW_MILLISECONDS: u64 = 60_000;
+
 /// Maximum positive client/server wall-clock skew admitted by remote preflight.
 ///
 /// The request lifetime is still bounded to [`MAX_REMOTE_DEADLINE_MS`]
@@ -78,6 +80,16 @@ pub enum RemoteValue {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum RemoteFieldValue {
+    /// Complete player documents of one unordered staged role.
+    Documents {
+        /// Schema-checked documents in provider order.
+        documents: Vec<BTreeMap<String, RemoteFieldValue>>,
+    },
+    /// Nested named fields of a staged thing document.
+    Document {
+        /// Schema-checked members.
+        fields: BTreeMap<String, RemoteFieldValue>,
+    },
     /// One exact typed scalar.
     Scalar {
         /// The exact typed scalar value.
@@ -367,6 +379,8 @@ pub struct RemoteCapabilities {
     // that differ from the defaults, under the same rule as `query_limits`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     answer_limits: BTreeMap<String, u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    admission_window_milliseconds: Option<std::num::NonZeroU64>,
     // This key is an explicit caller trust input. Its inclusion in the exact
     // advertisement fingerprint binds every prepared request to one signer.
     reply_key: RemoteSigningPublicKey,
@@ -384,15 +398,46 @@ impl RemoteCapabilities {
         reply_key: RemoteSigningPublicKey,
     ) -> Self {
         let reply_key_id = RemoteSigningKeyId::for_public_key(reply_key);
+        let query_limits = if capabilities.contains(
+            &crate::capability::CapabilityId::new(crate::query_remote::CAP_QUERY_REMOTE_STAGED)
+                .expect("static staged capability"),
+        ) {
+            BTreeMap::from([(
+                "selected_slots".to_owned(),
+                crate::limits::MAX_BINDINGS as u64,
+            )])
+        } else {
+            BTreeMap::new()
+        };
         Self {
             capabilities,
             executor,
             format: QUERY_REMOTE_CAPABILITIES_FORMAT_V1.to_owned(),
-            query_limits: BTreeMap::new(),
+            query_limits,
             answer_limits: BTreeMap::new(),
+            admission_window_milliseconds: None,
             reply_key,
             reply_key_id,
         }
+    }
+
+    /// Set the finite request delivery window this executor permits.
+    pub fn with_admission_window_milliseconds(
+        mut self,
+        milliseconds: u64,
+    ) -> Result<Self, Diagnostic> {
+        let value =
+            std::num::NonZeroU64::new(milliseconds).ok_or_else(advertised_limits_invalid)?;
+        self.admission_window_milliseconds =
+            (milliseconds != DEFAULT_ADMISSION_WINDOW_MILLISECONDS).then_some(value);
+        Ok(self)
+    }
+
+    /// Maximum request age at admission; it does not limit execution.
+    #[must_use]
+    pub fn admission_window_milliseconds(&self) -> u64 {
+        self.admission_window_milliseconds
+            .map_or(DEFAULT_ADMISSION_WINDOW_MILLISECONDS, |value| value.get())
     }
 
     /// Advertise the answer ceilings this executor enforces.
@@ -419,9 +464,17 @@ impl RemoteCapabilities {
     /// Require the canonical form of the advertised answer ceilings: known
     /// names, no default-valued entry, and no value past its maximum.
     fn validate_answer_limits(&self) -> Result<(), Diagnostic> {
+        if self
+            .admission_window_milliseconds
+            .is_some_and(|value| value.get() == DEFAULT_ADMISSION_WINDOW_MILLISECONDS)
+        {
+            return Err(advertised_limits_invalid());
+        }
         for (name, value) in &self.answer_limits {
             let field = answer_limit_field(name).ok_or_else(advertised_limits_invalid)?;
-            if *value == field.proxy_default || *value > field.maximum {
+            if (field.name != "statements" && *value == field.proxy_default)
+                || *value > field.maximum
+            {
                 return Err(advertised_limits_invalid());
             }
         }
@@ -433,7 +486,7 @@ impl RemoteCapabilities {
     /// `limits` is admitted through [`QueryLimits::validate`]. Only limits
     /// that differ from the canonical defaults reach the wire.
     pub fn with_query_limits(mut self, limits: QueryLimits) -> Result<Self, Diagnostic> {
-        let limits = limits.validate().map_err(|_| advertised_limits_invalid())?;
+        let limits = self.validate_format_query_limits(limits)?;
         self.query_limits = QueryLimits::FIELDS
             .iter()
             .filter_map(|name| {
@@ -468,10 +521,23 @@ impl RemoteCapabilities {
                 return Err(advertised_limits_invalid());
             }
         }
-        self.query_limits()
-            .validate()
+        self.validate_format_query_limits(self.query_limits())
             .map(|_| ())
-            .map_err(|_| advertised_limits_invalid())
+    }
+
+    fn validate_format_query_limits(&self, limits: QueryLimits) -> Result<QueryLimits, Diagnostic> {
+        if self.capabilities.contains(
+            &crate::capability::CapabilityId::new(crate::query_remote::CAP_QUERY_REMOTE_STAGED)
+                .expect("static staged capability"),
+        ) {
+            limits
+                .validate_plan()
+                .map_err(|_| advertised_limits_invalid())
+        } else if limits.structural.selected_slots > crate::limits::MAX_SELECTED_SLOTS {
+            Err(advertised_limits_invalid())
+        } else {
+            limits.validate().map_err(|_| advertised_limits_invalid())
+        }
     }
 
     /// Encode exact canonical envelope bytes.
@@ -484,9 +550,8 @@ impl RemoteCapabilities {
         let advertisement =
             from_canonical_json_with_limits::<Self>(bytes, REMOTE_ENVELOPE_CODEC_LIMITS)?;
         if advertisement.format != QUERY_REMOTE_CAPABILITIES_FORMAT_V1 {
-            return Err(envelope_failure(
-                DiagnosticCategory::InvalidContract,
-                "query_remote_format_unsupported",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::QUERY_REMOTE_FORMAT_UNSUPPORTED,
                 "remote capability wire format is unsupported",
             ));
         }
@@ -499,9 +564,8 @@ impl RemoteCapabilities {
             return Err(remote_signature_invalid());
         }
         if advertisement.encode()? != bytes {
-            return Err(envelope_failure(
-                DiagnosticCategory::Integrity,
-                "query_remote_capabilities_wire_mismatch",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::QUERY_REMOTE_CAPABILITIES_WIRE_MISMATCH,
                 "remote capability bytes normalize after trusted reconstruction",
             ));
         }
@@ -543,38 +607,9 @@ impl RemoteCapabilities {
     }
 }
 
-/// Attribute a request-envelope codec failure: its byte ceiling is the
-/// remote request budget, not the plan artifact ceiling the code table names.
-pub(crate) fn annotate_request_envelope(limits: QueryLimits, diagnostic: Diagnostic) -> Diagnostic {
-    if diagnostic.code().as_str() == "canonical_json_too_large" {
-        limits.annotate_limit(diagnostic, "remote_request_bytes")
-    } else {
-        limits.annotate(diagnostic)
-    }
-}
-
-/// Hold one plan to an executor's advertised limits before anything is sent.
-///
-/// Returns the merged limits the request must also be encoded under. The
-/// plan is re-decoded only where the advertisement is stricter than the
-/// limits it was built under, which is the same check the executor runs.
-pub(crate) fn negotiate_query_limits(
-    plan: &QueryPlan,
-    advertisement: &RemoteCapabilities,
-) -> Result<QueryLimits, Diagnostic> {
-    let configured = plan.limits();
-    let negotiated = configured.min(advertisement.query_limits());
-    if negotiated != configured {
-        decode_query_plan_with_limits(&plan.canonical_bytes()?, negotiated)
-            .map_err(|diagnostic| negotiated.mark_advertised(configured, diagnostic))?;
-    }
-    Ok(negotiated)
-}
-
 fn advertised_limits_invalid() -> Diagnostic {
-    envelope_failure(
-        DiagnosticCategory::InvalidContract,
-        "query_remote_capabilities_limits_invalid",
+    Diagnostic::new(
+        crate::error_code::ErrorCode::QUERY_REMOTE_CAPABILITIES_LIMITS_INVALID,
         "remote capability limits are unknown, redundant, or unsupported",
     )
 }
@@ -609,10 +644,17 @@ pub(crate) fn preflight_signed_reply_size(
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) <= caller_max_bytes {
         return Ok(());
     }
-    if caller_max_bytes < u64::try_from(MAX_REMOTE_ENVELOPE_BYTES).unwrap_or(u64::MAX) {
-        return Err(remote_response_oversized());
-    }
-    Err(remote_envelope_too_large())
+    let scope = if caller_max_bytes < MAX_REMOTE_ENVELOPE_BYTES as u64 {
+        crate::execution_limits::scope::CALLER_REPLY
+    } else {
+        crate::execution_limits::scope::SIGNED_REPLY
+    };
+    Err(crate::execution_limits::diagnostic(
+        crate::error_code::ErrorCode::RESPONSE_BYTE_LIMIT,
+        scope,
+        bytes.len() as u64,
+        caller_max_bytes,
+    ))
 }
 
 fn verify_signed_reply<'wire>(
@@ -622,9 +664,8 @@ fn verify_signed_reply<'wire>(
     verifier: &impl RemoteReplyVerifier,
 ) -> Result<&'wire [u8], Diagnostic> {
     let outer = serde_json::from_slice::<SignedRemoteReplyPeek<'wire>>(bytes).map_err(|_| {
-        envelope_failure(
-            DiagnosticCategory::InvalidContract,
-            "query_remote_reply_malformed",
+        Diagnostic::new(
+            crate::error_code::ErrorCode::QUERY_REMOTE_REPLY_MALFORMED,
             "remote reply is not a signed JSON envelope",
         )
     })?;
@@ -651,9 +692,8 @@ fn verify_signed_reply<'wire>(
         return Err(remote_signature_invalid());
     }
     if outer.format != QUERY_REMOTE_SIGNED_REPLY_FORMAT_V1 {
-        return Err(envelope_failure(
-            DiagnosticCategory::InvalidContract,
-            "query_remote_format_unsupported",
+        return Err(Diagnostic::new(
+            crate::error_code::ErrorCode::QUERY_REMOTE_FORMAT_UNSUPPORTED,
             "signed remote reply wire format is unsupported",
         ));
     }
@@ -666,9 +706,8 @@ fn verify_signed_reply<'wire>(
         outer.signature,
     );
     if canonical != bytes {
-        return Err(envelope_failure(
-            DiagnosticCategory::InvalidContract,
-            "non_canonical_json",
+        return Err(Diagnostic::new(
+            crate::error_code::ErrorCode::NON_CANONICAL_JSON,
             "input is valid JSON but not the canonical encoding",
         ));
     }
@@ -686,50 +725,32 @@ pub(crate) fn verify_signed_reply_payload<'wire>(
     verify_signed_reply(bytes, expected_advertisement, trusted_key, verifier)
 }
 
-fn encode_signed_reply(
-    payload: &[u8],
-    advertisement: &RemoteCapabilitiesFingerprint,
-    signer: &impl RemoteReplySigner,
-) -> Result<Vec<u8>, Diagnostic> {
-    encode_signed_reply_bounded(payload, advertisement, signer, MAX_REMOTE_ENVELOPE_BYTES)
-}
-
-fn encode_signed_reply_bounded(
-    payload: &[u8],
-    advertisement: &RemoteCapabilitiesFingerprint,
-    signer: &impl RemoteReplySigner,
-    max_bytes: usize,
-) -> Result<Vec<u8>, Diagnostic> {
-    let encoded = encode_signed_reply_unchecked(payload, advertisement, signer);
-    if encoded.len() > max_bytes {
-        return Err(envelope_failure(
-            DiagnosticCategory::ResourceLimit,
-            "query_remote_envelope_too_large",
-            "remote reply exceeds the envelope byte ceiling",
-        ));
+fn check_signed_reply_bytes(bytes: u64, maximum: u64) -> Result<(), Diagnostic> {
+    if bytes > maximum {
+        Err(crate::execution_limits::diagnostic(
+            crate::error_code::ErrorCode::RESPONSE_BYTE_LIMIT,
+            crate::execution_limits::scope::SIGNED_REPLY,
+            bytes,
+            maximum,
+        ))
+    } else {
+        Ok(())
     }
-    Ok(encoded)
 }
 
-/// Encode additive versioned payload bytes in the unchanged signed outer
-/// envelope.
+/// Sign a canonical payload in the V1 envelope and enforce its delivery budget.
 pub(crate) fn encode_signed_reply_payload(
     payload: &[u8],
     advertisement: &RemoteCapabilitiesFingerprint,
     signer: &impl RemoteReplySigner,
+    maximum: u64,
 ) -> Result<Vec<u8>, Diagnostic> {
-    encode_signed_reply(payload, advertisement, signer)
-}
-
-/// Encode additive versioned payload bytes under the envelope byte ceiling
-/// the two peers agreed on.
-pub(crate) fn encode_signed_reply_payload_bounded(
-    payload: &[u8],
-    advertisement: &RemoteCapabilitiesFingerprint,
-    signer: &impl RemoteReplySigner,
-    max_bytes: usize,
-) -> Result<Vec<u8>, Diagnostic> {
-    encode_signed_reply_bounded(payload, advertisement, signer, max_bytes)
+    let encoded = encode_signed_reply_unchecked(payload, advertisement, signer);
+    check_signed_reply_bytes(
+        encoded.len() as u64,
+        maximum.min(MAX_REMOTE_ENVELOPE_BYTES as u64),
+    )?;
+    Ok(encoded)
 }
 
 /// Encode already bounded, canonical additive payload bytes.
@@ -769,32 +790,6 @@ fn encode_signed_reply_unchecked(
         payload,
         &signature,
     )
-}
-
-fn signed_reply_encoded_len(
-    payload: &[u8],
-    advertisement: &RemoteCapabilitiesFingerprint,
-    key: RemoteSigningPublicKey,
-) -> usize {
-    canonical_signed_reply(
-        &advertisement.digest_hex(),
-        QUERY_REMOTE_SIGNED_REPLY_FORMAT_V1,
-        &key.to_hex(),
-        &RemoteSigningKeyId::for_public_key(key).to_hex(),
-        payload,
-        &encode_hex(&[0_u8; 64]),
-    )
-    .len()
-}
-
-/// Return the exact unchanged signed-envelope length for additive payload
-/// bytes without constructing a signature.
-pub(crate) fn signed_reply_payload_encoded_len(
-    payload: &[u8],
-    advertisement: &RemoteCapabilitiesFingerprint,
-    key: RemoteSigningPublicKey,
-) -> usize {
-    signed_reply_encoded_len(payload, advertisement, key)
 }
 
 fn remote_reply_signing_digest(
@@ -846,26 +841,9 @@ fn canonical_signed_reply(
 /// Stable rejection for an unauthenticated or foreign remote reply.
 #[must_use]
 pub fn remote_signature_invalid() -> Diagnostic {
-    envelope_failure(
-        DiagnosticCategory::Integrity,
-        "query_remote_signature_invalid",
+    Diagnostic::new(
+        crate::error_code::ErrorCode::QUERY_REMOTE_SIGNATURE_INVALID,
         "remote reply signature or trusted executor binding is invalid",
-    )
-}
-
-fn remote_response_oversized() -> Diagnostic {
-    envelope_failure(
-        DiagnosticCategory::ResourceLimit,
-        "query_remote_response_oversized",
-        "response envelope exceeds the caller byte budget",
-    )
-}
-
-fn remote_envelope_too_large() -> Diagnostic {
-    envelope_failure(
-        DiagnosticCategory::ResourceLimit,
-        "query_remote_envelope_too_large",
-        "remote reply exceeds the envelope byte ceiling",
     )
 }
 
@@ -886,9 +864,8 @@ pub fn checked_remote_limit(value: i128) -> Result<u64, Diagnostic> {
 /// this diagnostic instead of inventing their own.
 #[must_use]
 pub fn remote_limit_invalid() -> Diagnostic {
-    envelope_failure(
-        DiagnosticCategory::InvalidContract,
-        "query_remote_limit_invalid",
+    Diagnostic::new(
+        crate::error_code::ErrorCode::QUERY_REMOTE_LIMIT_INVALID,
         "remote limits are unsigned 64-bit integers",
     )
 }
@@ -912,9 +889,8 @@ pub fn checked_remote_deadline(value: Option<i128>) -> Result<Option<u64>, Diagn
 /// Stable rejection for a deadline outside the supported monotonic range.
 #[must_use]
 pub fn remote_deadline_limit() -> Diagnostic {
-    envelope_failure(
-        DiagnosticCategory::ResourceLimit,
-        "query_remote_deadline_limit",
+    Diagnostic::new(
+        crate::error_code::ErrorCode::QUERY_REMOTE_DEADLINE_LIMIT,
         "remote deadline exceeds the maximum supported duration",
     )
 }
@@ -928,9 +904,8 @@ fn validate_executor_component(value: &str) -> Result<(), Diagnostic> {
     if valid {
         Ok(())
     } else {
-        Err(envelope_failure(
-            DiagnosticCategory::InvalidContract,
-            "query_remote_executor_invalid",
+        Err(Diagnostic::new(
+            crate::error_code::ErrorCode::QUERY_REMOTE_EXECUTOR_INVALID,
             "executor identity and epoch are 16-128 safe ASCII bytes",
         ))
     }
@@ -966,14 +941,6 @@ fn hex_nibble(byte: u8) -> Result<u8, ()> {
     }
 }
 
-fn envelope_failure(
-    category: DiagnosticCategory,
-    code: &'static str,
-    message: &'static str,
-) -> Diagnostic {
-    Diagnostic::new(
-        category,
-        DiagnosticCode::new(code).expect("static remote envelope code"),
-        message,
-    )
-}
+#[path = "query_remote_staged.rs"]
+mod staged;
+pub use staged::*;

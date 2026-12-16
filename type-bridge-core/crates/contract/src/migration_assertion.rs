@@ -7,10 +7,10 @@ use serde::{Serialize, Serializer};
 
 use crate::capability::{CapabilityId, CapabilitySet};
 use crate::codec::{FormatVersion, to_canonical_json};
-use crate::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use crate::diagnostic::Diagnostic;
 use crate::fingerprint::{CanonicalizationVersion, Fingerprint, FingerprintDomain};
 use crate::id::{AttributeId, RoleId, TypeId};
-use crate::limits::{MAX_BINDINGS, MAX_OUTPUT_NAME_BYTES, StructuralLimits};
+use crate::limits::{MAX_OUTPUT_NAME_BYTES, MAX_SUPPORTED_BINDINGS, StructuralLimits};
 use crate::schema_fingerprint::ManagedSemanticSchemaFingerprint;
 use crate::value::CanonicalValue;
 
@@ -51,15 +51,14 @@ pub fn migration_assertion_capability_vocabulary() -> CapabilitySet {
 pub struct BindingId(u16);
 
 impl BindingId {
-    /// Construct a binding ordinal within the canonical binding ceiling.
+    /// Construct an addressable binding ordinal. The owning plan enforces its configured limit.
     pub fn new(value: u16) -> Result<Self, Diagnostic> {
-        if usize::from(value) < MAX_BINDINGS {
+        if usize::from(value) < MAX_SUPPORTED_BINDINGS {
             Ok(Self(value))
         } else {
-            Err(assertion_failure(
-                DiagnosticCategory::ResourceLimit,
-                "migration_assertion_binding_id_out_of_range",
-                "binding ID exceeds the canonical structural ceiling",
+            Err(Diagnostic::new(
+                crate::error_code::ErrorCode::MIGRATION_ASSERTION_BINDING_ID_OUT_OF_RANGE,
+                "binding ID exceeds the supported structural ceiling",
             ))
         }
     }
@@ -86,9 +85,8 @@ impl QueryVariable {
         if valid {
             Ok(Self(value))
         } else {
-            Err(assertion_failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_assertion_invalid_variable",
+            Err(Diagnostic::new(
+                crate::error_code::ErrorCode::MIGRATION_ASSERTION_INVALID_VARIABLE,
                 "query variable must be a bounded lowercase identifier",
             ))
         }
@@ -179,6 +177,14 @@ pub enum ValueComparator {
     Greater,
     /// Greater or equal.
     GreaterOrEqual,
+    /// String contains the right operand.
+    Contains,
+    /// String starts with the right operand.
+    StartsWith,
+    /// String ends with the right operand.
+    EndsWith,
+    /// String matches the right regular expression.
+    Like,
 }
 
 crate::enum_spellings!(ValueComparator, "value_comparator", canonical {
@@ -188,6 +194,10 @@ crate::enum_spellings!(ValueComparator, "value_comparator", canonical {
     "less_or_equal" => LessOrEqual,
     "greater" => Greater,
     "greater_or_equal" => GreaterOrEqual,
+    "contains" => Contains,
+    "starts_with" => StartsWith,
+    "ends_with" => EndsWith,
+    "like" => Like,
 });
 
 /// One typed operand in a value comparison.
@@ -317,25 +327,22 @@ impl MigrationAssertionPlan {
         limits: StructuralLimits,
     ) -> Result<Self, Diagnostic> {
         if bindings.is_empty() || !limits.allows_bindings(bindings.len()) {
-            return Err(assertion_failure(
-                DiagnosticCategory::ResourceLimit,
-                "migration_assertion_binding_limit",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::MIGRATION_ASSERTION_BINDING_LIMIT,
                 "assertion binding count is empty or exceeds the structural ceiling",
             ));
         }
         let mut variables = BTreeSet::new();
         for (index, binding) in bindings.iter().enumerate() {
             if usize::from(binding.id.get()) != index {
-                return Err(assertion_failure(
-                    DiagnosticCategory::InvalidContract,
-                    "migration_assertion_bindings_not_dense",
+                return Err(Diagnostic::new(
+                    crate::error_code::ErrorCode::MIGRATION_ASSERTION_BINDINGS_NOT_DENSE,
                     "assertion binding IDs must be ordered dense zero-based ordinals",
                 ));
             }
             if !variables.insert(binding.variable.clone()) {
-                return Err(assertion_failure(
-                    DiagnosticCategory::InvalidContract,
-                    "migration_assertion_duplicate_variable",
+                return Err(Diagnostic::new(
+                    crate::error_code::ErrorCode::MIGRATION_ASSERTION_DUPLICATE_VARIABLE,
                     "assertion query variables must be unique",
                 ));
             }
@@ -343,23 +350,20 @@ impl MigrationAssertionPlan {
         canonical_binding_set(&mut outputs, bindings.len(), "output")?;
         canonical_binding_set(&mut witnesses, bindings.len(), "witness")?;
         if !limits.allows_selected_slots(outputs.len()) {
-            return Err(assertion_failure(
-                DiagnosticCategory::ResourceLimit,
-                "migration_assertion_output_limit",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::MIGRATION_ASSERTION_OUTPUT_LIMIT,
                 "assertion output count exceeds the structural ceiling",
             ));
         }
         if outputs.iter().any(|id| witnesses.binary_search(id).is_ok()) {
-            return Err(assertion_failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_assertion_witness_is_output",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::MIGRATION_ASSERTION_WITNESS_IS_OUTPUT,
                 "a hidden witness cannot also be an output binding",
             ));
         }
         if patterns.is_empty() || patterns.len() > limits.boolean_terms {
-            return Err(assertion_failure(
-                DiagnosticCategory::ResourceLimit,
-                "migration_assertion_pattern_limit",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::MIGRATION_ASSERTION_PATTERN_LIMIT,
                 "assertion root conjunction is empty or exceeds the term ceiling",
             ));
         }
@@ -484,16 +488,14 @@ fn inspect_pattern(
 ) -> Result<(), Diagnostic> {
     stats.nodes += 1;
     if !limits.allows_predicate_nodes(stats.nodes) {
-        return Err(assertion_failure(
-            DiagnosticCategory::ResourceLimit,
-            "migration_assertion_pattern_node_limit",
+        return Err(Diagnostic::new(
+            crate::error_code::ErrorCode::MIGRATION_ASSERTION_PATTERN_NODE_LIMIT,
             "assertion pattern count exceeds the structural ceiling",
         ));
     }
     if !limits.allows_predicate_depth(depth) {
-        return Err(assertion_failure(
-            DiagnosticCategory::ResourceLimit,
-            "migration_assertion_pattern_depth_limit",
+        return Err(Diagnostic::new(
+            crate::error_code::ErrorCode::MIGRATION_ASSERTION_PATTERN_DEPTH_LIMIT,
             "assertion pattern depth exceeds the structural ceiling",
         ));
     }
@@ -510,9 +512,8 @@ fn inspect_pattern(
         } => {
             check_binding(*relation, binding_count)?;
             if players.is_empty() || players.len() > limits.boolean_terms {
-                return Err(assertion_failure(
-                    DiagnosticCategory::ResourceLimit,
-                    "migration_assertion_role_player_limit",
+                return Err(Diagnostic::new(
+                    crate::error_code::ErrorCode::MIGRATION_ASSERTION_ROLE_PLAYER_LIMIT,
                     "links pattern has no players or exceeds the term ceiling",
                 ));
             }
@@ -527,9 +528,8 @@ fn inspect_pattern(
         }
         AssertionPattern::Not { patterns } => {
             if patterns.is_empty() || patterns.len() > limits.boolean_terms {
-                return Err(assertion_failure(
-                    DiagnosticCategory::ResourceLimit,
-                    "migration_assertion_negation_term_limit",
+                return Err(Diagnostic::new(
+                    crate::error_code::ErrorCode::MIGRATION_ASSERTION_NEGATION_TERM_LIMIT,
                     "negation is empty or exceeds the boolean-term ceiling",
                 ));
             }
@@ -552,9 +552,8 @@ fn check_binding(binding: BindingId, binding_count: usize) -> Result<(), Diagnos
     if usize::from(binding.get()) < binding_count {
         Ok(())
     } else {
-        Err(assertion_failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_assertion_unknown_binding",
+        Err(Diagnostic::new(
+            crate::error_code::ErrorCode::MIGRATION_ASSERTION_UNKNOWN_BINDING,
             "assertion pattern references an undeclared binding",
         ))
     }
@@ -567,9 +566,8 @@ fn canonical_binding_set(
 ) -> Result<(), Diagnostic> {
     bindings.sort();
     if bindings.windows(2).any(|pair| pair[0] == pair[1]) {
-        return Err(assertion_failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_assertion_duplicate_binding_set_member",
+        return Err(Diagnostic::new(
+            crate::error_code::ErrorCode::MIGRATION_ASSERTION_DUPLICATE_BINDING_SET_MEMBER,
             kind,
         ));
     }
@@ -620,16 +618,4 @@ fn insert_capability(
 ) -> Result<(), Diagnostic> {
     capabilities.insert(CapabilityId::new(value)?);
     Ok(())
-}
-
-pub(crate) fn assertion_failure(
-    category: DiagnosticCategory,
-    code: &'static str,
-    message: &'static str,
-) -> Diagnostic {
-    Diagnostic::new(
-        category,
-        DiagnosticCode::new(code).expect("static assertion diagnostic code is canonical"),
-        message,
-    )
 }

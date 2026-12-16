@@ -6,6 +6,7 @@ produces exact application classes and query tokens for each target language.
 ## Declare an entity
 
 ```yaml
+format: typebridge.schema/v2
 attributes:
   person-id: {value: string}
   name: {value: string}
@@ -42,21 +43,14 @@ required, `0..1` is optional, and a maximum above one generates a collection.
 === "TypeScript"
 
     ```ts
-    const ada = Person.create({
-      personId: PersonId.create("ada"),
-      name: Name.create("Ada"),
-      age: Age.create(36n),
-    });
+    // A model is a value that builds plans; the insert answers a list of its rows.
+    const ada = await db.write(Person.insert({ personId: "ada", name_: "Ada", age: 36n }).one()); // Person
     ```
 
 === "Rust"
 
     ```rust
-    let ada = PersonCreate::new(
-        PersonId::new("ada".to_owned()),
-        Name::new("Ada".to_owned()),
-        Some(Age::new(36)),
-    );
+    let insert = Person::insert().person_id("ada").name("Ada").age(36);
     ```
 
 Target-language names are generated deterministically from schema labels. The
@@ -82,17 +76,19 @@ entities:
       rank: {card: 1}
 ```
 
-Construct concrete generated types. Query an exact type with `exact(Person)` or
-the full concrete hierarchy with `subtypes(Party)`. Hydration returns the exact
-generated subtype proven by the query result.
+In Python, `Person.exact()` scans only the concrete type. `Party.all()`
+also matches descendants. Each result has its stored concrete type.
+
+In TypeScript, `Party.all()` and `Party.where(...)` read the hierarchy.
 
 ## CRUD
 
+Write a person using its key and required fields, then read it back:
+
 ```python
-Person.manager(db).put(ada)
-stored = Person.manager(db).get_by_iid(ada.iid)
-adults = Person.manager(db).filter(age__gte=18).all()
+stored = db.write(Person.put(person_id="ada", name="Ada", age=36).one())
+found = db.read(Person.get("ada").one())
+assert found.iid == stored.iid
 ```
 
-The manager is bound to the generated model's installed projection; arbitrary
-classes cannot register themselves as entities. See [CRUD and transactions](crud.md).
+See [CRUD and transactions](crud.md) for filters, batch writes and deletes.

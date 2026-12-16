@@ -1,5 +1,8 @@
 //! Binding-target configuration and reproducible projection fingerprints.
 
+use crate::error_code::ErrorCode;
+pub mod c_view;
+
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -7,7 +10,7 @@ use std::fmt;
 use serde::{Serialize, Serializer};
 
 use crate::codec::{FormatVersion, to_canonical_json};
-use crate::diagnostic::{Diagnostic, DiagnosticCategory};
+use crate::diagnostic::Diagnostic;
 use crate::fingerprint::{CanonicalizationVersion, Fingerprint, FingerprintDomain};
 use crate::id::{AttributeId, FunctionId, Label, RoleId, StructId, TypeId, TypeKind};
 use crate::limits::MAX_CANONICAL_COLLECTION_LEN;
@@ -39,29 +42,1371 @@ const MAX_C_SYMBOL_PREFIX_BYTES: usize = 63;
 /// descriptors without changing physical schema identities.
 pub const TYPESCRIPT_MODEL_RESERVED_NAMES: &[&str] = &[
     "__proto__",
+    "byIid",
     "completeRead",
     "constructor",
     "create",
     "declaration",
+    "decodeAttribute",
+    "decodeCreate",
+    "decodeReference",
+    "decodeSnapshot",
+    "definition",
+    "delete",
+    "deleteReturning",
+    "deleted",
+    "encodeAttribute",
+    "encodeCreate",
+    "encodeReference",
+    "encodeSnapshot",
+    "exact",
+    "field",
     "fields",
+    "hasOwnProperty",
     "id",
     "iid",
-    "metadata",
+    "insert",
+    "insertMany",
+    "isPrototypeOf",
+    "kind",
+    "length",
+    "link",
+    "linkPlayers",
     "manager",
+    "match",
+    "metadata",
+    "modelType",
+    "models",
     "name",
+    "open",
     "plays",
+    "propertyIsEnumerable",
     "prototype",
+    "put",
+    "putMany",
+    "recording",
     "reference",
     "roles",
+    "set",
+    "setFields",
+    "subtypes",
+    "thing",
+    "toJSON",
+    "toLocaleString",
+    "toString",
     "typeKey",
     "typeToken",
+    "unlink",
+    "unset",
+    "valueOf",
     "valueType",
+    "where",
+    "select",
+    "links",
+    "eq",
+    "ne",
+    "lt",
+    "le",
+    "gt",
+    "ge",
+    "collect",
+    "role",
+    "iidIn",
+    // Step model values, bindings and plans (`node/typescript/steps.ts`).
+    "all",
+    "build",
+    "columns",
+    "count",
+    "decode",
+    "exists",
+    "expected",
+    "explain",
+    "get",
+    "groupBy",
+    "limit",
+    "model",
+    "offset",
+    "one",
+    "pkg",
+    "program",
+    "reduce",
+    "sort",
+    "tuple",
+    "windows",
+];
+
+/// Generated Python model state and method names, shared with projection.
+#[doc(hidden)]
+pub const PYTHON_MODEL_RESERVED_NAMES: &[&str] = &[
+    "value",
+    "self",
+    "iid",
+    "deleted",
+    "__model_form__",
+    "__projection__",
+    "__runtime_projection__",
+    "__type_id__",
+    "_attribute_value",
+    "_iid",
+    "_values",
+    "attach_runtime_iid",
+    "initialize_runtime_attribute",
+    "initialize_runtime_reference",
+    "initialize_runtime_values",
+    "manager",
+    "query",
+    "runtime_attribute_value",
+    "runtime_values",
+    "match",
+    "subtypes",
+    "by_iid",
+    "insert",
+    "put",
+    "insert_many",
+    "put_many",
+    "Values",
+    "where",
+    "set",
+    "unset",
+    "link",
+    "unlink",
+    "delete",
+    "delete_returning",
+    "__plan_roles__",
+    "select",
+    "links",
+    "eq",
+    "ne",
+    "lt",
+    "le",
+    "gt",
+    "ge",
+    "collect",
+    "field",
+    "role",
+    "iid_in",
+    "model",
+    "selection_handle",
+    "native_handle",
+    "projection_identity",
+    "model_domain_labels",
+    "selected_model",
+    "is_collection",
+];
+
+/// Generated C identifiers that collide with field/role getter suffixes.
+#[doc(hidden)]
+pub const C_MODEL_MEMBER_RESERVED_NAMES: &[&str] =
+    &["iid", "where", "set", "unset", "ref", "type", "subtypes"];
+
+/// Fixed C model-scoped names shared by projection and plan emission.
+#[doc(hidden)]
+pub const C_PLAN_HANDLE_SUFFIXES: &[&str] = &[
+    "handle_t",
+    "match_t",
+    "set_t",
+    "unset_t",
+    "plan_handle_init",
+    "match",
+    "match_by",
+    "subtypes",
+    "subtypes_by",
+    "by_iid",
+    "where",
+    "set",
+    "unset",
+];
+
+/// Fixed C model-scoped names shared by projection and plan emission.
+#[doc(hidden)]
+pub const C_PLAN_TERMINAL_SUFFIXES: &[&str] = &[
+    "plan_t",
+    "pending_t",
+    "result_t",
+    "row",
+    "column",
+    "delete",
+    "delete_returning",
+    "stage",
+    "pending_result",
+    "pending_free",
+    "result_count",
+    "result_free",
+];
+
+const C_GENERATED_SYMBOL_DOMAIN: &str = "typebridge.generator.c-symbol";
+const C_GENERATED_SYMBOL_CANONICALIZATION: &str = "typebridge.c-generated-symbol/v2";
+
+/// Bound a generated C helper identifier identically in allocation and emission.
+#[doc(hidden)]
+pub fn c_bounded_helper_name(unbounded: &str) -> Result<String, Diagnostic> {
+    if unbounded.len() <= MAX_TARGET_IDENTIFIER_BYTES {
+        TargetIdentifier::c(unbounded)?;
+        return Ok(unbounded.to_owned());
+    }
+    let digest = Fingerprint::compute(
+        FingerprintDomain::new(C_GENERATED_SYMBOL_DOMAIN)?,
+        CanonicalizationVersion::new(C_GENERATED_SYMBOL_CANONICALIZATION)?,
+        None,
+        unbounded.as_bytes(),
+    )
+    .digest()
+    .to_hex();
+    let mut stem_bytes = MAX_TARGET_IDENTIFIER_BYTES - digest.len() - 1;
+    while unbounded.as_bytes().get(stem_bytes - 1) == Some(&b'_') {
+        stem_bytes -= 1;
+    }
+    let bounded = format!("{}_{}", &unbounded[..stem_bytes], digest);
+    TargetIdentifier::c(bounded.clone())?;
+    Ok(bounded)
+}
+
+/// Query package functions reserved ahead of schema declarations.
+#[doc(hidden)]
+pub const C_QUERY_PACKAGE_FUNCTIONS: &[&str] = &[
+    "query_session_open",
+    "query_session_open_with_limits",
+    "query_session_close",
+    "query_predicate_and",
+    "query_predicate_or",
+    "query_predicate_not",
+    "query_predicate_close",
+    "query_order_close",
+    "query_where",
+    "query_match",
+    "query_allow_cross_join",
+    "query_close",
+    "query_one",
+    "query_first",
+    "query_rows",
+    "query_page_by",
+    "query_count_by",
+    "query_exists_by",
+    "query_rows_terminal_close",
+    "query_first_terminal_close",
+    "query_page_terminal_close",
+    "query_count_terminal_close",
+    "query_exists_terminal_close",
+    "database_query_execute_rows",
+    "database_query_execute_first",
+    "database_query_execute_page",
+    "database_query_execute_count",
+    "database_query_execute_exists",
+    "read_transaction_query_execute_rows",
+    "read_transaction_query_execute_first",
+    "read_transaction_query_execute_page",
+    "read_transaction_query_execute_count",
+    "read_transaction_query_execute_exists",
+    "proxy_query_execute_rows",
+    "proxy_query_execute_first",
+    "proxy_query_execute_page",
+    "proxy_query_execute_count",
+    "proxy_query_execute_exists",
+    "database_query_explain_rows",
+    "database_query_explain_first",
+    "database_query_explain_page",
+    "database_query_explain_count",
+    "database_query_explain_exists",
+    "read_transaction_query_explain_rows",
+    "read_transaction_query_explain_first",
+    "read_transaction_query_explain_page",
+    "read_transaction_query_explain_count",
+    "read_transaction_query_explain_exists",
+    "proxy_query_explain_rows",
+    "proxy_query_explain_first",
+    "proxy_query_explain_page",
+    "proxy_query_explain_count",
+    "proxy_query_explain_exists",
+    "query_rows_result_ref",
+    "query_page_result_ref",
+    "query_result_row_count",
+    "query_page_metadata",
+    "query_count_result_value",
+    "query_exists_result_value",
+    "query_rows_result_close",
+    "query_page_result_close",
+    "query_count_result_close",
+    "query_exists_result_close",
+    "query_remote_context_open",
+    "query_remote_context_close",
+];
+
+/// The seven embedded byte resources have package-owned chunk tables and indexed arrays.
+#[doc(hidden)]
+pub fn c_embedded_resource_suffix(suffix: &str) -> bool {
+    [
+        "schema_authority_json",
+        "declared_schema_json",
+        "runtime_projection_json",
+        "semantic_fingerprint_json",
+        "binding_fingerprint_json",
+        "managed_scope",
+        "semantic_profile",
+    ]
+    .iter()
+    .any(|base| {
+        let Some(rest) = suffix.strip_prefix(base) else {
+            return false;
+        };
+        rest == "_chunks"
+            || rest.strip_prefix("_chunk_").is_some_and(|index| {
+                index == "0"
+                    || (!index.is_empty()
+                        && !index.starts_with('0')
+                        && index.bytes().all(|b| b.is_ascii_digit()))
+            })
+    })
+}
+
+/// Schema-function helper names derived from its projected root.
+#[doc(hidden)]
+pub fn c_function_suffixes() -> Vec<String> {
+    let mut suffixes = [
+        "query_argument_members_v1",
+        "query_arguments_v1_t",
+        "query_call",
+        "query_open",
+        "query_close",
+        "query_call_open",
+        "query_call_ref",
+        "query_call_close",
+        // The step layer's call (`<function>_plan`).
+        "plan",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    for cmp in C_QUERY_COMPARISONS {
+        suffixes.extend(
+            ["call", "field", "value"].map(|operand| format!("query_call_{cmp}_{operand}")),
+        );
+    }
+    suffixes
+}
+
+/// Package-scoped C names independent of model and member labels.
+#[doc(hidden)]
+pub fn c_package_query_suffixes() -> Vec<String> {
+    let mut names = vec![];
+    for name in [
+        "binding_group_ref_v1_t",
+        "binding_ref_v1_t",
+        "field_group_ref_v1_t",
+        "field_ref_v1_t",
+        "role_ref_v1_t",
+        "root_v1_t",
+        "row_result_ref_v1_t",
+        "selection_ref_v1_t",
+        "reduce",
+        "reduce_field",
+        "reduce_fields",
+        "reduce_grouped",
+        "reducer_count",
+        "reducer_ref_v1_t",
+        "reduction_group_field_count",
+        "reduction_group_kind",
+        "reduction_result_ref_v1_t",
+        "reduction_result_row_count",
+        "remote_context",
+    ] {
+        names.push(format!("query_{name}"));
+    }
+    for family in [
+        "rows",
+        "first",
+        "page",
+        "count",
+        "exists",
+        "reduction",
+        "field_reduction",
+        "field_tuple_reduction",
+    ] {
+        names.push(format!("query_remote_prepare_{family}"));
+        for suffix in [
+            "claim",
+            "claim_close",
+            "claim_decode",
+            "pending",
+            "pending_claim",
+            "pending_close",
+            "pending_request_bytes",
+            "pending_response_snapshot_limit",
+        ] {
+            names.push(format!("query_{family}_remote_{suffix}"));
+        }
+    }
+    for family in ["reduction", "field_reduction", "field_tuple_reduction"] {
+        for suffix in [
+            "terminal",
+            "terminal_close",
+            "result",
+            "result_close",
+            "result_ref",
+        ] {
+            names.push(format!("query_{family}_{suffix}"));
+        }
+        for scope in ["database", "read_transaction", "proxy"] {
+            names.push(format!("{scope}_query_execute_{family}"));
+            names.push(format!("{scope}_query_explain_{family}"));
+        }
+    }
+    for kind in ["count", "integer_64", "double_64"] {
+        for suffix in [
+            "slot",
+            "slot_v1_t",
+            "metadata",
+            if kind == "double_64" { "bits" } else { "value" },
+        ] {
+            names.push(format!("query_reduced_{kind}_{suffix}"));
+        }
+    }
+    for domain in C_QUERY_SCALAR_SUFFIXES {
+        names.push(format!("query_{domain}_field_compare_field"));
+        names.push(format!("query_{domain}_field_ref_v1_t"));
+        for suffix in [
+            "input",
+            "input_close",
+            "argument_from_call",
+            "argument_from_input",
+            "argument_v1_t",
+            "call_v1_t",
+            "field_v1_t",
+        ] {
+            names.push(format!("query_function_{domain}_{suffix}"));
+        }
+        for cmp in C_QUERY_COMPARISONS {
+            names.push(format!("query_function_{domain}_field_{cmp}_call"));
+        }
+    }
+    for arity in 1..=16 {
+        names.push(format!("query_named_{arity}"));
+        names.push(format!("query_positional_{arity}"));
+    }
+    names
+}
+
+/// Scalar domain suffixes in the C query facade.
+#[doc(hidden)]
+pub const C_QUERY_SCALAR_SUFFIXES: &[&str] = &[
+    "string",
+    "integer",
+    "double",
+    "boolean",
+    "date",
+    "datetime",
+    "datetime_tz",
+    "decimal",
+    "duration",
+];
+/// Comparison suffixes in the C query facade.
+#[doc(hidden)]
+pub const C_QUERY_COMPARISONS: &[&str] = &["eq", "ne", "lt", "le", "gt", "ge"];
+
+/// Model-owned plan names selected by the schema's writable shape.
+#[doc(hidden)]
+pub const C_PLAN_INSERT_SUFFIXES: &[&str] = &[
+    "insert",
+    "put",
+    "insert_t",
+    "plan_create_handle",
+    "plan_create_handle_checked",
+];
+#[doc(hidden)]
+pub const C_PLAN_VALUES_SUFFIXES: &[&str] =
+    &["insert_many", "put_many", "values_t", "plan_bind_rows"];
+#[doc(hidden)]
+pub const C_PLAN_ROLE_SUFFIXES: &[&str] = &["link_t", "unlink_t", "link", "unlink"];
+
+/// Ordered C batch function suffixes used by declarations and definitions.
+#[doc(hidden)]
+pub fn c_batch_function_suffixes(operation: &str, has_thing_result: bool) -> Vec<String> {
+    let mut suffixes = vec![
+        format!("{operation}_batch_builder_open"),
+        format!("{operation}_batch_builder_add"),
+        format!("{operation}_batch_builder_finish"),
+        format!("{operation}_batch_builder_close"),
+        format!("{operation}_batch_close"),
+        format!("database_{operation}_batch_execute"),
+        format!("write_transaction_{operation}_batch_execute"),
+        format!("proxy_connection_{operation}_batch_execute"),
+        format!("{operation}_batch_result_count"),
+    ];
+    if has_thing_result {
+        suffixes.push(format!("{operation}_batch_result_thing_at"));
+        suffixes.push(format!("{operation}_batch_result_item"));
+    }
+    suffixes.push(format!("{operation}_batch_result_close"));
+    suffixes
+}
+
+/// Nominal C types for a single batch operation.
+#[doc(hidden)]
+pub fn c_batch_type_suffixes(operation: &str) -> [String; 3] {
+    [
+        format!("{operation}_batch_builder"),
+        format!("{operation}_batch"),
+        format!("{operation}_batch_result"),
+    ]
+}
+
+/// C model CRUD helpers, in declaration order.
+#[doc(hidden)]
+pub fn c_crud_suffixes() -> Vec<String> {
+    let mut suffixes = Vec::new();
+    for scope in ["database", "read_transaction", "write_transaction"] {
+        if scope != "read_transaction" {
+            suffixes.extend(["insert", "put"].map(|op| format!("{scope}_{op}")));
+        }
+        suffixes.push(format!("{scope}_get_by_iid"));
+        if scope != "read_transaction" {
+            suffixes.extend(["update", "delete_by_iid"].map(|op| format!("{scope}_{op}")));
+        }
+        suffixes.push(format!("{scope}_count"));
+    }
+    suffixes
+}
+
+/// Accessors emitted for a model's projected query field.
+#[doc(hidden)]
+pub const C_FIELD_QUERY_ACCESSORS: &[&str] = &[
+    "from_exact",
+    "from_subtypes",
+    "ref",
+    "compare_value",
+    "presence",
+    "order",
+    "close",
+];
+
+/// Accessors emitted for a model's projected query role.
+#[doc(hidden)]
+pub const C_ROLE_QUERY_ACCESSORS: &[&str] = &["from_exact", "from_subtypes", "ref", "close"];
+
+/// Query binding, selection and result accessors for a model.
+#[doc(hidden)]
+pub fn c_query_accessor_suffixes() -> Vec<(String, &'static str)> {
+    let mut suffixes = Vec::new();
+    for mode in ["exact", "subtypes"] {
+        for op in ["open", "ref", "root", "iid", "iid_in", "close"] {
+            suffixes.push((format!("query_{mode}_binding"), op));
+        }
+        for kind in ["one", "collect"] {
+            for op in ["open", "ref", "close"] {
+                suffixes.push((format!("query_{mode}_{kind}_selection"), op));
+            }
+            for source in ["rows", "page"] {
+                suffixes.push((format!("query_{mode}_{kind}_result_slot_v1_t"), source));
+            }
+        }
+        for op in ["one_at", "collect_count", "collect_at"] {
+            suffixes.push((format!("query_{mode}"), op));
+        }
+    }
+    suffixes
+}
+
+/// Functions exposed on a C model's manager.
+#[doc(hidden)]
+pub fn c_manager_suffixes(constructible: bool) -> Vec<String> {
+    let mut suffixes = [
+        "open",
+        "close",
+        "filter_root",
+        "filter_ref",
+        "filter_close",
+        "filter_iid",
+        "filter_iids",
+        "database_all",
+        "database_first",
+        "database_count",
+        "database_exists",
+        "read_transaction_all",
+        "read_transaction_first",
+        "read_transaction_count",
+        "read_transaction_exists",
+        "write_transaction_all",
+        "write_transaction_first",
+        "write_transaction_count",
+        "write_transaction_exists",
+        "proxy_connection_all",
+        "proxy_connection_first",
+        "proxy_connection_count",
+        "proxy_connection_exists",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    for scope in [
+        "database",
+        "read_transaction",
+        "write_transaction",
+        "proxy_connection",
+    ] {
+        for operation in ["all", "first", "count", "exists"] {
+            suffixes.push(format!("{scope}_explain_{operation}"));
+        }
+    }
+    if constructible {
+        for scope in ["database", "write_transaction", "proxy_connection"] {
+            for operation in [
+                "insert",
+                "put",
+                "update",
+                "delete",
+                "delete_returning",
+                "delete_many_returning",
+            ] {
+                suffixes.push(format!("{scope}_{operation}"));
+                suffixes.push(format!("{scope}_explain_{operation}"));
+            }
+        }
+    }
+    suffixes
+}
+
+/// Projection suffixes for the tags and accessors of one concrete subtype.
+#[doc(hidden)]
+pub fn c_subtype_result_suffixes(member: &str) -> [String; 2] {
+    [
+        format!("query_subtypes_result_as_{member}"),
+        format!("query_subtypes_result_kind_{member}"),
+    ]
+}
+
+/// Fixed model families reserved before automatic names are allocated.
+/// Conditional plan operations reserve their names across schema revisions.
+#[doc(hidden)]
+pub fn c_model_suffixes(kind: TypeKind) -> impl Iterator<Item = String> {
+    let groups: &[&[&str]] = match kind {
+        TypeKind::Attribute => &[&[
+            "query_function_input_open",
+            "type",
+            "create",
+            "open",
+            "value",
+            "close",
+            "canonical_encode",
+            "canonical_decode",
+        ]],
+        TypeKind::Entity | TypeKind::Relation => &[
+            C_PLAN_HANDLE_SUFFIXES,
+            C_PLAN_TERMINAL_SUFFIXES,
+            C_PLAN_INSERT_SUFFIXES,
+            C_PLAN_VALUES_SUFFIXES,
+            &[
+                "type",
+                "iid",
+                "reference",
+                "close",
+                "ref",
+                "ref_from_iid",
+                "ref_iid",
+                "ref_from_key",
+                "query_function_argument_v1_t",
+                "query_reachable",
+                "ref_canonical_encode",
+                "ref_canonical_decode",
+                "create_canonical_encode",
+                "create_canonical_decode",
+                "ref_close",
+                "create",
+                "create_open",
+                "create_close",
+                "create_args_v1_t",
+                "create_members_v1",
+                "canonical_encode",
+                "canonical_decode",
+                "manager",
+                "manager_filter",
+                "manager_all_result",
+                "manager_filter_ref_v1_t",
+                "query_exact_binding",
+                "query_subtypes_binding",
+                "query_exact_one_selection",
+                "query_exact_collect_selection",
+                "query_subtypes_one_selection",
+                "query_subtypes_collect_selection",
+                "query_subtypes_result",
+                "query_subtypes_result_kind_t",
+                "query_subtypes_result_kind",
+                "query_subtypes_result_kind_unknown",
+                "query_subtypes_result_close",
+                "query_exact_one_result_slot_v1_t",
+                "query_exact_collect_result_slot_v1_t",
+                "query_subtypes_one_result_slot_v1_t",
+                "query_subtypes_collect_result_slot_v1_t",
+                "plan_exact_view_t",
+                "plan_view_t",
+                "plan_player_view_t",
+                "plan_player_exact_view_t",
+                "result_at",
+                "rows_model_at",
+                // The step layer.
+                "get",
+                "all",
+                "rows",
+                "at",
+                "collect_at",
+                "exact",
+                "values_from_json",
+                "view_to_json",
+            ],
+        ],
+        _ => &[],
+    };
+    groups
+        .iter()
+        .flat_map(|group| group.iter().copied())
+        .chain(
+            C_PLAN_ROLE_SUFFIXES
+                .iter()
+                .copied()
+                .chain(["query_reachable_endpoint_v1_t"])
+                .filter(move |_| kind == TypeKind::Relation),
+        )
+        .map(str::to_owned)
+        .chain(
+            matches!(kind, TypeKind::Entity | TypeKind::Relation)
+                .then(|| {
+                    let mut suffixes = c_crud_suffixes();
+                    for mode in ["exact", "subtypes"] {
+                        let slot = format!("query_{mode}_reduction_group_slot_v1_t");
+                        suffixes
+                            .extend(["from", "thing", "thing_at"].map(|op| format!("{slot}_{op}")));
+                        suffixes.push(slot);
+                    }
+                    suffixes.extend(
+                        c_query_accessor_suffixes()
+                            .into_iter()
+                            .map(|(parent, child)| format!("{parent}_{child}")),
+                    );
+                    suffixes.extend(
+                        c_manager_suffixes(true)
+                            .into_iter()
+                            .map(|suffix| format!("manager_{suffix}")),
+                    );
+                    suffixes.extend(
+                        ["count", "at", "close"].map(|op| format!("manager_all_result_{op}")),
+                    );
+                    suffixes
+                })
+                .into_iter()
+                .flatten(),
+        )
+        .chain(
+            ["insert", "put", "update", "delete", "delete_returning"]
+                .into_iter()
+                .flat_map(|operation| {
+                    c_batch_type_suffixes(operation)
+                        .into_iter()
+                        .chain(c_batch_function_suffixes(operation, operation != "delete"))
+                }),
+        )
+}
+
+/// Keywords requiring escapes in bare C/C++ authoring struct members.
+#[doc(hidden)]
+pub const C_AUTHORING_MEMBER_RESERVED_NAMES: &[&str] = &[
+    "_Alignas",
+    "_Alignof",
+    "_Atomic",
+    "_Bool",
+    "_Complex",
+    "_Generic",
+    "_Imaginary",
+    "_Noreturn",
+    "_Static_assert",
+    "_Thread_local",
+    "alignas",
+    "alignof",
+    "and",
+    "and_eq",
+    "asm",
+    "auto",
+    "bitand",
+    "bitor",
+    "bool",
+    "break",
+    "case",
+    "catch",
+    "char",
+    "char8_t",
+    "char16_t",
+    "char32_t",
+    "class",
+    "compl",
+    "const",
+    "const_cast",
+    "constexpr",
+    "continue",
+    "decltype",
+    "default",
+    "delete",
+    "do",
+    "double",
+    "dynamic_cast",
+    "else",
+    "enum",
+    "explicit",
+    "export",
+    "extern",
+    "false",
+    "float",
+    "for",
+    "friend",
+    "goto",
+    "if",
+    "inline",
+    "int",
+    "long",
+    "mutable",
+    "namespace",
+    "new",
+    "noexcept",
+    "not",
+    "not_eq",
+    "nullptr",
+    "operator",
+    "or",
+    "or_eq",
+    "private",
+    "protected",
+    "public",
+    "register",
+    "reinterpret_cast",
+    "restrict",
+    "return",
+    "short",
+    "signed",
+    "sizeof",
+    "static",
+    "static_assert",
+    "static_cast",
+    "struct",
+    "switch",
+    "template",
+    "this",
+    "thread_local",
+    "throw",
+    "true",
+    "try",
+    "typeof",
+    "typeof_unqual",
+    "typedef",
+    "typeid",
+    "typename",
+    "union",
+    "unsigned",
+    "using",
+    "virtual",
+    "void",
+    "volatile",
+    "wchar_t",
+    "while",
+    "xor",
+    "xor_eq",
+    "EXIT_FAILURE",
+    "EXIT_SUCCESS",
+    "MB_CUR_MAX",
+    "RAND_MAX",
+    "INT16_C",
+    "INT16_MAX",
+    "INT16_MIN",
+    "INT32_C",
+    "INT32_MAX",
+    "INT32_MIN",
+    "INT64_C",
+    "INT64_MAX",
+    "INT64_MIN",
+    "INT8_C",
+    "INT8_MAX",
+    "INT8_MIN",
+    "INTMAX_C",
+    "INTMAX_MAX",
+    "INTMAX_MIN",
+    "INTPTR_MAX",
+    "INTPTR_MIN",
+    "INT_FAST16_MAX",
+    "INT_FAST16_MIN",
+    "INT_FAST32_MAX",
+    "INT_FAST32_MIN",
+    "INT_FAST64_MAX",
+    "INT_FAST64_MIN",
+    "INT_FAST8_MAX",
+    "INT_FAST8_MIN",
+    "INT_LEAST16_MAX",
+    "INT_LEAST16_MIN",
+    "INT_LEAST32_MAX",
+    "INT_LEAST32_MIN",
+    "INT_LEAST64_MAX",
+    "INT_LEAST64_MIN",
+    "INT_LEAST8_MAX",
+    "INT_LEAST8_MIN",
+    "NULL",
+    "PTRDIFF_MAX",
+    "PTRDIFF_MIN",
+    "SIG_ATOMIC_MAX",
+    "SIG_ATOMIC_MIN",
+    "SIZE_MAX",
+    "UINT16_C",
+    "UINT16_MAX",
+    "UINT32_C",
+    "UINT32_MAX",
+    "UINT64_C",
+    "UINT64_MAX",
+    "UINT8_C",
+    "UINT8_MAX",
+    "UINTMAX_C",
+    "UINTMAX_MAX",
+    "UINTPTR_MAX",
+    "UINT_FAST16_MAX",
+    "UINT_FAST32_MAX",
+    "UINT_FAST64_MAX",
+    "UINT_FAST8_MAX",
+    "UINT_LEAST16_MAX",
+    "UINT_LEAST32_MAX",
+    "UINT_LEAST64_MAX",
+    "UINT_LEAST8_MAX",
+    "WCHAR_MAX",
+    "WCHAR_MIN",
+    "WINT_MAX",
+    "WINT_MIN",
+    "offsetof",
+];
+
+/// Generated Rust plan-handle helpers that share a namespace with field getters.
+#[doc(hidden)]
+pub const RUST_MODEL_RESERVED_NAMES: &[&str] = &[
+    "token",
+    "type_id_json",
+    "new",
+    "build",
+    "deleted",
+    "subtypes",
+    "where_",
+    "where_iid",
+    "models",
+    "delete",
+    "delete_returning",
+    "unset",
+    "set",
+    "clone",
+    "player_reference",
+    "matching",
+    "matching_by",
+    "by_iid",
+    "insert",
+    "put",
+    "insert_many",
+    "put_many",
+    "handle",
+    "link",
+    "unlink",
+    "into_encoded_create",
+    "into",
+    "try_into",
+    "from",
+    "select",
+    "links",
+    "eq",
+    "ne",
+    "lt",
+    "le",
+    "gt",
+    "ge",
+    "collect",
+    "field",
+    "role",
+    "iid",
+    "iid_in",
+    // `Selectable::binding_key(self)` would make a member call ambiguous (E0034).
+    "binding_key",
+    // Step-value class factories and binding, row and plan methods.
+    "get",
+    "all",
+    "sort",
+    "reduce",
+    "group_by",
+    "first",
+    "one",
+    "count",
+    "exists",
+    "limit",
+    "offset",
+    "explain",
+];
+
+/// Generated Python public namespace reservations shared with projection.
+#[doc(hidden)]
+pub const PYTHON_PUBLIC_RUNTIME_NAMES: &[&str] = &[
+    "DirectConnectionPolicy",
+    "DirectTlsMode",
+    "FieldToken",
+    "FilterExplain",
+    "FunctionRef",
+    "ManagerExplain",
+    "ProjectedManagerComparison",
+    "ProjectedModelFilter",
+    "ProjectedModelManager",
+    "ProjectedModelNotFoundError",
+    "RoleToken",
+    "BatchWriteResult",
+    "WriteResult",
+    "connect",
+];
+/// Generated Python public namespace reservations shared with projection.
+#[doc(hidden)]
+pub const PYTHON_PUBLIC_QUERY_NAMES: &[&str] = &[
+    "query",
+    "Aggregate",
+    "BoundField",
+    "BoundRole",
+    "BoundVar",
+    "Collected",
+    "ExchangeConnection",
+    "FunctionCall",
+    "FunctionInput",
+    "GroupedQuery",
+    "GroupedQueryExplain",
+    "NamedQuery",
+    "Page",
+    "Predicate",
+    "ProxyConnection",
+    "Query",
+    "QueryExplain",
+    "QueryCancellation",
+    "QueryConnection",
+    "QueryExecutionResourceLimits",
+    "QueryLimits",
+    "QueryOrder",
+    "QuerySession",
+    "SubtypeBoundVar",
+    "connect_proxy",
+    "count",
+    "max_",
+    "mean",
+    "median",
+    "min_",
+    "std",
+    "sum_",
+];
+/// Generated Python public namespace reservations shared with projection.
+#[doc(hidden)]
+pub const PYTHON_PUBLIC_SCHEMA_NAMES: &[&str] = &[
+    "MIGRATION_HISTORY_RESOURCE",
+    "MigrationCatalog",
+    "PLAYING_FACTS",
+    "PROJECTION_FINGERPRINT_JSON",
+    "RUNTIME_PROJECTION_JSON",
+    "SEMANTIC_SCHEMA_FINGERPRINT_JSON",
+    "open_migration_catalog",
+    "schema_authority",
+];
+/// The Rust reference union of a create role that two or more player
+/// models play: `{model}{Member}Ref`, after the role's member name. The
+/// projection reserves it beside the member; the emitter writes it.
+#[doc(hidden)]
+pub fn rust_create_role_union_name(model: &str, member: &str) -> String {
+    let mut name = model.to_owned();
+    let mut capitalize = true;
+    for ch in member.chars() {
+        if ch == '_' || ch == '-' {
+            capitalize = true;
+        } else if capitalize {
+            name.extend(ch.to_uppercase());
+            capitalize = false;
+        } else {
+            name.push(ch);
+        }
+    }
+    name.push_str("Ref");
+    name
+}
+
+/// Generated Rust public namespace reservations shared with projection.
+#[doc(hidden)]
+pub const RUST_TYPE_RESERVED_NAMES: &[&str] = &[
+    "Plan",
+    "plan",
+    "runtime",
+    "declaration",
+    "create",
+    "read",
+    "reference",
+    "tokens",
+    "structs",
+    "functions",
+    "schema",
+    "sealed",
+    "ValidationPath",
+    "ValidationError",
+    "Cardinality",
+    "Required",
+    "Optional",
+    "Sequence",
+    "Either",
+    "Never",
+    "CanonicalDouble",
+    "Iid",
+    "Decimal",
+    "Date",
+    "DateTime",
+    "DateTimeTz",
+    "Duration",
+    "Model",
+    "CompleteModel",
+    "SubtypeRootModel",
+    "ReferenceModel",
+    "StructValue",
+    "DecodedStruct",
+    "EncodedStruct",
+    "IntoEncodedStruct",
+    "IntoHydratedSnapshot",
+    "MaterializeStruct",
+    "MaterializeCreate",
+    "MaterializeReference",
+    "DecodedCreate",
+    "NominalUpcast",
+    "RoleUpcast",
+    "RoleTokenCompatible",
+    "RolePlayer",
+    "RolePlayerBinding",
+    "QueryValued",
+    "GroupedQueryValue",
+    "TypeToken",
+    "FieldToken",
+    "FieldKind",
+    "Playing",
+    "RoleWritePlayer",
+    "Exact",
+    "SelectionMode",
+    "Subtypes",
+    "IntoPlan",
+    "RowStage",
+    "collect",
+    "count",
+    "cross",
+    "max",
+    "mean",
+    "median",
+    "min",
+    "optional",
+    "reachable",
+    "select",
+    "sum",
+    "RoleToken",
+    "PlaysToken",
+    "FunctionToken",
+    "Stream",
+    "ModelDeclaration",
+    "MODEL_DECLARATIONS",
+    "SEMANTIC_SCHEMA_FINGERPRINT_JSON",
+    "PROJECTION_FINGERPRINT_JSON",
+    "RUNTIME_PROJECTION_JSON",
+    "MODEL_SHELLS",
+    "MODEL_LINK_COMPONENTS",
+    "STRUCT_ORDER",
+    "FUNCTION_ORDER",
+    "PlayingFact",
+    "PLAYING_FACTS",
+    "ThingKind",
+    "ThingModel",
+    "EntityModel",
+    "RelationModel",
+    "AbstractModel",
+    "TextValued",
+    "OrderedValued",
+    "NumericValued",
+    "ModelFamily",
+    "EncodedScalar",
+    "EncodedReference",
+    "ReferenceOrigin",
+    "EncodedCreate",
+    "HydratedRow",
+    "HydratedPlayer",
+    "HydrationCapability",
+    "ConstraintDescriptor",
+    "IntoEncodedScalar",
+    "IntoEncodedCreate",
+    "UnconstructibleCreate",
+    "IntoEncodedReference",
+    "MaterializeModel",
+    "validate_canonical_string",
+    "validate_vector_length",
+    "prefix_validation_path",
+    "materialize_model_for_test",
+    "hydrated_player_from_encoded_reference",
+    "Schema",
+    "SchemaPackage",
+    "Unbound",
+    "AppSchema",
+    "SchemaMarker",
+    "SCHEMA",
+    "String",
+    "str",
+    "bool",
+    "i64",
+    "f64",
+    "u64",
+    "usize",
+    "Option",
+    "Result",
+    "Vec",
+    "Some",
+    "None",
+    "Ok",
+    "Err",
+    "From",
+    "Clone",
+    "Default",
+    "Into",
+    "ToOwned",
+    "core",
+    "std",
+    "type_bridge",
+];
+
+/// Public names exported by the fixed TypeScript runtime resource.
+#[doc(hidden)]
+pub const TYPESCRIPT_PUBLIC_RUNTIME_NAMES: &[&str] = &[
+    "query",
+    "Plan",
+    "PlanHandle",
+    "PlanValue",
+    "PlanExpr",
+    "PlanInput",
+    "planDefinition",
+    "planMatch",
+    "planModelMatch",
+    "planModelInsert",
+    "planInsertMany",
+    "Cardinality",
+    "CanonicalCodecOptions",
+    "CompleteFacet",
+    "DirectConnectionPolicy",
+    "DirectConnectionPolicyOptions",
+    "DirectTlsMode",
+    "ExchangeConnection",
+    "FieldToken",
+    "FunctionToken",
+    "FunctionInput",
+    "FunctionCall",
+    "ModelToken",
+    "ModelUse",
+    "Multiplicity",
+    "Aggregate",
+    "AggregateOutputs",
+    "BoundField",
+    "BoundRole",
+    "BoundVar",
+    "Collected",
+    "GroupedQuery",
+    "GroupedQueryExplain",
+    "Page",
+    "PageOptions",
+    "Predicate",
+    "ProjectedManagerFilterValue",
+    "ProjectedModelManager",
+    "ProjectedModelManagerExplain",
+    "PlaysToken",
+    "ProjectedModelForm",
+    "ProxyConnection",
+    "ProxyConnectionOptions",
+    "ProxyTlsMode",
+    "ReferenceFacet",
+    "Query",
+    "QueryExplain",
+    "QueryCancellation",
+    "QueryConnection",
+    "QueryExecutionResourceLimits",
+    "QueryLimits",
+    "QueryMatchMode",
+    "QueryModelToken",
+    "QueryOrder",
+    "QuerySession",
+    "RoleToken",
+    "RowsOptions",
+    "Selection",
+    "StructFactory",
+    "StructValue",
+    "TypeToken",
+    "BatchWriteResult",
+    "WriteResult",
+    "connect",
+    "connectProxy",
+    "collect",
+    "cross",
+    "optional",
+    "plan",
+    "reachable",
+    "select",
+    "count",
+    "max",
+    "mean",
+    "median",
+    "min",
+    "std",
+    "sum",
+    "defineFieldToken",
+    "defineFunctionToken",
+    "defineModel",
+    "definePlaysToken",
+    "defineRoleToken",
+    "defineStruct",
+    "decodeArchive",
+    "decodeArchiveControlled",
+    "encodeArchive",
+    "encodeArchiveControlled",
+    "__installOrderedRuntimeProjectionPackage",
+    "__installRuntimeProjectionPackage",
+];
+
+/// Additional public names exported only by ordered successor runtime resources.
+#[doc(hidden)]
+pub const TYPESCRIPT_ORDERED_PUBLIC_RUNTIME_NAMES: &[&str] = &[
+    "OrderedModelToken",
+    "OrderedProjectedModelManager",
+    "OrderedProjectedModelManagerExplain",
+    "ProjectedBatchUpdate",
+    "ProjectedManagerComparison",
+    "ProjectedModelFilter",
+    "ProjectedModelFilterExplain",
+    "defineOrderedModel",
+];
+
+/// Fixed public schema/evidence names re-exported from the package root.
+#[doc(hidden)]
+pub const TYPESCRIPT_PUBLIC_SCHEMA_NAMES: &[&str] = &[
+    "PLAYING_FACTS",
+    "PROJECTION_FINGERPRINT",
+    "PROJECTION_FINGERPRINT_JSON",
+    "RUNTIME_PROJECTION_JSON",
+    "SEMANTIC_SCHEMA_FINGERPRINT",
+    "SEMANTIC_SCHEMA_FINGERPRINT_JSON",
+    "schemaAuthority",
+    "openMigrationCatalog",
+];
+
+/// Fixed C query type suffixes sharing the package's nominal namespace.
+#[doc(hidden)]
+pub const C_PUBLIC_QUERY_TYPE_SUFFIXES: [&str; 13] = [
+    "query_session",
+    "query_predicate",
+    "query_order",
+    "query",
+    "query_rows_terminal",
+    "query_first_terminal",
+    "query_page_terminal",
+    "query_count_terminal",
+    "query_exists_terminal",
+    "query_rows_result",
+    "query_page_result",
+    "query_count_result",
+    "query_exists_result",
 ];
 
 /// ABI major required by C packages emitted under the C-v1 projection contract.
-pub const TYPE_BRIDGE_C_ABI_MAJOR: u32 = 1;
+pub const TYPE_BRIDGE_C_ABI_MAJOR: u32 = 3;
 /// Current aggregate ABI minor supported by the native C runtime.
-pub const TYPE_BRIDGE_C_ABI_MINOR: u32 = 7;
+pub const TYPE_BRIDGE_C_ABI_MINOR: u32 = 0;
 /// Generated-only projection-token layout version consumed by native SDK facades.
 pub const TYPE_BRIDGE_PROJECTED_TOKEN_VERSION: u32 = 1;
 /// Maximum generated C create fields on one projected model.
@@ -216,43 +1561,41 @@ impl BindingTarget {
 /// The exact label-to-Python-name transformation consumed by the emitter.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 pub enum PythonNamingPolicy {
-    /// The first collision-checked TypeBridge Python naming policy.
-    #[serde(rename = "typebridge.python/v1")]
-    TypeBridgeV1,
+    /// The Python naming policy with generated API names reserved.
+    #[serde(rename = "typebridge.python/v2")]
+    TypeBridgeV2,
 }
 
 /// The exact label-to-TypeScript-name transformation consumed by the emitter.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 pub enum TypeScriptNamingPolicy {
-    /// The first collision-checked TypeBridge TypeScript naming policy.
-    #[serde(rename = "typebridge.typescript/v1")]
-    TypeBridgeV1,
+    /// The TypeScript naming policy with generated API names reserved.
+    #[serde(rename = "typebridge.typescript/v2")]
+    TypeBridgeV2,
 }
 
 /// The exact label-to-Rust-name transformation consumed by native projection.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 pub enum RustNamingPolicy {
-    /// The first collision-checked TypeBridge Rust naming policy.
-    #[serde(rename = "typebridge.rust/v1")]
-    TypeBridgeV1,
+    /// Model-associated uppercase field and role constants with reported reserved-name escapes.
+    #[serde(rename = "typebridge.rust/v2")]
+    TypeBridgeV2,
 }
 
 /// The generated Rust construction surface committed by the projection fingerprint.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 pub enum RustCreatePolicy {
-    /// Emit a public `{Model}Create` input with private fields, checked `try_new`,
-    /// and manager insertion that consumes the validated input. Abstract or
-    /// otherwise nonconstructible models expose no create input.
-    #[serde(rename = "typebridge.rust.validated-create-input/v1")]
-    ValidatedInputV1,
+    /// Generate one mode-typed write input for each constructible model.
+    #[serde(rename = "typebridge.rust.validated-create-input/v2")]
+    ModelNewV2,
 }
 
 /// The exact label-to-C-name transformation consumed by the C emitter.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 pub enum CNamingPolicy {
-    /// The first collision-checked TypeBridge C naming policy.
-    #[serde(rename = "typebridge.c/v1")]
-    TypeBridgeV1,
+    /// Readable C identifiers with deterministic collision allocation.
+    #[serde(rename = "typebridge.c/v2")]
+    TypeBridgeV2,
 }
 
 /// A validated prefix for generated symbols in C's global link namespace.
@@ -274,9 +1617,8 @@ impl CSymbolPrefix {
             || !portable_path_component
             || uses_runtime_namespace
         {
-            return Err(Diagnostic::stable(
-                DiagnosticCategory::InvalidContract,
-                "invalid_c_symbol_prefix",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::INVALID_C_SYMBOL_PREFIX,
                 "C symbol prefix must be a bounded lowercase portable path outside the reserved TypeBridge runtime namespace",
             ));
         }
@@ -373,7 +1715,7 @@ impl ProjectionConfig {
     #[must_use]
     pub const fn python() -> Self {
         Self::Python {
-            naming_policy: PythonNamingPolicy::TypeBridgeV1,
+            naming_policy: PythonNamingPolicy::TypeBridgeV2,
             type_name_overrides: Vec::new(),
         }
     }
@@ -382,7 +1724,7 @@ impl ProjectionConfig {
     #[must_use]
     pub const fn typescript() -> Self {
         Self::TypeScript {
-            naming_policy: TypeScriptNamingPolicy::TypeBridgeV1,
+            naming_policy: TypeScriptNamingPolicy::TypeBridgeV2,
             type_name_overrides: Vec::new(),
         }
     }
@@ -391,9 +1733,9 @@ impl ProjectionConfig {
     #[must_use]
     pub const fn rust() -> Self {
         Self::Rust {
-            naming_policy: RustNamingPolicy::TypeBridgeV1,
+            naming_policy: RustNamingPolicy::TypeBridgeV2,
             type_name_overrides: Vec::new(),
-            create_policy: RustCreatePolicy::ValidatedInputV1,
+            create_policy: RustCreatePolicy::ModelNewV2,
         }
     }
 
@@ -401,7 +1743,7 @@ impl ProjectionConfig {
     #[must_use]
     pub fn c(symbol_prefix: CSymbolPrefix) -> Self {
         Self::C {
-            naming_policy: CNamingPolicy::TypeBridgeV1,
+            naming_policy: CNamingPolicy::TypeBridgeV2,
             type_name_overrides: Vec::new(),
             symbol_prefix,
         }
@@ -440,12 +1782,11 @@ impl ProjectionConfig {
                 ..
             } => type_name_overrides,
         };
-        ensure_collection_limit(overrides.len() + 1, "too_many_type_name_overrides")?;
+        ensure_collection_limit(overrides.len() + 1, ErrorCode::TOO_MANY_TYPE_NAME_OVERRIDES)?;
         match overrides.binary_search_by(|item| item.type_id.cmp(&type_id)) {
             Ok(_) => {
-                return Err(Diagnostic::stable(
-                    DiagnosticCategory::InvalidContract,
-                    "duplicate_type_name_override",
+                return Err(Diagnostic::new(
+                    crate::error_code::ErrorCode::DUPLICATE_TYPE_NAME_OVERRIDE,
                     "a canonical type identity has more than one type-name override",
                 ));
             }
@@ -467,8 +1808,8 @@ impl ProjectionConfig {
                 validated.with_type_name_override(item.type_id.clone(), item.name.as_str())?;
         }
         if validated.type_name_overrides() != self.type_name_overrides() {
-            return Err(invalid_projection(
-                "unordered_type_name_overrides",
+            return Err(Diagnostic::new(
+                ErrorCode::UNORDERED_TYPE_NAME_OVERRIDES,
                 "type-name overrides must be sorted by canonical type identity",
             ));
         }
@@ -579,9 +1920,8 @@ fn validate_component_id(value: String) -> Result<String, Diagnostic> {
     {
         Ok(value)
     } else {
-        Err(Diagnostic::stable(
-            DiagnosticCategory::InvalidContract,
-            "malformed_projection_component_id",
+        Err(Diagnostic::new(
+            crate::error_code::ErrorCode::MALFORMED_PROJECTION_COMPONENT_ID,
             "projection component ID must be a bounded lowercase namespaced identifier",
         ))
     }
@@ -648,9 +1988,8 @@ impl ProjectionHandlerVersion {
     /// Validate and construct a handler behavior version.
     pub fn new(value: u16) -> Result<Self, Diagnostic> {
         if value == 0 {
-            Err(Diagnostic::stable(
-                DiagnosticCategory::InvalidContract,
-                "invalid_projection_handler_version",
+            Err(Diagnostic::new(
+                crate::error_code::ErrorCode::INVALID_PROJECTION_HANDLER_VERSION,
                 "projection handler version must be nonzero",
             ))
         } else {
@@ -838,9 +2177,8 @@ fn ordered_handlers(
         ordering => ordering,
     });
     if ordered.windows(2).any(|pair| pair[0].id() == pair[1].id()) {
-        return Err(Diagnostic::stable(
-            DiagnosticCategory::InvalidContract,
-            "duplicate_projection_handler_id",
+        return Err(Diagnostic::new(
+            crate::error_code::ErrorCode::DUPLICATE_PROJECTION_HANDLER_ID,
             "a projection handler identity may appear only once",
         ));
     }
@@ -848,9 +2186,8 @@ fn ordered_handlers(
         .iter()
         .any(|handler| handler.id().as_str() == target.required_generator_handler_id())
     {
-        return Err(Diagnostic::stable(
-            DiagnosticCategory::InvalidContract,
-            "missing_target_projection_handler",
+        return Err(Diagnostic::new(
+            crate::error_code::ErrorCode::MISSING_TARGET_PROJECTION_HANDLER,
             "projection fingerprint inputs omit the target's generator handler",
         ));
     }
@@ -863,9 +2200,8 @@ fn ordered_resources(
     let mut ordered = resources.iter().collect::<Vec<_>>();
     ordered.sort_by(|left, right| left.id().cmp(right.id()));
     if ordered.windows(2).any(|pair| pair[0].id() == pair[1].id()) {
-        return Err(Diagnostic::stable(
-            DiagnosticCategory::InvalidContract,
-            "duplicate_projection_resource_id",
+        return Err(Diagnostic::new(
+            crate::error_code::ErrorCode::DUPLICATE_PROJECTION_RESOURCE_ID,
             "a referenced code-resource identity may appear only once",
         ));
     }
@@ -881,9 +2217,8 @@ pub fn canonical_binding_projection_bytes(
     resources: &[CodeResourceDigest],
 ) -> Result<Vec<u8>, Diagnostic> {
     if config.target() != target {
-        return Err(Diagnostic::stable(
-            DiagnosticCategory::InvalidContract,
-            "projection_config_target_mismatch",
+        return Err(Diagnostic::new(
+            crate::error_code::ErrorCode::PROJECTION_CONFIG_TARGET_MISMATCH,
             "projection configuration belongs to a different binding target",
         ));
     }
@@ -924,9 +2259,8 @@ impl BindingProjectionFingerprint {
             .semantic_profile()
             .cloned()
             .ok_or_else(|| {
-                Diagnostic::stable(
-                    DiagnosticCategory::InvalidContract,
-                    "projection_semantic_profile_missing",
+                Diagnostic::new(
+                    crate::error_code::ErrorCode::PROJECTION_SEMANTIC_PROFILE_MISSING,
                     "semantic schema fingerprint does not carry its semantic profile",
                 )
             })?;
@@ -960,9 +2294,8 @@ impl BindingProjectionFingerprint {
         }
 
         if config.target() != target {
-            return Err(Diagnostic::stable(
-                DiagnosticCategory::InvalidContract,
-                "projection_config_target_mismatch",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::PROJECTION_CONFIG_TARGET_MISMATCH,
                 "projection configuration belongs to a different binding target",
             ));
         }
@@ -989,9 +2322,8 @@ impl BindingProjectionFingerprint {
             .semantic_profile()
             .cloned()
             .ok_or_else(|| {
-                Diagnostic::stable(
-                    DiagnosticCategory::InvalidContract,
-                    "projection_semantic_profile_missing",
+                Diagnostic::new(
+                    crate::error_code::ErrorCode::PROJECTION_SEMANTIC_PROFILE_MISSING,
                     "semantic schema fingerprint does not carry its semantic profile",
                 )
             })?;
@@ -1031,14 +2363,9 @@ where
         .serialize(serializer)
 }
 
-fn invalid_projection(code: &'static str, message: &'static str) -> Diagnostic {
-    Diagnostic::stable(DiagnosticCategory::InvalidContract, code, message)
-}
-
-fn ensure_collection_limit(length: usize, code: &'static str) -> Result<(), Diagnostic> {
+fn ensure_collection_limit(length: usize, code: ErrorCode) -> Result<(), Diagnostic> {
     if length > MAX_CANONICAL_COLLECTION_LEN {
-        Err(Diagnostic::stable(
-            DiagnosticCategory::ResourceLimit,
+        Err(Diagnostic::new(
             code,
             "projection collection exceeds the canonical collection limit",
         ))
@@ -1055,16 +2382,14 @@ fn validate_c_create_limits(models: &BTreeMap<TypeId, ModelProjection>) -> Resul
         let field_count = model.create().fields().len();
         let role_count = model.create().roles().len();
         if field_count > TYPE_BRIDGE_C_CREATE_FIELD_MAX {
-            return Err(Diagnostic::stable(
-                DiagnosticCategory::ResourceLimit,
-                "c_projection_create_field_limit_exceeded",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::C_PROJECTION_CREATE_FIELD_LIMIT_EXCEEDED,
                 "C create fields exceed the 1020-member translation ceiling",
             ));
         }
         if role_count > TYPE_BRIDGE_C_CREATE_ROLE_MAX {
-            return Err(Diagnostic::stable(
-                DiagnosticCategory::ResourceLimit,
-                "c_projection_create_role_limit_exceeded",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::C_PROJECTION_CREATE_ROLE_LIMIT_EXCEEDED,
                 "C create roles exceed the 1020-member translation ceiling",
             ));
         }
@@ -1072,9 +2397,8 @@ fn validate_c_create_limits(models: &BTreeMap<TypeId, ModelProjection>) -> Resul
             .checked_add(role_count)
             .is_none_or(|count| count > TYPE_BRIDGE_C_CREATE_MEMBER_MAX)
         {
-            return Err(Diagnostic::stable(
-                DiagnosticCategory::ResourceLimit,
-                "c_projection_create_member_limit_exceeded",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::C_PROJECTION_CREATE_MEMBER_LIMIT_EXCEEDED,
                 "combined C create fields and roles exceed the 1020-member translation ceiling",
             ));
         }
@@ -1098,8 +2422,8 @@ impl TargetIdentifier {
                 .is_some_and(|byte| byte == b'_' || byte.is_ascii_alphabetic())
             && bytes.all(|byte| byte == b'_' || byte.is_ascii_alphanumeric());
         if !valid || is_python_keyword(&value) {
-            return Err(invalid_projection(
-                "invalid_python_projection_identifier",
+            return Err(Diagnostic::new(
+                ErrorCode::INVALID_PYTHON_PROJECTION_IDENTIFIER,
                 "projected Python name is not a bounded non-keyword identifier",
             ));
         }
@@ -1116,8 +2440,8 @@ impl TargetIdentifier {
                 .is_some_and(|byte| byte == b'_' || byte == b'$' || byte.is_ascii_alphabetic())
             && bytes.all(|byte| byte == b'_' || byte == b'$' || byte.is_ascii_alphanumeric());
         if !valid || is_typescript_keyword(&value) {
-            return Err(invalid_projection(
-                "invalid_typescript_projection_identifier",
+            return Err(Diagnostic::new(
+                ErrorCode::INVALID_TYPESCRIPT_PROJECTION_IDENTIFIER,
                 "projected TypeScript name is not a bounded non-keyword identifier",
             ));
         }
@@ -1135,8 +2459,8 @@ impl TargetIdentifier {
                 .is_some_and(|byte| byte == b'_' || byte.is_ascii_alphabetic())
             && bytes.all(|byte| byte == b'_' || byte.is_ascii_alphanumeric());
         if !valid || is_rust_keyword(&value) {
-            return Err(invalid_projection(
-                "invalid_rust_projection_identifier",
+            return Err(Diagnostic::new(
+                ErrorCode::INVALID_RUST_PROJECTION_IDENTIFIER,
                 "projected Rust name is not a bounded non-keyword ASCII identifier",
             ));
         }
@@ -1147,8 +2471,8 @@ impl TargetIdentifier {
     pub fn c(value: impl Into<String>) -> Result<Self, Diagnostic> {
         let value = value.into();
         if !is_valid_c_identifier(&value, MAX_TARGET_IDENTIFIER_BYTES) {
-            return Err(invalid_projection(
-                "invalid_c_projection_identifier",
+            return Err(Diagnostic::new(
+                ErrorCode::INVALID_C_PROJECTION_IDENTIFIER,
                 "projected C name is not a bounded, non-keyword, non-reserved ASCII identifier",
             ));
         }
@@ -1620,8 +2944,8 @@ impl FieldTokenProjection {
         annotations: BTreeMap<AnnotationFactId, ProjectedAnnotation>,
     ) -> Result<Self, Diagnostic> {
         if id.attribute() != declaring_id.attribute() {
-            return Err(invalid_projection(
-                "invalid_projection_reference",
+            return Err(Diagnostic::new(
+                ErrorCode::INVALID_PROJECTION_REFERENCE,
                 "effective owns fact attribute does not match declaring owns fact attribute",
             ));
         }
@@ -1632,8 +2956,8 @@ impl FieldTokenProjection {
                     AnnotationSubjectId::Owns(subject) if subject == &id
                 )
         }) {
-            return Err(invalid_projection(
-                "invalid_projected_owns_annotation",
+            return Err(Diagnostic::new(
+                ErrorCode::INVALID_PROJECTED_OWNS_ANNOTATION,
                 "owns annotations require matching exact effective owns subjects",
             ));
         }
@@ -1642,12 +2966,12 @@ impl FieldTokenProjection {
                 .keys()
                 .any(|id| id.kind() == &AnnotationKindId::Distinct)
         {
-            return Err(invalid_projection(
-                "distinct_requires_ordered_collection",
+            return Err(Diagnostic::new(
+                ErrorCode::DISTINCT_REQUIRES_ORDERED_COLLECTION,
                 "distinct applies only to an ordered ownership collection",
             ));
         }
-        ensure_collection_limit(annotations.len(), "too_many_projected_annotations")?;
+        ensure_collection_limit(annotations.len(), ErrorCode::TOO_MANY_PROJECTED_ANNOTATIONS)?;
         Ok(Self {
             id,
             declaring_id,
@@ -1729,8 +3053,8 @@ impl RoleTokenProjection {
                 .iter()
                 .any(|id| !matches!(id.kind(), TypeKind::Entity | TypeKind::Relation))
         {
-            return Err(invalid_projection(
-                "invalid_projected_role_token",
+            return Err(Diagnostic::new(
+                ErrorCode::INVALID_PROJECTED_ROLE_TOKEN,
                 "role tokens require a relation owner and entity/relation players",
             ));
         }
@@ -1744,8 +3068,8 @@ impl RoleTokenProjection {
             .iter()
             .any(|(key, value)| key != value.id() || value.id().subject() != &effective_subject)
         {
-            return Err(invalid_projection(
-                "invalid_projected_relates_annotation",
+            return Err(Diagnostic::new(
+                ErrorCode::INVALID_PROJECTED_RELATES_ANNOTATION,
                 "relates annotations require matching exact effective relates subjects",
             ));
         }
@@ -1754,13 +3078,16 @@ impl RoleTokenProjection {
                 .keys()
                 .any(|id| id.kind() == &AnnotationKindId::Distinct)
         {
-            return Err(invalid_projection(
-                "distinct_requires_ordered_collection",
+            return Err(Diagnostic::new(
+                ErrorCode::DISTINCT_REQUIRES_ORDERED_COLLECTION,
                 "distinct applies only to an ordered related-role collection",
             ));
         }
-        ensure_collection_limit(accepted_players.len(), "too_many_projected_role_players")?;
-        ensure_collection_limit(annotations.len(), "too_many_projected_annotations")?;
+        ensure_collection_limit(
+            accepted_players.len(),
+            ErrorCode::TOO_MANY_PROJECTED_ROLE_PLAYERS,
+        )?;
+        ensure_collection_limit(annotations.len(), ErrorCode::TOO_MANY_PROJECTED_ANNOTATIONS)?;
         Ok(Self {
             owner,
             role,
@@ -1868,8 +3195,8 @@ impl DirectSubProjection {
         annotations: BTreeMap<AnnotationFactId, ProjectedAnnotation>,
     ) -> Result<Self, Diagnostic> {
         if origin != SchemaFactId::Sub(id.clone()) {
-            return Err(invalid_projection(
-                "invalid_projected_sub_origin",
+            return Err(Diagnostic::new(
+                ErrorCode::INVALID_PROJECTED_SUB_ORIGIN,
                 "projected subtype origin must identify its exact direct edge",
             ));
         }
@@ -1877,12 +3204,12 @@ impl DirectSubProjection {
             key != value.id()
                 || !matches!(key.subject(), AnnotationSubjectId::Sub(subject) if subject == &id)
         }) {
-            return Err(invalid_projection(
-                "invalid_projected_sub_annotation",
+            return Err(Diagnostic::new(
+                ErrorCode::INVALID_PROJECTED_SUB_ANNOTATION,
                 "subtype annotations require matching exact edge subjects",
             ));
         }
-        ensure_collection_limit(annotations.len(), "too_many_projected_annotations")?;
+        ensure_collection_limit(annotations.len(), ErrorCode::TOO_MANY_PROJECTED_ANNOTATIONS)?;
         Ok(Self {
             id,
             origin,
@@ -1948,7 +3275,7 @@ impl DeclarationProjection {
             direct_roles.len(),
             direct_plays.len(),
         ] {
-            ensure_collection_limit(length, "projection_declaration_limit_exceeded")?;
+            ensure_collection_limit(length, ErrorCode::PROJECTION_DECLARATION_LIMIT_EXCEEDED)?;
         }
         Ok(Self {
             parent,
@@ -1972,8 +3299,8 @@ impl DeclarationProjection {
             .as_ref()
             .is_some_and(|sub| self.parent.as_ref() != Some(sub.id().supertype()))
         {
-            return Err(invalid_projection(
-                "invalid_projected_sub_parent",
+            return Err(Diagnostic::new(
+                ErrorCode::INVALID_PROJECTED_SUB_PARENT,
                 "projected direct subtype edge must match the nominal parent",
             ));
         }
@@ -1988,12 +3315,12 @@ impl DeclarationProjection {
         if annotations.iter().any(|(key, value)| {
             key != value.id() || !matches!(key.subject(), AnnotationSubjectId::Value(_))
         }) {
-            return Err(invalid_projection(
-                "invalid_projected_value_annotation",
+            return Err(Diagnostic::new(
+                ErrorCode::INVALID_PROJECTED_VALUE_ANNOTATION,
                 "attribute value annotations require matching effective value subjects",
             ));
         }
-        ensure_collection_limit(annotations.len(), "too_many_projected_annotations")?;
+        ensure_collection_limit(annotations.len(), ErrorCode::TOO_MANY_PROJECTED_ANNOTATIONS)?;
         self.value_annotations = annotations;
         Ok(self)
     }
@@ -2103,7 +3430,7 @@ impl CreateRoleProjection {
         players: BTreeSet<ProjectedModelUse>,
         multiplicity: ProjectedMultiplicity,
     ) -> Result<Self, Diagnostic> {
-        ensure_collection_limit(players.len(), "too_many_projected_role_players")?;
+        ensure_collection_limit(players.len(), ErrorCode::TOO_MANY_PROJECTED_ROLE_PLAYERS)?;
         Ok(Self {
             role,
             players,
@@ -2145,8 +3472,8 @@ impl CreateProjection {
         fields: Vec<CreateFieldProjection>,
         roles: BTreeMap<RoleId, CreateRoleProjection>,
     ) -> Result<Self, Diagnostic> {
-        ensure_collection_limit(fields.len(), "too_many_projected_create_fields")?;
-        ensure_collection_limit(roles.len(), "too_many_projected_create_roles")?;
+        ensure_collection_limit(fields.len(), ErrorCode::TOO_MANY_PROJECTED_CREATE_FIELDS)?;
+        ensure_collection_limit(roles.len(), ErrorCode::TOO_MANY_PROJECTED_CREATE_ROLES)?;
         Ok(Self {
             target_name: None,
             enabled,
@@ -2236,7 +3563,7 @@ impl ReadRoleProjection {
         players: BTreeSet<ProjectedModelUse>,
         multiplicity: ProjectedMultiplicity,
     ) -> Result<Self, Diagnostic> {
-        ensure_collection_limit(players.len(), "too_many_projected_role_players")?;
+        ensure_collection_limit(players.len(), ErrorCode::TOO_MANY_PROJECTED_ROLE_PLAYERS)?;
         Ok(Self {
             role,
             players,
@@ -2279,7 +3606,7 @@ impl CompleteReadProjection {
         nominal_upcasts: Vec<TypeId>,
     ) -> Result<Self, Diagnostic> {
         for length in [fields.len(), roles.len(), nominal_upcasts.len()] {
-            ensure_collection_limit(length, "projection_read_limit_exceeded")?;
+            ensure_collection_limit(length, ErrorCode::PROJECTION_READ_LIMIT_EXCEEDED)?;
         }
         Ok(Self {
             fields,
@@ -2298,12 +3625,15 @@ impl CompleteReadProjection {
                 || ancestors.is_empty()
                 || ancestors.iter().collect::<BTreeSet<_>>().len() != ancestors.len()
         }) {
-            return Err(invalid_projection(
-                "invalid_projected_role_upcast",
+            return Err(Diagnostic::new(
+                ErrorCode::INVALID_PROJECTED_ROLE_UPCAST,
                 "role upcasts require an active role and unique non-empty ancestor roles",
             ));
         }
-        ensure_collection_limit(role_upcasts.len(), "projection_read_limit_exceeded")?;
+        ensure_collection_limit(
+            role_upcasts.len(),
+            ErrorCode::PROJECTION_READ_LIMIT_EXCEEDED,
+        )?;
         self.role_upcasts = role_upcasts;
         Ok(self)
     }
@@ -2353,11 +3683,14 @@ impl ReferenceReadProjection {
         target_name: Option<TargetIdentifier>,
         key_fields: Vec<OwnsFactId>,
     ) -> Result<Self, Diagnostic> {
-        ensure_collection_limit(key_fields.len(), "too_many_projected_reference_keys")?;
+        ensure_collection_limit(
+            key_fields.len(),
+            ErrorCode::TOO_MANY_PROJECTED_REFERENCE_KEYS,
+        )?;
         let mut unique = BTreeSet::new();
         if key_fields.iter().any(|id| !unique.insert(id)) {
-            return Err(invalid_projection(
-                "duplicate_projected_reference_key",
+            return Err(Diagnostic::new(
+                ErrorCode::DUPLICATE_PROJECTED_REFERENCE_KEY,
                 "reference key identities must be unique",
             ));
         }
@@ -2408,8 +3741,8 @@ impl QueryTokenProjection {
         fields: BTreeMap<OwnsFactId, FieldTokenProjection>,
         roles: BTreeMap<RoleId, RoleTokenProjection>,
     ) -> Result<Self, Diagnostic> {
-        ensure_collection_limit(fields.len(), "too_many_projected_field_tokens")?;
-        ensure_collection_limit(roles.len(), "too_many_projected_role_tokens")?;
+        ensure_collection_limit(fields.len(), ErrorCode::TOO_MANY_PROJECTED_FIELD_TOKENS)?;
+        ensure_collection_limit(roles.len(), ErrorCode::TOO_MANY_PROJECTED_ROLE_TOKENS)?;
         Ok(Self {
             type_id,
             target_name: None,
@@ -2503,8 +3836,8 @@ impl ModelProjection {
         if (!reference_read.key_fields().is_empty() && reference_read.target_name().is_none())
             || !reference_keys_valid
         {
-            return Err(invalid_projection(
-                "invalid_projected_reference_key",
+            return Err(Diagnostic::new(
+                ErrorCode::INVALID_PROJECTED_REFERENCE_KEY,
                 "reference keys require exact required-scalar complete/query key facets",
             ));
         }
@@ -2531,8 +3864,8 @@ impl ModelProjection {
                 .is_some_and(|token| token.multiplicity() == role.multiplicity())
         });
         if !field_multiplicities_match || !role_multiplicities_match {
-            return Err(invalid_projection(
-                "projected_multiplicity_mismatch",
+            return Err(Diagnostic::new(
+                ErrorCode::PROJECTED_MULTIPLICITY_MISMATCH,
                 "create, complete-read, and query-token facets require exact multiplicity equality",
             ));
         }
@@ -2569,8 +3902,8 @@ impl ModelProjection {
                 .iter()
                 .any(|(id, role)| id != role.role() || !query_tokens.roles().contains_key(id))
         {
-            return Err(invalid_projection(
-                "invalid_model_projection_reference",
+            return Err(Diagnostic::new(
+                ErrorCode::INVALID_MODEL_PROJECTION_REFERENCE,
                 "model facets contain a mismatched owner or token reference",
             ));
         }
@@ -2683,7 +4016,7 @@ impl StructProjection {
         target_name: TargetIdentifier,
         fields: Vec<StructFieldProjection>,
     ) -> Result<Self, Diagnostic> {
-        ensure_collection_limit(fields.len(), "too_many_projected_struct_fields")?;
+        ensure_collection_limit(fields.len(), ErrorCode::TOO_MANY_PROJECTED_STRUCT_FIELDS)?;
         Ok(Self {
             id,
             target_name,
@@ -2802,7 +4135,10 @@ impl FunctionProjection {
         parameters: Vec<FunctionParameterProjection>,
         returns: FunctionReturnProjection,
     ) -> Result<Self, Diagnostic> {
-        ensure_collection_limit(parameters.len(), "too_many_projected_function_parameters")?;
+        ensure_collection_limit(
+            parameters.len(),
+            ErrorCode::TOO_MANY_PROJECTED_FUNCTION_PARAMETERS,
+        )?;
         Ok(Self {
             id,
             target_name,
@@ -2819,12 +4155,12 @@ impl FunctionProjection {
         if annotations.iter().any(|(key, value)| {
             key != value.id() || key.subject() != &AnnotationSubjectId::Function(self.id.clone())
         }) {
-            return Err(invalid_projection(
-                "invalid_projected_function_annotation",
+            return Err(Diagnostic::new(
+                ErrorCode::INVALID_PROJECTED_FUNCTION_ANNOTATION,
                 "function annotations require the projected function subject",
             ));
         }
-        ensure_collection_limit(annotations.len(), "too_many_projected_annotations")?;
+        ensure_collection_limit(annotations.len(), ErrorCode::TOO_MANY_PROJECTED_ANNOTATIONS)?;
         self.annotations = annotations;
         Ok(self)
     }
@@ -2875,8 +4211,8 @@ impl PlayingProjection {
         annotations: BTreeMap<AnnotationFactId, ProjectedAnnotation>,
     ) -> Result<Self, Diagnostic> {
         if !multiplicity.collection_mode().is_unordered() {
-            return Err(invalid_projection(
-                "ordered_playing_projection",
+            return Err(Diagnostic::new(
+                ErrorCode::ORDERED_PLAYING_PROJECTION,
                 "playing multiplicity must remain unordered",
             ));
         }
@@ -2885,12 +4221,12 @@ impl PlayingProjection {
                 key != value.id() || key.subject() != &AnnotationSubjectId::Plays(id.clone())
             })
         {
-            return Err(invalid_projection(
-                "invalid_playing_projection_reference",
+            return Err(Diagnostic::new(
+                ErrorCode::INVALID_PLAYING_PROJECTION_REFERENCE,
                 "playing metadata has a mismatched role or annotation subject",
             ));
         }
-        ensure_collection_limit(annotations.len(), "too_many_projected_annotations")?;
+        ensure_collection_limit(annotations.len(), ErrorCode::TOO_MANY_PROJECTED_ANNOTATIONS)?;
         Ok(Self {
             id,
             role,
@@ -2955,7 +4291,7 @@ impl EmissionPlan {
             structs.len(),
             functions.len(),
         ] {
-            ensure_collection_limit(length, "projection_emission_limit_exceeded")?;
+            ensure_collection_limit(length, ErrorCode::PROJECTION_EMISSION_LIMIT_EXCEEDED)?;
         }
         Ok(Self {
             model_shells,
@@ -3040,8 +4376,8 @@ impl RuntimeProjection {
             || functions.iter().any(|(key, value)| key != value.id())
             || playing_facts.iter().any(|(key, value)| key != value.id())
         {
-            return Err(invalid_projection(
-                "invalid_runtime_projection_map",
+            return Err(Diagnostic::new(
+                ErrorCode::INVALID_RUNTIME_PROJECTION_MAP,
                 "runtime projection map keys or target configuration are inconsistent",
             ));
         }
@@ -3051,7 +4387,7 @@ impl RuntimeProjection {
             functions.len(),
             playing_facts.len(),
         ] {
-            ensure_collection_limit(length, "runtime_projection_limit_exceeded")?;
+            ensure_collection_limit(length, ErrorCode::RUNTIME_PROJECTION_LIMIT_EXCEEDED)?;
         }
         if target == BindingTarget::C {
             validate_c_create_limits(&models)?;
@@ -3073,16 +4409,16 @@ impl RuntimeProjection {
             if !native_names_complete {
                 let (code, message) = match target {
                     BindingTarget::Rust => (
-                        "missing_rust_projection_identifier",
+                        crate::error_code::ErrorCode::MISSING_RUST_PROJECTION_IDENTIFIER,
                         "Rust projection omits a required create, reference, query-token, player-union, or plays identifier",
                     ),
                     BindingTarget::C => (
-                        "missing_c_projection_identifier",
+                        crate::error_code::ErrorCode::MISSING_C_PROJECTION_IDENTIFIER,
                         "C projection omits a required create, reference, query-token, player-union, or plays identifier",
                     ),
                     BindingTarget::Python | BindingTarget::TypeScript => unreachable!(),
                 };
-                return Err(invalid_projection(code, message));
+                return Err(Diagnostic::new(code, message));
             }
         }
         let model_ids = models.keys().cloned().collect::<BTreeSet<_>>();
@@ -3109,8 +4445,8 @@ impl RuntimeProjection {
             || emission.structs() != structs.keys().cloned().collect::<Vec<_>>()
             || emission.functions() != functions.keys().cloned().collect::<Vec<_>>()
         {
-            return Err(invalid_projection(
-                "invalid_projection_emission_plan",
+            return Err(Diagnostic::new(
+                ErrorCode::INVALID_PROJECTION_EMISSION_PLAN,
                 "emission plan does not cover each projected value exactly once",
             ));
         }
@@ -3130,8 +4466,8 @@ impl RuntimeProjection {
             })
         });
         if !all_model_refs_valid {
-            return Err(invalid_projection(
-                "invalid_projection_reference",
+            return Err(Diagnostic::new(
+                ErrorCode::INVALID_PROJECTION_REFERENCE,
                 "projection references a model that is not present",
             ));
         }
@@ -3155,8 +4491,8 @@ impl RuntimeProjection {
             })
         });
         if !declaring_owners_valid {
-            return Err(invalid_projection(
-                "invalid_projection_reference",
+            return Err(Diagnostic::new(
+                ErrorCode::INVALID_PROJECTION_REFERENCE,
                 "field token declaring owner is not the effective owner or a valid ancestor",
             ));
         }
@@ -3302,8 +4638,8 @@ impl RuntimeProjection {
                 }
         });
         if !closed_models || !closed_playing || !closed_functions {
-            return Err(invalid_projection(
-                "invalid_projection_reference",
+            return Err(Diagnostic::new(
+                ErrorCode::INVALID_PROJECTION_REFERENCE,
                 "projection graph contains an unavailable type, field, role, specialization, reference, or function dependency",
             ));
         }
@@ -3528,9 +4864,8 @@ impl CodeResourceDigest {
             || content_fingerprint.canonicalization().as_str() != RAW_BYTES_CANONICALIZATION
             || content_fingerprint.semantic_profile().is_some()
         {
-            return Err(Diagnostic::stable(
-                DiagnosticCategory::Integrity,
-                "invalid_code_resource_fingerprint",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::INVALID_CODE_RESOURCE_FINGERPRINT,
                 "code resource fingerprint wire metadata is inconsistent",
             ));
         }

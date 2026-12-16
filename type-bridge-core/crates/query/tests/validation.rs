@@ -92,7 +92,7 @@ fn schema_fixture_with_extra_type(extra_type: bool) -> SchemaFixture {
         .collect::<Vec<_>>();
     let declared = DeclaredSchema::from_facts(FormatVersion::V1, CapabilitySet::new(), sourced)
         .expect("declared schema");
-    let profile = SemanticProfileId::new("typedb-3.12.1/v1").expect("profile");
+    let profile = SemanticProfileId::new("typedb-3.13.6/v1").expect("profile");
     let resolved = resolve(&declared, &profile).expect("resolved schema");
     let managed = managed_schema_state(
         &declared,
@@ -197,7 +197,7 @@ fn validate_temporal_assertion_literal(
     });
     let declared = DeclaredSchema::from_facts(FormatVersion::V1, CapabilitySet::new(), sourced)
         .expect("declared schema");
-    let profile = SemanticProfileId::new("typedb-3.12.1/v1").expect("profile");
+    let profile = SemanticProfileId::new("typedb-3.13.6/v1").expect("profile");
     let managed = managed_schema_state(
         &declared,
         &ManagedDeltaContext::new(
@@ -313,7 +313,7 @@ fn resolved_ownership_roles_values_and_row_schema_validate() {
 
     let mismatched = valid_plan(
         &ManagedSemanticSchemaFingerprint::compute(
-            SemanticProfileId::new("typedb-3.12.1/v1").expect("profile"),
+            SemanticProfileId::new("typedb-3.13.6/v1").expect("profile"),
             b"different-managed-selection",
         )
         .expect("different managed fingerprint"),
@@ -590,13 +590,10 @@ fn negation_witness_topology_and_caller_limits_fail_closed() {
         AssertionExpectation::NoRows,
     )
     .expect("contract-valid disconnected plan");
-    assert_eq!(
-        validate_migration_assertion_plan(&disconnected, &context, StructuralLimits::CANONICAL,)
-            .expect_err("disconnected topology")
-            .code()
-            .as_str(),
-        "migration_assertion_disconnected_topology"
-    );
+    // TypeDB answers every pair of a person and a company; so does the
+    // assertion.
+    validate_migration_assertion_plan(&disconnected, &context, StructuralLimits::CANONICAL)
+        .expect("a disconnected assertion runs as TypeDB runs it");
 
     let limits = StructuralLimits {
         selected_slots: 0,

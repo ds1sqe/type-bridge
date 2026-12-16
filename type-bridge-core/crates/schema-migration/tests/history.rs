@@ -72,7 +72,7 @@ fn declared(labels: &[&str]) -> DeclaredSchema {
 fn context() -> ManagedDeltaContext {
     ManagedDeltaContext::new(
         ManagedScopeId::new("example-schema").expect("fixture scope"),
-        SemanticProfileId::new("typedb-3.12.1/v1").expect("fixture profile"),
+        SemanticProfileId::new("typedb-3.13.6/v1").expect("fixture profile"),
         CapabilitySet::new(),
     )
 }
@@ -178,7 +178,7 @@ fn discovery_is_direct_exact_verified_and_filename_bound() {
     let unknown_directory = TempDirectory::new();
     fs::write(
         unknown_directory.path().join("future.tbmigration.json"),
-        br#"{"format":"typebridge.migration/v99"}"#,
+        br#"{"format":"typebridge.migration/v3"}"#,
     )
     .expect("write unknown format");
     let called = Cell::new(false);
@@ -283,24 +283,26 @@ fn branch_graph() -> (
     let left_id = migration_id("0002_left");
     let right_id = migration_id("0003_right");
     let merge_id = migration_id("0004_merge");
+    // A v1 merge requires both parents to reach one state, so the branches
+    // make the same change through different manifests.
     let root = fixture("0001_root", Vec::new(), &["person"], &["person", "root"]);
     let left = fixture(
         "0002_left",
         vec![root_id.clone()],
         &["person", "root"],
-        &["person", "root", "left"],
+        &["person", "root", "branch"],
     );
     let right = fixture(
         "0003_right",
         vec![root_id.clone()],
         &["person", "root"],
-        &["person", "root", "right"],
+        &["person", "root", "branch"],
     );
     let merge = fixture(
         "0004_merge",
         vec![left_id.clone(), right_id.clone()],
-        &["person", "root", "left", "right"],
-        &["person", "root", "left", "right", "merge"],
+        &["person", "root", "branch"],
+        &["person", "root", "branch", "merge"],
     );
     let graph = MigrationHistoryGraph::from_verified([
         merge.verified,

@@ -9,7 +9,7 @@ use type_bridge_contract::capability::{CapabilityId, CapabilitySet};
 use type_bridge_contract::codec::{
     CodecVersion, FormatVersion, from_canonical_json, to_canonical_json,
 };
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory};
+use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::fingerprint::{
     CanonicalizationVersion, Fingerprint, FingerprintDomain, SemanticProfileId,
 };
@@ -19,7 +19,7 @@ use type_bridge_contract::managed_scope::{
 };
 use type_bridge_contract::migration::CONDITIONAL_RESOLUTION_CAPABILITY;
 use type_bridge_contract::migration_assertion_capability_vocabulary;
-use type_bridge_contract::query_plan::query_plan_v2_capability_vocabulary;
+use type_bridge_contract::query_plan::query_plan_capability_vocabulary;
 use type_bridge_contract::schema::{
     DeclaredSchema, ManagedSchemaState, SchemaDiagnostics, decode_declared_schema,
     encode_declared_schema,
@@ -50,7 +50,7 @@ pub const MAX_SCHEMA_AUTHORITY_BYTES: usize = MAX_CANONICAL_BYTES;
 /// operation-specific capabilities.
 #[must_use]
 pub fn schema_authority_capability_vocabulary() -> CapabilitySet {
-    let mut capabilities = query_plan_v2_capability_vocabulary();
+    let mut capabilities = query_plan_capability_vocabulary();
     for capability in schema_transition_capability_vocabulary()
         .into_iter()
         .chain(migration_assertion_capability_vocabulary())
@@ -138,15 +138,22 @@ impl Error for SchemaAuthorityError {}
 
 impl From<Diagnostic> for SchemaAuthorityError {
     fn from(value: Diagnostic) -> Self {
+        use type_bridge_contract::error_code::ErrorCategory;
         let code = match value.category() {
-            DiagnosticCategory::InvalidContract => SchemaAuthorityErrorCode::Contract,
-            DiagnosticCategory::UnsupportedCapability => {
-                SchemaAuthorityErrorCode::UnsupportedCapability
-            }
-            DiagnosticCategory::ResourceLimit | DiagnosticCategory::Cancelled => {
+            ErrorCategory::InvalidInput
+            | ErrorCategory::InvalidPlan
+            | ErrorCategory::InvalidContract
+            | ErrorCategory::Cardinality => SchemaAuthorityErrorCode::Contract,
+            ErrorCategory::UnsupportedCapability => SchemaAuthorityErrorCode::UnsupportedCapability,
+            ErrorCategory::ResourceLimit | ErrorCategory::Cancelled => {
                 SchemaAuthorityErrorCode::ResourceLimit
             }
-            DiagnosticCategory::Integrity => SchemaAuthorityErrorCode::IntegrityMismatch,
+            ErrorCategory::Integrity
+            | ErrorCategory::StaleSchema
+            | ErrorCategory::ResultDecode
+            | ErrorCategory::Provider
+            | ErrorCategory::Transaction
+            | ErrorCategory::Internal => SchemaAuthorityErrorCode::IntegrityMismatch,
         };
         Self {
             code,
@@ -269,7 +276,7 @@ struct SchemaAuthorityWire {
 pub struct VerifiedSchemaAuthority {
     authority_fingerprint: Fingerprint,
     canonical_bytes: Vec<u8>,
-    declared: DeclaredSchema,
+    declared: std::sync::Arc<DeclaredSchema>,
     managed_scope: ManagedScopeBinding,
     managed_state: ManagedSchemaState,
     required_capabilities: CapabilitySet,
@@ -286,8 +293,15 @@ impl VerifiedSchemaAuthority {
 
     /// Return the constructor-validated direct declaration.
     #[must_use]
-    pub const fn declared_schema(&self) -> &DeclaredSchema {
+    pub fn declared_schema(&self) -> &DeclaredSchema {
         &self.declared
+    }
+
+    /// Return the direct declaration as a share, for holders that keep it
+    /// beside this authority instead of copying it.
+    #[must_use]
+    pub fn shared_declared_schema(&self) -> std::sync::Arc<DeclaredSchema> {
+        std::sync::Arc::clone(&self.declared)
     }
 
     /// Return independently reconstructed effective schema semantics.
@@ -457,7 +471,7 @@ pub fn decode_schema_authority(
     Ok(VerifiedSchemaAuthority {
         authority_fingerprint,
         canonical_bytes: bytes.to_vec(),
-        declared,
+        declared: std::sync::Arc::new(declared),
         managed_scope,
         managed_state: rebuilt_managed_state,
         required_capabilities,

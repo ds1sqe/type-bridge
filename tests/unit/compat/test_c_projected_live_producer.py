@@ -34,7 +34,7 @@ def test_c_projected_live_producer_is_independent_and_exactly_authority_bound() 
     assert not any(marker in joined for marker in FORBIDDEN_MARKERS)
     for digest in (
         "74b9161e3d8fd70a1f22c3a8b7fc70a823b18cb07973064e2e10ce0940f76f1f",
-        "f05bce76c200f7425a39ed844e8ac520424185650bb95285d7e86d00b95a4e5f",
+        "e58da433dedfd46f6e76fa7f5ad3f8d090637242acc781afbdfbaff4c356c86f",
         "af61aaece22d666e19d2c1357f8ebc39b8cbcf4bff7b98a19a56daf171a1faba",
     ):
         assert digest in harness
@@ -47,25 +47,26 @@ def test_c_projected_live_producer_is_independent_and_exactly_authority_bound() 
     assert "projected_foreign_schema_package_open" in consumer
 
 
-def test_c_projected_live_consumer_owns_data_crud_and_omits_ordered_persistence() -> None:
+def test_c_projected_live_consumer_owns_data_crud_on_steps_and_omits_ordered_persistence() -> None:
     harness, consumer, setup = _sources()
     assert "execute_raw" not in consumer
     assert "execute_query" not in consumer
-    assert "_database_insert(" in consumer
-    assert "_database_get_by_iid(" in consumer
-    assert "_database_delete_by_iid(" in consumer
-    assert "_database_count(" in consumer
-    assert "field_aliases_chunks" not in consumer
-    assert "networkzhlink_database" not in consumer
+    assert "TYPE_BRIDGE_C_LEGACY_" not in consumer
+    assert "TYPE_BRIDGE_C_LEGACY_" not in harness
+    assert "type_bridge_database_write(" in consumer
+    assert "type_bridge_database_read(" in consumer
+    assert "type_bridge_plan_step_insert(" in consumer
+    assert "type_bridge_plan_step_delete(" in consumer
+    assert "TYPE_BRIDGE_PLAN_STEP_COUNT" in consumer
     assert "aliases" not in consumer.casefold()
-    assert "participant[]" not in consumer
+    assert "network_link" not in consumer
     assert "execute_raw(PROVIDER_SCHEMA, TxType::Schema)" in setup
     assert "execute_raw" not in harness
 
 
 def test_c_projected_live_observation_ledger_is_exact_and_runtime_checked() -> None:
     _, consumer, _ = _sources()
-    emitted = re.findall(r'puts\("TYPE_BRIDGE_C_PROJECTED_LIVE_FACT\\t([^\\]+)\\t', consumer)
+    emitted = re.findall(r'printf\("TYPE_BRIDGE_C_PROJECTED_LIVE_FACT\\t([^\\]+)\\t%s', consumer)
     assert emitted == [
         "canonical_scalar_values",
         "cleanup",
@@ -73,14 +74,18 @@ def test_c_projected_live_observation_ledger_is_exact_and_runtime_checked() -> N
         "integer_key_polymorphic_optional_role",
         "relation_as_player",
     ]
-    for model in ("person", "robot", "interaction", "plainzhactivity", "event", "container"):
-        assert f"projected_{model}_database_count(" in consumer
-    assert "interaction_actor_is(interaction, expected_kinds[index]" in consumer
-    assert "projected_plainzhactivity_database_get_by_iid(" in consumer
-    assert "plain != NULL && diagnostics == NULL" in consumer
-    assert "plain == NULL" in consumer
-    assert "projected_container_item_player_as_event(" in consumer
-    assert "memcmp(hydrated_iid.data, iids[8].bytes" in consumer
+    # Every printed fact is read back: no literal report line remains.
+    assert 'puts("TYPE_BRIDGE_C_PROJECTED_LIVE_FACT' not in consumer
+    for model in ("person", "robot", "interaction", "plain_activity", "event", "container"):
+        assert f"&projected_{model}_model" in consumer
+    assert "count_of(live, models[index].model, &count)" in consumer
+    assert "append_actor(live, created, " in consumer
+    assert "thing_at(live, &projected_base_activity_model" in consumer
+    # Read through BaseActivity, the plain activity answers as itself.
+    assert "base->kind == projected_plain_activity_model.ordinal" in consumer
+    assert "*read_after_delete = after != NULL" in consumer
+    assert "container->item[0].kind == projected_event_model.ordinal" in consumer
+    assert "strcmp(container->item[0].iid, created->event.text)" in consumer
 
 
 def test_c_projected_live_lifecycle_is_fail_closed_and_publishes_last() -> None:
@@ -96,7 +101,7 @@ def test_c_projected_live_lifecycle_is_fail_closed_and_publishes_last() -> None:
     assert "database_exists()" in setup
     assert "must name an absent database" in setup
     assert "delete_database()" in setup
-    assert "type_bridge_database_close(&database" in consumer
+    assert "type_bridge_database_close(&live.database" in consumer
     assert "type_bridge_runtime_close(&runtime" in consumer
     assert consumer.rfind("type_bridge_schema_package_close") < consumer.rfind(
         "TYPE_BRIDGE_C_PROJECTED_LIVE_FACT"

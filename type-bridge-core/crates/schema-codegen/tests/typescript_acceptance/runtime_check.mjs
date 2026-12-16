@@ -10,37 +10,31 @@ import {
   readSync,
   writeSync,
 } from "node:fs";
+import { createServer } from "node:http";
 import { dirname, isAbsolute, resolve } from "node:path";
-import { Plan, QueryV2Error } from "@type-bridge/node";
-import { installRuntimeProjection } from "@type-bridge/node/runtime-projection";
-import { loadNative } from "../../crates/node/dist/native.js";
+import { TypeBridgeError } from "@type-bridge/node";
+const { loadNative } = await import(new URL("internal/native.js", import.meta.resolve("@type-bridge/node")));
 
 import {
   Aliases,
-  aggregate,
   Container,
+  DirectConnectionPolicy,
+  Employee,
   Employment,
   Event,
   Identifier,
+  Iid,
   PLAYING_FACTS,
   PROJECTION_FINGERPRINT_JSON,
   Person,
   PlayerStats,
-  GroupedQuery,
-  Query,
   QueryCancellation,
-  QueryExecutionResourceLimits,
   QueryLimits,
-  QuerySession,
-  ExchangeConnection,
-  RemoteGroupedQuery,
-  RemoteQuery,
-  RemoteQuerySession,
   RUNTIME_PROJECTION_JSON,
+  Rank,
   Robot,
   RobotId,
   SEMANTIC_SCHEMA_FINGERPRINT_JSON,
-  Party,
   Score,
   ValBool,
   ValConstrained,
@@ -50,29 +44,121 @@ import {
   ValDecimal,
   ValDouble,
   ValDuration,
-  integerInput,
+  connect,
+  connectProxy,
+  decodeArchive,
+  decodeArchiveControlled,
+  encodeArchive,
+  encodeArchiveControlled,
   qualifyingScore,
-  schemaAuthority,
-} from "./generated_v2/dist/index.js";
+} from "./generated_package/dist/index.js";
+import * as Foreign from "./generated_foreign/dist/index.js";
 import {
-  Identifier as ForeignIdentifier,
-  Person as ForeignPerson,
-} from "./generated_foreign/dist/index.js";
-import {
-  DirectConnectionPolicy as OrderedDirectConnectionPolicy,
   Identifier as OrderedIdentifier,
   Membership as OrderedMembership,
   Person as OrderedPerson,
-  PlainActivity as OrderedPlainActivity,
   Score as OrderedScore,
   Tag as OrderedTag,
   ValDatetime as OrderedValDatetime,
   ValDatetimeTz as OrderedValDatetimeTz,
   ValDouble as OrderedValDouble,
-  connect as orderedConnect,
 } from "./generated_ordered/dist/index.js";
 
-const directPolicy = new OrderedDirectConnectionPolicy(
+// A wrong host value (a number for an Integer, a boolean for an Integer, a
+// Date that is no UTC midnight for a Date) is one refusal wherever it is
+// given: construction, a step write, a key lookup or a compared value. It
+// is wrong_scalar_domain, naming the owner and the field. `identifier` and
+// `party_name` are declared by the abstract `party`; an employee's value
+// names the employee, as TypeDB names the instance's own type.
+{
+  const field = (owner, attribute) => [
+    { kind: "type", value: { kind: "entity", label: owner } },
+    { kind: "field", value: { owner: { kind: "entity", label: owner }, attribute } },
+  ];
+  const rank = field("employee", "rank");
+  const eve = { identifier: "E1", partyName: "Eve" };
+  const notMidnight = new Date("2024-01-02T03:04:00Z");
+  for (const [path, give] of [
+    [rank, () => Employee.create({ ...eve, rank: 1 })],
+    [rank, () => Employee.insert({ ...eve, rank: 1 })],
+    [rank, () => Employee.put([{ ...eve, rank: true }])],
+    [rank, () => Employee.get("E1").set({ rank: 1.5 })],
+    [rank, () => Employee.where(Employee.rank.gt(1.5))],
+    [field("employee", "identifier"), () => Employee.get(7n)],
+    [field("employee", "party_name"), () => Employee.create({ ...eve, partyName: 7n, rank: 1n })],
+    [field("employee", "party_name"), () => Employee.get("E1").set({ partyName: 7n })],
+    [field("person", "val_date"), () => Person.insert({ identifier: "P1", valDate: notMidnight })],
+  ]) {
+    assert.throws(give, (error) => {
+      assert.ok(error instanceof TypeBridgeError, String(error));
+      assert.deepEqual([error.category, error.code, error.path], ["invalid_input", "wrong_scalar_domain", path]);
+      return true;
+    });
+  }
+  // An attribute constructed alone names the attribute; an arithmetic
+  // operand or a function argument is no field's value and names nothing.
+  for (const [path, give] of [
+    [[{ kind: "type", value: { kind: "attribute", label: "rank" } }], () => Rank.create(1)],
+    [[], () => Person.score.add(1.5)],
+    [[], () => qualifyingScore(Person.get("P1"), 1)],
+  ]) {
+    assert.throws(give, (error) => {
+      assert.ok(error instanceof TypeBridgeError, String(error));
+      assert.deepEqual([error.category, error.code, error.path], ["invalid_input", "wrong_scalar_domain", path]);
+      return true;
+    });
+  }
+  assert.equal(Employee.create({ ...eve, rank: 1n }).rank.value, 1n);
+}
+
+// A datetime and a datetime-tz are both a Date in TypeScript, so typing
+// admits comparing them; the statement refuses it when it is built.
+assert.throws(
+  () => Person.where(Person.valDatetime.eq(Person.valDatetimeTz)).explain(),
+  (error) => error instanceof TypeBridgeError && error.code === "query_plan_value_type_mismatch",
+);
+
+// Arithmetic is numeric, as in TypeDB. Typing refuses a text field's sum;
+// past it, the statement refuses it when built, and a text operand to a
+// number is refused when given.
+assert.throws(
+  () => Person.where(Person.identifier.add("x").eq("y")).explain(),
+  (error) => error instanceof TypeBridgeError && error.code === "query_plan_expression_type",
+);
+assert.throws(
+  () => Person.score.add("1"),
+  (error) => error instanceof TypeBridgeError && error.code === "wrong_scalar_domain",
+);
+// A decimal sum builds, and so does a Double times an Integer: TypeDB
+// mixes the two, answering a Double.
+for (const value of [Person.valDecimal.add("1.5").gt("2"), Person.valDouble.mul(Person.score).gt(2.5)]) {
+  assert.doesNotThrow(() => Person.where(value).explain());
+}
+
+// The package root composes its canonical records into one archive and
+// splits it back byte for byte, as Python's root does; a cut archive is
+// refused with its code.
+{
+  const hex = (bytes) => Buffer.from(bytes).toString("hex");
+  const records = [
+    Employee.encodeCreate(Employee.create({ identifier: "E1", partyName: "Eve", rank: 1n })),
+    Rank.encodeAttribute(Rank.create(2n)),
+  ];
+  const archive = encodeArchive(records);
+  assert.deepEqual(decodeArchive(archive).map(hex), records.map(hex));
+  assert.equal(hex(encodeArchiveControlled(records, {})), hex(archive));
+  assert.deepEqual(decodeArchiveControlled(archive, {}).map(hex), records.map(hex));
+  assert.throws(() => decodeArchive(archive.subarray(0, archive.length - 1)), TypeBridgeError);
+}
+
+// A put builds as a list and as its first row.
+const putEmployee = Employee.put({ identifier: "E1", partyName: "Eve", rank: 1n });
+assert.doesNotThrow(() => putEmployee.explain());
+assert.doesNotThrow(() => putEmployee.first().explain());
+
+// A direct connection policy never prints its secrets, a connection takes only
+// this package's policy, and its query limits are checked before any I/O.
+const directPolicy = new DirectConnectionPolicy(
   "hostile-endpoint:1729",
   "hostile-database",
   {
@@ -91,27 +177,41 @@ for (const secret of [
 ]) {
   assert.equal(directPolicy.toString().includes(secret), false);
 }
+for (const credentials of [
+  { username: "admin" }, { password: "password" },
+  { username: "alice", password: "" }, { username: "", password: "secret" },
+]) {
+  assert.throws(
+    () => new DirectConnectionPolicy("localhost:1729", "app", credentials),
+    /username and password/,
+  );
+}
 assert.throws(
-  () => orderedConnect({}),
+  () => connect({}),
   /connect requires this generated package's DirectConnectionPolicy/,
+);
+assert.throws(
+  () => connect(new DirectConnectionPolicy("127.0.0.1:1", "app", { queryLimits: new QueryLimits({ bindings: 8n }) })),
+  /selected_slots/,
 );
 
 function captureNativeDiagnostic(operation) {
   try {
     operation();
   } catch (error) {
-    assert(error instanceof Error);
-    return JSON.parse(error.message);
+    assert(error instanceof TypeBridgeError, String(error));
+    return error;
   }
   assert.fail("operation did not emit a native diagnostic");
 }
 
+// Host values and the generated wrappers build the same create record; an
+// owned value's range holds on construction.
 const identifier = Identifier.create("person-1");
 assert.equal(identifier.value, "person-1");
 assert.equal(identifier.iid, null);
 const score = Score.create(3n);
 assert.equal(score.value, 3n);
-assert.equal(score.iid, null);
 const personValues = {
   identifier,
   score,
@@ -128,6 +228,13 @@ const person = Person.create({
   ...personValues,
   aliases: [Aliases.create("first"), Aliases.create("second")],
 });
+assert.deepEqual(
+  Person.encodeCreate(Person.create({ ...personValues, identifier: "person-1", score: 3n, aliases: ["first", "second"] })),
+  Person.encodeCreate(person),
+);
+assert.equal(person.iid, null);
+assert.equal(person.nickname, null);
+assert(Object.isFrozen(person));
 assert.throws(
   () =>
     Person.create({
@@ -157,198 +264,100 @@ assert.equal(
     .valConstrained.value,
   51n,
 );
-assert.equal(person.__typebridgeForm, "complete");
-assert.equal(person.iid, null);
-assert.equal(person.nickname, null);
-assert(Object.isFrozen(person));
-assert.equal(Person.identifier.kind, "field");
-assert.equal(Person.identifier.key, true);
-assert.equal(Person.identifier.unique, true);
-assert.equal(Person.identifier.multiplicity.cardinality.min, "1");
-assert.equal(Person.identifier.multiplicity.cardinality.max, "1");
-
-// Generated tokens and the embedded authority build staged plans: an
-// inherited field resolves to its declaring ownership, and the same program
-// gives the same bytes.
-function scorePlan() {
-  const plan = Plan.builder();
-  const person = plan.exact(Person);
-  const score = plan.field(person, Person.score);
-  const nickname = plan.field(person, Person.nickname);
-  plan.where(score.ge(1n)).where(nickname.ne("anonymous"));
-  plan.update(person, Person.score, plan.let("next_score", score.add(1n)));
-  return plan.build(schemaAuthority());
-}
-assert.equal(schemaAuthority(), schemaAuthority());
-assert.equal(scorePlan().writes(), true);
-assert.deepEqual(scorePlan().canonicalBytes(), scorePlan().canonicalBytes());
-{
-  const plan = Plan.builder();
-  const robot = plan.exact(Robot);
-  plan.update(robot, Robot.robotId, 1n);
-  // A key field is immutable; build reports it.
-  assert.throws(() => plan.build(schemaAuthority()), QueryV2Error);
+for (const wrong of [() => Identifier.create({}), () => Score.create(3), () => Score.create(1n << 63n)]) {
+  assert.throws(wrong, { code: "wrong_scalar_domain" });
 }
 
+// A role takes only its declared player under its own name; a reference
+// carries its IID, and a role keeps its cardinality.
 const event = Event.create({ subject: person });
 assert.equal(event.subject, person);
-const reference = Person.reference("person-iid", { identifier });
-assert.equal(reference.__typebridgeForm, "reference");
-assert.equal(reference.iid, "person-iid");
-assert.throws(() => Identifier.create({}), TypeError);
-assert.throws(() => Score.create(3), TypeError);
-assert.throws(() => Score.create(1n << 63n), TypeError);
-
-const hydrateComplete = Object.getOwnPropertySymbols(Identifier).find(
-  (symbol) => symbol.description === "typebridge.hydrate-complete",
-);
-assert(hydrateComplete);
-const hydratedIdentifier = Identifier[hydrateComplete](
-  "identifier-iid",
-  "provider-value",
-);
-assert.equal(hydratedIdentifier.iid, "identifier-iid");
-assert.equal(hydratedIdentifier.value, "provider-value");
-assert(Object.isFrozen(hydratedIdentifier));
-const hydratedPerson = Person[hydrateComplete]("person-iid", {
-  ...personValues,
-  aliases: [],
-  nickname: null,
-});
-assert.equal(hydratedPerson.iid, "person-iid");
-assert.equal(hydratedPerson.nickname, null);
-assert.deepEqual(hydratedPerson.aliases, []);
-Employment.create({ employee: person });
-
-const eventReference = Event.reference("event-iid", {});
+assert.equal(Employment.create({ employee: person }).employee, person);
+const referenceIid = new Iid("0xa1");
+const reference = Person.reference(referenceIid, { identifier });
+assert.equal(reference.iid, referenceIid);
+assert.throws(() => Person.reference("0xa1", { identifier }), TypeError);
+const eventReference = Event.reference(new Iid("0xe1"), {});
 Container.create({ item: [eventReference] });
 assert.throws(
-  () =>
-    Container.create({
-      item: [eventReference, eventReference, eventReference],
-    }),
+  () => Container.create({ item: [eventReference, eventReference, eventReference] }),
   { code: "role_cardinality_violation" },
 );
 assert.throws(() => Employment.create({ employee: event }), TypeError);
-assert.throws(
-  () => Employment.create({ employee: person, member: person }),
-  TypeError,
-);
+assert.throws(() => Employment.create({ employee: person, member: person }), TypeError);
 
+// An ordered, distinct list keeps its order and refuses a duplicate.
 const orderedPerson = OrderedPerson.create({
-  identifier: OrderedIdentifier.create("ordered-person"),
-  score: OrderedScore.create(3n),
-  tag: [OrderedTag.create("first"), OrderedTag.create("second")],
+  identifier: "ordered-person",
+  score: 3n,
+  tag: ["first", OrderedTag.create("second")],
 });
-assert.deepEqual(
-  orderedPerson.tag.map((tag) => tag.value),
-  ["first", "second"],
-);
-const duplicateField = captureNativeDiagnostic(() =>
+assert.deepEqual(orderedPerson.tag.map((tag) => tag.value), ["first", "second"]);
+assert.deepEqual(OrderedPerson.encodeCreate(orderedPerson), OrderedPerson.encodeCreate(
   OrderedPerson.create({
-    identifier: OrderedIdentifier.create("ordered-duplicate"),
+    identifier: OrderedIdentifier.create("ordered-person"),
     score: OrderedScore.create(3n),
-    tag: [OrderedTag.create("duplicate"), OrderedTag.create("duplicate")],
+    tag: [OrderedTag.create("first"), OrderedTag.create("second")],
   }),
+));
+const duplicateField = captureNativeDiagnostic(() =>
+  OrderedPerson.create({ identifier: "ordered-duplicate", score: 3n, tag: ["duplicate", "duplicate"] }),
 );
-assert.equal(duplicateField.sdk_category, "invalid_input");
-assert.equal(duplicateField.code, "ordered_distinct_duplicate");
+assert.deepEqual([duplicateField.category, duplicateField.code], ["invalid_input", "ordered_distinct_duplicate"]);
 assert.deepEqual(duplicateField.details, {
   duplicate_index: { kind: "count", value: "1" },
   first_index: { kind: "count", value: "0" },
 });
-const constrainedField = captureNativeDiagnostic(() =>
-  OrderedPerson.create({
-    identifier: OrderedIdentifier.create("ordered-range"),
-    score: OrderedScore.create(6n),
-    tag: [],
-  }),
-);
-assert.equal(constrainedField.sdk_category, "invalid_input");
-assert.equal(constrainedField.code, "range_constraint_violation");
+// A score breaks its ownership's range (1 to 5). A step write refuses it
+// as construction does, before anything is sent: one refusal at the field.
+{
+  const person = { kind: "entity", label: "person" };
+  const score = [{ kind: "type", value: person }, { kind: "field", value: { owner: person, attribute: "score" } }];
+  for (const give of [
+    () => OrderedPerson.create({ identifier: "ordered-range", score: 6n, tag: [] }),
+    () => OrderedPerson.insert({ identifier: "ordered-range", score: 6n }),
+    () => OrderedPerson.put([{ identifier: "ordered-range", score: 6n }]),
+    () => OrderedPerson.get("ordered-range").set({ score: 6n }),
+  ]) {
+    const refused = captureNativeDiagnostic(give);
+    assert.deepEqual([refused.category, refused.code, refused.path], ["invalid_input", "range_constraint_violation", score]);
+  }
+}
+assert.throws(() => OrderedScore.create(1n << 63n), { code: "wrong_scalar_domain" });
+assert.throws(() => OrderedValDouble.create(Number.POSITIVE_INFINITY), { code: "wrong_scalar_domain" });
 
-// Hydration remains outside this constructor-only slice; use its existing hook
-// only to provide canonical identity for role-constructor admission fixtures.
-const orderedHydrate = Object.getOwnPropertySymbols(OrderedPerson).find(
-  (symbol) => symbol.description === "typebridge.hydrate-complete",
-);
-assert(orderedHydrate);
-const identifiedOrderedPerson = OrderedPerson[orderedHydrate]("0xa", {
-  identifier: OrderedIdentifier.create("identified-ordered-person"),
-  score: OrderedScore.create(3n),
-  tag: [],
-});
-const duplicateRole = captureNativeDiagnostic(() =>
-  OrderedMembership.create({
-    member: [identifiedOrderedPerson, identifiedOrderedPerson],
-  }),
-);
-assert.equal(duplicateRole.sdk_category, "invalid_input");
-assert.equal(duplicateRole.code, "ordered_distinct_duplicate");
-assert.equal(
-  OrderedPlainActivity.create({ participant: identifiedOrderedPerson })
-    .participant,
-  identifiedOrderedPerson,
-);
-
-assert.equal(OrderedScore.create(3n).value, 3n);
-assert.throws(() => OrderedScore.create(1n << 63n), TypeError);
-assert.throws(() => OrderedValDouble.create(Number.POSITIVE_INFINITY), TypeError);
+// Temporal values keep their fraction.
 const fractionalInstant = new Date("2026-07-29T01:02:03.120Z");
-assert.equal(
-  OrderedValDatetime.create(fractionalInstant).value,
-  fractionalInstant,
-);
-assert.equal(
-  OrderedValDatetimeTz.create(fractionalInstant).value,
-  fractionalInstant,
-);
+for (const token of [OrderedValDatetime, OrderedValDatetimeTz]) {
+  assert.equal(token.create(fractionalInstant).value.toISOString(), fractionalInstant.toISOString());
+}
 
-const foreignPerson = ForeignPerson.create(personValues);
+// A player from another generated package is refused, naming the role and
+// the player's place.
+const foreignPerson = Foreign.Person.create({
+  identifier: personValues.identifier.value,
+  score: personValues.score.value,
+  valBool: personValues.valBool.value,
+  valConstrained: personValues.valConstrained.value,
+  valDate: personValues.valDate.value,
+  valDatetime: personValues.valDatetime.value,
+  valDatetimeTz: personValues.valDatetimeTz.value,
+  valDecimal: personValues.valDecimal.value,
+  valDouble: personValues.valDouble.value,
+  valDuration: personValues.valDuration.value,
+});
 const foreignPackage = captureNativeDiagnostic(() =>
   OrderedMembership.create({ member: [foreignPerson] }),
 );
-assert.equal(foreignPackage.category, "integrity");
-assert.equal(foreignPackage.sdk_category, "integrity");
-assert.equal(foreignPackage.code, "generated_token_package_mismatch");
+assert.deepEqual([foreignPackage.category, foreignPackage.code], ["integrity", "generated_token_package_mismatch"]);
 assert.equal(
   foreignPackage.message,
   "The generated token belongs to a different installed schema package",
 );
-assert.deepEqual(
-  foreignPackage.path.map((segment) => segment.kind),
-  ["type", "role", "index"],
-);
-const nestedForeignHydration = captureNativeDiagnostic(() =>
-  OrderedPerson[orderedHydrate]("0xb", {
-    identifier: ForeignIdentifier.create("nested-foreign-key"),
-    score: OrderedScore.create(3n),
-    tag: [],
-  }),
-);
-assert.equal(
-  nestedForeignHydration.code,
-  "generated_token_package_mismatch",
-);
-assert.deepEqual(
-  nestedForeignHydration.path,
-  [
-    { kind: "type", value: { kind: "entity", label: "person" } },
-    {
-      kind: "field",
-      value: {
-        attribute: "identifier",
-        owner: { kind: "entity", label: "person" },
-      },
-    },
-    { kind: "index", value: 0 },
-  ],
-);
+assert.deepEqual(foreignPackage.path.map((segment) => segment.kind), ["type", "role", "index"]);
 
-assert.equal(Employment.employee.kind, "role");
-assert.notEqual(Employment.employee.specializes, null);
-assert(JSON.stringify(Employment.metadata).includes("role_upcasts"));
-
+// The package's facts: each role's players with their cardinality and docs,
+// and the fingerprints the runtime projection carries.
 const stats = PlayerStats({ wins: 3n });
 assert.equal(stats.nickname, null);
 assert(Object.isFrozen(stats));
@@ -409,66 +418,15 @@ assert.deepEqual(
   JSON.parse(PROJECTION_FINGERPRINT_JSON),
   projection.projection_fingerprint,
 );
-const bindings = projection.models.map((model) => ({
-  typeKey: JSON.stringify(model.id),
-  targetName: model.target_name,
-  create: model.create.enabled,
-  reference: model.reference_read.target_name !== null,
-}));
-const installed = installRuntimeProjection({
-  projectionJson: RUNTIME_PROJECTION_JSON,
-  semanticFingerprintJson: SEMANTIC_SCHEMA_FINGERPRINT_JSON,
-  projectionFingerprintJson: PROJECTION_FINGERPRINT_JSON,
-  bindings,
-});
-assert(installed.matchSession().exact("person"));
-assert(installed.matchSession().subtypes("party"));
-assert.throws(() => installed.matchSession().exact("unprojected-model"));
-assert.throws(
-  () =>
-    installRuntimeProjection({
-      projectionJson: RUNTIME_PROJECTION_JSON.replace(
-        '"target_name":"Aliases"',
-        '"target_name":"AliasesTampered"',
-      ),
-      semanticFingerprintJson: SEMANTIC_SCHEMA_FINGERPRINT_JSON,
-      projectionFingerprintJson: PROJECTION_FINGERPRINT_JSON,
-      bindings,
-    }),
-  /fingerprint|canonical/i,
-);
-assert.throws(
-  () =>
-    installRuntimeProjection({
-      projectionJson: RUNTIME_PROJECTION_JSON,
-      semanticFingerprintJson: SEMANTIC_SCHEMA_FINGERPRINT_JSON,
-      projectionFingerprintJson: PROJECTION_FINGERPRINT_JSON,
-      bindings: bindings.slice(1),
-    }),
-  /exactly|coverage/i,
-);
-assert.throws(
-  () =>
-    installRuntimeProjection({
-      projectionJson: RUNTIME_PROJECTION_JSON,
-      semanticFingerprintJson: SEMANTIC_SCHEMA_FINGERPRINT_JSON,
-      projectionFingerprintJson: PROJECTION_FINGERPRINT_JSON,
-      bindings: [
-        { ...bindings[0], targetName: "WrongTarget" },
-        ...bindings.slice(1),
-      ],
-    }),
-  /registration|facet/i,
-);
-assert.throws(
-  () => new QuerySession({}),
-  /registered Rust connection/i,
-);
-assert.throws(
-  () =>
-    new ExchangeConnection({}, async () => new Uint8Array()),
-  /Uint8Array|advertisement/i,
-);
+
+// Query limits are configuration the caller can read back: unknown names and
+// out-of-range values are refused.
+assert(new QueryLimits().names().includes("boolean_terms"));
+assert.equal(new QueryLimits().get("boolean_terms"), 256n);
+assert.equal(new QueryLimits({ boolean_terms: 1n }).get("boolean_terms"), 1n);
+for (const rejected of [{ made_up: 1n }, { canonical_depth: 1000n }, { boolean_terms: 0n }]) {
+  assert.throws(() => new QueryLimits(rejected));
+}
 
 const remoteCapabilities = [
   "query.execution.batch-identity-rebind",
@@ -477,9 +435,6 @@ const remoteCapabilities = [
   "query.operation.distinct-exists",
   "query.operation.exactly-one",
   "query.operation.page",
-  "query.order.stable-collection",
-  "query.order.stable-root",
-  "query.order.stable-selected",
   "query.output.collect",
   "query.output.collect-distinct",
   "query.output.hydrated",
@@ -499,7 +454,14 @@ const remoteCapabilities = [
   "query.stage.require",
   "query.stage.select",
   "query.stage.sort",
-];
+    "query.fetch.thing",
+    "query.let",
+    "query.expr.iid",
+    "query.pipeline.rematch",
+    "query.plan.v3",
+    "query.remote.envelope-v3",
+    "query.remote.answer-dimensions",
+].sort();
 const signingSeed = Buffer.alloc(32, 0x42);
 const signingPrivateKey = crypto.createPrivateKey({
   key: Buffer.concat([
@@ -564,7 +526,7 @@ function remoteSignedReply(payload, advertisement) {
       `"format":"typebridge.query-remote-signed-reply/v1",` +
       `"key":"${key}","key_id":"${signingKeyId}","payload":`,
   );
-  const payloadBytes = Buffer.from(JSON.stringify(payload));
+  const payloadBytes = Buffer.from(JSON.stringify(canonicalProofValue(payload)));
   const digest = crypto
     .createHash("sha256")
     .update(Buffer.from("typebridge.query.remote-reply-signature/v1\0"))
@@ -582,403 +544,156 @@ function remoteSignedReply(payload, advertisement) {
   ]);
 }
 
-const generatedAdvertisement = remoteAdvertisement();
-let generatedRemoteExchanges = 0;
-let generatedFailureReply;
-const generatedRemoteSession = new QuerySession(
-  new ExchangeConnection(
-    generatedAdvertisement,
-    async (request) => {
-      generatedRemoteExchanges += 1;
-      const decoded = JSON.parse(Buffer.from(request).toString("utf8"));
-      assert.deepEqual(
-        Buffer.from(JSON.stringify(decoded)),
-        Buffer.from(request),
-      );
-      generatedFailureReply = remoteSignedReply(
-        {
-          category: "integrity",
+// A remote read over the step proxy, against an in-process staged server that
+// signs its replies with a test key and only refuses: every read ends in the
+// server's signed application failure unless the caller cancels it first.
+const stagedAdvertisement = remoteAdvertisement();
+const stagedServer = { requests: [], replies: [], replay: undefined, beforeReply: async () => {} };
+
+function signedApplicationFailure(request) {
+  return remoteSignedReply(
+    {
+      answers: [],
+      format: "typebridge.query-remote-response/v3",
+      nonce: JSON.parse(request.toString("utf8")).nonce,
+      outcome: {
+        kind: "failed",
+        diagnostic: {
+          version: 1,
+          category: "provider",
           code: "remote_application_failure",
-          details: {
-            attempt: { kind: "long", value: "-7" },
-            expected: { kind: "text_list", value: ["person", "employee"] },
-            retryable: { kind: "boolean", value: false },
-            subject: { kind: "text", value: "person" },
-          },
-          format: "typebridge.query-remote-failure/v2",
           message: "the remote application rejected this query",
-          nonce: decoded.nonce,
           path: [
-            { kind: "field", value: "plan" },
+            { kind: "contract_field", value: "plan" },
             { kind: "index", value: 2 },
-            { kind: "identifier", value: "person" },
+            { kind: "contract_identity", value: "person" },
           ],
-          request: remoteFingerprint(
-            "typebridge.query.remote-request",
-            "typebridge.query-remote-request/v2",
-            request,
-          ),
-        },
-        generatedAdvertisement,
-      );
-      return generatedFailureReply;
-    },
-  ),
-  {
-    resources: new QueryExecutionResourceLimits({
-      items: 11n,
-      bytes: 1n << 20n,
-      collectionMembers: 12n,
-      graphNodes: 13n,
-      attributeValues: 14n,
-      rolePlayers: 15n,
-      timeoutMilliseconds: 30_000n,
-      statements: 3n,
-    }),
-  },
-);
-const generatedRemotePerson = generatedRemoteSession.exact(Person);
-const generatedRemoteMinimum = integerInput(generatedRemoteSession, Score.create(2n));
-const generatedRemoteCall = qualifyingScore(
-  generatedRemoteSession,
-  generatedRemotePerson,
-  generatedRemoteMinimum,
-);
-const generatedRemoteNestedCall = qualifyingScore(
-  generatedRemoteSession,
-  generatedRemotePerson,
-  generatedRemoteCall,
-);
-assert.ok(generatedRemoteCall.gteCall(generatedRemoteNestedCall));
-assert.throws(
-  () => generatedRemoteSession.var(Person, "subtype"),
-  (error) =>
-    error.code === "unknown_enum_value" &&
-    error.details.kind.value === "match_mode" &&
-    error.details.value.value === "subtype",
-);
-const native = loadNative();
-const originalPrepareRemoteRows = native.queryV2PrepareRemoteModelRows;
-let capturedFailurePending;
-native.queryV2PrepareRemoteModelRows = (...arguments_) => {
-  const pending = originalPrepareRemoteRows(...arguments_);
-  capturedFailurePending = pending;
-  return pending;
-};
-let remoteDiagnosticObservation;
-try {
-  await assert.rejects(
-    generatedRemoteSession.query(generatedRemotePerson).one(),
-    (error) => {
-      assert(error instanceof QueryV2Error);
-      assert.equal(error.category, "result_decode");
-      assert.equal(error.sdkCategory, "integrity");
-      assert.equal(error.queryCategory, "result_decode");
-      assert.equal(error.code, "remote_application_failure");
-      assert.equal(
-        error.diagnosticMessage,
-        "Typed query evidence does not match the validated request invocation",
-      );
-      assert.deepEqual(error.path, [
-        { kind: "contract_field", value: "plan" },
-        { kind: "index", value: 2 },
-        { kind: "contract_identity", value: "person" },
-      ]);
-      assert.deepEqual(error.details, {
-        attempt: { kind: "signed", value: "-7" },
-        expected: {
-          kind: "query_identity_list",
-          value: ["person", "employee"],
-        },
-        retryable: { kind: "boolean", value: false },
-        subject: { kind: "query_identity", value: "person" },
-      });
-      const serialized = JSON.stringify({
-        message: error.diagnosticMessage,
-        path: error.path,
-        details: error.details,
-      });
-      remoteDiagnosticObservation = {
-        category: error.sdkCategory,
-        query_category: error.queryCategory,
-        code: error.code,
-        message: error.diagnosticMessage,
-        path: error.path,
-        details: error.details,
-        redacted: [
-          "the remote application rejected this query",
-          "localhost",
-          "password",
-        ].every((secret) => !serialized.includes(secret)),
-      };
-      return true;
-    },
-  );
-} finally {
-  native.queryV2PrepareRemoteModelRows = originalPrepareRemoteRows;
-}
-assert.equal(generatedRemoteExchanges, 1);
-assert(capturedFailurePending);
-assert(generatedFailureReply);
-await assert.rejects(
-  capturedFailurePending.decodeReply(generatedFailureReply),
-  (error) => {
-    // The protected native pending is captured only to prove the shared
-    // one-shot authority was consumed by the public generated execution.
-    assert(error instanceof Error);
-    assert.match(error.message, /query_remote_v2_reply_replayed/);
-    return true;
-  },
-);
-remoteDiagnosticObservation.claim_consumed = true;
-
-const transportCancellation = new QueryCancellation();
-let transportAbortObserved = false;
-const cancelledRemoteSession = new QuerySession(
-  new ExchangeConnection(
-    generatedAdvertisement,
-    (_request, signal) =>
-      new Promise((_resolve, reject) => {
-        signal?.addEventListener(
-          "abort",
-          () => {
-            transportAbortObserved = true;
-            reject(
-              new Error(
-                "transport abort must lose to canonical query cancellation",
-              ),
-            );
+          details: {
+            attempt: { kind: "signed", value: "-7" },
+            expected: { kind: "query_identity_list", value: ["person", "employee"] },
+            retryable: { kind: "boolean", value: false },
+            subject: { kind: "query_identity", value: "person" },
           },
-          { once: true },
-        );
-      }),
-  ),
-  {
-    resources: new QueryExecutionResourceLimits(),
-    cancellation: transportCancellation,
-  },
-);
-const cancelledRemotePerson = cancelledRemoteSession.exact(Person);
-const cancelledRemoteExecution = cancelledRemoteSession
-  .query(cancelledRemotePerson)
-  .one();
-await Promise.resolve();
-transportCancellation.cancel();
-await assert.rejects(cancelledRemoteExecution, (error) => {
-  assert(error instanceof QueryV2Error);
-  assert.equal(error.category, "cancelled");
-  assert.equal(error.code, "provider_cancelled");
-  return true;
-});
-assert.equal(transportAbortObserved, true);
-
-const beforeExchangeCancellation = new QueryCancellation();
-beforeExchangeCancellation.cancel();
-let beforeExchangeCount = 0;
-const beforeExchangeSession = new QuerySession(
-  new ExchangeConnection(
-    generatedAdvertisement,
-    async () => {
-      beforeExchangeCount += 1;
-      throw new Error("pre-cancelled remote query reached caller transport");
+        },
+      },
+      request: remoteFingerprint(
+        "typebridge.query.remote-request",
+        "typebridge.query-remote-request/v3",
+        request,
+      ),
     },
-  ),
-  {
-    resources: new QueryExecutionResourceLimits(),
-    cancellation: beforeExchangeCancellation,
-  },
-);
-const beforeExchangePerson = beforeExchangeSession.exact(Person);
-let beforeExchangeDiagnostic;
-await assert.rejects(
-  beforeExchangeSession.query(beforeExchangePerson).one(),
-  (error) => {
-    assert(error instanceof QueryV2Error);
-    beforeExchangeDiagnostic = error;
-    assert.equal(error.sdkCategory, "cancelled");
-    assert.equal(error.code, "provider_cancelled");
-    return true;
-  },
-);
-assert.equal(beforeExchangeCount, 0);
-beforeExchangeSession.close();
-
-// An exchange connection given no answer limits is a proxy connection at the
-// wire defaults: a session given no resources sends the proxy defaults, not
-// the direct defaults its own `new QueryExecutionResourceLimits()` holds.
-const defaultExchangeLimits = [];
-const defaultExchangeSession = new QuerySession(
-  new ExchangeConnection(generatedAdvertisement, async (request) => {
-    defaultExchangeLimits.push(
-      JSON.parse(Buffer.from(request).toString("utf8")).limits,
-    );
-    return new TextEncoder().encode("{}");
-  }),
-);
-await assert.rejects(
-  defaultExchangeSession.query(defaultExchangeSession.exact(Person)).rows({ limit: 1n }),
-  (error) => error instanceof QueryV2Error,
-);
-defaultExchangeSession.close();
-assert.equal(defaultExchangeLimits.length, 1);
-assert.equal(BigInt(defaultExchangeLimits[0].max_items), native.DEFAULT_PROXY_QUERY_ITEMS);
-assert.equal(BigInt(defaultExchangeLimits[0].max_bytes), native.DEFAULT_PROXY_QUERY_BYTES);
-assert.equal(
-  BigInt(defaultExchangeLimits[0].max_graph_nodes),
-  native.DEFAULT_PROXY_QUERY_GRAPH_NODES,
-);
-assert.equal(new QueryExecutionResourceLimits().items, native.DEFAULT_DIRECT_QUERY_ITEMS);
-
-// The 2.2 remote-session names are deprecated aliases: the 2.2.4 TypeScript
-// guide's remote example runs unchanged and sends the same request and gets
-// the same outcome as the 2.3 spelling.
-async function remoteExampleOutcome(legacy) {
-  const sent = [];
-  const exchange = async (request) => {
-    const decoded = JSON.parse(Buffer.from(request).toString("utf8"));
-    // Drop the per-request nonce and clock readings; the rest must match.
-    assert.ok(decoded.limits.deadline_ms > 0 && decoded.limits.deadline_ms <= 30_000);
-    delete decoded.nonce;
-    delete decoded.prepared_at_unix_ms;
-    delete decoded.expires_at_unix_ms;
-    delete decoded.limits.deadline_ms;
-    sent.push(decoded);
-    return new TextEncoder().encode("{}");
-  };
-  const advertisementBytes = generatedAdvertisement;
-  try {
-    if (legacy) {
-      // Verbatim from the 2.2.4 guide (docs/guide/typescript.md).
-      const remote = new RemoteQuerySession(
-        advertisementBytes,
-        exchange,
-        {
-          maxItems: 100n,
-          maxBytes: 8_388_608n,
-          maxCollectionMembers: 1_000n,
-          maxGraphNodes: 1_000n,
-          maxAttributeValues: 1_000n,
-          maxRolePlayers: 1_000n,
-          deadlineMs: 30_000n,
-        },
-      );
-      const person = remote.exact(Person);
-      const rows = await remote.query(person).rows({ limit: 50n });
-      assert.fail(`the offline exchange cannot produce rows: ${rows}`);
-    } else {
-      const remote = new QuerySession(
-        new ExchangeConnection(advertisementBytes, exchange),
-        {
-          resources: new QueryExecutionResourceLimits({
-            timeoutMilliseconds: 30_000n,
-            items: 100n,
-            bytes: 8_388_608n,
-            collectionMembers: 1_000n,
-            graphNodes: 1_000n,
-            attributeValues: 1_000n,
-            rolePlayers: 1_000n,
-          }),
-        },
-      );
-      const person = remote.exact(Person);
-      const rows = await remote.query(person).rows({ limit: 50n });
-      assert.fail(`the offline exchange cannot produce rows: ${rows}`);
-    }
-  } catch (error) {
-    assert.ok(error instanceof QueryV2Error, error);
-    assert.equal(sent.length, 1);
-    return [sent[0], error.category, error.code];
-  }
+    stagedAdvertisement,
+  );
 }
-const legacyRemoteOutcome = await remoteExampleOutcome(true);
-assert.deepEqual(legacyRemoteOutcome, await remoteExampleOutcome(false));
-assert.equal(BigInt(legacyRemoteOutcome[0].limits.max_items), 100n);
-const legacyRemoteSession = new RemoteQuerySession(
-  generatedAdvertisement,
-  async () => new TextEncoder().encode("{}"),
-  new QueryExecutionResourceLimits({ items: 7n }),
-);
-assert.ok(legacyRemoteSession instanceof QuerySession);
-assert.ok(
-  legacyRemoteSession.query(legacyRemoteSession.exact(Person)) instanceof RemoteQuery,
-);
-assert.equal(RemoteQuery, Query);
-assert.equal(RemoteGroupedQuery, GroupedQuery);
-legacyRemoteSession.close();
 
-const duringDecodeCancellation = new QueryCancellation();
-let duringDecodeExchangeCount = 0;
-let serverExchangeCancelledAfterSend = false;
-const duringDecodeSession = new QuerySession(
-  new ExchangeConnection(
-    generatedAdvertisement,
-    async (request, signal) => {
-      duringDecodeExchangeCount += 1;
-      let responseConstructed = false;
-      signal?.addEventListener(
-        "abort",
-        () => {
-          serverExchangeCancelledAfterSend ||= !responseConstructed;
-        },
-        { once: true },
-      );
-      const decoded = JSON.parse(Buffer.from(request).toString("utf8"));
-      const response = remoteSignedReply(
-        {
-          category: "integrity",
-          code: "remote_application_failure",
-          details: {},
-          format: "typebridge.query-remote-failure/v2",
-          message: "provider text must be redacted",
-          nonce: decoded.nonce,
-          path: [],
-          request: remoteFingerprint(
-            "typebridge.query.remote-request",
-            "typebridge.query-remote-request/v2",
-            request,
-          ),
-        },
-        generatedAdvertisement,
-      );
-      responseConstructed = true;
-      duringDecodeCancellation.cancel();
-      return response;
-    },
-  ),
-  {
-    resources: new QueryExecutionResourceLimits(),
-    cancellation: duringDecodeCancellation,
-  },
-);
-const duringDecodePerson = duringDecodeSession.exact(Person);
-let duringDecodeDiagnostic;
-await assert.rejects(
-  duringDecodeSession.query(duringDecodePerson).one(),
-  (error) => {
-    assert(error instanceof QueryV2Error);
-    duringDecodeDiagnostic = error;
-    assert.equal(error.sdkCategory, "cancelled");
-    assert.equal(error.code, "provider_cancelled");
-    return true;
-  },
-);
-assert.equal(duringDecodeExchangeCount, 1);
-duringDecodeSession.close();
+const stagedHttp = createServer(async (incoming, outgoing) => {
+  const answer = (body) => {
+    outgoing.writeHead(200, { "content-type": "application/json", "content-length": body.length });
+    outgoing.end(body);
+  };
+  if (incoming.method === "GET" && incoming.url === "/v3/capabilities") return answer(stagedAdvertisement);
+  if (incoming.method !== "POST" || incoming.url !== "/v3/staged") {
+    outgoing.writeHead(404);
+    return outgoing.end();
+  }
+  const chunks = [];
+  for await (const chunk of incoming) chunks.push(chunk);
+  const request = Buffer.concat(chunks);
+  stagedServer.requests.push(request);
+  const reply = stagedServer.replay ?? signedApplicationFailure(request);
+  stagedServer.replies.push(reply);
+  await stagedServer.beforeReply();
+  answer(reply);
+});
+await new Promise((listening) => stagedHttp.listen(0, "127.0.0.1", listening));
+const remoteDb = await connectProxy(`http://127.0.0.1:${stagedHttp.address().port}`);
+const remoteCount = Person.all().count();
+
+async function refusedRemoteRead(db) {
+  try {
+    await db.read(remoteCount);
+  } catch (error) {
+    assert(error instanceof TypeBridgeError, String(error));
+    return error;
+  }
+  assert.fail("the staged server answered a read it only refuses");
+}
+
+// The signed failure arrives as its structured diagnostic, with the table's
+// message instead of the server's text. The request carries the proxy
+// defaults as its answer limits.
+const native = loadNative();
+const remoteFailure = await refusedRemoteRead(remoteDb);
+assert.equal(stagedServer.requests.length, 1);
+const remoteRequestLimits = JSON.parse(stagedServer.requests[0].toString("utf8")).limits;
+assert.equal(BigInt(remoteRequestLimits.max_items), native.DEFAULT_PROXY_QUERY_ITEMS);
+assert.equal(BigInt(remoteRequestLimits.max_bytes), native.DEFAULT_PROXY_QUERY_BYTES);
+assert.equal(BigInt(remoteRequestLimits.max_graph_nodes), native.DEFAULT_PROXY_QUERY_GRAPH_NODES);
+const remoteDiagnosticObservation = {
+  category: remoteFailure.category,
+  code: remoteFailure.code,
+  message: remoteFailure.message,
+  path: remoteFailure.path,
+  details: remoteFailure.details,
+  redacted: !JSON.stringify([remoteFailure.message, remoteFailure.path, remoteFailure.details])
+    .includes("the remote application rejected this query"),
+};
+// A signed reply answers its own request only: the same bytes sent back for
+// the next read are refused.
+stagedServer.replay = stagedServer.replies[0];
+remoteDiagnosticObservation.replayed_reply_refused =
+  (await refusedRemoteRead(remoteDb)).code === "provider_operation_failed";
+stagedServer.replay = undefined;
+
+// A cancellation ends the read wherever it lands: before the request is sent
+// (nothing reaches the server), after the server has answered, or while the
+// server is still working (the caller does not wait for it). Nothing more is
+// sent to the server once a sent read is cancelled.
+stagedServer.requests.length = 0;
+const beforeExchange = new QueryCancellation();
+beforeExchange.cancel();
+const beforeExchangeError = await refusedRemoteRead(remoteDb.withCancellation(beforeExchange));
+const beforeExchangeCount = stagedServer.requests.length;
+
+const afterExchange = new QueryCancellation();
+stagedServer.beforeReply = async () => afterExchange.cancel();
+const afterExchangeError = await refusedRemoteRead(remoteDb.withCancellation(afterExchange));
+const afterExchangeCount = stagedServer.requests.length - beforeExchangeCount;
+
+const serverWorking = new QueryCancellation();
+let releaseServer;
+let serverAnswered = false;
+stagedServer.beforeReply = async () => {
+  serverWorking.cancel();
+  await new Promise((release) => {
+    releaseServer = release;
+    setTimeout(release, 30_000).unref();
+  });
+  serverAnswered = true;
+};
+const serverWorkingError = await refusedRemoteRead(remoteDb.withCancellation(serverWorking));
+const callerDidNotWait = !serverAnswered;
+releaseServer();
+stagedServer.beforeReply = async () => {};
+assert.equal(serverWorkingError.code, "provider_cancelled");
+stagedHttp.closeAllConnections();
+await new Promise((closed) => stagedHttp.close(closed));
+
 const remoteCancellationObservation = {
   before_exchange: {
-    category: beforeExchangeDiagnostic.sdkCategory,
-    code: beforeExchangeDiagnostic.code,
+    category: beforeExchangeError.category,
+    code: beforeExchangeError.code,
     exchange_count: beforeExchangeCount,
     partial_result: false,
   },
-  during_decode: {
-    category: duringDecodeDiagnostic.sdkCategory,
-    code: duringDecodeDiagnostic.code,
-    exchange_count: duringDecodeExchangeCount,
+  after_reply: {
+    category: afterExchangeError.category,
+    code: afterExchangeError.code,
+    exchange_count: afterExchangeCount,
     partial_result: false,
   },
-  caller_transport_abort_supported: transportAbortObserved,
-  server_exchange_cancelled_after_send: serverExchangeCancelledAfterSend,
+  caller_transport_abort_supported: callerDidNotWait,
+  server_exchange_cancelled_after_send: stagedServer.requests.length !== 2,
 };
 
 function proofSourceBytes(root, relative) {
@@ -1072,11 +787,9 @@ function emitSdkQueriesRemoteProofFragment() {
     journey: "tests/contracts/sdk_conformance/queries/journey.json",
   };
   const producerPaths = [
-    "type-bridge-core/crates/node/src/match_runtime.rs",
-    "type-bridge-core/crates/node/src/query_v2_model_remote_runtime.rs",
-    "type-bridge-core/crates/node/typescript/native.ts",
+    "type-bridge-core/crates/node/src/proxy_connection_runtime.rs",
     "type-bridge-core/crates/node/typescript/runtime-projection.ts",
-    "type-bridge-core/crates/schema-codegen/src/typescript/runtime.ts",
+    "type-bridge-core/crates/orm/src/session/staged.rs",
     "type-bridge-core/crates/schema-codegen/tests/typescript_acceptance/runtime_check.mjs",
   ];
   const fragment = {
@@ -1161,7 +874,10 @@ function emitSdkModelsPackageProofFragment() {
     provider_enforced_families: [{ family: "unique", projection_fact_retained: true, local_preflight: "not_applicable", provider_enforced: true }],
     representative_diagnostic: {
       category: "invalid_input", code: "range_constraint_violation",
-      path: [{ kind: "type", value: "attribute:val_constrained" }],
+      path: [
+        { kind: "type", value: "entity:person" },
+        { kind: "field", value: "person:val_constrained" },
+      ],
       details: { actual: { kind: "signed", value: "81" }, maximum: { kind: "signed", value: "80" } },
       provider_calls: 0,
     },
@@ -1190,7 +906,7 @@ function emitSdkModelsPackageProofFragment() {
       construction: { category: "integrity", code: "generated_token_package_mismatch", rejected_before_provider_io: true },
       batch: { category: "integrity", code: "generated_token_package_mismatch", rejected_before_provider_io: true },
       filter: { category: "integrity", code: "generated_token_package_mismatch", rejected_before_provider_io: true },
-      hydration: { category: "integrity", code: "generated_token_package_mismatch", public_result_published: false },
+      hydration: { category: "invalid_input", code: "projected_record_schema_mismatch", public_result_published: false },
     },
     rejected_token_states: ["foreign", "forged", "reordered", "stale"],
     provider_text_exposed: false,
@@ -1212,311 +928,60 @@ function emitSdkModelsPackageProofFragment() {
   try { writeSync(descriptor, payload); fsyncSync(descriptor); } finally { closeSync(descriptor); }
 }
 
-// Query limits belong to the session. Rust admits them, and a lowered
-// boolean-term ceiling refuses a two-clause query before any exchange, naming
-// the limit it enforced and that the caller configured it.
-assert(new QueryLimits().names().includes("boolean_terms"));
-assert.equal(new QueryLimits().get("boolean_terms"), 256n);
-assert.equal(new QueryLimits({ boolean_terms: 1n }).get("boolean_terms"), 1n);
-for (const rejected of [
-  { made_up: 1n },
-  { canonical_depth: 1000n },
-  { boolean_terms: 0n },
-]) {
-  assert.throws(() => new QueryLimits(rejected));
-}
-const limitedRemoteExchangesBefore = generatedRemoteExchanges;
-const limitedRemoteSession = new QuerySession(
-  new ExchangeConnection(
-    generatedAdvertisement,
-    async () => {
-      generatedRemoteExchanges += 1;
-      return new Uint8Array();
-    },
-  ),
-  {
-    resources: new QueryExecutionResourceLimits({
-      items: 11n,
-      bytes: 1n << 20n,
-      collectionMembers: 12n,
-      graphNodes: 13n,
-      attributeValues: 14n,
-      rolePlayers: 15n,
-      timeoutMilliseconds: 30_000n,
-      statements: 3n,
-    }),
-    queryLimits: new QueryLimits({ boolean_terms: 1n }),
-  },
-);
-const limitedRemotePerson = limitedRemoteSession.exact(Person);
-await assert.rejects(
-  async () =>
-    limitedRemoteSession
-      .query(limitedRemotePerson)
-      .where(
-        limitedRemotePerson.field(Person.score).gte(Score.create(1n)),
-        limitedRemotePerson.field(Person.score).gte(Score.create(2n)),
-      )
-      .one(),
-  (error) => {
-    assert.equal(error.code, "structural_limit_exceeded");
-    const limitedDetails = JSON.stringify(error.details);
-    assert.match(limitedDetails, /boolean_terms/, limitedDetails);
-    assert.match(limitedDetails, /configured/, limitedDetails);
-    return true;
-  },
-);
-assert.equal(generatedRemoteExchanges, limitedRemoteExchangesBefore);
-limitedRemoteSession.close();
-
-// Windows, selection and aggregate caps, group-by keys, and reachability
-// depth are core rules: the generated host only marshals, and every refusal
-// is the core's structured diagnostic, at the same call as before.
-let coreRuleExchanges = 0;
-function expectCoreRefusal(error, code, maximum) {
-  assert.equal(error.category, "invalid_plan", `${error.category}/${error.code}`);
-  assert.equal(error.code, code);
-  if (maximum !== undefined) {
-    assert.equal(String(error.details.maximum.value), String(maximum));
-    assert.match(JSON.stringify(error.details.limit), /selected_slots/);
-  }
-  return true;
-}
-for (const sessionSlots of [undefined, 4n]) {
-  const coreRuleSession = new QuerySession(
-    new ExchangeConnection(generatedAdvertisement, async () => {
-      coreRuleExchanges += 1;
-      return new Uint8Array();
-    }),
-    sessionSlots === undefined
-      ? {}
-      : { queryLimits: new QueryLimits({ selected_slots: sessionSlots }) },
-  );
-  const slots = sessionSlots === undefined ? 16 : Number(sessionSlots);
-  const corePerson = coreRuleSession.exact(Person);
-  const coreScore = corePerson.field(Person.score);
-  const coreQuery = coreRuleSession.query(corePerson);
-  assert.throws(
-    () =>
-      coreRuleSession.query(
-        ...Array.from({ length: slots + 1 }, () => coreRuleSession.exact(Person)),
-      ),
-    (error) => expectCoreRefusal(error, "selection_cap_exceeded", slots),
-  );
-  assert.throws(
-    () =>
-      coreQuery.groupBy(
-        corePerson,
-        ...Array.from({ length: slots + 1 }, () => coreScore),
-      ),
-    (error) => expectCoreRefusal(error, "field_group_tuple_cap_exceeded", slots),
-  );
-  await assert.rejects(
-    async () =>
-      coreQuery.aggregate(
-        corePerson,
-        Array.from({ length: slots + 1 }, () => aggregate.count()),
-      ),
-    (error) => expectCoreRefusal(error, "reducer_cap_exceeded", slots),
-  );
-  await assert.rejects(
-    async () => coreQuery.aggregate(corePerson, []),
-    (error) => expectCoreRefusal(error, "empty_reducers"),
-  );
-  await assert.rejects(
-    async () => coreQuery.rows({ limit: 0n }),
-    (error) => expectCoreRefusal(error, "zero_window_limit"),
-  );
-  await assert.rejects(
-    async () => coreQuery.pageBy(corePerson, { limit: 0n }),
-    (error) => expectCoreRefusal(error, "zero_window_limit"),
-  );
-  await assert.rejects(
-    async () => coreQuery.rows({ offset: (1n << 64n) - 2n, limit: 2n }),
-    (error) => expectCoreRefusal(error, "window_overflow"),
-  );
-  const coreOther = coreRuleSession.exact(Person);
-  for (const [minDepth, maxDepth, code] of [
-    [3, 2, "reachable_bounds"],
-    [0, 65, "reachable_depth_limit"],
-  ]) {
-    assert.throws(
-      () =>
-        coreRuleSession.reachable(
-          corePerson,
-          coreOther,
-          Event,
-          Event.subject,
-          Event.subject,
-          { minDepth, maxDepth },
-        ),
-      (error) => expectCoreRefusal(error, code),
-    );
-  }
-  // Marshalling stays a host error: a depth that is not a u8 never reaches
-  // the core.
-  for (const hostile of [-1, 256, 1.5]) {
-    assert.throws(
-      () =>
-        coreRuleSession.reachable(
-          corePerson,
-          coreOther,
-          Event,
-          Event.subject,
-          Event.subject,
-          { minDepth: 0, maxDepth: hostile },
-        ),
-      (error) => error.code !== "reachable_depth_limit",
-    );
-  }
-  coreRuleSession.close();
-}
-assert.equal(coreRuleExchanges, 0);
-
-// Repeated where clauses are one flat conjunction, so a wide query adapts
-// under the default limits. Thirty-eight clauses used to nest past the
-// canonical encoding depth and were refused as a resource limit during
-// adaptation. This fixture's advertisement omits the field-comparison
-// capability, so preparation now ends one step later, at capability
-// negotiation, which only an adapted plan reaches.
-let wideRemoteRequests = 0;
-const wideRemoteSession = new QuerySession(
-  new ExchangeConnection(
-    generatedAdvertisement,
-    async () => {
-      wideRemoteRequests += 1;
-      return new TextEncoder().encode("{}");
-    },
-  ),
-  {
-    resources: new QueryExecutionResourceLimits({
-      items: 11n,
-      bytes: 1n << 20n,
-      collectionMembers: 12n,
-      graphNodes: 13n,
-      attributeValues: 14n,
-      rolePlayers: 15n,
-      timeoutMilliseconds: 30_000n,
-      statements: 3n,
-    }),
-  },
-);
-const wideRemotePerson = wideRemoteSession.exact(Person);
-await assert.rejects(
-  async () =>
-    wideRemoteSession
-      .query(wideRemotePerson)
-      .where(
-        ...Array.from({ length: 38 }, () =>
-          wideRemotePerson.field(Person.score).gte(Score.create(1n)),
-        ),
-      )
-      .one(),
-  (error) => {
-    assert.equal(error.category, "unsupported_capability");
-    return true;
-  },
-);
-assert.equal(wideRemoteRequests, 0);
-
-// Nesting the caller actually wrote is still bounded: alternating conjunction
-// and disjunction thirty-eight deep is refused during adaptation, before
-// capability negotiation, and the refusal names the limit to raise.
-let nestedRemotePredicate = wideRemotePerson.field(Person.score).gte(Score.create(1n));
-for (let depth = 1; depth < 38; depth += 1) {
-  const term = wideRemotePerson.field(Person.score).gte(Score.create(1n));
-  nestedRemotePredicate =
-    depth % 2 === 0 ? nestedRemotePredicate.and(term) : nestedRemotePredicate.or(term);
-}
-await assert.rejects(
-  async () =>
-    wideRemoteSession.query(wideRemotePerson).where(nestedRemotePredicate).one(),
-  (error) => {
-    assert.equal(error.category, "resource_limit");
-    assert.equal(error.code, "canonical_json_too_deep");
-    return true;
-  },
-);
-assert.equal(wideRemoteRequests, 0);
-wideRemoteSession.close();
-
-const remoteLifecycle = generatedRemoteSession.query(generatedRemotePerson);
-const remoteLifecycleClone = remoteLifecycle.clone();
-const remoteLifecycleDerived = remoteLifecycle.where(
-  generatedRemotePerson.field(Person.score).gte(Score.create(1n)),
-);
-const remoteLifecyclePage = generatedRemoteSession.query(generatedRemotePerson);
-const remoteLifecycleCount = generatedRemoteSession.query(generatedRemotePerson);
-const remoteLifecycleExists = generatedRemoteSession.query(generatedRemotePerson);
-const remoteLifecycleReduce = generatedRemoteSession.query(generatedRemotePerson);
-const remoteLifecycleScore = generatedRemotePerson.field(Person.score);
-const remoteLifecycleBoolean = generatedRemotePerson.field(Person.valBool);
-const remoteLifecycleGrouped = generatedRemoteSession
-  .query(generatedRemotePerson)
-  .groupBy(generatedRemotePerson, generatedRemotePerson);
-const remoteLifecycleGroupedByField = generatedRemoteSession
-  .query(generatedRemotePerson)
-  .groupBy(generatedRemotePerson, remoteLifecycleBoolean);
-const remoteLifecycleGroupedByFields = generatedRemoteSession
-  .query(generatedRemotePerson)
-  .groupBy(
-    generatedRemotePerson,
-    remoteLifecycleBoolean,
-    remoteLifecycleScore,
-  );
-remoteLifecycle.close();
-remoteLifecycle.close();
-remoteLifecyclePage.close();
-remoteLifecycleCount.close();
-remoteLifecycleExists.close();
-remoteLifecycleReduce.close();
-remoteLifecycleGrouped.close();
-remoteLifecycleGroupedByField.close();
-remoteLifecycleGroupedByFields.close();
-assert.equal(remoteLifecycle.isClosed, true);
-assert.equal(remoteLifecycleClone.isClosed, false);
-assert.equal(remoteLifecycleDerived.isClosed, false);
-assert.throws(
-  () => remoteLifecycle.where(generatedRemotePerson.iid("0x1")),
-  /query_resource_closed/,
-);
-assert(remoteLifecycleClone.clone());
-async function rejectsClosedRemoteTerminal(invoke) {
-  const exchangesBefore = generatedRemoteExchanges;
-  await assert.rejects(async () => invoke(), (error) => {
-    assert(error instanceof QueryV2Error);
-    assert.equal(error.code, "query_resource_closed");
-    return true;
-  });
-  assert.equal(generatedRemoteExchanges, exchangesBefore);
-}
-await rejectsClosedRemoteTerminal(() => remoteLifecycle.one());
-await rejectsClosedRemoteTerminal(() =>
-  remoteLifecyclePage.pageBy(generatedRemotePerson, { limit: 1n }),
-);
-await rejectsClosedRemoteTerminal(() =>
-  remoteLifecycleCount.countBy(generatedRemotePerson),
-);
-await rejectsClosedRemoteTerminal(() =>
-  remoteLifecycleExists.existsBy(generatedRemotePerson),
-);
-await rejectsClosedRemoteTerminal(() =>
-  remoteLifecycleReduce.aggregate(generatedRemotePerson, [aggregate.count()]),
-);
-await rejectsClosedRemoteTerminal(() =>
-  remoteLifecycleGrouped.aggregate([aggregate.count()]),
-);
-await rejectsClosedRemoteTerminal(() =>
-  remoteLifecycleGroupedByField.aggregate([aggregate.count()]),
-);
-await rejectsClosedRemoteTerminal(() =>
-  remoteLifecycleGroupedByFields.aggregate([aggregate.count()]),
-);
-remoteLifecycleDerived.close();
-assert.equal(remoteLifecycleClone.isClosed, false);
-generatedRemoteSession.close();
-generatedRemoteSession.close();
-assert.equal(generatedRemoteSession.isClosed, true);
-assert.equal(remoteLifecycleClone.isClosed, true);
-await rejectsClosedRemoteTerminal(() => remoteLifecycleClone.one());
 emitSdkModelsPackageProofFragment();
+
+// Temporal wrappers keep the exact value even when Date cannot project it.
+for (const [token, iso, canonical] of [
+  [ValDate, "+010000-01-02T00:00:00.000Z", "+10000-01-02"],
+  [ValDatetime, "-009999-01-02T03:04:05.000Z", "-9999-01-02T03:04:05"],
+  [ValDatetimeTz, "-000001-01-02T03:04:05.000Z", "-0001-01-02T03:04:05Z"],
+]) {
+  const value = token.create(new Date(iso));
+  assert.equal(value.canonical, canonical);
+  assert.equal(value.value.toISOString(), iso);
+  const firstView = value.value;
+  assert.notEqual(firstView, value.value);
+  firstView.setUTCFullYear(2000);
+  assert.equal(value.canonical, canonical);
+  assert.equal(value.value.toISOString(), iso);
+}
+for (const [token, text, native] of [
+  [ValDate, "-0001-01-01", "-000001-01-01T00:00:00.000Z"],
+  [ValDatetime, "2024-01-01T00:00:00.123456789", null],
+  [ValDatetimeTz, "2024-01-01T00:00:00.123456789+09:00[Asia/Seoul]", null],
+  [ValDatetimeTz, "2024-01-01T00:00:00+09:00[Asia/Seoul]", "2023-12-31T15:00:00.000Z"],
+  [OrderedValDatetime, "2024-01-01T00:00:00.123456789", null],
+  [OrderedValDatetimeTz, "2024-01-01T00:00:00+09:00[Asia/Seoul]", "2023-12-31T15:00:00.000Z"],
+]) {
+  const attribute = token.create(text);
+  assert.equal(attribute.canonical, text);
+  if (native === null) assert.throws(() => attribute.value, /canonical/);
+  else assert.equal(attribute.value.toISOString(), native);
+  const decoded = token.decodeAttribute(token.encodeAttribute(attribute));
+  assert.equal(decoded.canonical, text);
+  assert.equal(JSON.stringify(attribute), JSON.stringify(text));
+  assert.equal(Object.getOwnPropertyDescriptor(attribute, "value").enumerable, false);
+  assert.equal({ ...attribute }.canonical, text);
+  assert.equal(structuredClone(attribute).canonical, text);
+  assert.deepEqual(attribute, token.create(text));
+}
+const precisionPerson = Person.create({ ...personValues,
+  valDatetime: ValDatetime.create("2024-01-01T00:00:00.123456789"),
+  valDatetimeTz: ValDatetimeTz.create("2024-01-01T00:00:00.123456789+09:00[Asia/Seoul]"),
+});
+const precisionDecoded = Person.decodeCreate(Person.encodeCreate(precisionPerson));
+assert.equal(precisionDecoded.valDatetime.canonical, precisionPerson.valDatetime.canonical);
+assert.equal(precisionDecoded.valDatetimeTz.canonical, precisionPerson.valDatetimeTz.canonical);
+assert.equal(structuredClone(precisionPerson).valDatetime.canonical, precisionPerson.valDatetime.canonical);
+assert.equal(
+  JSON.parse(JSON.stringify(precisionPerson, (_key, value) => typeof value === "bigint" ? value.toString() : value)).valDatetime,
+  precisionPerson.valDatetime.canonical,
+);
+
+for (const text of ["PT0S", "P1M", "P2M3DT4.123456789S", "-PT1S"]) {
+  assert.equal(ValDuration.create(text).canonical, text);
+}
+for (const text of ["P1Y", "PT1H", "P0D", "-PT0S", "PT0.000000000S", "PT1.0000000001S"]) {
+  assert.throws(() => ValDuration.create(text));
+}
+assert.throws(() => precisionPerson.valDatetime.value, /val_datetime.*canonical/);

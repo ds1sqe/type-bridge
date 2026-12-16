@@ -1,6 +1,5 @@
 use std::cmp::Ordering;
 
-use type_bridge_contract::diagnostic::DiagnosticCategory;
 use type_bridge_contract::schema::{
     CanonicalValueRange, CanonicalValueRangeViolation, CanonicalValueSet,
     CanonicalValueSetViolation,
@@ -110,7 +109,10 @@ fn range_violations_preserve_compatibility_codes() {
 
     let duration = CanonicalValue::Duration(CanonicalDuration::new(false, 0, 1, 0, 0).unwrap());
     let error = CanonicalValueRange::new(Some(duration), None).unwrap_err();
-    assert_eq!(error.category(), DiagnosticCategory::InvalidContract);
+    assert_eq!(
+        error.category(),
+        type_bridge_contract::error_code::ErrorCategory::InvalidContract
+    );
     assert_eq!(error.code().as_str(), "unsupported_range_annotation_domain");
 }
 
@@ -133,7 +135,10 @@ fn value_set_reports_raw_member_positions_and_limit() {
     );
 
     let error = CanonicalValueSet::new((0_i64..=65_536).map(CanonicalValue::Long)).unwrap_err();
-    assert_eq!(error.category(), DiagnosticCategory::ResourceLimit);
+    assert_eq!(
+        error.category(),
+        type_bridge_contract::error_code::ErrorCategory::ResourceLimit
+    );
     assert_eq!(
         error.code().as_str(),
         "values_annotation_member_limit_exceeded"

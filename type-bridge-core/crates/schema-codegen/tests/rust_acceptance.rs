@@ -17,8 +17,7 @@ use type_bridge_schema_codegen::{GeneratedPackage, RustEmitter};
 mod support;
 use support::{CARGO_MUTEX, Stage, cargo_with_env, repository_root, write_package};
 
-const POSITIVE: &str = include_str!("rust_acceptance/positive.rs");
-const NEGATIVE: &str = include_str!("rust_acceptance/negative.rs");
+const STEPS_POSITIVE: &str = include_str!("rust_acceptance/steps_positive.rs");
 const PROJECTED_PARITY: &str = include_str!("rust_acceptance/projected_parity.rs");
 const PROJECTED_FOREIGN_NEGATIVE: &str =
     include_str!("rust_acceptance/projected_foreign_negative.rs");
@@ -28,7 +27,7 @@ const SDK_MODELS_PROOF_FRAGMENT_ENV: &str = "TYPE_BRIDGE_SDK_MODELS_PROOF_FRAGME
 const SDK_MODELS_PROOF_NONCE_ENV: &str = "TYPE_BRIDGE_SDK_MODELS_PROOF_RUN_NONCE";
 
 fn models_source_identity(root: &Path, relative: &str) -> Value {
-    let bytes = fs::read(root.join(relative)).expect("V3 proof source reads");
+    let bytes = fs::read(root.join(relative)).expect("staged proof source reads");
     json!({"path": relative, "sha256": format!("{:x}", Sha256::digest(bytes))})
 }
 
@@ -38,14 +37,14 @@ fn publish_models_package_fragment(results: Vec<Value>) {
     assert_eq!(
         destination.is_some(),
         nonce.is_some(),
-        "V3 proof destination and nonce must be configured together"
+        "staged proof destination and nonce must be configured together"
     );
     let (Some(destination), Some(nonce)) = (destination, nonce) else {
         return;
     };
     let destination = PathBuf::from(destination);
     assert!(destination.is_absolute() && !destination.exists());
-    let nonce = nonce.to_str().expect("V3 proof nonce is UTF-8");
+    let nonce = nonce.to_str().expect("staged proof nonce is UTF-8");
     assert!(
         nonce.len() == 64
             && nonce
@@ -54,8 +53,7 @@ fn publish_models_package_fragment(results: Vec<Value>) {
     );
     let root = repository_root();
     let sources = [
-        "type-bridge-core/crates/rust/src/entity_codec.rs",
-        "type-bridge-core/crates/rust/src/relation_codec.rs",
+        "type-bridge-core/crates/rust/src/__codegen.rs",
         "type-bridge-core/crates/rust/src/schema.rs",
         "type-bridge-core/crates/schema-codegen/tests/rust_acceptance.rs",
     ];
@@ -75,17 +73,19 @@ fn publish_models_package_fragment(results: Vec<Value>) {
         "run_nonce": nonce,
         "semantic_profile": support::sdk_profile_matrix::requested("models").semantic_profile,
     });
-    let mut bytes = to_canonical_json(&fragment).expect("V3 package fragment canonicalizes");
+    let mut bytes = to_canonical_json(&fragment).expect("staged package fragment canonicalizes");
     bytes.push(b'\n');
     let mut output = OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(destination)
-        .expect("V3 package fragment destination is created once");
+        .expect("staged package fragment destination is created once");
     output
         .write_all(&bytes)
-        .expect("V3 package fragment writes");
-    output.sync_all().expect("V3 package fragment is durable");
+        .expect("staged package fragment writes");
+    output
+        .sync_all()
+        .expect("staged package fragment is durable");
 }
 
 #[test]
@@ -173,6 +173,24 @@ fn pristine_generated_rust_passes_strict_clippy_as_consumer_test_modules() {
 }
 
 #[test]
+fn runtime_names_escape_before_strict_consumer_clippy() {
+    assert_pristine_consumer_clippy(&emit_from_source(
+        r"format: typebridge.schema/v2
+attributes:
+  none: {value: string}
+entities:
+  hydrated-player: {owns: [none]}
+  into-encoded-scalar: {}
+  option: {}
+functions:
+  materialize-model-for-test:
+    returns: { stream: [integer] }
+    body: { typeql: 'match let $x = 42; return { $x };' }
+",
+    ));
+}
+
+#[test]
 fn explicit_rust_type_names_pass_strict_consumer_clippy() {
     use type_bridge_contract::id::{TypeId, TypeKind};
     let source = include_str!("acceptance/schema.yaml");
@@ -208,6 +226,62 @@ entities:
       identifier: { key: true }
 "#,
     ));
+}
+
+#[test]
+fn create_role_reference_unions_move_off_model_references_and_compile() {
+    use type_bridge_contract::id::{TypeId, TypeKind};
+    // A role two models play names a `{Relation}{Role}Ref` create union:
+    // the reference of `gathering-manager` (in a schema whose C names move
+    // too), then the model `mixed-link-participant-ref`. The member moves
+    // and the union follows.
+    let fixtures = [
+        (
+            include_str!("fixtures/role-name-collisions.yaml"),
+            "gathering",
+            "manager_2",
+            "GatheringManager2Ref",
+        ),
+        (
+            r"format: typebridge.schema/v2
+entities:
+  mixed-link-participant-ref: {}
+  person: {}
+  robot: {}
+relations:
+  mixed-link:
+    relates:
+      participant: { card: 1 }
+plays:
+  person:
+    mixed-link:
+      participant: { card: 1 }
+  robot:
+    mixed-link:
+      participant: { card: 1 }
+",
+            "mixed-link",
+            "participant_2",
+            "MixedLinkParticipant2Ref",
+        ),
+    ];
+    for (source, relation, member, union) in fixtures {
+        let projection = project_from_source(source);
+        let model = &projection.models()[&TypeId::new(TypeKind::Relation, relation).unwrap()];
+        let moved = model
+            .query_tokens()
+            .roles()
+            .values()
+            .next()
+            .unwrap()
+            .target_name()
+            .as_str();
+        assert_eq!(moved, member);
+        let package = emit_from_source(source);
+        let create = std::str::from_utf8(package.get("src/create.rs").unwrap()).unwrap();
+        assert!(create.contains(&format!("pub enum {union} {{")), "{create}");
+        assert_pristine_consumer_clippy(&package);
+    }
 }
 
 fn assert_pristine_consumer_clippy(package: &GeneratedPackage) {
@@ -255,172 +329,6 @@ fn assert_pristine_consumer_clippy(package: &GeneratedPackage) {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr),
     );
-}
-
-#[test]
-fn generated_rust_crate_compiles_rejects_invalid_types_and_runs() {
-    let stage = Stage::new();
-    let generated = stage.path().join("generated");
-    let positive = stage.path().join("positive");
-    let negative = stage.path().join("negative");
-    write_package(&emit(), &generated);
-    write_consumer(&positive, "rust-projection-positive", POSITIVE);
-    write_consumer(&negative, "rust-projection-negative", NEGATIVE);
-
-    let positive_manifest = positive.join("Cargo.toml");
-    let positive_output = cargo_with_env(
-        &[
-            "run",
-            "--quiet",
-            "--manifest-path",
-            positive_manifest.to_str().unwrap(),
-        ],
-        &[],
-    );
-    assert!(
-        positive_output.status.success(),
-        "positive generated consumer failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&positive_output.stdout),
-        String::from_utf8_lossy(&positive_output.stderr),
-    );
-
-    let negative_manifest = negative.join("Cargo.toml");
-    let negative_output = cargo_with_env(
-        &[
-            "check",
-            "--quiet",
-            "--manifest-path",
-            negative_manifest.to_str().unwrap(),
-        ],
-        &[],
-    );
-    assert!(
-        !negative_output.status.success(),
-        "negative generated consumer unexpectedly compiled"
-    );
-    let stderr = String::from_utf8_lossy(&negative_output.stderr);
-    assert!(
-        stderr.contains("mismatched types"),
-        "negative failure was not a type mismatch:\n{stderr}"
-    );
-    assert!(
-        stderr.contains("EventRef"),
-        "negative failure omitted the distinct reference type:\n{stderr}"
-    );
-    assert!(
-        stderr.contains("RoleToken"),
-        "negative failure omitted the owner-branded role token:\n{stderr}"
-    );
-    assert!(
-        stderr.contains("RolePlayerBinding")
-            && stderr.contains("NetworkLinkDestinationPlayer")
-            && stderr.contains("Event"),
-        "negative failure omitted the generated reachability endpoint proof:\n{stderr}"
-    );
-    assert!(
-        stderr.contains("SelectedRow requires between 1 and 16 fields"),
-        "negative failure omitted the selected-row arity ceiling:\n{stderr}"
-    );
-    assert!(
-        stderr.contains("Output == Event") || stderr.contains("Output = Event"),
-        "negative failure omitted the selected-output type proof:\n{stderr}"
-    );
-    assert!(
-        stderr.contains("SingularSelectedShape"),
-        "negative failure omitted the collection-terminal boundary:\n{stderr}"
-    );
-    assert!(
-        stderr.contains("cannot move out of `read` because it is borrowed"),
-        "negative failure omitted the active-read close boundary:\n{stderr}"
-    );
-}
-
-#[test]
-fn generated_manager_filter_compile_boundaries_fail_independently() {
-    let stage = Stage::new();
-    let generated = stage.path().join("generated");
-    write_package(&emit(), &generated);
-
-    let cases: [(&str, &str, &[&str]); 4] = [
-        (
-            "manager-filter-rejects-wrong-owner",
-            r#"use generated::{AppSchema, Person, RobotId, RobotType};
-use type_bridge::{Database, ProjectedManagerComparison};
-fn check(db: &Database<AppSchema>) {
-    let _ = db.entities::<Person>().where_(
-        RobotType::robot_id,
-        ProjectedManagerComparison::Eq,
-        &RobotId::new(7).unwrap(),
-    );
-}
-fn main() {}"#,
-            &["mismatched types", "FieldToken", "Person", "Robot"],
-        ),
-        (
-            "manager-filter-rejects-wrong-value",
-            r#"use generated::{AppSchema, Identifier, Person, PersonType};
-use type_bridge::{Database, ProjectedManagerComparison};
-fn check(db: &Database<AppSchema>) {
-    let identifier = Identifier::new("data-ada").unwrap();
-    let _ = db.entities::<Person>().where_(
-        PersonType::score,
-        ProjectedManagerComparison::Eq,
-        &identifier,
-    );
-}
-fn main() {}"#,
-            &["mismatched types", "Identifier", "Score"],
-        ),
-        (
-            "manager-filter-exposes-no-mutations",
-            r#"use generated::{AppSchema, Person};
-use type_bridge::Database;
-fn check(db: &Database<AppSchema>) {
-    let filter = db.entities::<Person>().filter().unwrap();
-    let _ = filter.insert();
-}
-fn main() {}"#,
-            &["no method named `insert`", "ProjectedEntityFilter"],
-        ),
-        (
-            "manager-filter-borrow-prevents-read-close",
-            r#"use generated::{AppSchema, Person};
-async fn check(read: type_bridge::ReadTransaction<'_, AppSchema>) {
-    let filter = read.entities::<Person>().filter().unwrap();
-    read.close().await.unwrap();
-    let _ = filter.count().await;
-}
-fn main() {}"#,
-            &["cannot move out of `read` because it is borrowed"],
-        ),
-    ];
-
-    for (name, source, expected) in cases {
-        let consumer = stage.path().join(name);
-        write_consumer(&consumer, name, source);
-        let output = cargo_with_env(
-            &[
-                "check",
-                "--offline",
-                "--quiet",
-                "--manifest-path",
-                consumer.join("Cargo.toml").to_str().unwrap(),
-            ],
-            &[],
-        );
-        assert!(!output.status.success(), "{name} unexpectedly compiled");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        for fragment in expected {
-            assert!(
-                stderr.contains(fragment),
-                "{name} omitted {fragment:?}:\n{stderr}",
-            );
-        }
-        assert!(
-            !stderr.contains("unresolved import"),
-            "{name} failed before the intended boundary:\n{stderr}",
-        );
-    }
 }
 
 #[test]
@@ -476,12 +384,8 @@ async fn canonical_connection() -> type_bridge::Result<()> {
         database.close()?;
     }
 
-    for connection in [
-        SCHEMA.connect(canonical_policy()).await?,
-        SCHEMA.connect(proxy_policy()).await?,
-    ] {
-        let _session = connection.query_with_resources(limits(), AnswerCancellation::default())?;
-    }
+    let _direct: Connection<AppSchema> = SCHEMA.connect(canonical_policy()).await?;
+    let _proxy: Connection<AppSchema> = SCHEMA.connect(proxy_policy()).await?;
     Ok(())
 }
 
@@ -502,7 +406,7 @@ fn main() {
     let _ = released_connection_compatibility;
 }
 "#,
-        &["band8", "band9"],
+        &["band10"],
     );
 
     let output = cargo_with_env(
@@ -537,7 +441,7 @@ fn main() {
     let policy = DirectConnectionPolicy::new(
         "localhost:1729", "app", "admin", "password",
     );
-    let _ = policy.server_version("3.12.1");
+    let _ = policy.server_version("3.13.6");
 }"#,
             &["no method named `server_version`", "DirectConnectionPolicy"],
         ),
@@ -604,7 +508,7 @@ fn main() {}"#,
 
     for (name, source, expected) in cases {
         let consumer = stage.path().join(name);
-        write_consumer_with_features(&consumer, name, source, &["band8", "band9"]);
+        write_consumer_with_features(&consumer, name, source, &["band10"]);
         let output = cargo_with_env(
             &[
                 "check",
@@ -626,64 +530,6 @@ fn main() {}"#,
         assert!(
             !stderr.contains("unresolved import") && !stderr.contains("cannot find"),
             "{name} failed before the intended boundary:\n{stderr}",
-        );
-    }
-}
-
-#[test]
-fn generated_role_bindings_admit_only_overlapping_subtype_domains() {
-    let stage = Stage::new();
-    let generated = stage.path().join("generated");
-    write_package(&emit(), &generated);
-
-    let cases = [
-        (
-            "role-rejects-exact-robot",
-            r#"use generated::{AppSchema, Event, EventType, Robot};
-use type_bridge::Database;
-fn check(db: &Database<AppSchema>) {
-    let mut session = db.query().unwrap();
-    let event = session.exact::<Event>().unwrap();
-    let robot = session.exact::<Robot>().unwrap();
-    let _ = event.role(EventType::subject).connects(robot);
-}
-fn main() {}"#,
-        ),
-        (
-            "role-rejects-disjoint-robot-subtypes",
-            r#"use generated::{AppSchema, Event, EventType, Robot};
-use type_bridge::Database;
-fn check(db: &Database<AppSchema>) {
-    let mut session = db.query().unwrap();
-    let event = session.exact::<Event>().unwrap();
-    let robots = session.subtypes::<Robot>().unwrap();
-    let _ = event.role(EventType::subject).connects(robots);
-}
-fn main() {}"#,
-        ),
-    ];
-
-    for (name, source) in cases {
-        let consumer = stage.path().join(name);
-        write_consumer_with_features(&consumer, name, source, &[]);
-        let output = cargo_with_env(
-            &[
-                "check",
-                "--offline",
-                "--manifest-path",
-                consumer.join("Cargo.toml").to_str().unwrap(),
-            ],
-            &[],
-        );
-        assert!(!output.status.success(), "{name} unexpectedly compiled");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            stderr.contains("EventSubjectPlayer")
-                && stderr.contains("RolePlayerBinding")
-                && stderr.contains("Robot")
-                && !stderr.contains("unresolved import")
-                && !stderr.contains("cannot find"),
-            "{name}: {stderr}"
         );
     }
 }
@@ -843,427 +689,6 @@ plays:
 "#;
 
 #[test]
-fn generated_external_manager_contract_compiles_exact_matrix() {
-    let stage = Stage::new();
-    let generated = stage.path().join("generated");
-    let consumer = stage.path().join("manager-consumer");
-    let package = emit_from_source(MANAGER_MATRIX_SCHEMA);
-    write_package(&package, &generated);
-    write_consumer_with_features(
-        &consumer,
-        "manager-consumer",
-        r#"
-use generated::{AppSchema, Contract, ContractCreate, ContractType, Empty, Employment, EmploymentFamily, EmploymentType, Helper, Model, Name, Never, Party, PartyFamily, PartyType, Person, PersonCreate, PersonType, Placement, Root, RootChild, RootFamily};
-use type_bridge::{Database, EntityManager, EntitySubtypeManager, Predicate, RelationManager, RelationSubtypeManager, WriteTransaction};
-use type_bridge::value::Text;
-async fn positive(db: &Database<AppSchema>, create: PersonCreate) {
-    let exact = db.entities::<Person>();
-    let _: EntityManager<'_, AppSchema, Person> = exact;
-    let _: Person = exact.insert(create.clone()).await.unwrap();
-    let _: Person = exact.put(create.clone()).await.unwrap();
-    let _: Person = exact.update("0x1", create.clone()).await.unwrap();
-    let _: Vec<Person> = exact.insert_many(vec![create.clone()]).await.unwrap();
-    let _: Vec<Person> = exact.put_many(vec![create.clone()]).await.unwrap();
-    let _: () = exact.delete("0x1").await.unwrap();
-    let _: Option<Person> = exact.get_by_iid("0x1").await.unwrap();
-    let _: Vec<Person> = exact.all().await.unwrap();
-    let _: u64 = exact.count().await.unwrap();
-    let _: EntitySubtypeManager<'_, AppSchema, Person> = exact.subtypes();
-    let _: Option<Person> = exact.subtypes().get_by_iid("0x1").await.unwrap();
-    let _: Vec<Person> = exact.subtypes().all().await.unwrap();
-    let _: u64 = exact.subtypes().count().await.unwrap();
-    let family = db.entities::<Party>().subtypes();
-    let family_value: Option<PartyFamily> = family.get_by_iid("0x1").await.unwrap();
-    if let Some(value) = family_value { let _ = value.name(); narrow(value); }
-    let _: Option<PartyFamily> = family.get_by_iid("0x1").await.unwrap();
-    let _: Vec<PartyFamily> = family.all().await.unwrap();
-    let _: u64 = family.count().await.unwrap();
-    let root_value: Option<RootFamily> = db.entities::<Root>().subtypes().get_by_iid("0x1").await.unwrap();
-    if let Some(value) = root_value { match value { RootFamily::Root(root) => { let _ = root.name(); }, RootFamily::RootChild(child) => { let _ = child.name(); } } }
-    let root_values: Vec<RootFamily> = db.entities::<Root>().subtypes().all().await.unwrap();
-    for value in root_values { match value { RootFamily::Root(root) => { let _ = root.name(); }, RootFamily::RootChild(child) => { let _ = child.name(); } } }
-    let _: Option<RootChild> = db.entities::<RootChild>().subtypes().get_by_iid("0x1").await.unwrap();
-    let _: Option<Never> = db.entities::<Empty>().subtypes().get_by_iid("0x1").await.unwrap();
-    let _: Vec<Never> = db.entities::<Empty>().subtypes().all().await.unwrap();
-}
-
-fn narrow(value: PartyFamily) { match value { PartyFamily::Person(person) => { let _ = person.name(); let _ = person.person_only(); }, PartyFamily::Company(company) => { let _ = company.name(); let _ = company.company_only(); } } }
-
-async fn relation_positive(db: &Database<AppSchema>, create: ContractCreate) {
-    let exact = db.relations::<Contract>();
-    let _: RelationManager<'_, AppSchema, Contract> = exact;
-    let _: Contract = exact.insert(create.clone()).await.unwrap();
-    let _: Contract = exact.put(create.clone()).await.unwrap();
-    let _: Contract = exact.update("0x1", create.clone()).await.unwrap();
-    let _: Vec<Contract> = exact.insert_many(vec![create.clone()]).await.unwrap();
-    let _: Vec<Contract> = exact.put_many(vec![create.clone()]).await.unwrap();
-    let _: () = exact.delete("0x1").await.unwrap();
-    let _: Option<Contract> = exact.get_by_iid("0x1").await.unwrap();
-    let _: Vec<Contract> = exact.all().await.unwrap();
-    let _: u64 = exact.count().await.unwrap();
-    let _: RelationSubtypeManager<'_, AppSchema, Contract> = exact.subtypes();
-    let _: Option<Contract> = exact.subtypes().get_by_iid("0x1").await.unwrap();
-    let _: Vec<Contract> = exact.subtypes().all().await.unwrap();
-    let _: u64 = exact.subtypes().count().await.unwrap();
-    let family = db.relations::<Employment>().subtypes();
-    let _: Option<EmploymentFamily> = family.get_by_iid("0x1").await.unwrap();
-    let _: Vec<EmploymentFamily> = family.all().await.unwrap();
-    let _: u64 = family.count().await.unwrap();
-}
-
-async fn transaction_positive(db: &Database<AppSchema>, create: PersonCreate, relation_create: ContractCreate) {
-    let tx: WriteTransaction<'_, AppSchema> = db.write().await.unwrap();
-    let _: Person = tx.entities::<Person>().insert(create.clone()).await.unwrap();
-    let _: Person = tx.entities::<Person>().put(create.clone()).await.unwrap();
-    let _: Person = tx.entities::<Person>().update("0x1", create.clone()).await.unwrap();
-    let _: Vec<Person> = tx.entities::<Person>().insert_many(vec![create.clone()]).await.unwrap();
-    let _: Vec<Person> = tx.entities::<Person>().put_many(vec![create.clone()]).await.unwrap();
-    let _: () = tx.entities::<Person>().delete("0x1").await.unwrap();
-    let _: Option<Person> = tx.entities::<Person>().get_by_iid("0x1").await.unwrap();
-    let _: Vec<Person> = tx.entities::<Person>().all().await.unwrap();
-    let _: u64 = tx.entities::<Person>().count().await.unwrap();
-    let _: Contract = tx.relations::<Contract>().insert(relation_create.clone()).await.unwrap();
-    let _: Contract = tx.relations::<Contract>().put(relation_create.clone()).await.unwrap();
-    let _: Contract = tx.relations::<Contract>().update("0x1", relation_create.clone()).await.unwrap();
-    let _: Vec<Contract> = tx.relations::<Contract>().insert_many(vec![relation_create.clone()]).await.unwrap();
-    let _: Vec<Contract> = tx.relations::<Contract>().put_many(vec![relation_create.clone()]).await.unwrap();
-    let _: () = tx.relations::<Contract>().delete("0x1").await.unwrap();
-    let _: Option<Contract> = tx.relations::<Contract>().get_by_iid("0x1").await.unwrap();
-    let _: Vec<Contract> = tx.relations::<Contract>().all().await.unwrap();
-    let _: u64 = tx.relations::<Contract>().count().await.unwrap();
-    tx.commit().await.unwrap();
-    let tx = db.write().await.unwrap();
-    tx.rollback().await.unwrap();
-    let _dropped = db.write().await.unwrap();
-}
-
-fn query_positive(db: &Database<AppSchema>) {
-    let mut session = db.query().unwrap();
-    let party = session.subtypes::<Party>().unwrap();
-    let person = session.exact::<Person>().unwrap();
-    let helper = session.exact::<Helper>().unwrap();
-    let placement = session.exact::<Placement>().unwrap();
-    let contract = session.exact::<Contract>().unwrap();
-    let party_name = party.field(PartyType::name);
-    let person_name = person.field(PartyType::name);
-    let person_only = person.field(PersonType::person_only);
-    let placement_employee = placement.role(EmploymentType::employee);
-    let contract_contractor = contract.role(ContractType::contractor);
-    let predicate: Predicate<AppSchema> = party_name.eq(Name::new("Alice").unwrap())
-        & party_name.starts_with(Text::new("Al").unwrap())
-        & person_only.eq(Text::new("x").unwrap())
-        & person_name.eq_field(party_name)
-        & placement_employee.connects(helper)
-        & contract_contractor.connects(helper);
-    let _ = predicate;
-    let _party_query = session.query(party).unwrap();
-    let _person_query = session.query(person).unwrap();
-}
-fn main() {}
-"#,
-        &[],
-    );
-    let output = cargo_with_env(
-        &[
-            "check",
-            "--offline",
-            "--manifest-path",
-            consumer.join("Cargo.toml").to_str().unwrap(),
-        ],
-        &[],
-    );
-    let manifest = fs::read_to_string(consumer.join("Cargo.toml")).unwrap();
-    let deps = manifest
-        .split("[dependencies]")
-        .nth(1)
-        .unwrap()
-        .split("[patch.crates-io]")
-        .next()
-        .unwrap();
-    let entries = deps
-        .lines()
-        .map(str::trim)
-        .filter(|line| line.contains('=') && !line.is_empty())
-        .collect::<Vec<_>>();
-    assert_eq!(entries.len(), 2);
-    assert!(entries.iter().any(|line| line.starts_with("generated =")));
-    assert!(
-        entries
-            .iter()
-            .any(|line| line.starts_with("type-bridge =")
-                && line.contains("default-features = false"))
-    );
-    for forbidden in [
-        "type-bridge-orm",
-        "type-bridge-contract",
-        "type-bridge-schema",
-        "type-bridge-query",
-        "type-bridge-schema-codegen",
-        "provider",
-    ] {
-        assert!(!entries.iter().any(|line| line.contains(forbidden)));
-    }
-    assert!(
-        output.status.success(),
-        "generated manager consumer failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
-#[test]
-fn generated_external_manager_negative_matrix_has_specific_diagnostics() {
-    let stage = Stage::new();
-    let generated = stage.path().join("generated");
-    let consumer = stage.path().join("negative-manager-consumer");
-    write_package(
-        &emit_from_source("format: typebridge.schema/v2\nentities:\n  party: { abstract: true }\n"),
-        &generated,
-    );
-    write_consumer_with_features(
-        &consumer,
-        "negative-manager-consumer",
-        r#"use generated::{AppSchema, Party}; use type_bridge::Database;
-async fn insert(db: &Database<AppSchema>) { let _ = db.entities::<Party>().insert(todo!()); }
-async fn insert_many(db: &Database<AppSchema>) { let _ = db.entities::<Party>().insert_many(vec![]); }
-async fn put(db: &Database<AppSchema>) { let _ = db.entities::<Party>().put(todo!()); }
-async fn put_many(db: &Database<AppSchema>) { let _ = db.entities::<Party>().put_many(vec![]); }
-async fn update(db: &Database<AppSchema>) { let _ = db.entities::<Party>().update("0x1", todo!()); }
-async fn delete(db: &Database<AppSchema>) { let _ = db.entities::<Party>().delete("0x1"); }
-async fn get_by_iid(db: &Database<AppSchema>) { let _ = db.entities::<Party>().get_by_iid("0x1"); }
-async fn all(db: &Database<AppSchema>) { let _ = db.entities::<Party>().all(); }
-async fn count(db: &Database<AppSchema>) { let _ = db.entities::<Party>().count(); }
-fn main() {}"#,
-        &[],
-    );
-    let output = cargo_with_env(
-        &[
-            "check",
-            "--offline",
-            "--manifest-path",
-            consumer.join("Cargo.toml").to_str().unwrap(),
-        ],
-        &[],
-    );
-    assert!(!output.status.success());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    for method in [
-        "insert",
-        "insert_many",
-        "put",
-        "put_many",
-        "update",
-        "delete",
-        "get_by_iid",
-        "all",
-        "count",
-    ] {
-        assert!(stderr.contains(&format!("method `{method}`")));
-    }
-    assert!(stderr.matches("error[E0599]").count() >= 9);
-    assert!(stderr.matches("CompleteModel").count() >= 9);
-    assert!(
-        stderr.contains("CompleteModel")
-            && !stderr.contains("unresolved import")
-            && !stderr.contains("cannot find")
-    );
-}
-
-#[test]
-fn generated_external_manager_remaining_negative_boundaries() {
-    let stage = Stage::new();
-    let generated = stage.path().join("generated");
-    let package = emit_from_source(
-        r#"format: typebridge.schema/v2
-attributes:
-  name: { value: string }
-  person-only: { value: string }
-entities:
-  helper: {}
-  party: { abstract: true }
-  person: { sub: party, owns: { name: { key: true }, person-only: { card: 1 } } }
-  company: { sub: party, owns: { name: { key: true } } }
-  outsider: {}
-relations:
-  employment: { relates: { employee: { card: 1 } } }
-  contract:
-    sub: employment
-    relates: { contractor: { as: employee, card: 1 } }
-  pact: { abstract: true, relates: { side: { card: 1 } } }
-plays:
-  helper:
-    employment: { employee: { card: 1 } }
-    contract: { contractor: { card: 1 } }
-    pact: { side: { card: 1 } }
-"#,
-    );
-    write_package(&package, &generated);
-    let cases = [
-        (
-            "subtype-write",
-            "use generated::{AppSchema, Person}; use type_bridge::Database; async fn f(db: &Database<AppSchema>) { let _ = db.entities::<Person>().subtypes().insert(todo!()); } fn main() {}",
-            "no method named `insert`",
-        ),
-        (
-            "wrong-create",
-            "use generated::{AppSchema, Person, OutsiderCreate}; use type_bridge::Database; async fn f(db: &Database<AppSchema>, x: OutsiderCreate) { let _ = db.entities::<Person>().insert(x); } fn main() {}",
-            "mismatched types",
-        ),
-        (
-            "relation-entity",
-            "use generated::{AppSchema, Employment}; use type_bridge::Database; async fn f(db: &Database<AppSchema>) { let _ = db.entities::<Employment>(); } fn main() {}",
-            "EntityModel",
-        ),
-        (
-            "reference-entity",
-            "use generated::{AppSchema, PersonRef}; use type_bridge::Database; async fn f(db: &Database<AppSchema>) { let _ = db.entities::<PersonRef>(); } fn main() {}",
-            "EntityModel",
-        ),
-        (
-            "child-before-narrow",
-            "use generated::{AppSchema, Party, PartyFamily}; use type_bridge::Database; async fn f(db: &Database<AppSchema>) { let x: PartyFamily = db.entities::<Party>().subtypes().all().await.unwrap().remove(0); let _ = x.person_only(); } fn main() {}",
-            "no method named `person_only`",
-        ),
-        (
-            "entity-relation-manager",
-            "use generated::{AppSchema, Person}; use type_bridge::Database; async fn f(db: &Database<AppSchema>) { let _ = db.relations::<Person>(); } fn main() {}",
-            "RelationModel",
-        ),
-        (
-            "reference-relation-manager",
-            "use generated::{AppSchema, EmploymentRef}; use type_bridge::Database; async fn f(db: &Database<AppSchema>) { let _ = db.relations::<EmploymentRef>(); } fn main() {}",
-            "RelationModel",
-        ),
-        (
-            "relation-subtype-write",
-            "use generated::{AppSchema, Employment}; use type_bridge::Database; async fn f(db: &Database<AppSchema>) { let _ = db.relations::<Employment>().subtypes().insert(todo!()); } fn main() {}",
-            "no method named `insert`",
-        ),
-        (
-            "abstract-relation-write",
-            "use generated::{AppSchema, Pact}; use type_bridge::Database; async fn f(db: &Database<AppSchema>) { let _ = db.relations::<Pact>().insert(todo!()); } fn main() {}",
-            "CompleteModel",
-        ),
-        (
-            "transaction-commit-while-borrowed",
-            "use generated::{AppSchema, Person}; use type_bridge::Database; async fn f(db: &Database<AppSchema>) { let tx = db.write().await.unwrap(); let manager = tx.entities::<Person>(); tx.commit().await.unwrap(); let _ = manager.count().await.unwrap(); } fn main() {}",
-            "cannot move out of `tx` because it is borrowed",
-        ),
-        (
-            "transaction-not-cloneable",
-            "use generated::AppSchema; use type_bridge::Database; async fn f(db: &Database<AppSchema>) { let tx = db.write().await.unwrap(); let _second = tx.clone(); } fn main() {}",
-            "no method named `clone`",
-        ),
-        (
-            "query-cross-owner-field",
-            "use generated::{AppSchema, Party, PersonType}; use type_bridge::Database; fn f(db: &Database<AppSchema>) { let mut session = db.query().unwrap(); let party = session.subtypes::<Party>().unwrap(); let _ = party.field(PersonType::person_only); } fn main() {}",
-            "mismatched types",
-        ),
-        (
-            "query-ordered-operator-on-text-field",
-            "use generated::{AppSchema, Person, PersonType}; use type_bridge::Database; fn f(db: &Database<AppSchema>) { let mut session = db.query().unwrap(); let person = session.exact::<Person>().unwrap(); let _ = person.field(PersonType::name).gt(2_i64); } fn main() {}",
-            "OrderedValued",
-        ),
-        (
-            "query-specialized-away-ancestor-role",
-            "use generated::{AppSchema, Contract, EmploymentType}; use type_bridge::Database; fn f(db: &Database<AppSchema>) { let mut session = db.query().unwrap(); let contract = session.exact::<Contract>().unwrap(); let _ = contract.role(EmploymentType::employee); } fn main() {}",
-            "mismatched types",
-        ),
-        (
-            "query-role-rejects-non-player",
-            "use generated::{AppSchema, Contract, ContractType, Person}; use type_bridge::Database; fn f(db: &Database<AppSchema>) { let mut session = db.query().unwrap(); let contract = session.exact::<Contract>().unwrap(); let person = session.exact::<Person>().unwrap(); let _ = contract.role(ContractType::contractor).connects(person); } fn main() {}",
-            "RolePlayerBinding",
-        ),
-        (
-            "query-equality-rejects-wrong-domain",
-            "use generated::{AppSchema, Person, PersonType}; use type_bridge::Database; fn f(db: &Database<AppSchema>) { let mut session = db.query().unwrap(); let person = session.exact::<Person>().unwrap(); let _ = person.field(PersonType::name).eq(2_i64); } fn main() {}",
-            "type mismatch",
-        ),
-        (
-            "transaction-double-terminal",
-            "use generated::AppSchema; use type_bridge::Database; async fn f(db: &Database<AppSchema>) { let tx = db.write().await.unwrap(); tx.commit().await.unwrap(); tx.rollback().await.unwrap(); } fn main() {}",
-            "use of moved value: `tx`",
-        ),
-    ];
-    for (name, source, reason) in cases {
-        let consumer = stage.path().join(name);
-        write_consumer_with_features(&consumer, name, source, &[]);
-        let output = cargo_with_env(
-            &[
-                "check",
-                "--offline",
-                "--manifest-path",
-                consumer.join("Cargo.toml").to_str().unwrap(),
-            ],
-            &[],
-        );
-        assert!(!output.status.success(), "{name} unexpectedly compiled");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            stderr.contains(reason)
-                && !stderr.contains("unresolved import")
-                && !stderr.contains("cannot find"),
-            "{name}: {stderr}"
-        );
-    }
-}
-
-#[test]
-fn generated_external_cross_schema_boundaries() {
-    let stage = Stage::new();
-    let generated_a = stage.path().join("generated-a");
-    let generated_b = stage.path().join("generated-b");
-    let consumer = stage.path().join("cross-boundary-consumer");
-    const CROSS_SCHEMA: &str = "format: typebridge.schema/v2\nentities:\n  person: {}\nrelations:\n  pact: { relates: { side: { card: 1 } } }\nplays:\n  person:\n    pact: [side]\n";
-    let package_a = emit_from_source(CROSS_SCHEMA);
-    let package_b = emit_from_source(CROSS_SCHEMA);
-    write_package(&package_a, &generated_a);
-    write_package(&package_b, &generated_b);
-    let manifest_b = generated_b.join("Cargo.toml");
-    let mut text = fs::read_to_string(&manifest_b).unwrap();
-    text = text.replace(
-        "name = \"type-bridge-generated-schema\"",
-        "name = \"schema-b\"",
-    );
-    fs::write(manifest_b, text).unwrap();
-    fs::create_dir_all(consumer.join("src")).unwrap();
-    fs::write(consumer.join("src/main.rs"), "use schema_a::AppSchema; use schema_b::{Pact, Person}; use type_bridge::Database; fn f(db_a: &Database<AppSchema>) { let _ = db_a.entities::<Person>(); } fn g(db_a: &Database<AppSchema>) { let _ = db_a.relations::<Pact>(); } fn main() {}").unwrap();
-    let rust_crate = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .join("rust");
-    let rust_path = rust_crate.to_string_lossy().replace('\\', "\\\\");
-    fs::write(consumer.join("Cargo.toml"), format!("[package]\nname=\"cross-boundary-consumer\"\nversion=\"0.0.0\"\nedition=\"2024\"\n[dependencies]\nschema_a={{package=\"type-bridge-generated-schema\",path=\"../generated-a\"}}\nschema_b={{package=\"schema-b\",path=\"../generated-b\"}}\ntype-bridge={{path=\"{rust_path}\",default-features=false}}\n[patch.crates-io]\ntype-bridge={{path=\"{rust_path}\"}}\n[workspace]\n")).unwrap();
-    let output = cargo_with_env(
-        &[
-            "check",
-            "--offline",
-            "--manifest-path",
-            consumer.join("Cargo.toml").to_str().unwrap(),
-        ],
-        &[],
-    );
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(!output.status.success());
-    assert!(
-        stderr.contains("EntityModel") && stderr.contains("AppSchema"),
-        "cross-schema entity boundary did not fail on its model brand:\n{stderr}"
-    );
-    assert!(
-        stderr.contains("RelationModel"),
-        "cross-schema relation boundary did not fail on its model brand:\n{stderr}"
-    );
-    for bad in [
-        "failed to get",
-        "failed to load",
-        "No such file",
-        "unresolved import",
-        "cannot find",
-    ] {
-        assert!(!stderr.contains(bad), "invalid staging failure: {stderr}");
-    }
-}
-
-#[test]
 fn generated_declaration_boundary_matrix_is_scoped() {
     let package = emit_from_source(MANAGER_MATRIX_SCHEMA);
     let declarations =
@@ -1305,7 +730,7 @@ fn generated_declaration_boundary_matrix_is_scoped() {
         "Placement",
     ] {
         let expected = format!(
-            "impl CompleteModel for {name} {{ type Create = crate::create::{name}Create; fn iid(&self) -> &str {{ self.iid() }} }}"
+            "impl CompleteModel for {name} {{ type Create = crate::create::{name}New; fn iid(&self) -> &str {{ self.iid().as_str() }} }}"
         );
         assert_eq!(complete_line(&declarations, name), expected);
     }
@@ -1318,7 +743,7 @@ fn generated_declaration_boundary_matrix_is_scoped() {
     }
     let leaf_expected = |name: &str| {
         format!(
-            "impl SubtypeRootModel for {name} {{ type Subtypes = {name}; fn __tb_dispatch_subtype(__tb_row: &HydratedRow, __tb_cap: &HydrationCapability) -> Result<Self::Subtypes, ValidationError> {{\nif __tb_row.type_id_json() == {name}::TYPE_ID_JSON {{ {name}::materialize(__tb_row, __tb_cap) }} else {{ Err(ValidationError::new(\"type_id\", \"wrong_concrete_model_type\")) }} }} }}"
+            "impl SubtypeRootModel for {name} {{ type Subtypes = {name}; fn __tb_dispatch_subtype(__tb_row: &HydratedRow, __tb_cap: &HydrationCapability) -> Result<Self::Subtypes, ValidationError> {{\nif __tb_row.type_id_json() == {name}::TYPE_ID_JSON {{ {name}::materialize(__tb_row, __tb_cap) }} else {{ Err(ValidationError::new(\"type_id\", type_bridge::ErrorCode::WRONG_CONCRETE_MODEL_TYPE)) }} }} }}"
         )
     };
     let family_expected = |root: &str, family: &str, arms: &[&str]| {
@@ -1329,13 +754,13 @@ fn generated_declaration_boundary_matrix_is_scoped() {
             value.push_str(&format!("{arm}::TYPE_ID_JSON => {arm}::materialize(__tb_row, __tb_cap).map({family}::{arm}),\n"));
         }
         value.push_str(
-            "_ => Err(ValidationError::new(\"type_id\", \"wrong_concrete_model_type\")),\n} } }",
+            "_ => Err(ValidationError::new(\"type_id\", type_bridge::ErrorCode::WRONG_CONCRETE_MODEL_TYPE)),\n} } }",
         );
         value
     };
     let never_expected = |name: &str| {
         format!(
-            "impl SubtypeRootModel for {name} {{ type Subtypes = runtime::Never; fn __tb_dispatch_subtype(__tb_row: &HydratedRow, __tb_cap: &HydrationCapability) -> Result<Self::Subtypes, ValidationError> {{\nErr(ValidationError::new(\"type_id\", \"wrong_concrete_model_type\")) }} }}"
+            "impl SubtypeRootModel for {name} {{ type Subtypes = runtime::Never; fn __tb_dispatch_subtype(__tb_row: &HydratedRow, __tb_cap: &HydrationCapability) -> Result<Self::Subtypes, ValidationError> {{\nErr(ValidationError::new(\"type_id\", type_bridge::ErrorCode::WRONG_CONCRETE_MODEL_TYPE)) }} }}"
         )
     };
     assert_eq!(
@@ -1376,20 +801,6 @@ fn generated_declaration_boundary_matrix_is_scoped() {
     assert!(
         declarations.contains("__tb_dispatch_subtype")
             && !declarations.contains("fn dispatch_subtype")
-    );
-    let client_src = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .join("rust/src");
-    let lib_source = fs::read_to_string(client_src.join("lib.rs")).unwrap();
-    assert!(
-        lib_source.contains("RelationManager") && lib_source.contains("RelationSubtypeManager"),
-        "client crate no longer exports the relation manager surface"
-    );
-    let session_source = fs::read_to_string(client_src.join("session.rs")).unwrap();
-    assert!(
-        session_source.contains("pub fn relations<M>"),
-        "client session no longer exposes Database::relations"
     );
     let deps = manifest
         .split("[dependencies]")
@@ -1642,34 +1053,18 @@ plays:
         .unwrap();
     let empty_impl =
         &declarations[empty..empty + declarations[empty..].find(" } }\n").unwrap() + 4];
-    assert!(
-        empty_impl
-            .contains("Err(ValidationError::new(\"type_id\", \"wrong_concrete_model_type\"))")
-    );
+    assert!(empty_impl.contains(
+        "Err(ValidationError::new(\"type_id\", type_bridge::ErrorCode::WRONG_CONCRETE_MODEL_TYPE))"
+    ));
     let empty_relation = declarations
         .find("impl SubtypeRootModel for EmptyAbstractRelation")
         .unwrap();
     let empty_relation_impl = &declarations[empty_relation
         ..empty_relation + declarations[empty_relation..].find(" } }\n").unwrap() + 4];
     assert!(empty_relation_impl.contains("type Subtypes = runtime::Never"));
-    assert!(
-        empty_relation_impl
-            .contains("Err(ValidationError::new(\"type_id\", \"wrong_concrete_model_type\"))")
-    );
-    let client_src = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .join("rust/src");
-    let lib_source = fs::read_to_string(client_src.join("lib.rs")).unwrap();
-    assert!(
-        lib_source.contains("RelationManager") && lib_source.contains("RelationSubtypeManager"),
-        "client crate no longer exports the relation manager surface"
-    );
-    let session_source = fs::read_to_string(client_src.join("session.rs")).unwrap();
-    assert!(
-        session_source.contains("pub fn relations<M>"),
-        "client session no longer exposes Database::relations"
-    );
+    assert!(empty_relation_impl.contains(
+        "Err(ValidationError::new(\"type_id\", type_bridge::ErrorCode::WRONG_CONCRETE_MODEL_TYPE))"
+    ));
     let stage = Stage::new();
     let generated = stage.path().join("generated");
     let consumer = stage.path().join("closure-consumer");
@@ -1761,10 +1156,10 @@ fn mix_database_handles(db_b: Database<schema_b::AppSchema>) {
     expects_schema_a_database(db_b);
 }
 
-fn expects_schema_a_function(_: schema_a::FunctionToken<schema_a::AppSchema, (), ()>) {}
+fn expects_schema_a_expression(_: type_bridge::step::Expr<Option<i64>, schema_a::AppSchema>) {}
 
-fn mix_function_tokens(token_b: schema_b::FunctionToken<schema_b::AppSchema, (), ()>) {
-    expects_schema_a_function(token_b);
+fn mix_step_expressions(expression_b: type_bridge::step::Expr<Option<i64>, schema_b::AppSchema>) {
+    expects_schema_a_expression(expression_b);
 }
 
 fn expects_schema_a_model(_: schema_a::PersonRef) {}
@@ -1935,10 +1330,10 @@ fn complete_model_cannot_be_passed_to_relation_create() {
     .unwrap();
 
     let neg_source = r#"
-use generated::{EmploymentCreate, Person};
+use generated::{Employment, Person};
 
 fn pass_complete_model_to_relation_create(person: Person) {
-    let _ = EmploymentCreate::new(person);
+    let _ = Employment::new(person).build();
 }
 
 fn main() {}
@@ -2222,7 +1617,7 @@ fn rust_emitter_name_collision_detected_for_colliding_derived_names() {
     let declared = normalize_documents(&documents).unwrap();
     let resolved = resolve(
         &declared,
-        &SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
     )
     .unwrap();
     let emitter = RustEmitter::new();
@@ -2437,7 +1832,7 @@ entities:
     let inherited_token_line = tokens_rs
         .lines()
         .find(|line| {
-            line.contains("pub const inherited_score")
+            line.contains("pub const INHERITED_SCORE")
                 && line.contains("\\\"label\\\":\\\"child_owner\\\"")
         })
         .unwrap();
@@ -2458,7 +1853,7 @@ entities:
         .lines()
         .find(|line| {
             line.contains(
-                r#"Decimal::try_new("2").map_err(|__tb_error| prefix_validation_path(__tb_error, &ValidationPath::root().join("value")))?"#,
+                r#"Decimal::try_new("2").map_err(|__tb_error| prefix_validation_path(__tb_error, &ValidationPath::root().join("attribute:decimal_window")))?"#,
             )
         })
         .expect("attribute-value checked scalar literal uses its active value path");
@@ -2532,15 +1927,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Attribute-value @regex, @range, and @values.
     assert_eq!(AttributePattern::new("attr-good")?.value(), "attr-good");
     let err = AttributePattern::new("wrong").unwrap_err();
-    assert_eq!((err.code(), err.field()), ("regex_violation", "value"));
+    assert_eq!(
+        (err.code().as_str(), err.field()),
+        ("regex_constraint_violation", "attribute:attribute_pattern")
+    );
 
     assert_eq!(DecimalWindow::new(Decimal::try_new("3")?)?.value().as_str(), "3");
     let err = DecimalWindow::new(Decimal::try_new("11")?).unwrap_err();
-    assert_eq!((err.code(), err.field()), ("range_violation", "value"));
+    assert_eq!(
+        (err.code().as_str(), err.field()),
+        ("range_constraint_violation", "attribute:decimal_window")
+    );
 
     assert_eq!(*AttributeChoice::new(4i64)?.value(), 4);
     let err = AttributeChoice::new(3i64).unwrap_err();
-    assert_eq!((err.code(), err.field()), ("values_violation", "value"));
+    assert_eq!(
+        (err.code().as_str(), err.field()),
+        ("values_constraint_violation", "attribute:attribute_choice")
+    );
 
     // Exact-bit signed zero identity is distinct, while generated @values uses semantic equality.
     let negative_zero = CanonicalDouble::try_new(-0.0)?;
@@ -2554,48 +1958,64 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "P1D"
     );
     let err = DurationChoice::new(Duration::try_new("P3D")?).unwrap_err();
-    assert_eq!((err.code(), err.field()), ("values_violation", "value"));
+    assert_eq!(
+        (err.code().as_str(), err.field()),
+        ("values_constraint_violation", "attribute:duration_choice")
+    );
 
     // Owns-edge @range differs for the same attribute under two owners.
     let score_30 = SharedScore::new(30i64)?;
-    assert_eq!(*AlphaOwnerCreate::new(score_30.clone())?.shared_score().value(), 30);
-    let err = BetaOwnerCreate::new(score_30.clone()).unwrap_err();
-    assert_eq!((err.code(), err.field()), ("range_violation", "shared_score"));
-    assert!(BetaOwnerCreate::new(SharedScore::new(75i64)?).is_ok());
-    assert!(AlphaOwnerCreate::new(SharedScore::new(75i64)?).is_err());
+    assert!(AlphaOwner::new(score_30.clone()).build().is_ok());
+    let err = BetaOwner::new(score_30.clone()).build().unwrap_err();
+    assert_eq!(
+        (err.code().as_str(), err.field()),
+        ("range_constraint_violation", "entity:beta_owner.beta_owner:shared_score")
+    );
+    assert!(BetaOwner::new(SharedScore::new(75i64)?).build().is_ok());
+    assert!(AlphaOwner::new(SharedScore::new(75i64)?).build().is_err());
 
     // True inherited owns edge: child_owner does not redeclare inherited_score.
-    assert!(ChildOwnerType::inherited_score.owns_id_json().contains("base_owner"));
-    assert!(ChildOwnerType::inherited_score.metadata_json().contains("child_owner"));
+    assert!(ChildOwner::INHERITED_SCORE.owns_id_json().contains("base_owner"));
+    assert!(ChildOwner::INHERITED_SCORE.metadata_json().contains("child_owner"));
     let inherited = InheritedScore::new(25i64)?;
-    let encoded = ChildOwnerCreate::new(inherited.clone())?.into_encoded_create()?;
+    let encoded = ChildOwner::new(inherited.clone()).into_encoded_create()?;
     assert!(encoded.fields()[0].0.contains("base_owner"));
-    let err = ChildOwnerCreate::new(InheritedScore::new(7i64)?).unwrap_err();
-    assert_eq!((err.code(), err.field()), ("range_violation", "inherited_score"));
+    // Its refusal names the instance's own type, as TypeDB does.
+    let err = ChildOwner::new(InheritedScore::new(7i64)?).build().unwrap_err();
+    assert_eq!(
+        (err.code().as_str(), err.field()),
+        ("range_constraint_violation", "entity:child_owner.child_owner:inherited_score")
+    );
 
     // Owns-edge @regex preserves a dynamic sequence index.
     let edge_ok = EdgeText::new("edge-good")?;
     let edge_bad = EdgeText::new("bad")?;
-    assert!(EdgeRegexOwnerCreate::new(vec![edge_ok.clone()]).is_ok());
-    let err = EdgeRegexOwnerCreate::new(vec![edge_ok.clone(), edge_bad.clone()]).unwrap_err();
-    assert_eq!((err.code(), err.field()), ("regex_violation", "edge_text[1]"));
+    assert!(EdgeRegexOwner::new(vec![edge_ok.clone()]).build().is_ok());
+    let err = EdgeRegexOwner::new(vec![edge_ok.clone(), edge_bad.clone()]).build().unwrap_err();
+    assert_eq!(
+        (err.code().as_str(), err.field()),
+        ("regex_constraint_violation", "entity:edge_regex_owner.edge_regex_owner:edge_text[1]")
+    );
 
     // Owns-edge @values.
-    assert!(EdgeValuesOwnerCreate::new(EdgeChoice::new(7i64)?).is_ok());
-    let err = EdgeValuesOwnerCreate::new(EdgeChoice::new(8i64)?).unwrap_err();
-    assert_eq!((err.code(), err.field()), ("values_violation", "edge_choice"));
+    assert!(EdgeValuesOwner::new(EdgeChoice::new(7i64)?).build().is_ok());
+    let err = EdgeValuesOwner::new(EdgeChoice::new(8i64)?).build().unwrap_err();
+    assert_eq!(
+        (err.code().as_str(), err.field()),
+        ("values_constraint_violation", "entity:edge_values_owner.edge_values_owner:edge_choice")
+    );
 
     // UTC semantic ordering: spelling sorts below 04:00Z, instant is 05:30Z and in range.
     let timezone = TimezoneValue::new(DateTimeTz::try_new(
         "2026-07-28T01:30:00-04:00",
     )?)?;
-    assert!(TimezoneOwnerCreate::new(Some(timezone.clone())).is_ok());
-    assert!(TimezoneOwnerCreate::new(None).is_ok());
+    assert!(TimezoneOwner::new().timezone_value(timezone.clone()).build().is_ok());
+    assert!(TimezoneOwner::new().build().is_ok());
 
     // Checked scalar wrappers make invalid representations fail on generated attribute paths.
-    assert_eq!(scalar_double(f64::NAN).unwrap_err().code(), "noncanonical_double");
-    assert_eq!(scalar_double(f64::INFINITY).unwrap_err().code(), "noncanonical_double");
-    assert_eq!(scalar_double(f64::NEG_INFINITY).unwrap_err().code(), "noncanonical_double");
+    assert_eq!(scalar_double(f64::NAN).unwrap_err().code(), "wrong_scalar_domain");
+    assert_eq!(scalar_double(f64::INFINITY).unwrap_err().code(), "wrong_scalar_domain");
+    assert_eq!(scalar_double(f64::NEG_INFINITY).unwrap_err().code(), "wrong_scalar_domain");
     assert_eq!(scalar_decimal("1.00").unwrap_err().code(), "noncanonical_decimal");
     assert_eq!(scalar_date("2026-99-99").unwrap_err().code(), "noncanonical_date");
     assert_eq!(scalar_datetime("not-a-datetime").unwrap_err().code(), "noncanonical_datetime");
@@ -2611,46 +2031,46 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Attribute wrapper failures from hydration are nested under the owner field.
     let attribute_regex_row = HydratedRow::new(
         AttributeRegexOwner::TYPE_ID_JSON,
-        "attribute-regex-iid".to_owned(),
+        "0xa100".to_owned(),
         vec![(
-            AttributeRegexOwnerType::attribute_pattern.owns_id_json(),
+            AttributeRegexOwner::ATTRIBUTE_PATTERN.owns_id_json(),
             vec![EncodedScalar::String("wrong".to_owned())],
         )],
         vec![],
     );
     let err = materialize_model_for_test::<AttributeRegexOwner>(&attribute_regex_row).unwrap_err();
-    assert_eq!((err.code(), err.field()), ("regex_violation", "attribute_pattern"));
+    assert_eq!((err.code().as_str(), err.field()), ("regex_constraint_violation", "attribute_pattern"));
 
     let attribute_range_row = HydratedRow::new(
         AttributeRangeOwner::TYPE_ID_JSON,
-        "attribute-range-iid".to_owned(),
+        "0xa101".to_owned(),
         vec![(
-            AttributeRangeOwnerType::decimal_window.owns_id_json(),
+            AttributeRangeOwner::DECIMAL_WINDOW.owns_id_json(),
             vec![Decimal::try_new("11")?.into_encoded_scalar()],
         )],
         vec![],
     );
     let err = materialize_model_for_test::<AttributeRangeOwner>(&attribute_range_row).unwrap_err();
-    assert_eq!((err.code(), err.field()), ("range_violation", "decimal_window"));
+    assert_eq!((err.code().as_str(), err.field()), ("range_constraint_violation", "decimal_window"));
 
     let attribute_values_row = HydratedRow::new(
         AttributeValuesOwner::TYPE_ID_JSON,
-        "attribute-values-iid".to_owned(),
+        "0xa102".to_owned(),
         vec![(
-            AttributeValuesOwnerType::attribute_choice.owns_id_json(),
+            AttributeValuesOwner::ATTRIBUTE_CHOICE.owns_id_json(),
             vec![3i64.into_encoded_scalar()],
         )],
         vec![],
     );
     let err = materialize_model_for_test::<AttributeValuesOwner>(&attribute_values_row).unwrap_err();
-    assert_eq!((err.code(), err.field()), ("values_violation", "attribute_choice"));
+    assert_eq!((err.code().as_str(), err.field()), ("values_constraint_violation", "attribute_choice"));
 
     // Owns-edge materialization checks use the same descriptors and current field/index paths.
     let edge_regex_row = HydratedRow::new(
         EdgeRegexOwner::TYPE_ID_JSON,
-        "edge-regex-iid".to_owned(),
+        "0xa103".to_owned(),
         vec![(
-            EdgeRegexOwnerType::edge_text.owns_id_json(),
+            EdgeRegexOwner::EDGE_TEXT.owns_id_json(),
             vec![
                 "edge-good".to_owned().into_encoded_scalar(),
                 "bad".to_owned().into_encoded_scalar(),
@@ -2659,51 +2079,51 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         vec![],
     );
     let err = materialize_model_for_test::<EdgeRegexOwner>(&edge_regex_row).unwrap_err();
-    assert_eq!((err.code(), err.field()), ("regex_violation", "edge_text[1]"));
+    assert_eq!((err.code().as_str(), err.field()), ("regex_constraint_violation", "edge_text[1]"));
     let edge_regex_domain_row = HydratedRow::new(
         EdgeRegexOwner::TYPE_ID_JSON,
-        "edge-regex-domain-iid".to_owned(),
+        "0xa104".to_owned(),
         vec![(
-            EdgeRegexOwnerType::edge_text.owns_id_json(),
+            EdgeRegexOwner::EDGE_TEXT.owns_id_json(),
             vec![1i64.into_encoded_scalar()],
         )],
         vec![],
     );
     let err = materialize_model_for_test::<EdgeRegexOwner>(&edge_regex_domain_row).unwrap_err();
     assert_eq!(
-        (err.code(), err.field()),
+        (err.code().as_str(), err.field()),
         ("wrong_scalar_domain", "edge_text[0]")
     );
 
     let alpha_row = HydratedRow::new(
         AlphaOwner::TYPE_ID_JSON,
-        "alpha-iid".to_owned(),
+        "0xa105".to_owned(),
         vec![(
-            AlphaOwnerType::shared_score.owns_id_json(),
+            AlphaOwner::SHARED_SCORE.owns_id_json(),
             vec![75i64.into_encoded_scalar()],
         )],
         vec![],
     );
     let err = materialize_model_for_test::<AlphaOwner>(&alpha_row).unwrap_err();
-    assert_eq!((err.code(), err.field()), ("range_violation", "shared_score"));
+    assert_eq!((err.code().as_str(), err.field()), ("range_constraint_violation", "shared_score"));
 
     let edge_values_row = HydratedRow::new(
         EdgeValuesOwner::TYPE_ID_JSON,
-        "edge-values-iid".to_owned(),
+        "0xa106".to_owned(),
         vec![(
-            EdgeValuesOwnerType::edge_choice.owns_id_json(),
+            EdgeValuesOwner::EDGE_CHOICE.owns_id_json(),
             vec![8i64.into_encoded_scalar()],
         )],
         vec![],
     );
     let err = materialize_model_for_test::<EdgeValuesOwner>(&edge_values_row).unwrap_err();
-    assert_eq!((err.code(), err.field()), ("values_violation", "edge_choice"));
+    assert_eq!((err.code().as_str(), err.field()), ("values_constraint_violation", "edge_choice"));
 
     let child_row = HydratedRow::new(
         ChildOwner::TYPE_ID_JSON,
-        "child-iid".to_owned(),
+        "0xa107".to_owned(),
         vec![(
-            ChildOwnerType::inherited_score.owns_id_json(),
+            ChildOwner::INHERITED_SCORE.owns_id_json(),
             vec![25i64.into_encoded_scalar()],
         )],
         vec![],
@@ -2712,24 +2132,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(*child.inherited_score().value(), 25);
     let inherited_failure_row = HydratedRow::new(
         ChildOwner::TYPE_ID_JSON,
-        "child-invalid-iid".to_owned(),
+        "0xa108".to_owned(),
         vec![(
-            ChildOwnerType::inherited_score.owns_id_json(),
+            ChildOwner::INHERITED_SCORE.owns_id_json(),
             vec![7i64.into_encoded_scalar()],
         )],
         vec![],
     );
     let err = materialize_model_for_test::<ChildOwner>(&inherited_failure_row).unwrap_err();
     assert_eq!(
-        (err.code(), err.field()),
-        ("range_violation", "inherited_score")
+        (err.code().as_str(), err.field()),
+        ("range_constraint_violation", "inherited_score")
     );
 
     let timezone_row = HydratedRow::new(
         TimezoneOwner::TYPE_ID_JSON,
-        "timezone-iid".to_owned(),
+        "0xa109".to_owned(),
         vec![(
-            TimezoneOwnerType::timezone_value.owns_id_json(),
+            TimezoneOwner::TIMEZONE_VALUE.owns_id_json(),
             vec![timezone.value().into_encoded_scalar()],
         )],
         vec![],
@@ -2743,18 +2163,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // An unannotated generated string attribute still enforces canonical byte size.
     let oversized = "x".repeat(1024 * 1024 + 1);
     let err = PlainText::new(oversized.clone()).unwrap_err();
-    assert_eq!((err.code(), err.field()), ("string_limit_exceeded", "value"));
+    assert_eq!(
+        (err.code().as_str(), err.field()),
+        ("string_limit_exceeded", "attribute:plain_text")
+    );
     let oversized_row = HydratedRow::new(
         TextOwner::TYPE_ID_JSON,
-        "text-iid".to_owned(),
+        "0xa10a".to_owned(),
         vec![(
-            TextOwnerType::plain_text.owns_id_json(),
+            TextOwner::PLAIN_TEXT.owns_id_json(),
             vec![EncodedScalar::String(oversized)],
         )],
         vec![],
     );
     let err = materialize_model_for_test::<TextOwner>(&oversized_row).unwrap_err();
-    assert_eq!((err.code(), err.field()), ("string_limit_exceeded", "plain_text"));
+    assert_eq!((err.code().as_str(), err.field()), ("string_limit_exceeded", "plain_text"));
 
     println!("Review 06A semantics and owns constraint probes PASSED.");
     Ok(())
@@ -2823,27 +2246,6 @@ entities:
             ["reference key getter", "single-key constructor"],
         ),
         (
-            "relation create union versus public type",
-            r#"format: typebridge.schema/v2
-entities:
-  mixed-link-participant-ref: {}
-  person: {}
-  robot: {}
-relations:
-  mixed-link:
-    relates:
-      participant: { card: 1 }
-plays:
-  person:
-    mixed-link:
-      participant: { card: 1 }
-  robot:
-    mixed-link:
-      participant: { card: 1 }
-"#,
-            ["create reference union", "complete model"],
-        ),
-        (
             "materializer versus member",
             r#"format: typebridge.schema/v2
 attributes:
@@ -2854,52 +2256,6 @@ entities:
       materialize: { card: 1 }
 "#,
             ["complete materializer", "complete field"],
-        ),
-        (
-            "create codec versus member",
-            r#"format: typebridge.schema/v2
-attributes:
-  into-encoded-create: { value: string }
-entities:
-  person:
-    owns:
-      into-encoded-create: { card: 1 }
-"#,
-            ["create codec", "create member `into_encoded_create`"],
-        ),
-        (
-            "runtime DTO versus model",
-            "format: typebridge.schema/v2\nentities:\n  hydrated-player: {}\n",
-            [
-                "generated Rust runtime export `HydratedPlayer`",
-                "complete model",
-            ],
-        ),
-        (
-            "runtime trait versus model",
-            "format: typebridge.schema/v2\nentities:\n  into-encoded-scalar: {}\n",
-            [
-                "generated Rust runtime export `IntoEncodedScalar`",
-                "complete model",
-            ],
-        ),
-        (
-            "prelude type versus model",
-            "format: typebridge.schema/v2\nentities:\n  option: {}\n",
-            ["generated Rust runtime export `Option`", "complete model"],
-        ),
-        (
-            "feature-gated helper versus function",
-            r#"format: typebridge.schema/v2
-functions:
-  materialize-model-for-test:
-    returns: { stream: [integer] }
-    body: { typeql: "match let $x = 42; return first $x;" }
-"#,
-            [
-                "generated Rust runtime export `materialize_model_for_test`",
-                "function",
-            ],
         ),
         (
             "implementation-local prefix versus key",
@@ -2942,7 +2298,7 @@ fn rust_acceptance_review_06b_dispatch_helper_collision_is_diagnostic() {
         SchemaDocumentSet::parse([(DocumentId::new("helper.yaml").unwrap(), source)]).unwrap();
     let resolved = resolve(
         &normalize_documents(&documents).unwrap(),
-        &SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
     )
     .unwrap();
     let emitter = RustEmitter::new();
@@ -3000,7 +2356,11 @@ plays:
     let read_rs = std::str::from_utf8(pkg.files().get("src/read.rs").unwrap()).unwrap();
     let reference_rs = std::str::from_utf8(pkg.files().get("src/reference.rs").unwrap()).unwrap();
     assert!(create_rs.contains("let __tb_member = &path;"));
-    assert!(create_rs.contains("let __tb_path = ValidationPath::root().join(\"path\");"));
+    assert!(
+        create_rs.contains(
+            "let __tb_path = ValidationPath::root().join(\"entity:person.person:path\");"
+        )
+    );
     assert!(read_rs.contains("fn materialize(__tb_row: &HydratedRow"));
     assert!(reference_rs.contains("fn __tb_from_player(__tb_player: &HydratedPlayer"));
     assert!(reference_rs.contains("let mut __tb_seen_keys"));
@@ -3037,23 +2397,26 @@ use type_bridge::__codegen::{
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = Path::new("xxx")?;
-    let encoded = PersonCreate::new(path)?.into_encoded_create()?;
+    let encoded = Person::new(path).into_encoded_create()?;
     assert_eq!(encoded.fields().len(), 1);
-    let error = PersonCreate::new(Path::new("not-x")?).unwrap_err();
-    assert_eq!((error.code(), error.field()), ("regex_violation", "path"));
+    let error = Person::new(Path::new("not-x")?).build().unwrap_err();
+    assert_eq!(
+        (error.code().as_str(), error.field()),
+        ("regex_constraint_violation", "entity:person.person:path")
+    );
 
     let player = Player::new("player-key")?;
     let seen_keys = SeenKeys::new("seen-key")?;
     let hydrated = HydratedPlayer::from_complete_row(HydratedRow::new(
         Keyed::TYPE_ID_JSON,
-        "keyed-iid".to_owned(),
+        "0xa10b".to_owned(),
         vec![
             (
-                KeyedType::player.owns_id_json(),
+                Keyed::PLAYER.owns_id_json(),
                 vec![player.value().into_encoded_scalar()],
             ),
             (
-                KeyedType::seen_keys.owns_id_json(),
+                Keyed::SEEN_KEYS.owns_id_json(),
                 vec![seen_keys.value().into_encoded_scalar()],
             ),
         ],
@@ -3061,9 +2424,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ));
     let row = HydratedRow::new(
         Holder::TYPE_ID_JSON,
-        "holder-iid".to_owned(),
+        "0xa10c".to_owned(),
         vec![],
-        vec![(HolderType::participant.role_id_json(), vec![hydrated])],
+        vec![(Holder::PARTICIPANT.role_id_json(), vec![hydrated])],
     );
     let holder: Holder = materialize_model_for_test(&row)?;
     let keyed = holder.participant();
@@ -3307,10 +2670,10 @@ use type_bridge::__codegen::{
 fn player_error(player: HydratedPlayer) -> ValidationError {
     let row = HydratedRow::new(
         ReferenceHolder::TYPE_ID_JSON,
-        "holder-iid".to_owned(),
+        "0xa10c".to_owned(),
         vec![],
         vec![(
-            ReferenceHolderType::participant.role_id_json(),
+            ReferenceHolder::PARTICIPANT.role_id_json(),
             vec![player],
         )],
     );
@@ -3318,9 +2681,9 @@ fn player_error(player: HydratedPlayer) -> ValidationError {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let no_key = NoKeyRef::from_iid("no-key-iid")?;
+    let no_key = NoKeyRef::from_iid(type_bridge::Iid::new("0xa10d")?)?;
     let encoded = no_key.into_encoded_reference()?;
-    assert_eq!(encoded.iid(), Some("no-key-iid"));
+    assert_eq!(encoded.iid(), Some("0xa10d"));
     assert!(encoded.keys().is_empty());
 
     let email = Email::new("one@example.test")?;
@@ -3328,14 +2691,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let encoded = one_key.into_encoded_reference()?;
     assert_eq!(encoded.iid(), None);
     assert_eq!(encoded.keys().len(), 1);
-    assert_eq!(encoded.keys()[0].0, OneKeyType::email.owns_id_json());
+    assert_eq!(encoded.keys()[0].0, OneKey::EMAIL.owns_id_json());
 
     let multi_email = MultiKeyRef::from_email(email.clone())?;
     assert!(multi_email.email().is_some());
     assert!(multi_email.external_id().is_none());
     let encoded = multi_email.into_encoded_reference()?;
     assert_eq!(encoded.keys().len(), 1);
-    assert_eq!(encoded.keys()[0].0, MultiKeyType::email.owns_id_json());
+    assert_eq!(encoded.keys()[0].0, MultiKey::EMAIL.owns_id_json());
 
     let external_id = ExternalId::new(42i64)?;
     let multi_external = MultiKeyRef::from_external_id(external_id.clone())?;
@@ -3343,24 +2706,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!(multi_external.external_id().is_some());
     let encoded = multi_external.into_encoded_reference()?;
     assert_eq!(encoded.keys().len(), 1);
-    assert_eq!(encoded.keys()[0].0, MultiKeyType::external_id.owns_id_json());
+    assert_eq!(encoded.keys()[0].0, MultiKey::EXTERNAL_ID.owns_id_json());
 
     let inherited = InheritedKey::new("inherited")?;
     let inherited_ref = KeyedChildRef::from_key(inherited.clone())?;
     let encoded = inherited_ref.into_encoded_reference()?;
     assert!(encoded.keys()[0].0.contains("keyed-root"));
-    assert_eq!(encoded.keys()[0].0, KeyedChildType::inherited_key.owns_id_json());
+    assert_eq!(encoded.keys()[0].0, KeyedChild::INHERITED_KEY.owns_id_json());
 
     let complete_row = HydratedRow::new(
         MultiKey::TYPE_ID_JSON,
-        "multi-iid".to_owned(),
+        "0xa10e".to_owned(),
         vec![
             (
-                MultiKeyType::email.owns_id_json(),
+                MultiKey::EMAIL.owns_id_json(),
                 vec![email.value().into_encoded_scalar()],
             ),
             (
-                MultiKeyType::external_id.owns_id_json(),
+                MultiKey::EXTERNAL_ID.owns_id_json(),
                 vec![external_id.value().into_encoded_scalar()],
             ),
         ],
@@ -3368,24 +2731,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let complete: MultiKey = materialize_model_for_test(&complete_row)?;
     let complete_ref = complete.reference();
-    assert_eq!(complete_ref.iid(), Some("multi-iid"));
+    assert_eq!(complete_ref.iid().map(type_bridge::Iid::as_str), Some("0xa10e"));
     assert!(complete_ref.email().is_some());
     assert!(complete_ref.external_id().is_some());
     let encoded = complete_ref.into_encoded_reference()?;
     assert_eq!(encoded.keys().len(), 2);
 
-    let email_token = OneKeyType::email.owns_id_json();
-    let external_token = MultiKeyType::external_id.owns_id_json();
+    let email_token = OneKey::EMAIL.owns_id_json();
+    let external_token = MultiKey::EXTERNAL_ID.owns_id_json();
 
     let err = player_error(HydratedPlayer::new(OneKey::TYPE_ID_JSON, None, vec![]));
-    assert_eq!((err.code(), err.field()), ("missing_reference_identity", "participant[0]"));
+    assert_eq!((err.code().as_str(), err.field()), ("missing_reference_identity", "participant[0]"));
 
     let err = player_error(HydratedPlayer::new(
         NoKey::TYPE_ID_JSON,
         Some("   ".to_owned()),
         vec![],
     ));
-    assert_eq!((err.code(), err.field()), ("empty_iid", "participant[0].iid"));
+    assert_eq!((err.code().as_str(), err.field()), ("invalid_iid", "participant[0].iid"));
 
     let err = player_error(HydratedPlayer::new(
         OneKey::TYPE_ID_JSON,
@@ -3395,35 +2758,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             (email_token, email.value().into_encoded_scalar()),
         ],
     ));
-    assert_eq!((err.code(), err.field()), ("duplicate_reference_key", "participant[0].email"));
+    assert_eq!((err.code().as_str(), err.field()), ("duplicate_reference_key", "participant[0].email"));
 
     let err = player_error(HydratedPlayer::new(
         NoKey::TYPE_ID_JSON,
-        Some("no-key-iid".to_owned()),
+        Some("0xa10d".to_owned()),
         vec![(email_token, email.value().into_encoded_scalar())],
     ));
-    assert_eq!((err.code(), err.field()), ("unexpected_reference_key", "participant[0].keys[0]"));
+    assert_eq!((err.code().as_str(), err.field()), ("unexpected_reference_key", "participant[0].keys[0]"));
 
     let err = player_error(HydratedPlayer::new(
         OneKey::TYPE_ID_JSON,
-        Some("one-key-iid".to_owned()),
+        Some("0xa10f".to_owned()),
         vec![(external_token, external_id.value().into_encoded_scalar())],
     ));
-    assert_eq!((err.code(), err.field()), ("unexpected_reference_key", "participant[0].keys[0]"));
+    assert_eq!((err.code().as_str(), err.field()), ("unexpected_reference_key", "participant[0].keys[0]"));
 
     let err = player_error(HydratedPlayer::new(
         MultiKey::TYPE_ID_JSON,
         None,
         vec![
-            (MultiKeyType::email.owns_id_json(), email.value().into_encoded_scalar()),
+            (MultiKey::EMAIL.owns_id_json(), email.value().into_encoded_scalar()),
             (
-                MultiKeyType::external_id.owns_id_json(),
+                MultiKey::EXTERNAL_ID.owns_id_json(),
                 external_id.value().into_encoded_scalar(),
             ),
         ],
     ));
     assert_eq!(
-        (err.code(), err.field()),
+        (err.code().as_str(), err.field()),
         ("multiple_reference_keys_without_iid", "participant[0]")
     );
 
@@ -3432,38 +2795,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None,
         vec![(email_token, EncodedScalar::Long(7))],
     ));
-    assert_eq!((err.code(), err.field()), ("wrong_scalar_domain", "participant[0].email"));
+    assert_eq!((err.code().as_str(), err.field()), ("wrong_scalar_domain", "participant[0].email"));
 
     let success = HydratedPlayer::new(
         MultiKey::TYPE_ID_JSON,
-        Some("multi-player-iid".to_owned()),
+        Some("0xa110".to_owned()),
         vec![
-            (MultiKeyType::email.owns_id_json(), email.value().into_encoded_scalar()),
+            (MultiKey::EMAIL.owns_id_json(), email.value().into_encoded_scalar()),
             (
-                MultiKeyType::external_id.owns_id_json(),
+                MultiKey::EXTERNAL_ID.owns_id_json(),
                 external_id.value().into_encoded_scalar(),
             ),
         ],
     );
     let row = HydratedRow::new(
         ReferenceHolder::TYPE_ID_JSON,
-        "holder-success".to_owned(),
+        "0xa117".to_owned(),
         vec![],
         vec![(
-            ReferenceHolderType::participant.role_id_json(),
+            ReferenceHolder::PARTICIPANT.role_id_json(),
             vec![success],
         )],
     );
     let holder: ReferenceHolder = materialize_model_for_test(&row)?;
     assert_eq!(holder.participant().len(), 1);
 
-    let _single = SingleLinkCreate::new(OneKeyRef::from_iid("one-iid")?)?;
-    let _mixed = MixedLinkCreate::new(MixedLinkParticipantRef::NoKey(
-        NoKeyRef::from_iid("no-iid")?,
-    ))?;
+    let _single = SingleLink::new(OneKeyRef::from_iid(type_bridge::Iid::new("0xa111")?)?);
+    let _mixed = MixedLink::new(MixedLinkParticipantRef::NoKey(
+        NoKeyRef::from_iid(type_bridge::Iid::new("0xa112")?)?,
+    ));
 
     println!("06B ERROR missing_reference_identity participant[0]");
-    println!("06B ERROR empty_iid participant[0].iid");
+    println!("06B ERROR invalid_iid participant[0].iid");
     println!("06B ERROR duplicate_reference_key participant[0].email");
     println!("06B ERROR unexpected_reference_key participant[0].keys[0]");
     println!("06B ERROR multiple_reference_keys_without_iid participant[0]");
@@ -3605,59 +2968,6 @@ type-bridge-schema = {{ path = "{schema_path}" }}
 }
 
 #[test]
-fn generated_manager_filter_rejects_a_foreign_nominal_field_token() {
-    let stage = Stage::new();
-    let generated = stage.path().join("generated");
-    let foreign = stage.path().join("foreign");
-    let consumer = stage.path().join("manager-token-negative");
-    let package = emit();
-    write_package(&package, &generated);
-    write_package(&package, &foreign);
-    rename_generated_package(&foreign, "type-bridge-generated-schema-foreign");
-    write_projected_consumer(
-        &consumer,
-        r#"use generated::{AppSchema, Person};
-use type_bridge::{Database, ProjectedManagerComparison};
-fn check(db: &Database<AppSchema>) {
-    let value = foreign::FooBar::new(7).unwrap();
-    let _ = db.entities::<Person>().where_(
-        foreign::PersonType::foo__bar,
-        ProjectedManagerComparison::Eq,
-        &value,
-    );
-}
-fn main() {}"#,
-    );
-
-    let output = cargo_with_env(
-        &[
-            "check",
-            "--locked",
-            "--offline",
-            "--quiet",
-            "--manifest-path",
-            consumer.join("Cargo.toml").to_str().unwrap(),
-        ],
-        &[],
-    );
-    assert!(
-        !output.status.success(),
-        "foreign manager field token unexpectedly crossed the nominal package fence",
-    );
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    for fragment in [
-        "mismatched types",
-        "type_bridge_generated_schema_foreign",
-        "type_bridge_generated_schema::Person",
-    ] {
-        assert!(
-            stderr.contains(fragment),
-            "foreign manager token diagnostic omitted {fragment:?}:\n{stderr}",
-        );
-    }
-}
-
-#[test]
 fn sdk_models_generated_package_integrity() {
     let source = fs::read_to_string(
         repository_root().join("tests/contracts/sdk_conformance/models/schema.yaml"),
@@ -3667,7 +2977,7 @@ fn sdk_models_generated_package_integrity() {
     let projection = support::rust_projection_on(&source, "rust-acceptance.yaml", &profile);
     assert!(
         !projection.models().is_empty(),
-        "V3 projection has generated models"
+        "staged projection has generated models"
     );
     let package = emit_on(&source, &profile);
     let emitted = package
@@ -3687,15 +2997,16 @@ fn sdk_models_generated_package_integrity() {
     let schema_runtime =
         fs::read_to_string(root.join("type-bridge-core/crates/rust/src/schema.rs"))
             .expect("Rust schema evidence implementation reads");
-    let entity_codec =
-        fs::read_to_string(root.join("type-bridge-core/crates/rust/src/entity_codec.rs"))
-            .expect("Rust entity codec reads");
-    let relation_codec =
-        fs::read_to_string(root.join("type-bridge-core/crates/rust/src/relation_codec.rs"))
-            .expect("Rust relation codec reads");
+    let projected_model =
+        fs::read_to_string(root.join("type-bridge-core/crates/orm/src/projected_model.rs"))
+            .expect("shared projected input authority reads");
+    let codegen_runtime =
+        fs::read_to_string(root.join("type-bridge-core/crates/rust/src/__codegen.rs"))
+            .expect("Rust generated-model runtime reads");
     assert!(schema_runtime.contains("projection_evidence_mismatch"));
-    assert!(entity_codec.contains("duplicate_field_evidence"));
-    assert!(relation_codec.contains("duplicate_role_evidence"));
+    assert!(projected_model.contains("ErrorCode::DUPLICATE_FIELD_TOKEN"));
+    assert!(projected_model.contains("ErrorCode::DUPLICATE_ROLE_TOKEN"));
+    assert!(codegen_runtime.contains("ErrorCode::DUPLICATE_ROLE_EVIDENCE"));
 
     let rejection_families = [
         "abstract_constructibility",
@@ -3726,7 +3037,10 @@ fn sdk_models_generated_package_integrity() {
         "provider_enforced_families": [{"family": "unique", "projection_fact_retained": true, "local_preflight": "not_applicable", "provider_enforced": true}],
         "representative_diagnostic": {
             "category": "invalid_input", "code": "range_constraint_violation",
-            "path": [{"kind": "type", "value": "attribute:val_constrained"}],
+            "path": [
+                {"kind": "type", "value": "entity:person"},
+                {"kind": "field", "value": "person:val_constrained"},
+            ],
             "details": {"actual": {"kind": "signed", "value": "81"}, "maximum": {"kind": "signed", "value": "80"}},
             "provider_calls": 0
         }
@@ -3755,7 +3069,7 @@ fn sdk_models_generated_package_integrity() {
             "construction": {"category": "integrity", "code": "generated_token_package_mismatch", "rejected_before_provider_io": true},
             "batch": {"category": "integrity", "code": "generated_token_package_mismatch", "rejected_before_provider_io": true},
             "filter": {"category": "integrity", "code": "generated_token_package_mismatch", "rejected_before_provider_io": true},
-            "hydration": {"category": "integrity", "code": "generated_token_package_mismatch", "public_result_published": false}
+            "hydration": {"category": "invalid_input", "code": "projected_record_schema_mismatch", "public_result_published": false}
         },
         "rejected_token_states": ["foreign", "forged", "reordered", "stale"],
         "provider_text_exposed": false
@@ -3778,7 +3092,7 @@ fn sdk_serialization_canonical_codec() {
     )
     .expect("Models schema reads");
     write_package(&emit_from_source(&source), &generated);
-    let foreign_source = source.replacen("max: 80", "max: 79", 1);
+    let foreign_source = source.replacen("max: 80", "max: 81", 1);
     assert_ne!(
         foreign_source, source,
         "foreign Serialization authority must differ"
@@ -4010,7 +3324,7 @@ fn generated_rust_projected_parity_producer() {
     assert!(
         stderr.contains("mismatched types")
             && stderr.contains("type_bridge_generated_schema_foreign")
-            && stderr.contains("type_bridge_generated_schema::PersonRef")
+            && stderr.contains("From<type_bridge_generated_schema_foreign::PersonRef>")
             && stderr.contains("type_bridge_generated_schema::Person"),
         "foreign nominal-fence diagnostics were incomplete:\n{stderr}"
     );
@@ -4084,4 +3398,575 @@ fn generated_rust_projected_parity_producer() {
         String::from_utf8_lossy(&verify.stderr),
         String::from_utf8_lossy(&payload),
     );
+}
+
+#[test]
+fn refuses_abstract_attribute_ownership_with_a_source_diagnostic() {
+    support::assert_abstract_attribute_ownership_refused(
+        type_bridge_contract::projection::BindingTarget::Rust,
+    );
+}
+
+/// The generated step layer types every plan's result and explains it
+/// without a connection; each misuse fails to compile on its own, with
+/// its message.
+#[test]
+fn generated_step_layer_types_plans_and_refuses_misuse() {
+    let stage = Stage::new();
+    let source = include_str!("acceptance/schema.yaml").replace(
+        "entities:\n",
+        "entities:\n  alarm: { sub: clock }\n  clock:\n    owns:\n      val_datetime_tz: { key: true }\n      score: { card: { min: 0, max: 3 } }\n",
+    );
+    let source = source.replace(
+        "functions:\n",
+        r"functions:
+  count:
+    parameters: [{ name: person, type: person }]
+    returns: { scalar: integer }
+    body: { typeql: 'match $person has score $s; let $v = $s; return first $v;' }
+  select:
+    parameters: []
+    returns: { scalar: integer }
+    body: { typeql: 'match $p isa person; return count;' }
+",
+    );
+    let package = emit_from_source(&source);
+    write_package(&package, &stage.path().join("generated"));
+    // A second package with the same models: the package fence.
+    let foreign = stage.path().join("foreign");
+    write_package(&package, &foreign);
+    rename_generated_package(&foreign, "type-bridge-generated-schema-foreign");
+    let positive = stage.path().join("steps-positive");
+    write_consumer(&positive, "rust-steps-positive", STEPS_POSITIVE);
+    let output = cargo_with_env(
+        &[
+            "run",
+            "--quiet",
+            "--manifest-path",
+            positive.join("Cargo.toml").to_str().unwrap(),
+        ],
+        &[],
+    );
+    assert!(
+        output.status.success()
+            && String::from_utf8_lossy(&output.stdout).contains("step plans explained"),
+        "positive step consumer failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+
+    // The consumer depends on its generated package and the provider-free
+    // client only.
+    let manifest = fs::read_to_string(positive.join("Cargo.toml")).unwrap();
+    let dependencies = manifest
+        .split("[dependencies]")
+        .nth(1)
+        .and_then(|section| section.split("[patch.crates-io]").next())
+        .unwrap()
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.contains('='))
+        .collect::<Vec<_>>();
+    assert_eq!(dependencies.len(), 2, "{dependencies:?}");
+    assert!(
+        dependencies
+            .iter()
+            .any(|line| line.starts_with("generated ="))
+    );
+    assert!(dependencies.iter().any(|line| {
+        line.starts_with("type-bridge =") && line.contains("default-features = false")
+    }));
+    for upward in [
+        "type-bridge-orm",
+        "type-bridge-contract",
+        "type-bridge-schema",
+        "type-bridge-query",
+        "provider",
+    ] {
+        assert!(
+            !dependencies.iter().any(|line| line.contains(upward)),
+            "{upward}"
+        );
+    }
+
+    let incomplete = "the insert does not set every required member";
+    let incomplete_row_stage = "error[E0599]\n: type_bridge::step::Complete";
+    let needs_insert = "A selection of an insert ends a `plan((..))` that inserts it first";
+    let cases = [
+        (
+            "read-fires-write",
+            "db.read(counter.set(Counter::COUNTER_VALUE, 1)).await?;",
+            "cannot run in a\nuse `write` to fire a write plan",
+        ),
+        (
+            "wrong-value-type",
+            "let _ = counter.set(Counter::COUNTER_VALUE, \"x\");",
+            "cannot be written to a",
+        ),
+        (
+            "iid-lookup-rejects-string",
+            r#"let _ = counter.where_iid("0x1234");"#,
+            "mismatched types\n&Iid",
+        ),
+        (
+            "iid-lookup-rejects-field",
+            "let _ = counter.where_iid(&person.identifier());",
+            "mismatched types\n&Iid",
+        ),
+        (
+            "other-model-condition",
+            "let _ = Counter::where_(Person::SCORE.gt(1));",
+            "NominalUpcast",
+        ),
+        (
+            "unordered-comparison",
+            "let _ = Person::where_(Person::VAL_BOOL.gt(true));",
+            "`ValBool: OrderedValued`",
+        ),
+        (
+            "last-step-without-rows",
+            "let _ = plan((counter.set(Counter::COUNTER_VALUE, 1), counter.counter_value()));",
+            "cannot end a plan",
+        ),
+        (
+            "not-a-step",
+            "let _ = plan((3, counter.delete()));",
+            "is not a step",
+        ),
+        (
+            "narrowed-before-another-step",
+            "let _ = plan((counter.delete().first(), counter.delete()));",
+            "is not a step",
+        ),
+        (
+            "read-fires-write-selection",
+            "let event = Event::insert(&person); let joined = plan((&event, select((&event, &person)))); db.read(joined).await?;",
+            "cannot run in a\nuse `write` to fire a write plan",
+        ),
+        (
+            "write-standalone-insert-selection",
+            "let event = Event::insert(&person); db.write(select((&event, &person))).await?;",
+            needs_insert,
+        ),
+        (
+            "explain-standalone-insert-selection",
+            "let event = Event::insert(&person); let _ = select((&event, &person)).explain();",
+            "error[E0599]\nNeedsPriorInsert:\nAllowedIn<",
+        ),
+        (
+            "first-standalone-insert-selection",
+            "let event = Event::insert(&person); let _ = select((&event, &person)).first();",
+            needs_insert,
+        ),
+        (
+            "one-standalone-insert-selection",
+            "let event = Event::insert(&person); let _ = select((&person, &event)).one();",
+            needs_insert,
+        ),
+        (
+            "wrong-role-player",
+            "let _ = Interaction::insert(\"I1\", &counter);",
+            "RoleWritePlayer<type_bridge_generated_schema::Counter",
+        ),
+        (
+            "wrong-role-condition",
+            "let _ = Interaction::where_(Interaction::TARGET.eq(&counter));",
+            "RolePlayerBinding<type_bridge_generated_schema::Counter",
+        ),
+        (
+            "write-in-read-transaction",
+            "let mut tx = db.read_transaction().await?; tx.stage(counter.delete())?;",
+            "stage writes in `write_transaction()`",
+        ),
+        (
+            "missing-required-insert-argument",
+            "let _ = Counter::insert();",
+            "takes 1 argument but 0 arguments were supplied",
+        ),
+        (
+            "not-a-plan",
+            "db.write(counter.counter_value()).await?;",
+            "is not a plan",
+        ),
+        (
+            "set-a-key",
+            "let _ = person.set(Person::IDENTIFIER, \"x\");",
+            "a `Key` field cannot be set",
+        ),
+        (
+            "set-a-multi-valued-field",
+            "let _ = person.set(Person::ALIASES, \"x\");",
+            "a `Multiple` field cannot be set",
+        ),
+        (
+            "clear-required",
+            "let _ = counter.set(Counter::COUNTER_VALUE, None);",
+            "Required",
+        ),
+        (
+            "clear-key",
+            "let _ = person.set(Person::IDENTIFIER, None);",
+            "a `Key` field cannot be set",
+        ),
+        (
+            "clear-multiple",
+            "let _ = person.set(Person::ALIASES, None);",
+            "a `Multiple` field cannot be set",
+        ),
+        (
+            "set-with-some",
+            "let _ = person.set(Person::FOO__BAR, Some(3));",
+            "cannot be written to a",
+        ),
+        (
+            "sum-of-a-string",
+            "let _ = Person::all().reduce((sum(Person::IDENTIFIER),));",
+            "is not a numeric field type",
+        ),
+        (
+            "mean-of-a-string",
+            "let _ = Person::all().reduce((mean(Person::IDENTIFIER),));",
+            "is not a numeric field type",
+        ),
+        (
+            "get-without-a-key",
+            "let _ = Counter::get(1);",
+            "no function or associated item named `get`",
+        ),
+        (
+            "field-of-another-binding",
+            "let _ = counter.set(Counter::COUNTER_VALUE, person.identifier());",
+            "cannot be written to a",
+        ),
+        (
+            "removed-subtypes",
+            "let _ = Employee::subtypes();",
+            "no function or associated item named `subtypes`",
+        ),
+        (
+            "family-with-a-subtype-condition",
+            "let _ = Party::all().where_(Employee::RANK.gt(1));",
+            "NominalUpcast",
+        ),
+        (
+            "exact-without-a-family",
+            "let _ = Counter::exact();",
+            "E0599",
+        ),
+        (
+            "keys-owned-only-by-descendants",
+            "let _ = Actor::get(1);",
+            "E0599",
+        ),
+        (
+            "zoned-key-does-not-pin",
+            "let _ = Clock::get(todo!());",
+            "E0599",
+        ),
+        (
+            "multi-valued-set-input",
+            "let other = Person::all(); let _ = person.set(Person::NICKNAME, other.aliases());",
+            "no method named `aliases`",
+        ),
+        (
+            "multi-valued-arithmetic",
+            "let _ = Clock::all().score() + 1;",
+            "no method named `score`",
+        ),
+        (
+            "exact-of-an-abstract-model",
+            "let _ = Party::exact();",
+            "E0599",
+        ),
+        (
+            "exists-after-a-write",
+            "let _ = counter.delete().exists();",
+            "E0271",
+        ),
+        (
+            "setter-of-a-positional-member",
+            "let _ = Counter::insert(1).counter_value(2);",
+            "no method named `counter_value`",
+        ),
+        (
+            "count-of-a-selection",
+            "let _ = select((&person, &counter)).count();",
+            "E0599",
+        ),
+        (
+            "selection-before-another-step",
+            "let _ = plan((select((&person, &counter)), counter.delete()));",
+            "is not a step",
+        ),
+        (
+            "count-of-a-plan-ending-in-a-selection",
+            "let _ = plan((counter.delete(), select((&person, &counter)))).count();",
+            "E0599",
+        ),
+        (
+            "first-of-groups",
+            "let _ = Person::all().group_by(Person::SCORE).reduce((count(),)).first();",
+            "no method named `first`",
+        ),
+        (
+            "limit-of-groups",
+            "let _ = Person::all().group_by(Person::SCORE).reduce((count(),)).limit(1);",
+            "no method named `limit`",
+        ),
+        (
+            "groups-before-another-step",
+            "let _ = plan((Person::all().group_by(Person::SCORE).reduce((count(),)), counter.delete()));",
+            "is not a step",
+        ),
+        (
+            "function-unrelated-thing",
+            "let _ = qualifying_score(&counter, 1);",
+            "or one of its subtypes",
+        ),
+        (
+            "function-foreign-thing",
+            "let _ = qualifying_score(&foreign::Person::all(), 1);",
+            "NominalUpcast",
+        ),
+        (
+            "function-wrong-literal",
+            "let _ = qualifying_score(&person, true);",
+            "of the same package",
+        ),
+        (
+            "function-result-wrong-comparison",
+            "let score = qualifying_score(&person, 1); let _ = person.where_(score.eq(true));",
+            "of the same package",
+        ),
+        (
+            "select-multi-valued-field",
+            "let _ = select((&person, person.aliases()));",
+            "no method named `aliases`",
+        ),
+        (
+            "select-foreign-value",
+            "use foreign::CounterFields as _; let _ = select((&person, foreign::Counter::all().counter_value()));",
+            "expected generated package",
+        ),
+        (
+            "optional-field-needs-nullable-scalar",
+            "let _: Vec<(Person, i64)> = db.read(select((&person, person.foo__bar()))).await?;",
+            "error[E0308]\nOption<i64>",
+        ),
+        (
+            "required-field-answers-plain-scalar",
+            "let _: Vec<(Option<i64>,)> = db.read(select((person.score(),))).await?;",
+            "error[E0308]\nOption<i64>",
+        ),
+        (
+            "optional-model-needs-nullable-scalar",
+            "let _: Vec<(i64, Option<Person>)> = db.read(select((counter.counter_value(), optional(&person)))).await?;",
+            "error[E0308]\nOption<i64>",
+        ),
+        (
+            "stage-value-select-after-write-in-read-transaction",
+            "let mut tx = db.read_transaction().await?; tx.stage(plan((person.set(Person::SCORE, 1), select((person.identifier(),)))))?;",
+            "stage writes in `write_transaction()`",
+        ),
+        (
+            "reduce-a-field-of-another-model",
+            "let _ = Person::all().reduce((sum(Counter::COUNTER_VALUE),));",
+            "or one of its subtypes",
+        ),
+        (
+            "reduce-a-field-of-another-package",
+            "let _ = Person::all().reduce((count(), sum(foreign::Person::SCORE)));",
+            "or one of its subtypes",
+        ),
+        (
+            "write-a-family-whose-subtypes-do-not-all-play",
+            "let _ = Employment::insert(&Actor::all());",
+            "cannot be written in this role",
+        ),
+        (
+            "join-steps-of-two-packages",
+            "let _ = plan((foreign::Counter::all().delete(), counter.delete()));",
+            "expected generated package",
+        ),
+        (
+            "fire-on-another-packages-database",
+            "db.read(foreign::Counter::all()).await?;",
+            "expected generated package",
+        ),
+        (
+            "migration-read-rejects-a-write",
+            "db.read(counter.delete()).await?;",
+            "cannot run in a\nuse `write` to fire a write plan",
+        ),
+        (
+            "migration-read-rejects-another-package",
+            "db.read(foreign::Counter::all()).await?;",
+            "expected generated package",
+        ),
+        (
+            "migration-write-rejects-another-package",
+            "db.write(foreign::Counter::insert(1)).await?;",
+            "expected generated package",
+        ),
+        (
+            "compare-with-another-packages-value",
+            "use foreign::CounterFields as _; let other = foreign::Counter::all(); let _ = Counter::where_(Counter::COUNTER_VALUE.eq(other.counter_value()));",
+            "of the same package",
+        ),
+        (
+            "set-another-packages-value",
+            "use foreign::CounterFields as _; let other = foreign::Counter::all(); let _ = counter.set(Counter::COUNTER_VALUE, other.counter_value());",
+            "of the same package",
+        ),
+        (
+            "insert-another-packages-value",
+            "use foreign::PersonFields as _; let other = foreign::Person::get(\"P2\"); let _ = Interaction::insert(other.identifier(), &person);",
+            "of the same package",
+        ),
+        (
+            "get-with-a-read-value",
+            "let _ = Interaction::get(person.identifier());",
+            "E0271",
+        ),
+        (
+            "bulk-inherited-multivalued",
+            "let _ = Alarm::insert_many([]);",
+            "no function or associated item named `insert_many`",
+        ),
+        (
+            "bulk-read-value",
+            "let _ = Counter::insert_many([Counter::insert(counter.counter_value())]);",
+            "E0271",
+        ),
+        (
+            "bulk-insert-with-put",
+            "let _ = Counter::insert_many([Counter::put(1)]);",
+            "E0271",
+        ),
+        (
+            "bulk-put-with-insert",
+            "let _ = Counter::put_many([Counter::insert(1)]);",
+            "E0271",
+        ),
+        (
+            "bulk-joined",
+            "let _ = plan((Counter::insert_many([Counter::insert(1)]), counter.delete()));",
+            "is not a step",
+        ),
+        (
+            "bulk-as-last-step",
+            "let _ = plan((counter.delete(), Counter::insert_many([Counter::insert(1)])));",
+            "cannot end a plan",
+        ),
+        (
+            "bulk-incomplete-named-row",
+            "let _ = Employee::insert_many([Employee::insert().identifier(\"E2\").rank(3)]);",
+            "E0271",
+        ),
+        (
+            "incomplete-named-insert-write",
+            "db.write(Employee::insert().identifier(\"E2\").rank(3)).await?;",
+            incomplete,
+        ),
+        (
+            "incomplete-named-insert-last-step",
+            "let _ = plan((counter.delete(), Employee::insert().identifier(\"E2\").rank(3)));",
+            incomplete,
+        ),
+        (
+            "incomplete-named-insert-earlier-step",
+            "let _ = plan((Employee::insert().identifier(\"E2\").rank(3), counter.delete()));",
+            incomplete,
+        ),
+        (
+            "incomplete-named-insert-column",
+            "let insert = Employee::insert().identifier(\"E2\").rank(3); let _ = plan((counter.delete(), select((&insert, &person))));",
+            incomplete,
+        ),
+        (
+            "incomplete-named-insert-first",
+            "let _ = Employee::insert().identifier(\"E2\").rank(3).first();",
+            incomplete_row_stage,
+        ),
+        (
+            "incomplete-named-insert-count",
+            "let _ = Employee::insert().identifier(\"E2\").rank(3).count();",
+            incomplete_row_stage,
+        ),
+        (
+            "incomplete-named-insert-put",
+            "db.write(Employee::put().identifier(\"E2\").rank(3)).await?;",
+            incomplete,
+        ),
+        (
+            "incomplete-named-insert-missing-role",
+            "db.write(NetworkLink::insert().identifier(\"L1\").origin(&person)).await?;",
+            incomplete,
+        ),
+        (
+            "reference-rejects-string-iid",
+            r#"let _ = PersonRef::from_iid("0x10");"#,
+            "mismatched types\nIid",
+        ),
+        (
+            "compare-with-a-wrong-value",
+            "let _ = Person::where_(Person::SCORE.eq(\"x\"));",
+            "is not a value of type",
+        ),
+        (
+            "sort-by-another-models-field",
+            "let _ = Person::all().sort(Counter::COUNTER_VALUE.desc());",
+            "NominalUpcast",
+        ),
+        (
+            // No party plays an event's subject; an actor family, where a
+            // person does, is a player (the positive consumer).
+            "role-condition-on-a-family-none-of-whose-members-play",
+            "let _ = Event::where_(Event::SUBJECT.eq(&Party::all()));",
+            "RolePlayerBinding",
+        ),
+        (
+            "a-step-outside-the-sdk",
+            "struct Mine; impl type_bridge::step::Stage for Mine { type Schema = AppSchema; fn __step(&self) -> (type_bridge::__steps::Step, type_bridge::step::Fault) { unimplemented!() } }",
+            "Sealed` is not satisfied",
+        ),
+    ];
+    for (name, body, reason) in cases {
+        let consumer = stage.path().join(format!("steps-{name}"));
+        let (target, features): (_, &[&str]) = if name.starts_with("migration-") {
+            ("MigrationTransaction", &["typedb"])
+        } else {
+            ("Database", &[])
+        };
+        let source = format!(
+            "#![allow(unused)]\nuse generated::*;\nasync fn case(db: &type_bridge::{target}<AppSchema>) -> type_bridge::Result<()> {{\n    let person = Person::get(\"P1\");\n    let counter = Counter::all();\n    {body}\n    Ok(())\n}}\nfn main() {{}}\n"
+        );
+        let dependencies = if body.contains("foreign::") {
+            "foreign = { package = \"type-bridge-generated-schema-foreign\", path = \"../foreign\" }\n"
+        } else {
+            ""
+        };
+        write_consumer_with_features_and_dependencies(
+            &consumer,
+            &format!("steps-{name}"),
+            &source,
+            features,
+            dependencies,
+        );
+        let output = cargo_with_env(
+            &[
+                "check",
+                "--offline",
+                "--manifest-path",
+                consumer.join("Cargo.toml").to_str().unwrap(),
+            ],
+            &[],
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{name} unexpectedly compiled");
+        assert!(
+            reason.lines().all(|fragment| stderr.contains(fragment)),
+            "{name}: expected `{reason}`\n{stderr}"
+        );
+    }
 }

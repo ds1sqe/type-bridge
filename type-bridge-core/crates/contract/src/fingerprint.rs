@@ -6,7 +6,7 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest as _, Sha256};
 
-use crate::diagnostic::{Diagnostic, DiagnosticCategory};
+use crate::diagnostic::Diagnostic;
 
 /// The initial supported fingerprint algorithm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -48,9 +48,8 @@ fn validate_name(
     if valid {
         Ok(value)
     } else {
-        Err(Diagnostic::stable(
-            DiagnosticCategory::Integrity,
-            "invalid_fingerprint_identifier",
+        Err(Diagnostic::new(
+            crate::error_code::ErrorCode::INVALID_FINGERPRINT_IDENTIFIER,
             "fingerprint metadata identifier is malformed",
         )
         .with_detail("identifier_kind", kind))
@@ -108,9 +107,8 @@ pub fn ensure_canonicalization_version(
     if actual == supported {
         Ok(())
     } else {
-        Err(Diagnostic::stable(
-            DiagnosticCategory::InvalidContract,
-            "unsupported_canonicalization_version",
+        Err(Diagnostic::new(
+            crate::error_code::ErrorCode::UNSUPPORTED_CANONICALIZATION_VERSION,
             "canonicalization version is not supported",
         )
         .with_detail("actual", actual.as_str().to_owned())
@@ -130,18 +128,16 @@ impl FingerprintDigest {
                 .bytes()
                 .any(|b| !b.is_ascii_digit() && !(b'a'..=b'f').contains(&b))
         {
-            return Err(Diagnostic::stable(
-                DiagnosticCategory::Integrity,
-                "invalid_fingerprint_digest",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::INVALID_FINGERPRINT_DIGEST,
                 "fingerprint digest must be 64 lowercase hexadecimal characters",
             ));
         }
         let mut bytes = [0_u8; 32];
         for (index, output) in bytes.iter_mut().enumerate() {
             *output = u8::from_str_radix(&value[index * 2..index * 2 + 2], 16).map_err(|_| {
-                Diagnostic::stable(
-                    DiagnosticCategory::Integrity,
-                    "invalid_fingerprint_digest",
+                Diagnostic::new(
+                    crate::error_code::ErrorCode::INVALID_FINGERPRINT_DIGEST,
                     "fingerprint digest contains invalid hexadecimal",
                 )
             })?;

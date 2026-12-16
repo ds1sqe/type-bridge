@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 ADAPTER = "type-bridge-core/crates/core/src/tql/"
-KEYWORDS = r"match|insert|delete|update|put|fetch|define|undefine|redefine|isa|has|links|sort|offset|limit|reduce"
+KEYWORDS = r"match|insert|delete|update|put|fetch|define|undefine|redefine|isa|has|links|sort|offset|limit|reduce|if|then|isset|try"
 KEYWORD = re.compile(rf"(?<![.#])\b(?:{KEYWORDS})\b")
 ANNOTATION = re.compile(
     r"@(?:key|unique|distinct|card|abstract|independent|doc|meta|range|regex|values)\b"

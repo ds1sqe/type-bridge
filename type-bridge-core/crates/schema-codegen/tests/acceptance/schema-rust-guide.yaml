@@ -1,0 +1,90 @@
+format: typebridge.schema/v2
+attributes:
+  item-id: { value: string }
+  sku: { value: string }
+  quantity: { value: integer }
+  stock: { value: integer }
+  price: { value: integer }
+  account-id: { value: string }
+  balance: { value: integer }
+  order-id: { value: string }
+  name: { value: string }
+  on-call: { value: boolean }
+  aliases: { value: string }
+  person-id: { value: string }
+  age: { value: { type: integer, range: { min: 0, max: 150 } } }
+  email: { value: { type: string, regex: '^[^@]+@[^@]+$' } }
+  score: { value: integer }
+  ssn: { value: string }
+  gender: { value: string }
+  doc-id: { value: string }
+  status: { value: string }
+  embedding: { value: { type: 'vector(4, "float32")', index: hnsw:cosine } }
+entities:
+  doctor:
+    owns: { name: {}, on-call: {} }
+  item:
+    owns:
+      item-id: { key: true }
+      sku: {}
+      stock: {}
+      price: {}
+      embedding: { card: { min: 0, max: 1 } }
+  account:
+    owns: { account-id: { key: true }, balance: {} }
+  identified-person:
+    owns:
+      person-id: { key: true }
+      name: { card: 1 }
+      age: { card: { min: 0, max: 1 } }
+      aliases: { card: { min: 0, max: 3 } }
+  person:
+    owns:
+      name: { key: true }
+      aliases: { card: { min: 0, max: 5 } }
+      person-id: {}
+      age: {}
+      score: {}
+      ssn: {}
+      gender: {}
+  document:
+    abstract: true
+    owns: { doc-id: { key: true }, status: { card: 1 } }
+  report:
+    sub: document
+  memo:
+    sub: document
+relations:
+  order-line:
+    relates: { buyer: {}, item: {} }
+    owns: { order-id: {}, quantity: {} }
+  purchase:
+    relates: { buyer: {}, item: {} }
+    owns: { order-id: {} }
+  employment:
+    relates: { employee: {} }
+plays:
+  item:
+    order-line: { item: {} }
+    purchase:
+      item: {}
+  account:
+    order-line: { buyer: {} }
+    purchase:
+      buyer: {}
+  person:
+    employment:
+      employee: {}
+functions:
+  qualifying-score:
+    parameters:
+      - { name: person, type: person }
+      - { name: minimum, type: integer }
+    returns: { scalar: integer }
+    body:
+      typeql: |-
+        match
+          $person has score $attribute;
+          let $score = $attribute;
+          $score >= $minimum;
+        return first $score;

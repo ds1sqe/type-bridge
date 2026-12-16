@@ -60,7 +60,6 @@ def _observations() -> list[dict[str, object]]:
             "round_trip": True,
             "foreign_schema_code": "projected_record_schema_mismatch",
             "direct_remote_equal": True,
-            "detached_mutation_code": "projected_snapshot_detached",
         },
         {"code": "projected_codec_cancelled", "partial_output": False},
         {
@@ -109,7 +108,7 @@ def _valid_report(root: Path, binding: str) -> dict[str, object]:
         "catalog": _identity(root, comparator.CATALOG),
         "journey": _identity(root, comparator.JOURNEY),
         "record_contract": _identity(root, comparator.RECORD_CONTRACT),
-        "server_version": "3.12.3",
+        "server_version": "3.16.0-rc1",
         "results": results,
         "cleanup": {
             "managed_database_absent": True,

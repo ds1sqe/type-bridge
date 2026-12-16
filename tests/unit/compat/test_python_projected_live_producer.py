@@ -1,4 +1,4 @@
-"""Fail-closed tests for Python's exact-3.12.3 Projected live producer."""
+"""Fail-closed tests for Python's exact Projected live producer."""
 
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ class _FakeDatabase:
         http_port: int,
         events: list[str],
         preexisting: bool = False,
-        version: str | None = "3.12.3",
+        version: str | None = "3.16.0-rc1",
         schema_failure: bool = False,
         delete_failure: bool = False,
     ) -> None:
@@ -88,7 +88,7 @@ def _factory(
     events: list[str],
     *,
     preexisting: bool = False,
-    version: str | None = "3.12.3",
+    version: str | None = "3.16.0-rc1",
     schema_failure: bool = False,
     delete_failure: bool = False,
 ) -> Any:
@@ -143,7 +143,7 @@ def test_report_envelope_and_observation_ledger_are_exact() -> None:
         "binding": "python",
         "format": "typebridge.projected-live-report/v1",
         "observations": observations,
-        "semantic_profile": "typedb-3.12.1/v1",
+        "semantic_profile": "typedb-3.13.6/v1",
     }
     assert set(observations) == {
         "canonical_scalar_values",
@@ -161,23 +161,11 @@ def test_generated_package_with_foreign_semantic_digest_is_rejected(
     package_directory = tmp_path / "generated_projected"
     package_directory.mkdir()
     initializer = package_directory / "__init__.py"
-    initializer.write_text("", encoding="utf-8")
-    projection = object()
-
-    def model(name: str) -> type:
-        return type(name, (), {"__runtime_projection__": projection})
-
+    initializer.touch()
     semantic = dict(producer.SEMANTIC_SCHEMA_FINGERPRINT)
     semantic["digest"] = "a98b9c10a2942f263eb723a4e532cced5221d0e0ecaf3296ee4017412e8fa5b0"
     package = SimpleNamespace(
-        __file__=str(initializer),
-        SEMANTIC_SCHEMA_FINGERPRINT_JSON=json.dumps(semantic),
-        Container=model("Container"),
-        Event=model("Event"),
-        Interaction=model("Interaction"),
-        Person=model("Person"),
-        PlainActivity=model("PlainActivity"),
-        Robot=model("Robot"),
+        __file__=str(initializer), SEMANTIC_SCHEMA_FINGERPRINT_JSON=json.dumps(semantic)
     )
     monkeypatch.setattr(producer.importlib, "import_module", lambda _name: package)
 

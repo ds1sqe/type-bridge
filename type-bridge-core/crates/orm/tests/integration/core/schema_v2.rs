@@ -3,13 +3,9 @@ use crate::common::rust_binding::setup_db;
 use type_bridge_orm::TxType;
 
 #[tokio::test]
-async fn typedb_3121_accepts_schema_v2_annotation_registry() {
+async fn typedb_accepts_schema_v2_annotation_registry() {
     let _guard = crate::common::integration_test_guard().await;
     let db = setup_db().await;
-    if !crate::common::rust_binding::server_supports_v2_conformance(&db) {
-        eprintln!("skipping: the V2 annotation registry requires a proven TypeDB 3.12+ server");
-        return;
-    }
     let prefix = unique_schema_suffix("rust", "schema-v2-annotations");
     let query = format!(
         r#"define
@@ -30,7 +26,7 @@ entity {prefix}-player,
     let result = db.execute_raw(&query, TxType::Schema).await;
     assert!(
         result.is_ok(),
-        "TypeDB 3.12.1 rejected the supported annotation registry: {}",
+        "TypeDB rejected the supported annotation registry: {}",
         result.expect_err("checked as an error")
     );
 }
@@ -63,7 +59,7 @@ async fn typedb_3121_rejects_invalid_schema_v2_annotations() {
         let result = db.execute_raw(&query, TxType::Schema).await;
         assert!(
             result.is_err(),
-            "TypeDB 3.12.1 unexpectedly accepted invalid annotation query: {query}"
+            "TypeDB unexpectedly accepted invalid annotation query: {query}"
         );
     }
 }

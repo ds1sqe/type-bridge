@@ -16,16 +16,21 @@ A versioned Split-YAML workspace is the schema authority. TypeBridge validates
 that workspace and generates Python, TypeScript/Node, Rust, and C bindings that
 share one Rust-owned schema, query, migration, validation, and ORM engine.
 
+TypeBridge 3.0 supports only **TypeDB 3.16**, starting with `3.16.0-rc0`.
+Older servers are unsupported and refused at connect. Follow the
+[upgrade guide](https://ds1sqe.github.io/type-bridge/guide/upgrade-3.0/)
+before switching an existing application from 2.3.x.
+
 ## One system, four generated SDKs
 
 | Surface | Generated application API | Distribution |
 | --- | --- | --- |
-| Python | Value classes, model managers, transactions, direct/remote queries | [`type-bridge`](https://pypi.org/project/type-bridge/) |
-| TypeScript / Node | Branded values, model managers, native and remote queries | [`@type-bridge/node`](https://www.npmjs.com/package/@type-bridge/node) |
+| Python | Pydantic models, typed steps, direct/HTTP transactions | [`type-bridge`](https://pypi.org/project/type-bridge/) |
+| TypeScript / Node | Step model values, plans, direct and proxy reads and writes | [`@type-bridge/node`](https://www.npmjs.com/package/@type-bridge/node) |
 | Rust | Schema-bound create/model types, async CRUD and immutable queries | [`type-bridge`](https://crates.io/crates/type-bridge) |
 | C | Generated nominal models, transactions, direct/remote queries | [Ubuntu 24.04 x86_64 shared runtime](https://ds1sqe.github.io/type-bridge/guide/c/) |
 | CLI | Split-YAML checks, migrations, and all four projections | Python package or standalone Linux archive |
-| Server | Remote V2 query execution over the same generated contract | `ghcr.io/ds1sqe/type-bridge-server` |
+| Server | Remote staged query execution over the same generated contract | `ghcr.io/ds1sqe/type-bridge-server` |
 
 TypeBridge preserves TypeDB concepts directly: independent attributes,
 entities, relations, roles, inheritance, cardinality, ordering, keys, and
@@ -51,40 +56,20 @@ type-bridge --manifest typebridge.yaml migration apply --environment development
 
 One generation snapshot writes every configured Python, TypeScript, Rust, and C
 package. Generated packages privately embed the verified authority used by
-their managers and direct or remote queries, so ordinary applications never
+their typed reads and writes, so ordinary applications never
 configure or read an external authority JSON. A workspace deploying the optional
 generic server can additionally configure `artifacts.schema-authority.output`;
 the server mounts that generated, source-free artifact instead of compiling
 YAML or accepting a user-maintained JSON schema.
 
-The generated Python package owns the concise single-type manager:
+Use generated steps to write a person and read adults through a connected
+handle `db`:
 
 ```python
-from app_models import Age, Person, PersonId
-from type_bridge import Database
+from app_models import Person
 
-db = Database(address="localhost:1729", database="example")
-db.connect()
-
-ada = Person(person_id=PersonId("ada"), age=Age(36))
-Person.manager(db).put(ada)
-people = Person.manager(db).filter(age__gte=18).all()
-```
-
-Use its package-local query session when a query spans types. Query
-terminals are coroutines; a script without an event loop wraps the session in
-`blocking`:
-
-```python
-from type_bridge_core import blocking
-
-session = blocking(Person.query(db))
-person = session.exact(Person)
-adults = (
-    session.query(person)
-    .where(person.field(Person.age).gte(Age(18)))
-    .rows(limit=100)
-)
+(ada,) = db.write(Person.put(person_id="ada", age=36))
+adults = db.read(Person.where(Person.age >= 18).sort(Person.person_id).limit(100))
 ```
 
 Continue with the [Python quick start](https://ds1sqe.github.io/type-bridge/getting-started/quickstart/),
@@ -97,27 +82,30 @@ and [data guide](https://ds1sqe.github.io/type-bridge/guide/data/).
 npm install @type-bridge/node
 ```
 
-Import application values from the generated package and connection primitives
-from `@type-bridge/node`:
+Import application models from the generated package and connection primitives
+from `@type-bridge/node`. A generated model is a value that builds plans;
+nothing is sent until `read` or `write` fires one:
 
 ```ts
-import { RustDatabase } from "@type-bridge/node";
-import { Age, Person, PersonId } from "./generated/models/index.js";
+import { Database } from "@type-bridge/node";
+import { Person } from "./generated/models/index.js";
 
-const db = RustDatabase.connect("localhost:1729", "example", {
+const db = Database.connect("localhost:1729", "example", {
   username: "admin",
   password: "password",
 });
-const ada = Person.create({
-  personId: PersonId.create("ada"),
-  age: Age.create(36n),
-});
-Person.manager(db).put(ada);
-const people = Person.manager(db).filter({ age__gte: Age.create(18n) }).all();
+await db.write(Person.put({ personId: "ada", age: 36n })); // Person[]
+const people = await db.read(Person.where(Person.age.ge(18n)).limit(100)); // Person[]
 ```
 
 See the [TypeScript/Node guide](https://ds1sqe.github.io/type-bridge/guide/typescript/)
-for generated managers, transactions, and direct/remote queries.
+for plans, transactions, and direct/proxy connections.
+
+Integer data in rows, counts and aggregates is always `bigint`, including
+computed integers; doubles remain `number`. Raw queries
+keep safe integers as `number` and use `bigint` outside the safe range.
+For JSON, use a bigint replacer such as
+`(_key, value) => typeof value === "bigint" ? value.toString() : value`.
 
 ## Rust
 
@@ -126,7 +114,7 @@ Rust 1.88+ and the crates.io `type-bridge` runtime:
 
 ```toml
 [dependencies]
-type-bridge = "2"
+type-bridge = "3"
 ```
 
 Follow the [Rust client guide](https://ds1sqe.github.io/type-bridge/guide/rust/)
@@ -134,7 +122,7 @@ for generation, direct execution, transactions, and remote queries.
 
 ## C
 
-TypeBridge 2.3 ships a C ABI 1.7 shared runtime and standalone CLI for
+TypeBridge 3.0 ships a C ABI 3.0 shared runtime and standalone CLI for
 Ubuntu 24.04 on x86_64 GNU/Linux. Generate an application schema package from
 Split-YAML, then link C17 or C++17 consumers with CMake or pkg-config.
 
@@ -149,7 +137,7 @@ archives, installation, generation, and the exact supported matrix.
 - [Manage schemas and migrations](https://ds1sqe.github.io/type-bridge/guide/schema-workflows/)
 - [Run the query server](https://ds1sqe.github.io/type-bridge/guide/server-container/)
 - [Browse the Cargo package index](https://ds1sqe.github.io/type-bridge/guide/cargo-packages/)
-- [Compatibility and removals](https://ds1sqe.github.io/type-bridge/guide/v2-deprecations/)
+- [Upgrade to 3.0: compatibility and removals](https://ds1sqe.github.io/type-bridge/guide/upgrade-3.0/)
 
 ## Development
 

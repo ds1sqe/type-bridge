@@ -1,13 +1,11 @@
+import { Iid } from "@type-bridge/node";
 import {
-  Actor,
   Container,
   Employment,
   Event,
-  FunctionCall,
   Identifier,
   Membership,
   Person,
-  Robot,
   Score,
   ValBool,
   ValConstrained,
@@ -17,13 +15,7 @@ import {
   ValDecimal,
   ValDouble,
   ValDuration,
-  ExchangeConnection,
-  QuerySession,
-  aggregate,
-  qualifyingScore,
-} from "./generated_v2/src/index.js";
-import { Person as ForeignPerson } from "./generated_foreign/src/index.js";
-import { Plan, type RustDatabase } from "@type-bridge/node";
+} from "./generated_package/src/index.js";
 
 const identifier = Identifier.create("person-1");
 const person = (value: Identifier): Person => Person.create({
@@ -38,93 +30,57 @@ const person = (value: Identifier): Person => Person.create({
   valDouble: ValDouble.create(3.5),
   valDuration: ValDuration.create("PT3S"),
 });
-const personReference = Person.reference("person-iid", { identifier });
-const eventReference = Event.reference("event-iid", {});
-declare const exactPersonManager: ReturnType<typeof Person.manager>;
-declare const maybeIdentifier: string | undefined;
-declare const database: RustDatabase;
-const querySession = new QuerySession(database);
-const personVar = querySession.var(Person);
-const eventVar = querySession.var(Event);
-const employmentVar = querySession.var(Employment);
-const exactActorVar = querySession.exact(Actor);
-const exactRobotVar = querySession.exact(Robot);
-const subtypeRobotVar = querySession.subtypes(Robot);
-declare const booleanCall: FunctionCall<boolean>;
+const personReference = Person.reference(new Iid("0xa1"), { identifier });
+const eventReference = Event.reference(new Iid("0xe1"), {});
 
-// @ts-expect-error subject is required
+// @ts-expect-error TS2345 subject is required
 Event.create({});
-// @ts-expect-error employee is required
+// @ts-expect-error TS2345 employee is required
 Employment.create({});
-// @ts-expect-error a reference facet is not a complete player
+// @ts-expect-error TS2740 a reference facet is not a complete player
 Employment.create({ employee: personReference });
-// @ts-expect-error the specialized-away parent role is not a create member
+// @ts-expect-error TS2353 the specialized-away parent role is not a create member
 Employment.create({ employee: person(identifier), member: person(identifier) });
-// @ts-expect-error owner and role brands differ
+// @ts-expect-error TS2322 owner and role brands differ
 const wrongOwner: typeof Employment.employee = Membership.member;
-// @ts-expect-error a sequence role cannot receive a scalar reference
+// @ts-expect-error TS2740 a sequence role cannot receive a scalar reference
 Container.create({ item: eventReference });
-// @ts-expect-error owns values use the projected attribute model
+// @ts-expect-error TS2345 owns values use the projected attribute model
 person(7);
-// @ts-expect-error string attributes take their canonical scalar directly
+// @ts-expect-error TS2345 string attributes take their canonical scalar directly
 Identifier.create({});
-// @ts-expect-error long attributes require bigint rather than number
+// @ts-expect-error TS2345 long attributes require bigint rather than number
 Score.create(7);
-// @ts-expect-error complete attribute values are readonly
+// @ts-expect-error TS2540 complete attribute values are readonly
 identifier.value = "replacement";
-// @ts-expect-error complete IIDs are readonly
+// @ts-expect-error TS2540 complete IIDs are readonly
 identifier.iid = "replacement-iid";
-// @ts-expect-error projected managers reject structurally forged connections
-Person.manager({});
-// @ts-expect-error an exact person manager cannot insert an event
-exactPersonManager.insert(Event.create({ subject: person(identifier) }));
-// @ts-expect-error undefined filter values would be omitted by JSON serialization
-exactPersonManager.filter({ identifier: maybeIdentifier });
-// @ts-expect-error field tokens retain their exact generated owner
-eventVar.field(Person.identifier);
-// @ts-expect-error comparisons retain the exact generated attribute wrapper
-personVar.field(Person.identifier).eq(Score.create(3n));
-// @ts-expect-error prior function calls retain their exact scalar domain
-qualifyingScore(querySession, personVar, booleanCall);
-// @ts-expect-error generated relation roles retain their accepted player union
-employmentVar.role(Employment.employee).connects(eventVar);
-// @ts-expect-error an exact abstract ancestor is not itself an accepted player
-eventVar.role(Event.subject).connects(exactActorVar);
-// @ts-expect-error an unrelated concrete subtype remains rejected
-eventVar.role(Event.subject).connects(exactRobotVar);
-// @ts-expect-error a subtype root whose closure has no accepted player remains rejected
-eventVar.role(Event.subject).connects(subtypeRobotVar);
-// @ts-expect-error generated queries require at least one selection
-querySession.query();
-// @ts-expect-error generated named queries require at least one selection
-querySession.queryNamed({});
-// @ts-expect-error generated query tokens are nominal to one emitted package
-querySession.var(ForeignPerson);
-// @ts-expect-error generated field tokens are nominal to one emitted package
-personVar.field(ForeignPerson.identifier);
-// @ts-expect-error generated positional query typing is capped at sixteen selections
-querySession.query(personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar);
-// @ts-expect-error aggregate fields must carry a generated long or double value
-aggregate.mean(personVar.field(Person.identifier));
-// @ts-expect-error generated aggregate terms are non-empty
-querySession.query(personVar).aggregate(personVar, [] as const);
-// @ts-expect-error generated aggregate typing is capped at sixteen terms
-querySession.query(personVar).aggregate(personVar, [
-  aggregate.count(), aggregate.count(), aggregate.count(), aggregate.count(),
-  aggregate.count(), aggregate.count(), aggregate.count(), aggregate.count(),
-  aggregate.count(), aggregate.count(), aggregate.count(), aggregate.count(),
-  aggregate.count(), aggregate.count(), aggregate.count(), aggregate.count(),
-  aggregate.count(),
-] as const);
-// @ts-expect-error terminals return promises on every connection kind
-const synchronousCount: bigint = querySession.query(personVar).countBy(personVar);
-// @ts-expect-error QuerySession requires a QueryConnection
-new QuerySession({ advertisement: new Uint8Array() });
-// @ts-expect-error ExchangeConnection answer limits are QueryExecutionResourceLimits
-new ExchangeConnection(new Uint8Array(), async () => new Uint8Array(), { answerLimits: {} });
-const negativePlan = Plan.builder();
-const negativePerson = negativePlan.exact(Person);
-// @ts-expect-error a plan field belongs to the thing's own model
-negativePlan.field(negativePerson, Robot.robotId);
-// @ts-expect-error plan literals are typed: a number is not a long
-negativePlan.field(negativePerson, Person.score).gt(1);
+
+// @ts-expect-error TS2345 IID reference arguments are nominal.
+Person.reference("0xa1", { identifier });
+// @ts-expect-error TS2322 Model IIDs are nominal values, not strings.
+const plainReferenceIid: string | null = personReference.iid;
+void plainReferenceIid;
+
+
+Person.create({
+  valConstrained: 20n,
+  // @ts-expect-error TS2322 wrong raw identifier scalar
+  identifier: 3,
+  // @ts-expect-error TS2322 wrong raw score scalar
+  score: 3,
+  // @ts-expect-error TS2322 wrong raw valBool scalar
+  valBool: "true",
+  // @ts-expect-error TS2322 wrong raw valDate scalar
+  valDate: 3,
+  // @ts-expect-error TS2322 wrong raw valDatetime scalar
+  valDatetime: 3,
+  // @ts-expect-error TS2322 wrong raw valDatetimeTz scalar
+  valDatetimeTz: 3,
+  // @ts-expect-error TS2322 wrong raw valDecimal scalar
+  valDecimal: 3,
+  // @ts-expect-error TS2322 wrong raw valDouble scalar
+  valDouble: "3.5",
+  // @ts-expect-error TS2322 wrong raw valDuration scalar
+  valDuration: 3,
+});

@@ -321,7 +321,7 @@ def _release(sdk: str, version: str, *, head: bool = False, value: float = 3.2e6
         version=version,
         trigger="release-matrix",
         source="tree" if head else "registry",
-        typedb="3.12.3",
+        typedb="3.13.6",
         started_at="2026-10-16T04:00:00Z",
     )
     document["metrics"] = [

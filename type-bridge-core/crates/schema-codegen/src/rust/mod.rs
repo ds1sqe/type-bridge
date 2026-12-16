@@ -1,4 +1,6 @@
+use type_bridge_contract::error_code::ErrorCode;
 mod render;
+mod steps;
 
 use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::projection::{
@@ -7,8 +9,8 @@ use type_bridge_contract::projection::{
 use type_bridge_schema::{ResolvedSchema, VerifiedSchemaAuthority};
 
 use crate::{
-    GeneratedPackage, embedded_authority, invalid, projection_uses_ordered_collections,
-    resolved_schema_uses_ordered_collections,
+    GeneratedPackage, embedded_authority, projection_uses_ordered_collections,
+    refuse_vector_signatures, resolved_schema_uses_ordered_collections,
 };
 
 const CARGO_TOML: &[u8] = include_bytes!("package.toml");
@@ -117,11 +119,12 @@ impl RustEmitter {
             || projection.generator_handlers() != handlers
             || projection.code_resources() != resources
         {
-            return Err(invalid(
-                "rust_emitter_evidence_mismatch",
+            return Err(Diagnostic::new(
+                ErrorCode::RUST_EMITTER_EVIDENCE_MISMATCH,
                 "projection target, config, handler, or resource evidence does not match this emitter",
             ));
         }
+        refuse_vector_signatures(projection)?;
         let authority = embedded_authority(projection, authority)?;
         let runtime_source = runtime_source(ordered);
         render::render(projection, &authority, CARGO_TOML, &runtime_source)

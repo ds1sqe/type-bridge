@@ -24,9 +24,16 @@ then compile both complete examples with Pyright and `tsc`.
 
 `type-bridge-core/crates/c/tests/typed_query_corpus.rs` runs the refusal
 cases C can express (windows, selection and aggregate caps, group keys,
-reachability depth) through the C ABI and asserts the same code and category;
-it names every case it skips, with the reason.
+reachability depth) as C step statements and asserts the code each answers:
+the steps run a window TypeDB runs, and state caps and depth in the step
+core's codes. It names every case it skips, with the reason.
 
 Python and TypeScript bindings must consume the same Rust semantics. A
 language-specific test may render or type a case, but it must not change the
 expected identity, multiplicity, error, transaction, or statement behavior.
+
+The two `order.iid-root-fallback` and `order.iid-collection-fallback` entries
+are declarative contracts: no corpus runner executes these entries as queries.
+Their successful page operations require executor and data statements; the
+collection entry describes concept identity within each collected binding.
+Live generated SDK suites exercise IID ordering independently of this manifest.

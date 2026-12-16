@@ -1,6 +1,6 @@
 //! Versioned defaults that affect schema semantics without changing declarations.
 
-use crate::diagnostic::{Diagnostic, DiagnosticCategory};
+use crate::diagnostic::Diagnostic;
 use crate::fingerprint::SemanticProfileId;
 use crate::value::Cardinality;
 
@@ -27,9 +27,12 @@ pub struct SemanticProfile {
 
 impl SemanticProfile {
     /// Resolve a supported semantic profile, rejecting unknown default tables.
+    ///
+    /// The retired `typedb-3.12.1/v1` keeps its table so migration histories
+    /// recorded under it still replay; workspaces and packages cannot select it.
     pub fn resolve(id: &SemanticProfileId) -> Result<Self, Diagnostic> {
         match id.as_str() {
-            "typedb-3.11.5/v1" | "typedb-3.12.1/v1" | "typedb-3.13.6/v1" => {
+            "typedb-3.12.1/v1" | "typedb-3.13.6/v1" => {
                 let bounded_to_one = Cardinality::new(0, Some(1))
                     .expect("the frozen zero-to-one cardinality is valid");
                 let unconstrained = Cardinality::new(0, None)
@@ -44,9 +47,8 @@ impl SemanticProfile {
                     key_owns_cardinality: exactly_one,
                 })
             }
-            _ => Err(Diagnostic::stable(
-                DiagnosticCategory::UnsupportedCapability,
-                "unsupported_semantic_profile",
+            _ => Err(Diagnostic::new(
+                crate::error_code::ErrorCode::UNSUPPORTED_SEMANTIC_PROFILE,
                 "semantic profile has no frozen schema-default table",
             )),
         }

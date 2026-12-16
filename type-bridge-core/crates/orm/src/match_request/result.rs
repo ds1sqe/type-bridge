@@ -6,12 +6,13 @@
 //! result in [`ValidatedMatchResult`].
 
 use std::fmt;
+use type_bridge_contract::error_code::ErrorCode;
 
 use serde::{Deserialize, Serialize};
 
 use crate::value::AttributeValue;
 
-use super::error::{MatchError, MatchErrorCategory, MatchErrorPathSegment};
+use super::error::{MatchError, MatchErrorPathSegment};
 use super::ids::{BindingId, DescriptorId, FieldId, RequestToken, ResultShapeId, RoleId};
 use super::model::{ThingKind, Window};
 use super::validation::ValidatedMatchRequest;
@@ -152,6 +153,8 @@ impl HydratedRole {
 /// Complete typed hydration evidence for one selected or matched thing.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HydratedThing {
+    #[serde(skip)]
+    deleted: bool,
     concept_id: ConceptId,
     declared_descriptor: DescriptorId,
     concrete_descriptor: DescriptorId,
@@ -172,6 +175,7 @@ impl HydratedThing {
         roles: Vec<HydratedRole>,
     ) -> Self {
         Self {
+            deleted: false,
             concept_id,
             declared_descriptor,
             concrete_descriptor,
@@ -179,6 +183,15 @@ impl HydratedThing {
             attributes,
             roles,
         }
+    }
+
+    /// Whether this root is a snapshot captured before deletion.
+    pub const fn is_deleted(&self) -> bool {
+        self.deleted
+    }
+
+    pub(crate) fn set_deleted(&mut self, deleted: bool) {
+        self.deleted = deleted;
     }
 
     /// Return the TypeDB concept identity used for result distinctness.
@@ -292,9 +305,11 @@ impl MatchRow {
 pub enum ReducedValue {
     /// A lossless count; zero on an empty ungrouped stream.
     Count(u64),
-    /// An integer-domain result; absent only on an empty ungrouped stream.
+    /// An integer-domain result; `None` from min, max, mean,
+    /// median or std when no input value reaches it, never from sum.
     Long(Option<i64>),
-    /// A double-domain result; absent only on an empty ungrouped stream.
+    /// A double-domain result; `None` from min, max, mean,
+    /// median or std when no input value reaches it, never from sum.
     Double(Option<f64>),
 }
 
@@ -512,16 +527,14 @@ impl ValidatedMatchResult {
     ) -> Result<&'result MatchResult, MatchError> {
         if self.request_token != validated.request_token() {
             return Err(MatchError::new(
-                MatchErrorCategory::ResultDecode,
-                "request_token_mismatch",
+                ErrorCode::REQUEST_TOKEN_MISMATCH,
                 "validated result belongs to a different request invocation",
             )
             .at(MatchErrorPathSegment::Result));
         }
         if self.shape_id != *validated.shape_id() {
             return Err(MatchError::new(
-                MatchErrorCategory::ResultDecode,
-                "result_shape_mismatch",
+                ErrorCode::RESULT_SHAPE_MISMATCH,
                 "validated result shape does not match the request invocation",
             )
             .at(MatchErrorPathSegment::Result)
@@ -546,6 +559,7 @@ impl ValidatedMatchResult {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
+    use type_bridge_contract::error_code::ErrorCategory;
 
     use super::*;
     use crate::_attribute::ValueType;
@@ -714,7 +728,7 @@ mod tests {
 
         assert!(result.for_request(&first).is_ok());
         let error = result.for_request(&second).unwrap_err();
-        assert_eq!(error.category(), MatchErrorCategory::ResultDecode);
+        assert_eq!(error.category(), ErrorCategory::ResultDecode);
         assert_eq!(error.code().as_str(), "request_token_mismatch");
     }
 

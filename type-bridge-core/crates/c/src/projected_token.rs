@@ -1,9 +1,8 @@
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::projection::{
     ProjectedTokenIdentity, ProjectedTokenKind, TYPE_BRIDGE_PROJECTED_TOKEN_VERSION,
 };
-use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCode, SdkDiagnosticMessage, SdkExecutionDiagnostic,
-};
+use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticMessage, SdkExecutionDiagnostic};
 
 use crate::abi::SchemaPackageState;
 
@@ -25,17 +24,13 @@ pub struct TypeBridgeProjectedTokenV1 {
     pub reserved: [u64; 4],
 }
 
-fn code(value: &'static str) -> SdkDiagnosticCode {
-    SdkDiagnosticCode::new(value).expect("static C projected-token code is valid")
-}
-
 fn message(value: &'static str) -> SdkDiagnosticMessage {
     SdkDiagnosticMessage::new(value).expect("static C projected-token message is valid")
 }
 
 fn invalid_layout() -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::invalid_input(
-        code("c_projected_token_layout_invalid"),
+    SdkExecutionDiagnostic::new(
+        ErrorCode::C_PROJECTED_TOKEN_LAYOUT_INVALID,
         message("The generated projection token layout is invalid"),
     )
 }
@@ -45,17 +40,17 @@ fn invalid_brand() -> SdkExecutionDiagnostic {
 }
 
 fn invalid_ordinal() -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::integrity(
-        code("c_projected_token_ordinal_invalid"),
+    SdkExecutionDiagnostic::new(
+        ErrorCode::C_PROJECTED_TOKEN_ORDINAL_INVALID,
         message("The generated projection token ordinal is unavailable"),
     )
 }
 
-pub(crate) unsafe fn resolve_token(
+pub(crate) unsafe fn validate_token(
     package: &SchemaPackageState,
     token: *const TypeBridgeProjectedTokenV1,
     expected: ProjectedTokenKind,
-) -> Result<ProjectedTokenIdentity, SdkExecutionDiagnostic> {
+) -> Result<TypeBridgeProjectedTokenV1, SdkExecutionDiagnostic> {
     if token.is_null() {
         return Err(invalid_layout());
     }
@@ -78,6 +73,16 @@ pub(crate) unsafe fn resolve_token(
     if token.projection_digest != digest {
         return Err(invalid_brand());
     }
+    Ok(token)
+}
+
+pub(crate) unsafe fn resolve_token(
+    package: &SchemaPackageState,
+    token: *const TypeBridgeProjectedTokenV1,
+    expected: ProjectedTokenKind,
+) -> Result<ProjectedTokenIdentity, SdkExecutionDiagnostic> {
+    // SAFETY: the same readable descriptor contract is forwarded to the shared validator.
+    let token = unsafe { validate_token(package, token, expected) }?;
     package
         ._projection
         .projected_token_identity(expected, token.ordinal)

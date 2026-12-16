@@ -1,11 +1,12 @@
 //! Bounded canonical wire decoder for trusted runtime projections.
 
+use crate::error_code::ErrorCode;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
 use crate::codec::{from_canonical_json, to_canonical_json};
-use crate::diagnostic::{Diagnostic, DiagnosticCategory};
+use crate::diagnostic::Diagnostic;
 use crate::fingerprint::Fingerprint;
 use crate::id::{AttributeId, FunctionId, Label, RoleId, StructId, TypeId};
 use crate::projection::{
@@ -23,7 +24,7 @@ use crate::projection::{
 use crate::schema::{
     AnnotationFactId, AnnotationKindId, AnnotationSubjectId, CanonicalValueRange,
     CanonicalValueSet, CollectionMode, DocText, OwnsFactId, PlaysFactId, RegexPattern,
-    RelatesFactId, SchemaAnnotationValue, SchemaFactId, SubFactId, ValueFactId,
+    RelatesFactId, SchemaAnnotationValue, SchemaFactId, SubFactId, ValueFactId, VectorIndex,
 };
 use crate::schema_fingerprint::SemanticSchemaFingerprint;
 use crate::value::{CanonicalValue, Cardinality, ValueTypeTag};
@@ -38,8 +39,8 @@ pub fn decode_runtime_projection_verified(
     let expected_semantic = from_canonical_json::<Fingerprint>(expected_semantic)?;
     let expected_binding = from_canonical_json::<Fingerprint>(expected_binding)?;
     if wire.semantic_fingerprint != expected_semantic {
-        return Err(integrity(
-            "runtime_projection_semantic_fingerprint_mismatch",
+        return Err(Diagnostic::new(
+            ErrorCode::RUNTIME_PROJECTION_SEMANTIC_FINGERPRINT_MISMATCH,
             "runtime projection and detached semantic fingerprints differ",
         ));
     }
@@ -47,26 +48,18 @@ pub fn decode_runtime_projection_verified(
     let rebuilt = wire.rebuild()?;
     let actual_binding = rebuilt.projection_fingerprint().as_fingerprint();
     if actual_binding != &embedded_binding || actual_binding != &expected_binding {
-        return Err(integrity(
-            "runtime_projection_fingerprint_mismatch",
+        return Err(Diagnostic::new(
+            ErrorCode::RUNTIME_PROJECTION_FINGERPRINT_MISMATCH,
             "runtime projection content does not match its embedded and detached binding fingerprints",
         ));
     }
     if to_canonical_json(&rebuilt)? != projection {
-        return Err(invalid(
-            "non_canonical_runtime_projection",
+        return Err(Diagnostic::new(
+            ErrorCode::NON_CANONICAL_RUNTIME_PROJECTION,
             "runtime projection bytes normalize after trusted reconstruction",
         ));
     }
     Ok(rebuilt)
-}
-
-fn invalid(code: &'static str, message: &'static str) -> Diagnostic {
-    Diagnostic::stable(DiagnosticCategory::InvalidContract, code, message)
-}
-
-fn integrity(code: &'static str, message: &'static str) -> Diagnostic {
-    Diagnostic::stable(DiagnosticCategory::Integrity, code, message)
 }
 
 fn target_name(target: BindingTarget, value: String) -> Result<TargetIdentifier, Diagnostic> {
@@ -81,7 +74,7 @@ fn target_name(target: BindingTarget, value: String) -> Result<TargetIdentifier,
 fn collect_unique<K, V>(
     values: impl IntoIterator<Item = V>,
     key: impl Fn(&V) -> K,
-    code: &'static str,
+    code: ErrorCode,
 ) -> Result<BTreeMap<K, V>, Diagnostic>
 where
     K: Ord,
@@ -89,7 +82,7 @@ where
     let mut output = BTreeMap::new();
     for value in values {
         if output.insert(key(&value), value).is_some() {
-            return Err(invalid(
+            return Err(Diagnostic::new(
                 code,
                 "canonical projection wire contains a duplicate identity",
             ));
@@ -159,30 +152,40 @@ struct TypeNameOverrideWire {
 
 #[derive(Deserialize, Serialize)]
 enum PythonNamingPolicyWire {
+    #[serde(rename = "typebridge.python/v2")]
+    TypeBridgeV2,
     #[serde(rename = "typebridge.python/v1")]
     TypeBridgeV1,
 }
 
 #[derive(Deserialize, Serialize)]
 enum TypeScriptNamingPolicyWire {
+    #[serde(rename = "typebridge.typescript/v2")]
+    TypeBridgeV2,
     #[serde(rename = "typebridge.typescript/v1")]
     TypeBridgeV1,
 }
 
 #[derive(Deserialize, Serialize)]
 enum RustNamingPolicyWire {
+    #[serde(rename = "typebridge.rust/v2")]
+    TypeBridgeV2,
     #[serde(rename = "typebridge.rust/v1")]
     TypeBridgeV1,
 }
 
 #[derive(Deserialize, Serialize)]
 enum RustCreatePolicyWire {
+    #[serde(rename = "typebridge.rust.validated-create-input/v2")]
+    ModelNewV2,
     #[serde(rename = "typebridge.rust.validated-create-input/v1")]
     ValidatedInputV1,
 }
 
 #[derive(Deserialize, Serialize)]
 enum CNamingPolicyWire {
+    #[serde(rename = "typebridge.c/v2")]
+    TypeBridgeV2,
     #[serde(rename = "typebridge.c/v1")]
     TypeBridgeV1,
 }
@@ -191,17 +194,62 @@ impl ProjectionConfigWire {
     fn rebuild(self) -> Result<ProjectionConfig, Diagnostic> {
         let (mut config, overrides) = match self {
             Self::Python {
+                naming_policy: PythonNamingPolicyWire::TypeBridgeV1,
+                ..
+            } => {
+                return Err(Diagnostic::new(
+                    ErrorCode::PYTHON_NAMING_POLICY_REQUIRES_REGENERATION,
+                    "this Python package uses naming policy v1; regenerate it with the current generator",
+                ));
+            }
+            Self::Python {
                 type_name_overrides,
                 ..
             } => (ProjectionConfig::python(), type_name_overrides),
+            Self::TypeScript {
+                naming_policy: TypeScriptNamingPolicyWire::TypeBridgeV1,
+                ..
+            } => {
+                return Err(Diagnostic::new(
+                    ErrorCode::TYPESCRIPT_NAMING_POLICY_REQUIRES_REGENERATION,
+                    "this TypeScript package uses naming policy v1; regenerate it with the current generator",
+                ));
+            }
             Self::TypeScript {
                 type_name_overrides,
                 ..
             } => (ProjectionConfig::typescript(), type_name_overrides),
             Self::Rust {
+                naming_policy: RustNamingPolicyWire::TypeBridgeV1,
+                ..
+            } => {
+                return Err(Diagnostic::new(
+                    ErrorCode::RUST_NAMING_POLICY_REQUIRES_REGENERATION,
+                    "this Rust package uses naming policy v1; regenerate it with the current generator",
+                ));
+            }
+            Self::Rust {
+                create_policy: RustCreatePolicyWire::ValidatedInputV1,
+                ..
+            } => {
+                return Err(Diagnostic::new(
+                    ErrorCode::RUST_CREATE_POLICY_REQUIRES_REGENERATION,
+                    "this Rust package uses create policy v1; regenerate it with the current generator",
+                ));
+            }
+            Self::Rust {
                 type_name_overrides,
                 ..
             } => (ProjectionConfig::rust(), type_name_overrides),
+            Self::C {
+                naming_policy: CNamingPolicyWire::TypeBridgeV1,
+                ..
+            } => {
+                return Err(Diagnostic::new(
+                    ErrorCode::C_NAMING_POLICY_REQUIRES_REGENERATION,
+                    "this C package uses naming policy v1; regenerate it with the current generator",
+                ));
+            }
             Self::C {
                 symbol_prefix,
                 type_name_overrides,
@@ -337,6 +385,7 @@ enum AnnotationKindWire {
     Values,
     Doc,
     Meta(Label),
+    Index,
 }
 
 impl AnnotationKindWire {
@@ -352,6 +401,7 @@ impl AnnotationKindWire {
             Self::Range => AnnotationKindId::Range,
             Self::Values => AnnotationKindId::Values,
             Self::Doc => AnnotationKindId::Doc,
+            Self::Index => AnnotationKindId::Index,
             Self::Meta(value) => AnnotationKindId::Meta(value),
         }
     }
@@ -390,6 +440,7 @@ enum AnnotationValueWire {
     Values(Vec<CanonicalValue>),
     Doc(String),
     Meta(CanonicalValue),
+    Index(String),
 }
 
 impl AnnotationValueWire {
@@ -403,6 +454,7 @@ impl AnnotationValueWire {
             }
             Self::Values(values) => SchemaAnnotationValue::Values(CanonicalValueSet::new(values)?),
             Self::Doc(value) => SchemaAnnotationValue::Doc(DocText::new(value)?),
+            Self::Index(value) => SchemaAnnotationValue::Index(VectorIndex::parse(&value)?),
             Self::Meta(value) => SchemaAnnotationValue::Meta(value),
         })
     }
@@ -431,7 +483,7 @@ fn annotations(
     collect_unique(
         values,
         |value| value.id().clone(),
-        "duplicate_projected_annotation",
+        ErrorCode::DUPLICATE_PROJECTED_ANNOTATION,
     )
 }
 
@@ -532,8 +584,8 @@ impl MultiplicityWire {
             ProjectedContainer::Sequence => ProjectedContainerWire::Sequence,
         };
         if rebuilt.required() != self.required || container != self.container {
-            return Err(invalid(
-                "invalid_projected_multiplicity",
+            return Err(Diagnostic::new(
+                ErrorCode::INVALID_PROJECTED_MULTIPLICITY,
                 "projected multiplicity does not match its cardinality",
             ));
         }
@@ -677,7 +729,7 @@ impl DeclarationWire {
         let roles = collect_unique(
             roles,
             |value| value.role().clone(),
-            "duplicate_declared_role",
+            ErrorCode::DUPLICATE_DECLARED_ROLE,
         )?;
         let direct_fields = self
             .direct_fields
@@ -769,7 +821,11 @@ impl CreateWire {
             .into_iter()
             .map(CreateRoleWire::rebuild)
             .collect::<Result<Vec<_>, _>>()?;
-        let roles = collect_unique(roles, |value| value.role().clone(), "duplicate_create_role")?;
+        let roles = collect_unique(
+            roles,
+            |value| value.role().clone(),
+            ErrorCode::DUPLICATE_CREATE_ROLE,
+        )?;
         let mut projection = CreateProjection::new(self.enabled, fields, roles)?;
         if let Some(name) = target_name {
             projection = projection.with_target_name(name);
@@ -838,9 +894,8 @@ impl CompleteReadWire {
         if self.role_upcasts.iter().any(|entry| {
             entry.ancestors.len() > crate::limits::CANONICAL_CODEC_LIMITS.max_collection_len
         }) {
-            return Err(Diagnostic::stable(
-                crate::diagnostic::DiagnosticCategory::ResourceLimit,
-                "projection_role_upcast_limit_exceeded",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::PROJECTION_ROLE_UPCAST_LIMIT_EXCEEDED,
                 "projection role-upcast ancestors exceed the canonical collection limit",
             ));
         }
@@ -854,11 +909,15 @@ impl CompleteReadWire {
             .into_iter()
             .map(ReadRoleWire::rebuild)
             .collect::<Result<Vec<_>, _>>()?;
-        let roles = collect_unique(roles, |value| value.role().clone(), "duplicate_read_role")?;
+        let roles = collect_unique(
+            roles,
+            |value| value.role().clone(),
+            ErrorCode::DUPLICATE_READ_ROLE,
+        )?;
         let role_upcasts = collect_unique(
             self.role_upcasts,
             |value| value.role.clone(),
-            "duplicate_role_upcast",
+            ErrorCode::DUPLICATE_ROLE_UPCAST,
         )?
         .into_iter()
         .map(|(role, value)| (role, value.ancestors))
@@ -902,8 +961,8 @@ impl ReferenceReadWire {
             }
         };
         if projection.construction_policy() != expected_policy {
-            return Err(invalid(
-                "invalid_reference_construction_policy",
+            return Err(Diagnostic::new(
+                ErrorCode::INVALID_REFERENCE_CONSTRUCTION_POLICY,
                 "reference construction policy wire mismatch",
             ));
         }
@@ -932,13 +991,21 @@ impl QueryTokensWire {
             .into_iter()
             .map(|value| value.rebuild(target))
             .collect::<Result<Vec<_>, _>>()?;
-        let fields = collect_unique(fields, |value| value.id().clone(), "duplicate_query_field")?;
+        let fields = collect_unique(
+            fields,
+            |value| value.id().clone(),
+            ErrorCode::DUPLICATE_QUERY_FIELD,
+        )?;
         let roles = self
             .roles
             .into_iter()
             .map(|value| value.rebuild(target))
             .collect::<Result<Vec<_>, _>>()?;
-        let roles = collect_unique(roles, |value| value.role().clone(), "duplicate_query_role")?;
+        let roles = collect_unique(
+            roles,
+            |value| value.role().clone(),
+            ErrorCode::DUPLICATE_QUERY_ROLE,
+        )?;
         let mut projection = QueryTokenProjection::new(self.type_id, fields, roles)?;
         if let Some(name) = target_name {
             projection = projection.with_target_name(name);
@@ -1173,7 +1240,7 @@ impl RuntimeProjectionWire {
         let models = collect_unique(
             models,
             |value| value.id().clone(),
-            "duplicate_runtime_projection_model",
+            ErrorCode::DUPLICATE_RUNTIME_PROJECTION_MODEL,
         )?;
         let structs = self
             .structs
@@ -1183,7 +1250,7 @@ impl RuntimeProjectionWire {
         let structs = collect_unique(
             structs,
             |value| value.id().clone(),
-            "duplicate_runtime_projection_struct",
+            ErrorCode::DUPLICATE_RUNTIME_PROJECTION_STRUCT,
         )?;
         let functions = self
             .functions
@@ -1193,7 +1260,7 @@ impl RuntimeProjectionWire {
         let functions = collect_unique(
             functions,
             |value| value.id().clone(),
-            "duplicate_runtime_projection_function",
+            ErrorCode::DUPLICATE_RUNTIME_PROJECTION_FUNCTION,
         )?;
         let playing = self
             .playing_facts
@@ -1203,7 +1270,7 @@ impl RuntimeProjectionWire {
         let playing = collect_unique(
             playing,
             |value| value.id().clone(),
-            "duplicate_runtime_projection_playing",
+            ErrorCode::DUPLICATE_RUNTIME_PROJECTION_PLAYING,
         )?;
         RuntimeProjection::try_new(
             target,

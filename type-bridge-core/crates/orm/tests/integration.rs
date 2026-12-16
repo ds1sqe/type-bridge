@@ -6,3 +6,7 @@ mod common;
 mod core;
 #[path = "support/internal.rs"]
 mod internal;
+#[path = "support/json_shop.rs"]
+mod json_shop;
+#[path = "support/plan_shop.rs"]
+mod plan_shop;

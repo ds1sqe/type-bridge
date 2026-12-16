@@ -14,15 +14,15 @@ NPM = ["2.0.2", "2.1.0", "2.2.5", "2.2.6", "2.3.0rc1"]
 
 
 def test_newest_patch_of_each_line_on_both_registries_then_head() -> None:
-    # 2.0.0 is on PyPI only, so 2.0.2 stands for 2.0; 1.x and pre-releases drop.
-    assert versions.compared(PYPI, NPM) == ["2.0.2", "2.1.0", "2.2.6", "head"]
+    # Lines before 2.3 need a TypeDB 3.12 server, so they drop with 1.x and
+    # pre-releases.
+    assert versions.compared(PYPI, NPM) == ["head"]
+    assert versions.compared([*PYPI, "2.3.0", "2.3.3"], [*NPM, "2.3.3"]) == ["2.3.3", "head"]
 
 
 def test_a_release_joins_the_stack_once_both_registries_serve_it() -> None:
-    assert versions.compared([*PYPI, "2.3.0"], NPM)[-2] == "2.2.6"
-    assert versions.compared([*PYPI, "2.3.0"], [*NPM, "2.3.0"]) == [
-        "2.0.2", "2.1.0", "2.2.6", "2.3.0", "head",
-    ]  # fmt: skip
+    assert versions.compared([*PYPI, "2.3.0"], NPM) == ["head"]
+    assert versions.compared([*PYPI, "2.3.0"], [*NPM, "2.3.0"]) == ["2.3.0", "head"]
     # Lines order numerically, not as text.
     assert versions.compared(["2.9.0", "2.10.1"], ["2.9.0", "2.10.1"]) == [
         "2.9.0",
@@ -63,7 +63,7 @@ def test_require_polls_until_the_release_is_on_both(
     )
     assert code == 0
     assert sleeps == [5.0, 5.0]
-    expected = ["2.0.2", "2.1.0", "2.2.6", "2.3.0", "head"]
+    expected = ["2.3.0", "head"]
     assert json.loads(capsys.readouterr().out) == expected
     assert output.read_text() == f"versions={json.dumps(expected)}\n"
 

@@ -1,4 +1,4 @@
-"""Fail-closed tests for Node's exact-3.12.3 Projected live producer."""
+"""Fail-closed tests for Node's exact Projected live producer."""
 
 from __future__ import annotations
 
@@ -152,7 +152,7 @@ try {
     for relative_text in (
         "tests/contracts/sdk_conformance/models/schema.yaml",
         "tests/contracts/sdk_conformance/models/journey.json",
-        "tests/contracts/sdk_conformance/models/provider-3.12.1.tql",
+        "tests/contracts/sdk_conformance/models/provider.tql",
     ):
         relative = Path(relative_text)
         destination = real_root / relative
@@ -180,7 +180,15 @@ def test_generated_package_requires_exact_sdk_models_semantic_fingerprint() -> N
     validate = """
 const producer = await import(process.argv[1]);
 const semantic = { ...producer.SEMANTIC_SCHEMA_FINGERPRINT };
-const token = (typeKey) => ({ typeKey, create() {}, manager() {} });
+const models = [
+  ["Container", "relation", "container"],
+  ["Event", "relation", "event"],
+  ["Interaction", "relation", "interaction"],
+  ["Person", "entity", "person"],
+  ["PlainActivity", "relation", "plain-activity"],
+  ["Robot", "entity", "robot"],
+].map(([target_name, kind, label]) => ({ id: { kind, label }, target_name }));
+const token = () => ({ insert() {}, where() {} });
 const package_ = {
   SEMANTIC_SCHEMA_FINGERPRINT_JSON: JSON.stringify(semantic),
   PROJECTION_FINGERPRINT_JSON: JSON.stringify(producer.PROJECTION_FINGERPRINT),
@@ -188,13 +196,14 @@ const package_ = {
     projection_fingerprint: producer.PROJECTION_FINGERPRINT,
     semantic_fingerprint: semantic,
     target: "typescript",
+    models,
   }),
-  Container: token('{"kind":"relation","label":"container"}'),
-  Event: token('{"kind":"relation","label":"event"}'),
-  Interaction: token('{"kind":"relation","label":"interaction"}'),
-  Person: token('{"kind":"entity","label":"person"}'),
-  PlainActivity: token('{"kind":"relation","label":"plain-activity"}'),
-  Robot: token('{"kind":"entity","label":"robot"}'),
+  Container: token(),
+  Event: token(),
+  Interaction: token(),
+  Person: token(),
+  PlainActivity: token(),
+  Robot: token(),
 };
 producer.validateGeneratedPackage(package_);
 semantic.digest = "a98b9c10a2942f263eb723a4e532cced5221d0e0ecaf3296ee4017412e8fa5b0";
@@ -219,7 +228,15 @@ def test_generated_package_rejects_foreign_projection_fingerprint() -> None:
     validate = """
 const producer = await import(process.argv[1]);
 const foreign = { ...producer.PROJECTION_FINGERPRINT, digest: "foreign-compatible" };
-const token = (typeKey) => ({ typeKey, create() {}, manager() {} });
+const models = [
+  ["Container", "relation", "container"],
+  ["Event", "relation", "event"],
+  ["Interaction", "relation", "interaction"],
+  ["Person", "entity", "person"],
+  ["PlainActivity", "relation", "plain-activity"],
+  ["Robot", "entity", "robot"],
+].map(([target_name, kind, label]) => ({ id: { kind, label }, target_name }));
+const token = () => ({ insert() {}, where() {} });
 const package_ = {
   SEMANTIC_SCHEMA_FINGERPRINT_JSON: JSON.stringify(producer.SEMANTIC_SCHEMA_FINGERPRINT),
   PROJECTION_FINGERPRINT_JSON: JSON.stringify(foreign),
@@ -227,13 +244,14 @@ const package_ = {
     projection_fingerprint: foreign,
     semantic_fingerprint: producer.SEMANTIC_SCHEMA_FINGERPRINT,
     target: "typescript",
+    models,
   }),
-  Container: token('{"kind":"relation","label":"container"}'),
-  Event: token('{"kind":"relation","label":"event"}'),
-  Interaction: token('{"kind":"relation","label":"interaction"}'),
-  Person: token('{"kind":"entity","label":"person"}'),
-  PlainActivity: token('{"kind":"relation","label":"plain-activity"}'),
-  Robot: token('{"kind":"entity","label":"robot"}'),
+  Container: token(),
+  Event: token(),
+  Interaction: token(),
+  Person: token(),
+  PlainActivity: token(),
+  Robot: token(),
 };
 try {
   producer.validateGeneratedPackage(package_);
@@ -256,17 +274,12 @@ const database = {
   createDatabase() { events.push("create"); exists = true; },
   deleteDatabase() { events.push("delete"); exists = false; },
   close() { events.push("close"); },
-  transaction(kind) {
-    events.push(`transaction:${kind}`);
-    return {
-      query(value) { events.push(`schema:${value}`); },
-      commit() { events.push("commit"); },
-      close() { events.push("transaction-close"); },
-    };
+  async executeQuery(value, kind) {
+    events.push(`raw:${kind}:${value}`);
   },
 };
 let connected;
-const runtime = { RustDatabase: { connect(address, name, options) {
+const runtime = { Database: { connect(address, name, options) {
   connected = { address, name, options };
   events.push("connect");
   return database;
@@ -278,7 +291,7 @@ const result = await producer.runOwnedDatabase({
   createOrder: [], cleanupOrder: [],
   versionDetector: async (address, port) => {
     events.push(`version:${address}:${port}`);
-    return "3.12.3";
+    return "3.16.0-rc1";
   },
   journeyRunner: () => { events.push("journey"); return { observed: true }; },
 });
@@ -298,9 +311,7 @@ process.stdout.write(JSON.stringify({ connected, events, result }));
         "exists",
         "create",
         "exists",
-        "transaction:schema",
-        "schema:define entity person;",
-        "commit",
+        "raw:schema:define entity person;",
         "journey",
         "delete",
         "exists",
@@ -319,7 +330,7 @@ const database = {
   deleteDatabase() { events.push("delete"); },
   close() { events.push("close"); },
 };
-const runtime = { RustDatabase: { connect() { events.push("connect"); return database; } } };
+const runtime = { Database: { connect() { events.push("connect"); return database; } } };
 try {
   await producer.runOwnedDatabase({
     package_: {}, runtime, address: "127.0.0.1:32942",
@@ -327,7 +338,7 @@ try {
     records: new Map(), createOrder: [], cleanupOrder: [],
     versionDetector: async () => {
       events.push("version");
-      return mode === "version" ? "3.12.0" : "3.12.3";
+      return mode === "version" ? "3.12.0" : "3.16.0-rc1";
     },
     journeyRunner: () => ({}),
   });
@@ -359,22 +370,18 @@ const database = {
   createDatabase() { events.push("create"); exists = true; },
   deleteDatabase() { events.push("delete"); exists = false; },
   close() { events.push("close"); },
-  transaction() {
-    events.push("transaction");
-    return {
-      query() { events.push("schema"); if (mode === "schema") throw new Error("schema failed"); },
-      commit() { events.push("commit"); },
-      close() { events.push("transaction-close"); },
-    };
+  async executeQuery(value, kind) {
+    events.push(`raw:${kind}:${value}`);
+    if (mode === "schema") throw new Error("schema failed");
   },
 };
-const runtime = { RustDatabase: { connect() { events.push("connect"); return database; } } };
+const runtime = { Database: { connect() { events.push("connect"); return database; } } };
 try {
   await producer.runOwnedDatabase({
     package_: {}, runtime, address: "127.0.0.1:32942",
     databaseName: "fresh", port: 32943, providerSchema: "schema",
     records: new Map(), createOrder: [], cleanupOrder: [],
-    versionDetector: async () => { events.push("version"); return "3.12.3"; },
+    versionDetector: async () => { events.push("version"); return "3.16.0-rc1"; },
     journeyRunner: () => {
       events.push("journey");
       if (mode === "journey") throw new Error("journey failed");
@@ -388,7 +395,7 @@ try {
 """
     schema = json.loads(_node(reject, "schema", expected=23).stdout)
     assert schema["message"] == "schema failed"
-    assert schema["events"][-4:] == ["transaction-close", "delete", "exists", "close"]
+    assert schema["events"][-4:] == ["raw:schema:schema", "delete", "exists", "close"]
     assert "journey" not in schema["events"]
 
     journey = json.loads(_node(reject, "journey", expected=23).stdout)
@@ -406,13 +413,13 @@ const database = {
   deleteDatabase() { events.push("DELETE_FOREIGN_DATABASE"); },
   close() { events.push("close"); },
 };
-const runtime = { RustDatabase: { connect() { events.push("connect"); return database; } } };
+const runtime = { Database: { connect() { events.push("connect"); return database; } } };
 try {
   await producer.runOwnedDatabase({
     package_: {}, runtime, address: "127.0.0.1:32942",
     databaseName: "fresh", port: 32943, providerSchema: "schema",
     records: new Map(), createOrder: [], cleanupOrder: [],
-    versionDetector: async () => "3.12.3",
+    versionDetector: async () => "3.16.0-rc1",
     journeyRunner: () => ({}),
   });
 } catch (error) {
@@ -437,15 +444,15 @@ const database = {
   createDatabase() { events.push("create"); exists = true; },
   deleteDatabase() { events.push("delete"); throw new Error("delete failed"); },
   close() { events.push("close"); },
-  transaction() { return { query() {}, commit() {}, close() {} }; },
+  async executeQuery() {},
 };
-const runtime = { RustDatabase: { connect() { events.push("connect"); return database; } } };
+const runtime = { Database: { connect() { events.push("connect"); return database; } } };
 try {
   await producer.runOwnedDatabase({
     package_: {}, runtime, address: "127.0.0.1:32942",
     databaseName: "fresh", port: 32943, providerSchema: "schema",
     records: new Map(), createOrder: [], cleanupOrder: [],
-    versionDetector: async () => "3.12.3",
+    versionDetector: async () => "3.16.0-rc1",
     journeyRunner: () => { throw new Error("journey failed"); },
   });
 } catch (error) {
@@ -478,12 +485,13 @@ def test_report_envelope_source_independence_and_public_crud_boundary() -> None:
         "load_contract",
     ):
         assert forbidden not in source
-    assert source.count("transaction.query(") == 1
+    assert source.count('await database.executeQuery(providerSchema, "schema")') == 1
+    assert "transaction.query(" not in source
     assert "Aliases.create" not in source
     assert "NetworkLink" not in source
     assert "@type-bridge/node" in source
-    assert "RustDatabase.connect" in source
-    assert "3c8d072b60c575b4c0381c1ea44088a9c18e01ed52e90730311aadccb72cd0c8" in source
+    assert "Database.connect" in source
+    assert "c12a59e1ac1ec08936b71338453108f553a26d007ece4d5efb765c223e0995e3" in source
     assert source.index("await runOwnedDatabase({") < source.index(
         "publishReport(output, buildReport(authority, observations, identity))"
     )
@@ -499,5 +507,5 @@ process.stdout.write(JSON.stringify(producer.buildReport({ frozen: true }, obser
         "binding": "node",
         "format": "typebridge.projected-live-report/v1",
         "observations": {name: {} for name in comparator.OBSERVATION_REFS},
-        "semantic_profile": "typedb-3.12.1/v1",
+        "semantic_profile": "typedb-3.13.6/v1",
     }

@@ -152,14 +152,14 @@ fn defined_delta() -> SchemaDelta {
         scope.clone(),
         ManagedFactSelection::empty(),
         "source",
-        "typedb-3.12.1/v1",
+        "typedb-3.13.6/v1",
         CapabilitySet::from_iter([capability("schema.source")]),
     );
     let target = state(
         scope,
         ManagedFactSelection::new(facts.iter().map(SchemaFact::id)).unwrap(),
         "target",
-        "typedb-3.12.1/v1",
+        "typedb-3.13.6/v1",
         CapabilitySet::from_iter([capability("schema.target")]),
     );
     SchemaDelta::new(
@@ -244,14 +244,14 @@ fn constructors_reject_malformed_operations_and_state_transitions() {
         scope.clone(),
         ManagedFactSelection::empty(),
         "negative-source",
-        "typedb-3.12.1/v1",
+        "typedb-3.13.6/v1",
         CapabilitySet::new(),
     );
     let target = state(
         scope,
         ManagedFactSelection::empty(),
         "negative-target",
-        "typedb-3.12.1/v1",
+        "typedb-3.13.6/v1",
         CapabilitySet::new(),
     );
     assert_eq!(
@@ -279,14 +279,14 @@ fn capabilities_are_derived_from_both_states_and_the_transition_table() {
         scope.clone(),
         selection.clone(),
         "old",
-        "typedb-3.12.1/v1",
+        "typedb-3.13.6/v1",
         CapabilitySet::from_iter([capability("schema.source")]),
     );
     let target = state(
         scope,
         selection,
         "new",
-        "typedb-3.12.1/v1",
+        "typedb-3.13.6/v1",
         CapabilitySet::from_iter([capability("schema.target")]),
     );
     let operation = SchemaOperation::redefine(old.clone(), new.clone()).unwrap();
@@ -335,14 +335,14 @@ fn collection_mode_redefines_under_one_fact_id_and_distinct_stays_independent() 
         scope.clone(),
         selection.clone(),
         "ordered-mode-source",
-        "typedb-3.12.1/v1",
+        "typedb-3.13.6/v1",
         CapabilitySet::new(),
     );
     let target = state(
         scope,
         selection,
         "ordered-mode-target",
-        "typedb-3.12.1/v1",
+        "typedb-3.13.6/v1",
         CapabilitySet::new(),
     );
     let delta = SchemaDelta::new(PatchFormatVersion::V1, source, target, vec![operation]).unwrap();
@@ -389,14 +389,14 @@ fn capability_only_transition_round_trips_with_exact_derived_union() {
         scope.clone(),
         ManagedFactSelection::empty(),
         "capability-only-source",
-        "typedb-3.12.1/v1",
+        "typedb-3.13.6/v1",
         CapabilitySet::from_iter([capability("schema.source")]),
     );
     let target = state(
         scope,
         ManagedFactSelection::empty(),
         "capability-only-target",
-        "typedb-3.12.1/v1",
+        "typedb-3.13.6/v1",
         CapabilitySet::from_iter([capability("schema.target")]),
     );
 
@@ -423,7 +423,7 @@ fn identical_operation_free_state_is_rejected_as_a_noop() {
         scope,
         ManagedFactSelection::empty(),
         "identical-noop",
-        "typedb-3.12.1/v1",
+        "typedb-3.13.6/v1",
         CapabilitySet::from_iter([capability("schema.same")]),
     );
     assert_eq!(
@@ -553,14 +553,14 @@ fn decoder_rejects_forged_capabilities_and_duplicate_affected_ids() {
         scope.clone(),
         ManagedFactSelection::new([fact.id()]).unwrap(),
         "duplicate-source",
-        "typedb-3.12.1/v1",
+        "typedb-3.13.6/v1",
         CapabilitySet::new(),
     );
     let target = state(
         scope,
         ManagedFactSelection::new([fact.id()]).unwrap(),
         "duplicate-target",
-        "typedb-3.12.1/v1",
+        "typedb-3.13.6/v1",
         CapabilitySet::new(),
     );
     assert_eq!(

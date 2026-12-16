@@ -4,7 +4,7 @@
   "title": "TypeBridge Serialization composed producer evidence",
   "type": "object",
   "additionalProperties": false,
-  "required": ["archive_b64", "binding", "cleanup", "detached_mutation_code", "direct_remote_equal", "foreign_schema_code", "format", "producer", "record_b64", "round_trip", "run_nonce", "serialization_cancellation", "serialization_resource_lifecycle", "serialization_resource_limits", "serialization_structured_diagnostic", "test_id"],
+  "required": ["archive_b64", "binding", "cleanup", "direct_remote_equal", "foreign_schema_code", "format", "producer", "record_b64", "round_trip", "run_nonce", "serialization_cancellation", "serialization_resource_lifecycle", "serialization_resource_limits", "serialization_structured_diagnostic", "test_id"],
   "properties": {
     "archive_b64": {"type": "string", "minLength": 1, "maxLength": 44739244, "pattern": "^[A-Za-z0-9+/]*={0,2}$"},
     "binding": {"enum": ["python", "node", "rust", "c"]},
@@ -17,7 +17,6 @@
         "temporary_evidence_absent": {"const": true}
       }
     },
-    "detached_mutation_code": {"const": "projected_snapshot_detached"},
     "direct_remote_equal": {"const": true},
     "foreign_schema_code": {"const": "projected_record_schema_mismatch"},
     "format": {"const": "typebridge.sdk-serialization-producer-evidence/v1"},

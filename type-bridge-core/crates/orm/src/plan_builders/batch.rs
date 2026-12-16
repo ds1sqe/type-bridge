@@ -8,7 +8,7 @@
 
 use type_bridge_contract::split::{SplitLimits, SplitRefusal, SplitUnit, split};
 
-use crate::projected_batch::limit_failure;
+use crate::projected_batch_executor::resource_limit;
 use crate::session::backend::{GivenRowsSpec, GivenValue};
 use type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic;
 
@@ -54,7 +54,20 @@ fn split_units(
         }
         previous = row.first();
     }
-    let ranges = split(source.len() + header_bytes, &units, limits).map_err(refusal)?;
+    let plan_bytes = source.len() + header_bytes;
+    let ranges = split(plan_bytes, &units, limits).map_err(|refusal| {
+        let ordinal = match refusal {
+            SplitRefusal::UnitTooLarge { unit } if group_ordinals => {
+                let first = units[..unit].iter().map(|unit| unit.rows).sum::<usize>();
+                match rows.rows[first].first() {
+                    Some(GivenValue::Integer(value)) => u64::try_from(*value).ok(),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        statement_size_refusal(refusal, plan_bytes, &units, limits, ordinal)
+    })?;
     if ranges.len() <= 1 {
         return Ok(vec![rows]);
     }
@@ -72,23 +85,55 @@ fn split_units(
         .collect())
 }
 
-/// A batch whose single row cannot fit any statement keeps the released
-/// statement-limit refusal.
-fn refusal(refusal: SplitRefusal) -> SdkExecutionDiagnostic {
-    let (actual, ceiling) = match refusal {
+/// Describe the measured rows or encoded bytes preventing one statement from fitting.
+pub(super) fn statement_size_refusal(
+    refusal: SplitRefusal,
+    plan_bytes: usize,
+    units: &[SplitUnit],
+    limits: SplitLimits,
+    ordinal: Option<u64>,
+) -> SdkExecutionDiagnostic {
+    use type_bridge_contract::sdk_diagnostic::{
+        SdkDiagnosticDetailValue, SdkDiagnosticName, SdkQueryDiagnosticIdentity,
+    };
+    let (dimension, actual, maximum) = match refusal {
         SplitRefusal::PlanTooLarge {
             plan_bytes,
             max_bytes,
-        } => (plan_bytes, max_bytes),
-        SplitRefusal::UnitTooLarge { unit } => (unit.saturating_add(1), unit),
-        _ => (1, 0),
+        } => ("plan_bytes", plan_bytes, max_bytes),
+        SplitRefusal::UnitTooLarge { unit } if units[unit].rows > limits.max_rows => {
+            ("rows", units[unit].rows, limits.max_rows)
+        }
+        SplitRefusal::UnitTooLarge { unit } => (
+            "plan_bytes",
+            plan_bytes.saturating_add(units[unit].bytes),
+            limits.max_bytes,
+        ),
     };
-    limit_failure(
-        "batch_statement_limit",
-        "statements",
-        u64::try_from(actual).unwrap_or(u64::MAX),
-        u64::try_from(ceiling).unwrap_or(u64::MAX),
+    let name = |value| SdkDiagnosticName::new(value).expect("static detail");
+    let diagnostic = resource_limit(
+        type_bridge_contract::error_code::ErrorCode::STATEMENT_SIZE_LIMIT,
+        "One indivisible input or plan does not fit in a single statement",
+        dimension,
+        actual as u64,
+        maximum as u64,
     )
+    .try_with_detail(
+        name("dimension"),
+        SdkDiagnosticDetailValue::QueryIdentity(
+            SdkQueryDiagnosticIdentity::new(dimension).expect("static dimension"),
+        ),
+    )
+    .expect("bounded size details");
+    match ordinal {
+        Some(ordinal) => diagnostic
+            .try_with_detail(
+                name("input_ordinal"),
+                SdkDiagnosticDetailValue::Count(ordinal),
+            )
+            .expect("bounded ordinal detail"),
+        None => diagnostic,
+    }
 }
 
 /// The encoded size of one `given` cell in the provider's row encoding.
@@ -108,6 +153,7 @@ fn value_bytes(value: &GivenValue) -> usize {
             local, named_zone, ..
         } => local.len() + named_zone.as_ref().map_or(0, String::len) + 4,
         GivenValue::Duration { .. } => 16,
+        GivenValue::Vector(elements) => 4 * elements.len(),
     }
 }
 
@@ -164,9 +210,19 @@ mod tests {
     }
 
     #[test]
-    fn a_row_too_large_for_any_chunk_keeps_the_statement_refusal() {
-        let error = split_stage("insert", stage(&[0, 0, 0]), SplitLimits::new(2, usize::MAX))
-            .expect_err("refused");
-        assert!(format!("{error:?}").contains("batch_statement_limit"));
+    fn an_indivisible_ordinal_reports_its_row_size() {
+        use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticDetailValue, SdkDiagnosticName};
+        let error =
+            split_stage("insert", stage(&[9, 9, 9]), SplitLimits::new(2, usize::MAX)).unwrap_err();
+        assert_eq!(
+            error.code().as_str(),
+            type_bridge_contract::error_code::ErrorCode::STATEMENT_SIZE_LIMIT.as_str()
+        );
+        for (key, count) in [("actual", 3), ("maximum", 2), ("input_ordinal", 9)] {
+            assert_eq!(
+                error.details()[&SdkDiagnosticName::new(key).unwrap()],
+                SdkDiagnosticDetailValue::Count(count)
+            );
+        }
     }
 }

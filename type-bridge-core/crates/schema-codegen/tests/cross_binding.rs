@@ -129,7 +129,7 @@ fn shared_schema_preserves_canonical_ids_and_target_specific_evidence() {
     )])
     .unwrap();
     let declared = normalize_documents(&documents).unwrap();
-    let profile = SemanticProfileId::new("typedb-3.12.1/v1").unwrap();
+    let profile = SemanticProfileId::new("typedb-3.13.6/v1").unwrap();
     let resolved = resolve(&declared, &profile).unwrap();
     let authority = support::authority(include_str!("acceptance/schema.yaml"));
 
@@ -214,8 +214,15 @@ fn shared_schema_preserves_canonical_ids_and_target_specific_evidence() {
     assert_embeds_fingerprints(&python_package, "_schema.py", &python);
     assert_embeds_fingerprints(&typescript_package, "src/schema.ts", &typescript);
     assert_embeds_fingerprints(&rust_package, "src/schema.rs", &rust);
-    assert_embeds_authority(&python_package, "_authority.py", &authority);
-    assert_embeds_authority(&typescript_package, "src/authority.ts", &authority);
+    assert_eq!(
+        python_package.get("typebridge/authority.json").unwrap(),
+        encode_schema_authority(&authority)
+    );
+    // TypeScript ships the authority as a package resource, byte for byte.
+    assert_eq!(
+        typescript_package.get("typebridge/authority.json"),
+        Some(encode_schema_authority(&authority).as_slice())
+    );
     assert_embeds_authority(&rust_package, "src/schema.rs", &authority);
     assert!(c_package.get("include/cross_binding/models.h").is_some());
     assert!(c_package.get("src/models.c").is_some());
@@ -330,7 +337,7 @@ fn exact_split_yaml_docs_fixture_emits_every_binding_target() {
     let documents =
         SchemaDocumentSet::parse([(DocumentId::new("fixture.yaml").unwrap(), source)]).unwrap();
     let declared = normalize_documents(&documents).unwrap();
-    let profile = SemanticProfileId::new("typedb-3.12.1/v1").unwrap();
+    let profile = SemanticProfileId::new("typedb-3.13.6/v1").unwrap();
     let resolved = resolve(&declared, &profile).unwrap();
     let authority = support::authority(source);
 
@@ -384,4 +391,171 @@ fn exact_split_yaml_docs_fixture_emits_every_binding_target() {
     let c_package = c_emitter.emit(&c, &authority).unwrap();
     assert!(c_package.get("include/docs_fixture/models.h").is_some());
     assert!(c_package.get("src/models.c").is_some());
+}
+
+/// TypeDB takes a vector as a struct field, but no generator has a form
+/// for a vector in a struct or function signature yet: each refuses the
+/// shop's `scan` with `vector_value_unsupported`, naming it.
+#[test]
+fn every_generator_refuses_a_vector_in_a_struct() {
+    const SHOP: &str = r#"format: typebridge.schema/v2
+attributes:
+  name: { value: string }
+entities:
+  item:
+    owns: { name: { key: true } }
+structs:
+  scan:
+    fields:
+      - { name: embedding, type: 'vector(4, "float32")' }
+"#;
+    let documents =
+        SchemaDocumentSet::parse([(DocumentId::new("shop.yaml").unwrap(), SHOP)]).unwrap();
+    let declared = normalize_documents(&documents).unwrap();
+    let profile = SemanticProfileId::new("typedb-3.13.6/v1").unwrap();
+    let resolved = resolve(&declared, &profile).unwrap();
+    let authority = support::authority(SHOP);
+    macro_rules! refusal {
+        ($emitter:expr, $target:expr, $config:expr) => {{
+            let emitter = $emitter;
+            let projection = project(
+                &resolved,
+                $target,
+                &$config,
+                &emitter.generator_handlers_for(&resolved),
+                &emitter.code_resources_for(&resolved).unwrap(),
+            )
+            .unwrap();
+            emitter.emit(&projection, &authority).unwrap_err()
+        }};
+    }
+    for error in [
+        refusal!(
+            RustEmitter::new(),
+            BindingTarget::Rust,
+            ProjectionConfig::rust()
+        ),
+        refusal!(
+            PythonEmitter::new(),
+            BindingTarget::Python,
+            ProjectionConfig::python()
+        ),
+        refusal!(
+            TypeScriptEmitter::new(),
+            BindingTarget::TypeScript,
+            ProjectionConfig::typescript()
+        ),
+        refusal!(
+            CEmitter::new(),
+            BindingTarget::C,
+            ProjectionConfig::c(CSymbolPrefix::new("shop").unwrap())
+        ),
+    ] {
+        assert_eq!(error.code().as_str(), "vector_value_unsupported", "{error}");
+        assert_eq!(
+            error.details().get("label"),
+            Some(&"scan".into()),
+            "{error}"
+        );
+    }
+}
+
+/// The shop's items carry an embedding, and every generator spells it as
+/// its language's sequence of 32-bit floats: Rust as `Vec<f32>`, Python as
+/// a `Vector` attribute holding `tuple[float, ...]`, TypeScript as
+/// `readonly number[]` and C as a borrowed `type_bridge_float_view_t`.
+#[test]
+fn every_generator_spells_an_embedding() {
+    const SHOP: &str = r#"format: typebridge.schema/v2
+attributes:
+  name: { value: string }
+  embedding: { value: 'vector(4, "float32")' }
+entities:
+  item:
+    owns: { name: { key: true }, embedding: {} }
+"#;
+    let documents =
+        SchemaDocumentSet::parse([(DocumentId::new("shop.yaml").unwrap(), SHOP)]).unwrap();
+    let declared = normalize_documents(&documents).unwrap();
+    let profile = SemanticProfileId::new("typedb-3.13.6/v1").unwrap();
+    let resolved = resolve(&declared, &profile).unwrap();
+    let authority = support::authority(SHOP);
+    let python = PythonEmitter::new();
+    let typescript = TypeScriptEmitter::new();
+    let rust = RustEmitter::new();
+    let c = CEmitter::new();
+    let c = c
+        .emit(
+            &project(
+                &resolved,
+                BindingTarget::C,
+                &ProjectionConfig::c(CSymbolPrefix::new("shop").unwrap()),
+                &c.generator_handlers_for(&resolved),
+                &c.code_resources_for(&resolved).unwrap(),
+            )
+            .unwrap(),
+            &authority,
+        )
+        .unwrap();
+    let header = std::str::from_utf8(c.get("include/shop/models.h").unwrap()).unwrap();
+    assert!(
+        header.contains("typedef struct shop_item_set_t {\ntb_vector_t embedding;\n}"),
+        "{header}"
+    );
+    let rust = rust
+        .emit(
+            &project(
+                &resolved,
+                BindingTarget::Rust,
+                &ProjectionConfig::rust(),
+                &rust.generator_handlers_for(&resolved),
+                &rust.code_resources_for(&resolved).unwrap(),
+            )
+            .unwrap(),
+            &authority,
+        )
+        .unwrap();
+    let read = std::str::from_utf8(rust.get("src/read.rs").unwrap()).unwrap();
+    assert!(
+        read.contains("pub struct Embedding {\n  value: Vec<f32>,\n}"),
+        "{read}"
+    );
+    let python = python
+        .emit(
+            &project(
+                &resolved,
+                BindingTarget::Python,
+                &ProjectionConfig::python(),
+                &python.generator_handlers_for(&resolved),
+                &python.code_resources_for(&resolved).unwrap(),
+            )
+            .unwrap(),
+            &authority,
+        )
+        .unwrap();
+    let attributes = std::str::from_utf8(python.get("models/_attributes_0.pyi").unwrap()).unwrap();
+    assert!(
+        attributes.contains(
+            "class Embedding(_tb.Vector):\n    def __init__(self, value: tuple[float, ...] | list[float], /) -> None: ..."
+        ),
+        "{attributes}"
+    );
+    let typescript = typescript
+        .emit(
+            &project(
+                &resolved,
+                BindingTarget::TypeScript,
+                &ProjectionConfig::typescript(),
+                &typescript.generator_handlers_for(&resolved),
+                &typescript.code_resources_for(&resolved).unwrap(),
+            )
+            .unwrap(),
+            &authority,
+        )
+        .unwrap();
+    let models = std::str::from_utf8(typescript.get("src/models.ts").unwrap()).unwrap();
+    assert!(
+        models.contains("QueryAttribute<\"Vector\"> {\n  readonly value: readonly number[];\n}"),
+        "{models}"
+    );
 }

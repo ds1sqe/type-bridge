@@ -79,7 +79,7 @@ def _step_index(job: dict[str, Any], name: str) -> int:
     return next(index for index, step in enumerate(job["steps"]) if step["name"] == name)
 
 
-def test_v2_exact_producer_bound_fragments_precede_each_live_report() -> None:
+def test_exact_producer_bound_fragments_precede_each_live_report() -> None:
     jobs = _jobs()
     python_remote = next(
         step
@@ -92,9 +92,7 @@ def test_v2_exact_producer_bound_fragments_precede_each_live_report() -> None:
     contracts = {
         "python": {
             "job": "test-integration",
-            "condition": (
-                "matrix.test-group == 'schema' && matrix.typedb-server == 'typedb/typedb:3.12.3'"
-            ),
+            "condition": "matrix.test-group == 'schema'",
             "prepare": "Prepare Python queries evidence outputs",
             "prepare_id": "prepare-python-queries",
             "emitters": {
@@ -113,7 +111,7 @@ def test_v2_exact_producer_bound_fragments_precede_each_live_report() -> None:
         },
         "rust": {
             "job": "rust-integration",
-            "condition": "matrix.typedb-server == 'typedb/typedb:3.12.3'",
+            "condition": None,
             "prepare": "Prepare Rust queries evidence outputs",
             "prepare_id": "prepare-rust-queries",
             "emitters": {
@@ -127,13 +125,13 @@ def test_v2_exact_producer_bound_fragments_precede_each_live_report() -> None:
         },
         "c": {
             "job": "rust-integration",
-            "condition": "matrix.typedb-server == 'typedb/typedb:3.12.3'",
+            "condition": None,
             "prepare": "Prepare C queries evidence outputs",
             "prepare_id": "prepare-c-queries",
             "emitters": {
                 "Emit C queries deterministic proof fragment": (
                     "fragment",
-                    "query::tests::sdk_queries_c_deterministic_proof_fragment",
+                    "query::queries_proof::sdk_queries_c_deterministic_proof_fragment",
                 ),
             },
             "producer": "Run generated C entity and relation CRUD live smoke",
@@ -141,7 +139,7 @@ def test_v2_exact_producer_bound_fragments_precede_each_live_report() -> None:
         },
         "node": {
             "job": "node-integration",
-            "condition": "matrix.typedb-server == 'typedb/typedb:3.12.3'",
+            "condition": None,
             "prepare": "Prepare Node queries evidence outputs",
             "prepare_id": "prepare-node-queries",
             "emitters": {
@@ -170,7 +168,7 @@ def test_v2_exact_producer_bound_fragments_precede_each_live_report() -> None:
         upload = steps[contract["upload"]]
 
         assert prepare["id"] == prepare_id
-        assert prepare["if"] == condition
+        assert prepare.get("if") == condition
         assert prepare["run"].count("secrets.token_hex(32)") == 1
         assert "^[0-9a-f]{64}$" in prepare["run"]
         assert f'"$evidence_dir/{binding}.json"' in prepare["run"]
@@ -179,7 +177,7 @@ def test_v2_exact_producer_bound_fragments_precede_each_live_report() -> None:
 
         for emitter_name, (fragment_output, command_fragment) in contract["emitters"].items():
             emitter = steps[emitter_name]
-            assert emitter["if"] == condition
+            assert emitter.get("if") == condition
             assert emitter["env"] == {
                 "TYPE_BRIDGE_SDK_QUERIES_PROOF_FRAGMENT": (
                     f"${{{{ steps.{prepare_id}.outputs.{fragment_output} }}}}"
@@ -210,7 +208,7 @@ def test_v2_exact_producer_bound_fragments_precede_each_live_report() -> None:
             assert "TYPE_BRIDGE_SDK_QUERIES_PROOF_RUN_NONCE=" in producer["run"]
 
         assert upload["uses"] == UPLOAD
-        assert upload["if"] == condition
+        assert upload.get("if") == condition
         assert upload["with"] == {
             "name": f"sdk-queries-{binding}",
             "path": f"${{{{ runner.temp }}}}/typebridge-sdk-queries/{binding}.json",
@@ -222,7 +220,7 @@ def test_v2_exact_producer_bound_fragments_precede_each_live_report() -> None:
     assert "steps.prepare-rust-queries.outputs.run_nonce" in rust_prepare
 
 
-def test_node_v2_validator_is_absolute_and_visible_only_to_the_live_producer() -> None:
+def test_node_validator_is_absolute_and_visible_only_to_the_live_producer() -> None:
     job = _jobs()["node-integration"]
     steps = _steps(job)
     setup = steps["Set up Python for the Node queries validator"]
@@ -230,7 +228,7 @@ def test_node_v2_validator_is_absolute_and_visible_only_to_the_live_producer() -
     producer = steps["Run generated projection live smoke"]
 
     assert setup["uses"] == SETUP_PYTHON
-    assert setup["if"] == "matrix.typedb-server == 'typedb/typedb:3.12.3'"
+    assert "if" not in setup
     assert "os.path.realpath(sys.executable)" in prepare["run"]
     assert '[[ "$validator_python" == /* ]]' in prepare["run"]
     assert 'test -x "$validator_python"' in prepare["run"]
@@ -300,30 +298,30 @@ def test_hosted_queries_fan_in_is_provider_free_and_four_binding() -> None:
     jobs = _jobs()
     needs = ["test-integration", "rust-integration", "node-integration"]
 
-    v2 = jobs["sdk-queries"]
-    assert v2["needs"] == needs
-    assert "services" not in v2
-    v2_steps = _steps(v2)
-    v2_downloads = [step for step in v2["steps"] if step.get("uses") == DOWNLOAD]
-    assert len(v2_downloads) == 4
+    queries = jobs["sdk-queries"]
+    assert queries["needs"] == needs
+    assert "services" not in queries
+    query_steps = _steps(queries)
+    query_downloads = [step for step in queries["steps"] if step.get("uses") == DOWNLOAD]
+    assert len(query_downloads) == 4
     for display, binding in (
         ("Python", "python"),
         ("Node", "node"),
         ("Rust", "rust"),
         ("C", "c"),
     ):
-        download = v2_steps[f"Download {display} queries report"]
+        download = query_steps[f"Download {display} queries report"]
         assert download["with"] == {
             "name": f"sdk-queries-{binding}",
             "path": "${{ runner.temp }}/typebridge-sdk-queries",
         }
-    v2_compare = v2_steps["Compare generated SDK queries reports"]["run"]
-    assert v2_compare.startswith("python scripts/ci/sdk_queries_compare.py ")
-    assert v2_compare.count("$RUNNER_TEMP/typebridge-sdk-queries/") == 4
-    assert all(f'/{binding}.json"' in v2_compare for binding in ("python", "node", "rust", "c"))
-    assert "pending_manifest_promotions" not in str(v2)
-    assert "sdk_fingerprints" not in str(v2)
-    assert "TYPE_BRIDGE_SDK_FINGERPRINTS_OUTPUT" not in str(v2)
+    query_compare = query_steps["Compare generated SDK queries reports"]["run"]
+    assert query_compare.startswith("python scripts/ci/sdk_queries_compare.py ")
+    assert query_compare.count("$RUNNER_TEMP/typebridge-sdk-queries/") == 4
+    assert all(f'/{binding}.json"' in query_compare for binding in ("python", "node", "rust", "c"))
+    assert "pending_manifest_promotions" not in str(queries)
+    assert "sdk_fingerprints" not in str(queries)
+    assert "TYPE_BRIDGE_SDK_FINGERPRINTS_OUTPUT" not in str(queries)
 
 
 def test_local_full_suite_emits_fragments_then_compares_queries() -> None:
@@ -367,7 +365,7 @@ def test_local_full_suite_emits_fragments_then_compares_queries() -> None:
         "match_runtime::tests::node_direct_cancellation_fragment_is_measured_from_owned_execution",
         "schema-codegen/tests/typescript_acceptance/check.mjs",
         "remote::tests::sdk_queries_rust_deterministic_proof_fragment",
-        "query::tests::sdk_queries_c_deterministic_proof_fragment",
+        "query::queries_proof::sdk_queries_c_deterministic_proof_fragment",
     )
     for emitter_id in emitter_ids:
         assert emitter_id in source
@@ -431,15 +429,18 @@ def test_local_profile_lanes_run_the_writes_program_live_in_four_languages() -> 
     source = LOCAL.read_text(encoding="utf-8")
     lane = source[
         source.index(
-            "# The staged V3 suites run on every server of the typedb-3.13.6/v1 profile."
+            "# The staged suites run on every server of the typedb-3.13.6/v1 profile."
         ) : source.index(
             'run_step "cargo test -p type-bridge-orm --features integration-tests --test integration"'
         )
     ]
     step = lane[lane.index('run_step "SDK writes: one staged program in four languages') :]
+    matrix_gate = lane.index('if [[ "$lane_in_sdk_matrix" == 1 ]]; then')
+    assert lane.index("        fi\n", matrix_gate) < lane.index(step)
     step = step[: step.index("\n    fi\n")]
     assert "scripts/ci/run_sdk_conformance.py writes" in step
     assert '--semantic-profile "$lane_profile"' in step
+    assert '--expected-server-version "$typedb_server_version"' in step
     assert '--address "$TYPEDB_ADDRESS" --http-port "$TYPEDB_HTTP_PORT"' in step
     assert "--offline" not in step
     assert 'mktemp -d "${TMPDIR:-/tmp}/typebridge-sdk-writes.XXXXXXXXXX"' in lane
@@ -447,11 +448,12 @@ def test_local_profile_lanes_run_the_writes_program_live_in_four_languages() -> 
 
 
 def test_hosted_profile_job_runs_the_writes_program_live_in_four_languages() -> None:
-    job = _jobs()["live-3-13-6"]
+    job = _jobs()["staged-live"]
     steps = _steps(job)
     command = " ".join(steps["Run SDK writes in four languages"]["run"].split())
     assert command.startswith("uv run python scripts/ci/run_sdk_conformance.py writes ")
     assert "--semantic-profile typedb-3.13.6/v1" in command
+    assert "--expected-server-version ${{ matrix.typedb }}" in command
     assert "--address localhost:1729 --http-port 8000" in command
     assert '--output "$RUNNER_TEMP/typebridge-sdk-writes"' in command
     assert "--offline" not in command
@@ -475,14 +477,77 @@ def test_hosted_profile_job_runs_the_writes_program_live_in_four_languages() -> 
     }
 
 
+def test_hosted_profile_job_runs_serialization_and_administration_in_four_languages() -> None:
+    job = _jobs()["staged-live"]
+    steps = _steps(job)
+    serialization = steps["Run SDK serialization in four languages"]
+    administration = steps["Run SDK administration in four languages"]
+    # Serialization runs against the job's service; administration owns its
+    # own container of the same server.
+    assert "if" not in serialization
+    assert "if" not in administration
+    assert " ".join(serialization["run"].split()) == (
+        "uv run python scripts/ci/run_sdk_conformance.py serialization"
+        " --semantic-profile typedb-3.13.6/v1"
+        " --expected-server-version ${{ matrix.typedb }}"
+        " --address localhost:1729 --http-port 8000"
+        ' --output "$RUNNER_TEMP/typebridge-sdk-serialization"'
+    )
+    assert " ".join(administration["run"].split()) == (
+        "uv run python scripts/ci/run_sdk_conformance.py administration"
+        " --semantic-profile typedb-3.13.6/v1"
+        " --expected-server-version ${{ matrix.typedb }}"
+        ' --output "$RUNNER_TEMP/typebridge-sdk-administration"'
+    )
+    # Both runners build the Node package and compile C17 and Rust producers.
+    first = _step_index(job, "Run SDK serialization in four languages")
+    for prerequisite in (
+        "Fetch the locked Rust graph",
+        "Install the source-tree Python product",
+        "Install Node dependencies",
+        "Wait for TypeDB ${{ matrix.typedb }}",
+    ):
+        assert _step_index(job, prerequisite) < first
+    assert first < _step_index(job, "Run SDK administration in four languages")
+    for suite, step in (("serialization", serialization), ("administration", administration)):
+        upload = steps[f"Upload SDK {suite} reports"]
+        assert upload["uses"] == UPLOAD
+        assert upload.get("if") == step.get("if")
+        assert upload["with"] == {
+            "name": f"sdk-{suite}-typedb-${{{{ matrix.typedb }}}}",
+            "path": f"${{{{ runner.temp }}}}/typebridge-sdk-{suite}",
+            "if-no-files-found": "error",
+            "retention-days": 7,
+        }
+
+
 def test_writes_suite_is_listed_and_its_producers_exist() -> None:
     readme = (ROOT / "tests/contracts/sdk_conformance/README.md").read_text(encoding="utf-8")
     assert "| `writes` |" in readme and "`sdk_writes_compare.py`" in readme
     runner = (ROOT / "scripts/ci/run_sdk_conformance.py").read_text(encoding="utf-8")
     fixture = "sdk_writes_fixture_serves_until_stopped"
     assert fixture in runner
-    server = ROOT / "type-bridge-core/crates/server/tests/v3_staged_integration_tests.rs"
+    server = ROOT / "type-bridge-core/crates/server/tests/staged_integration_tests.rs"
     assert f"async fn {fixture}()" in server.read_text(encoding="utf-8")
-    for program in ("python/program.py", "ts/program.ts", "rust/main.rs", "c/program.c"):
-        assert (ROOT / "examples/purchase" / program).is_file()
-        assert program in runner
+    for binding, filename in (
+        ("python", "program.py"),
+        ("node", "program.ts"),
+        ("rust", "main.rs"),
+        ("c", "program.c"),
+    ):
+        assert (ROOT / "examples/shop/scenarios" / binding / filename).is_file()
+        directory = "ts" if binding == "node" else binding
+        assert (ROOT / "examples/purchase" / directory / filename).is_file()
+
+
+def test_offline_rust_producers_prefetch_their_own_locks() -> None:
+    jobs = _jobs()
+    for job, graphs in {
+        "rust-codegen-tests": "offline live",
+        "projected-live": "live",
+        "projected-parity": "offline",
+        "staged-live": "offline live",
+        "test-integration": "offline",
+    }.items():
+        commands = "\n".join(step.get("run", "") for step in jobs[job]["steps"])
+        assert f"refresh_rust_consumer_locks.py --fetch {graphs}" in commands, job

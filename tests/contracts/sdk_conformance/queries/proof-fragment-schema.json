@@ -16,7 +16,7 @@
   "properties": {
     "format": {"const": "typebridge.sdk-queries-proof-fragment/v1"},
     "binding": {"enum": ["python", "node", "rust", "c"]},
-    "semantic_profile": {"const": "typedb-3.12.1/v1"},
+    "semantic_profile": {"const": "typedb-3.13.6/v1"},
     "run_nonce": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
     "contract": {"$ref": "#/$defs/contract"},
     "producer": {"$ref": "#/$defs/producer"},

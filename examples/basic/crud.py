@@ -1,56 +1,35 @@
-"""Complete generated Python CRUD journey.
+"""Create entities and a relation, then read the matching people."""
 
-Generate ``app_models`` from ``examples/typebridge.yaml`` before running this
-script. Split-YAML—not these Python values—is the schema authority.
-"""
+from contextlib import closing
 
-from app_models import (
-    Age,
-    Aliases,
-    Company,
-    CompanyId,
-    DisplayName,
-    Employment,
-    Industry,
-    Person,
-    PersonId,
-    Position,
-    Salary,
-)
-
-from type_bridge import Database
+from app_models import Company, DirectConnectionPolicy, Employment, Person, connect
 
 
 def main() -> None:
-    db = Database(address="localhost:1729", database="typebridge-examples")
-    db.connect()
-
-    ada = Person(
-        person_id=PersonId("ada"),
-        display_name=DisplayName("Ada Lovelace"),
-        age=Age(36),
-        aliases=[Aliases("A. A. Lovelace")],
-    )
-    acme = Company(
-        company_id=CompanyId("analytical-engines"),
-        display_name=DisplayName("Analytical Engines"),
-        industry=[Industry("computing")],
-    )
-
-    Person.manager(db).put(ada)
-    Company.manager(db).put(acme)
-    Employment.manager(db).insert(
-        Employment(
-            employee=ada,
-            employer=acme,
-            position=Position("programmer"),
-            salary=Salary(100_000),
+    policy = DirectConnectionPolicy("localhost:1729", "typebridge-examples")
+    with closing(connect(policy)) as db:
+        db.write(
+            Person.put(
+                person_id="ada", display_name="Ada Lovelace", age=36, aliases=["A. A. Lovelace"]
+            )
         )
-    )
-
-    adults = Person.manager(db).filter(age__gte=Age(18)).all()
-    for person in adults:
-        print(person.person_id.value, person.display_name.value)
+        db.write(
+            Company.put(
+                company_id="analytical-engines",
+                display_name="Analytical Engines",
+                industry=["computing"],
+            )
+        )
+        db.write(
+            Employment.insert(
+                employee=Person.get("ada"),
+                employer=Company.get("analytical-engines"),
+                position="programmer",
+                salary=100_000,
+            )
+        )
+        for person in db.read(Person.where(Person.age >= 18)):
+            print(person.person_id.value, person.display_name.value)
 
 
 if __name__ == "__main__":

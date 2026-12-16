@@ -1,12 +1,13 @@
 # Concurrency and conditional writes
 
-TypeDB CE 3.13.6 uses snapshot isolation with optimistic conflict checks at
+TypeDB CE uses snapshot isolation with optimistic conflict checks at
 commit. A condition and its writes belong in the same transaction, but that
 alone does not protect data the transaction only reads. Use the schema's
 constraints or a deliberate write to the shared record that guards the rule.
 
-The TypeQL examples below run on 3.13.6. They describe server behavior;
-transaction and query errors still need handling in your chosen driver.
+These examples use TypeDB 3.16, the only supported line from `3.16.0-rc0`.
+TypeBridge refuses older servers at connect. Handle transaction and query
+errors in your chosen driver.
 
 To run these recipes from TypeBridge in Python, TypeScript, Rust or C, see
 [Using TypeBridge transactions](#using-typebridge-transactions). For a whole
@@ -65,10 +66,6 @@ constraint and deletion locks above are what matter. A same-value update of
 a cardinality-constrained ownership still buffers a write and takes its
 lock; it is not a no-op for conflict detection. A transaction with neither
 writes nor locks cannot have a data isolation conflict.
-
-These rules follow the 3.13.6 server's
-[commit-lock construction](https://github.com/typedb/typedb/blob/3.13.6/concept/thing/thing_manager.rs#L1962-L2119)
-and [dependency checks](https://github.com/typedb/typedb/blob/3.13.6/storage/record.rs#L136-L197).
 
 ## Schema and starting data
 
@@ -314,11 +311,9 @@ already performed by the application. Keep payment calls, messages and
 other irreversible effects out of a transaction retry loop unless they
 have their own idempotency protocol.
 
-The 3.13.6 [storage commit pipeline](https://github.com/typedb/typedb/blob/3.13.6/storage/storage.rs#L268-L345)
-can fail while recording an already applied commit's status. Later
-[transaction cleanup](https://github.com/typedb/typedb/blob/3.13.6/database/transaction.rs#L499-L617)
-can also fail after data or schema commits. These are why an error must not
-be treated as synonymous with rollback.
+A failure while recording the outcome or cleaning up a transaction can
+occur after the commit takes effect. If the outcome is unknown, check the
+stored result before retrying.
 
 ## Why the conflicting winner is not reported
 
@@ -335,6 +330,9 @@ winner requires changes to the server, protocol and driver.
 
 ## Using TypeBridge transactions
 
+Python model steps run in the native transaction opened by `db.read` or
+`db.write`. To commit several statements together, stage them in one block.
+
 A TypeBridge staged transaction runs these recipes from typed plans. Staging
 sends nothing; `commit` opens one TypeDB transaction, runs every staged plan
 in order and commits. A failing plan stops the commit and nothing is stored.
@@ -344,22 +342,14 @@ lost race is still `STC2`, reported as a typed failure.
 
 ### The purchase as one plan
 
-This is the [one-query purchase](#purchase-in-one-query), built from a
-generated package's tokens (`Item`, `Item.stock`, `Purchase.buyer`). It is
-the program of the [`writes` conformance suite][writes], whose workspace
-names the order key `order-id`:
+The [Python purchase](models.md#an-atomic-purchase) and the examples below
+match the buyer and item before writing anything. If either check fails,
+the statement writes nothing. Otherwise it takes one item, charges the
+buyer and records the order in one atomic statement. The examples below
+end with `count()` to report zero or one purchase.
 
-```python title="Python"
---8<-- "examples/purchase/python/program.py:purchase"
-```
-
-The `where_` conditions and the two `let_` values are the `match` stage, the
-two updates one `update` stage, and the insert the purchase. Each `input`
-column takes one value per given `row`. Python spells `where_` and `let_` to
-avoid its keywords.
-
-The other SDKs build the same plan bytes; the conformance suite compares
-them byte for byte, directly and over the proxy:
+The [writes conformance suite][writes] compares the plan bytes across all
+four SDKs and checks the answers and stored state directly and over the proxy.
 
 === "TypeScript"
 
@@ -373,7 +363,7 @@ them byte for byte, directly and over the proxy:
     --8<-- "examples/purchase/rust/main.rs:purchase"
     ```
 
-=== "C (ABI 1.7)"
+=== "C (ABI 3.0)"
 
     ```c
     --8<-- "examples/purchase/c/program.c:purchase"
@@ -381,34 +371,46 @@ them byte for byte, directly and over the proxy:
 
 ### Commit, and retry a conflict
 
-```python title="Python"
---8<-- "examples/purchase/python/recovery.py:direct"
-```
+In Python, retry a retry-safe conflict by firing the entire conditional write
+in a fresh transaction. Here a reservation decrements stock only while a unit
+is available. An empty result means the unit was unavailable.
 
-As a `with` block, `db.staged_transaction("write")` commits on a clean exit,
-discards on an exception, and closes. `Matched(0)` is the failed condition
-described above: the commit succeeded and wrote nothing.
+```python
+from shop import Item
+from type_bridge import CommitConflict
+
+item = Item.get("I1").where(Item.stock > 0)
+reserve = item.set(stock=item.stock - 1)
+for attempt in range(3):
+    try:
+        reserved = db.write(reserve)
+        break
+    except CommitConflict as error:
+        if not error.retry_safe or attempt == 2:
+            raise
+```
 
 ### Typed failures
 
-A failed commit raises one of three classes from `type_bridge`. Each carries
-`.failure`, a value-free `Failure`: `phase`, `reason`, `lock_kind`,
-`annotation`, `op_index` (the failing staged plan), `retry_safe` and the
-provider `code`. Values and the conflicting winner are
+A failed commit raises one of three classes from `type_bridge`, all
+subclasses of `TypeBridgeError`. Each carries `.failure`, a value-free
+`Failure`: `phase`, `reason`, `lock_kind`, `annotation`, `op_index` (the
+failing staged plan) and the provider `code`; `retry_safe` is on the error. Values and the conflicting winner are
 [never included](#why-the-conflicting-winner-is-not-reported).
 
 | Class | `failure` | What to do |
 | --- | --- | --- |
 | `CommitConflict` | `reason` `conflict`, code `STC2`, with `lock_kind` | Nothing was stored. Run the whole transaction again on a fresh snapshot. |
 | `CommitRejected` (the base of `CommitConflict`) | `reason` `cardinality` (`CNT5`), `unique` (`CNT9`), `constraint` or `other` | Nothing was stored. Re-check the rule; the same write fails again. |
-| `CommitOutcomeUnknown` | `code` such as `STC1`, `DCT5` or none; `retry_safe` false | The writes may have applied. Reconcile by the operation key before repeating them. |
+| `CommitOutcomeUnknown` | `code` such as `STC1`, `DCT5` or none; `error.retry_safe` false | The writes may have applied. Reconcile by the operation key before repeating them. |
 
-`failure.retry_safe` is true for every proven rejection: repeating the whole
-transaction cannot apply it twice. It does not promise that a repeat
-succeeds; only a conflict can change on a new snapshot. A rejection while a
+`error.retry_safe` is true for every proven rejection: repeating the whole
+transaction cannot apply it twice. Safe to retry does not mean likely to
+succeed: deterministic type-inference, validation, and constraint rejections
+fail again unchanged. Conflicts can resolve on a new snapshot. A rejection while a
 plan runs, before commit (`phase` `query`, such as `CNT9` for an already
-visible key), is not one of these classes, but it carries the same
-`.failure`.
+visible key), is not one of these classes, but it is a `TypeBridgeError` with
+the same `.failure`.
 
 ### An unknown outcome over the proxy
 
@@ -418,9 +420,7 @@ that cannot be verified is `commit_outcome_unknown`, as a lost direct commit
 is. The purchase may have applied: read the database by the order key before
 buying again.
 
-```python title="Python"
---8<-- "examples/purchase/python/recovery.py:proxy"
-```
+Read the order key on a fresh connection to reconcile an unknown outcome.
 
 The server never runs the same request twice. It holds each request's nonce
 for the request's lifetime and refuses the same bytes again; a write refused
@@ -430,18 +430,18 @@ many transactions run at once, is the application's policy.
 
 ### The same names in each SDK
 
-| | Python | TypeScript | Rust | C (ABI 1.7) |
+| | Python | TypeScript | Rust | C (ABI 3.0) |
 | --- | --- | --- | --- | --- |
-| Plan builder | `type_bridge.plan.Plan.builder()` | `Plan.builder()` | `type_bridge::plan::Plan::builder()` | `type_bridge_plan_builder_new`, `type_bridge_plan_builder_*` |
-| Direct transaction | `db.staged_transaction("write")` | `db.stagedTransaction("write")` | `db.transaction(TransactionOptions::default().with_kind(TransactionKind::Write))` | `type_bridge_database_transaction(db, TYPE_BRIDGE_TRANSACTION_WRITE, ...)` |
-| Proxy transaction | `proxy.transaction("write")`, `proxy` from the generated package's `connect_proxy(url)` | `await proxy.transaction("write")`, `proxy` from the generated package's `await connectProxy(url)` | `proxy.transaction(options).await`, `proxy` from `ProxyDatabase::connect` | `type_bridge_proxy_connection_transaction` |
-| Stage, commit | `tx.stage(plan)`, `tx.commit()` | `tx.stage(plan)`, `await tx.commit()` | `tx.stage(&plan)`, `tx.commit().await` | `type_bridge_staged_transaction_stage`, `type_bridge_staged_transaction_commit` |
-| Answer | `pending.result()` | `pending.get()` | `pending.get()` | `type_bridge_pending_answer` |
-| Typed failure | `error.failure` | `QueryV2Error.failure` (`ProviderFailure`) | `CommitError.failure` (`type_bridge::failure::Failure`) | `type_bridge_execution_diagnostics_failure_get_v1` |
-| Conflict | `CommitConflict` | `failure.reason === "conflict"` | `Failure::Rejected { reason: Reason::Conflict { .. }, .. }` | `reason == TYPE_BRIDGE_FAILURE_REASON_CONFLICT` |
-| Retry safe | `failure.retry_safe` | `failure.retry_safe` | `failure.retry_safe()` | `failure.retry_safe` |
-| Unknown outcome | `CommitOutcomeUnknown`; over the proxy `error.code == "commit_outcome_unknown"` | `error.code === "commit_outcome_unknown"` | `error.diagnostic().code().as_str() == "commit_outcome_unknown"` | `TYPE_BRIDGE_STATUS_COMMIT_OUTCOME_UNKNOWN` |
-| Discard, keep the transaction | `tx.rollback()` | `tx.rollback()` | `tx.rollback()` | `type_bridge_staged_transaction_rollback(tx)` |
-| Release | `tx.close()` | `tx.close()` | `tx.close()` | `type_bridge_staged_transaction_close(&tx)` |
+| Plan builder | `plan(step, ...)` from the generated package | `plan(...)` over the generated models | `plan((..))`, `type_bridge::step` | `<pkg>_plan_open` and the generated step wrappers |
+| Direct transaction | `with db.write() as tx` | `db.write(plan)`, or `db.write((tx) => [...])` for several plans | `db.write_transaction().await` | `type_bridge_database_transaction(db, TYPE_BRIDGE_TRANSACTION_WRITE, ...)` |
+| Proxy transaction | `with proxy.write() as tx` after `connect_proxy(url)` | `proxy.write(..)`, `proxy` from the generated package's `await connectProxy(url)` | `proxy.write_transaction().await`, `proxy` from `SCHEMA.connect(ProxyConnectionPolicy)` or `ProxyDatabase::connect` | `type_bridge_proxy_connection_transaction` |
+| Stage, commit | `tx.stage(plan)`, then exit the block | `tx.stage(plan)` in the block; it commits when the block returns | `tx.stage(plan)`, `tx.commit().await` | `type_bridge_staged_transaction_stage_step`, `type_bridge_staged_transaction_commit` |
+| Answer | `pending.result()` | the value `await db.write(..)` resolves to | `staged.result()` | `type_bridge_staged_step_rows` |
+| Typed failure | `error.failure` | `error.failure` (`Failure`) | `error.failure()` (`type_bridge::failure::Failure`) | `type_bridge_execution_diagnostics_failure_get_v1` |
+| Conflict | `CommitConflict` | `CommitConflict` | `error.commit_failure() == Some(CommitFailure::Conflict)` | `TYPE_BRIDGE_STATUS_COMMIT_CONFLICT` |
+| Retry safe | `error.retry_safe` | `error.retrySafe` | `error.retry_safe()` | `failure.retry_safe` |
+| Unknown outcome | `CommitOutcomeUnknown` | `CommitOutcomeUnknown` | `error.commit_failure() == Some(CommitFailure::OutcomeUnknown)` | `TYPE_BRIDGE_STATUS_COMMIT_OUTCOME_UNKNOWN` |
+| Discard, keep the transaction | none: a block commits whole, and an exception in it discards it | none: a block commits whole or fails | `tx.rollback()` | `type_bridge_staged_transaction_rollback(tx)` |
+| Release | automatic when the block ends | automatic | `tx.close()` | `type_bridge_staged_transaction_close(&tx)` |
 
 [writes]: https://github.com/ds1sqe/type-bridge/tree/master/tests/contracts/sdk_conformance/writes

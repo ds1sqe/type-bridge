@@ -1,4 +1,4 @@
-//! Executable TypeQL examples from the TypeDB 3.13.6 concurrency guide.
+//! Executable TypeQL examples from the concurrency guide, run on TypeDB 3.16.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -93,8 +93,8 @@ async fn expect_rows(runtime: &TypeDBRuntime, database: &str, query: &str, expec
     tx.close().await.unwrap();
 }
 
-/// The TypeBridge section's examples are included files, tested by
-/// `tests/unit/docs/test_docs_concurrency_guide.py`; only TypeQL is inline.
+/// `tests/integration/schema/test_python_docs_live.py` runs the inline Python example.
+/// `tests/unit/docs/test_docs_concurrency_guide.py` checks the other SDK examples' includes.
 #[test]
 fn guide_snippets_are_named_and_typebridge_examples_are_included_files() {
     snippets();
@@ -102,33 +102,34 @@ fn guide_snippets_are_named_and_typebridge_examples_are_included_files() {
         .split_once("## Using TypeBridge transactions\n")
         .expect("TypeBridge section");
     assert!(!typebridge.contains("```typeql"));
-    assert!(typebridge.contains("--8<-- \"examples/purchase/python/recovery.py:direct\""));
 }
 
-/// Explicit invocation requires an isolated TypeDB 3.13.6 endpoint; it never
+/// Explicit invocation requires an isolated TypeDB 3.16 endpoint; it never
 /// silently succeeds when the endpoint is missing or the server is different.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires an isolated TypeDB 3.13.6 server; run through test.sh or the exact-test runner"]
-async fn concurrency_guide_snippets_run_on_3_13_6() {
+#[ignore = "requires an isolated TypeDB 3.16 server; run through test.sh or the exact-test runner"]
+async fn concurrency_guide_snippets_run_as_documented() {
     let address = std::env::var("TYPE_BRIDGE_CONCURRENCY_LIVE_ADDRESS")
         .expect("TYPE_BRIDGE_CONCURRENCY_LIVE_ADDRESS must name the isolated server");
     let runtime = TypeDBRuntime::connect(
         &address,
         &std::env::var("TYPEDB_USERNAME").unwrap_or_else(|_| "admin".into()),
         &std::env::var("TYPEDB_PASSWORD").unwrap_or_else(|_| "password".into()),
-        ConnectOptions {
-            http_port: std::env::var("TYPEDB_HTTP_PORT")
+        {
+            let mut options = ConnectOptions::default();
+            options.http_port = std::env::var("TYPEDB_HTTP_PORT")
                 .expect("TYPEDB_HTTP_PORT")
                 .parse()
-                .unwrap(),
-            tls: false,
-            server_version: None,
+                .unwrap();
+            options.tls = false;
+            options.server_version = None;
+            options
         },
     )
     .await
     .unwrap();
     let version = runtime.server_version().expect("server version was probed");
-    assert_eq!((version.major, version.minor, version.patch), (3, 13, 6));
+    assert_eq!((version.major, version.minor), (3, 16));
     let snippets = snippets();
     let mut used = BTreeSet::new();
     let mut databases = Vec::new();

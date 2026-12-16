@@ -3,11 +3,11 @@ name: Release
 on:
   push:
     tags:
-      - 'v2.3.4'
+      - 'v3.0.0'
   workflow_dispatch:
     inputs:
       release_channel:
-        description: Validate the 2.3.4 release identity
+        description: Validate the 3.0.0 release identity
         required: true
         type: choice
         default: candidate
@@ -19,10 +19,10 @@ on:
 # validates one fixed current identity without mutation.
 env:
   # Candidate acceptance verifies the exact stable bytes before the stable tag exists.
-  RELEASE_TAG: 'v2.3.4'
-  RELEASE_VERSION: '2.3.4'
-  PYTHON_RELEASE_VERSION: '2.3.4'
-  SERVER_OCI_MINOR_ALIAS: '2.3'
+  RELEASE_TAG: 'v3.0.0'
+  RELEASE_VERSION: '3.0.0'
+  PYTHON_RELEASE_VERSION: '3.0.0'
+  SERVER_OCI_MINOR_ALIAS: '3.0'
   RELEASE_CHANNEL: ${{ github.event_name == 'workflow_dispatch' && inputs.release_channel || 'stable' }}
   RELEASE_REVISION: ${{ github.sha }}
   RELEASE_ARTIFACT_RUN_ID: ${{ github.run_id }}
@@ -174,6 +174,10 @@ jobs:
           --expected-release-version "$RELEASE_VERSION"
           --expected-manifest-sha256 "${{ steps.cargo-candidate.outputs.manifest_sha256 }}"
 
+      - name: Require dated publication changelog
+        if: env.RELEASE_CHANNEL == 'stable'
+        run: python scripts/ci/check_upgrade_guide.py --release --version "$RELEASE_VERSION"
+
       # Bind Python, npm, Cargo, and OCI artifacts to one release identity.
       - name: Validate identity and retained TypeDB package provenance
         run: |
@@ -189,9 +193,9 @@ jobs:
             --node-package-lock type-bridge-core/crates/node/package-lock.json \
             --release-workflow .github/workflows/release.yml
 
-      # Keep the owner-frozen official 3.12.3 graph check read-only. It is an
+      # Keep the owner-frozen official driver graph check read-only. It is an
       # artifact/provenance input, not a crates.io publication precondition.
-      - name: Validate the owner-frozen official TypeDB 3.12.3 driver graph
+      - name: Validate the owner-frozen official TypeDB driver graph
         run: |
           python scripts/ci/validate_latest_typedb_driver_pin.py \
             --committed-cutoff
@@ -225,7 +229,7 @@ jobs:
       # may publish every candidate crate. Fail closed on the credential's
       # local shape before npm performs the first irreversible registry write.
       - name: Validate Cargo publication credential shape
-        if: github.event_name == 'push' && github.ref == 'refs/tags/v2.3.4'
+        if: github.event_name == 'push' && github.ref == 'refs/tags/v3.0.0'
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
         run: |
@@ -246,7 +250,7 @@ jobs:
       # granular token can publish. Authenticate here, then make npm's exact
       # package PUT the first registry mutation so it is authoritative.
       - name: Authenticate npm publication credential
-        if: github.event_name == 'push' && github.ref == 'refs/tags/v2.3.4'
+        if: github.event_name == 'push' && github.ref == 'refs/tags/v3.0.0'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
@@ -271,7 +275,7 @@ jobs:
       always() &&
       !cancelled() &&
       github.event_name == 'push' &&
-      github.ref == 'refs/tags/v2.3.4' &&
+      github.ref == 'refs/tags/v3.0.0' &&
       needs.channel-preflight.result == 'success'
     needs: [channel-preflight]
     runs-on: ubuntu-24.04
@@ -307,7 +311,7 @@ jobs:
       always() &&
       !cancelled() &&
       github.event_name == 'push' &&
-      github.ref == 'refs/tags/v2.3.4' &&
+      github.ref == 'refs/tags/v3.0.0' &&
       needs.release-tag-preflight.result == 'success' &&
       needs.validate-release-identity.result == 'success' &&
       needs.publish-node-npm.result == 'success'
@@ -432,18 +436,18 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: python-dist
-          path: tmp/python-v2-platform-root
+          path: tmp/python-platform-root
 
-      - name: Execute target-native V2 authoring artifact
+      - name: Execute target-native authoring artifact
         run: >-
-          python scripts/ci/run_python_v2_platform_artifact.py
-          --root-dist-dir tmp/python-v2-platform-root
+          python scripts/ci/run_python_platform_artifact.py
+          --root-dist-dir tmp/python-platform-root
           --core-dist-dir type-bridge-core/dist
-          --work-dir "${{ runner.temp }}/type-bridge-v2-platform-artifact"
+          --work-dir "${{ runner.temp }}/type-bridge-platform-artifact"
           --expected-version "${{ env.PYTHON_RELEASE_VERSION }}"
           --source-root "${{ github.workspace }}"
           --declared-schema
-          tests/fixtures/query-v2-model-remote-parity-declared.json
+          tests/fixtures/query-model-remote-parity-declared.json
 
       - name: Upload wheel artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -508,9 +512,9 @@ jobs:
         run: bash scripts/ci/check_pypi_publisher_metadata.sh dist
 
       - name: Prepare generated Python live fixture
-        # The acceptance service is TypeDB 3.12.3, whose semantic profile is 3.12.1.
+        # The acceptance service is the tested TypeDB server, on typedb-3.13.6/v1.
         env:
-          TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE: typedb-3.12.1/v1
+          TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE: typedb-3.13.6/v1
         run: >-
           scripts/ci/prepare_generated_live_fixture.sh python
           tmp/release-generated-python
@@ -758,7 +762,7 @@ jobs:
             '  ownership: exclusive' \
             '  managed-scope: wheel-smoke' \
             'compatibility:' \
-            '  semantic-profile: typedb-3.12.1/v1' \
+            '  semantic-profile: typedb-3.13.6/v1' \
             'migrations:' \
             '  directory: migrations/v2' \
             '  app-label: wheelsmoke' \
@@ -911,9 +915,9 @@ jobs:
         run: npm run typecheck:projection-integration
 
       - name: Prepare generated Node live fixture
-        # The acceptance service is TypeDB 3.12.3, whose semantic profile is 3.12.1.
+        # The acceptance service is the tested TypeDB server, on typedb-3.13.6/v1.
         env:
-          TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE: typedb-3.12.1/v1
+          TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE: typedb-3.13.6/v1
         run: >-
           "$GITHUB_WORKSPACE/scripts/ci/prepare_generated_live_fixture.sh" node
           "$GITHUB_WORKSPACE/tmp/release-generated-node"
@@ -1034,11 +1038,11 @@ jobs:
           npm run smoke:packed-package -- --artifact-directory
           "${{ github.workspace }}/tmp/release-node-package"
 
-  # Build the internal V2 smoke executor once from the exact candidate commit.
+  # Build the internal staged smoke executor once from the exact candidate commit.
   # Live artifact consumers use this immutable binary; it is test support, not
   # a release payload and is never published.
-  build-v2-smoke-server:
-    name: Build V2 smoke server
+  build-staged-smoke-server:
+    name: Build staged smoke server
     needs: validate-release-identity
     runs-on: ubuntu-24.04
     steps:
@@ -1050,18 +1054,18 @@ jobs:
         with:
           toolchain: 1.94.1
 
-      - name: Build exact V2 smoke server
+      - name: Build exact staged smoke server
         run: >-
           cargo build --manifest-path type-bridge-core/Cargo.toml
           --release -p type-bridge-server --no-default-features
-          --features band9,v2-query
-          --example v2_smoke_server
+          --features band10,axum-transport
+          --example staged_smoke_server
 
-      - name: Upload immutable V2 smoke server
+      - name: Upload immutable staged smoke server
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: v2-smoke-server
-          path: type-bridge-core/target/release/examples/v2_smoke_server
+          name: staged-smoke-server
+          path: type-bridge-core/target/release/examples/staged_smoke_server
           if-no-files-found: error
 
   # Build one immutable, daemon-importable OCI layout per supported platform.
@@ -1165,8 +1169,8 @@ jobs:
       typedb:
         # Pin the published linux/amd64 manifest used by GitHub-hosted runners;
         # it resolves to config
-        # sha256:afac1444a1699e627611d39d7864e6b80be5aa7f4039ca03c9cbe968c11ad4b9.
-        image: typedb/typedb:3.12.3@sha256:1b2baa93e282d6fc4aeb8e8784a8d275214621033ad1bd9d2e492f7fb1a34b40
+        # sha256:778e70918a721622e15b6177692f917754dfa34b84a10451ef826e55d4206219.
+        image: typedb/typedb:3.16.0-rc1@sha256:ab8eafe9b57e8299832e4bc3b5e9c9f845dca090f70fa24f49ac79aa6c525bb8
         ports:
           - 1729:1729
           - 8000:8000
@@ -1290,7 +1294,7 @@ jobs:
           docker logs ${{ job.services.typedb.id }} >&2 || true
           exit 1
 
-      - name: Run exact-image V1 compatibility and authenticated V2 query
+      - name: Run exact-image staged server smoke
         env:
           TYPEDB_ADDRESS: localhost:1729
           TYPEDB_HTTP_PORT: "8000"
@@ -1298,11 +1302,11 @@ jobs:
         run: >-
           timeout --foreground 15m
           bash scripts/ci/run_exact_ignored_rust_test.sh
-          production_binary_serves_v1_health_and_v2_query
+          production_binary_serves_staged_and_removed_routes
           --manifest-path type-bridge-core/Cargo.toml --locked
           -p type-bridge-server --no-default-features
-          --features band9,v2-query
-          --test v2_query_integration_tests
+          --features band10,axum-transport
+          --test raw_integration_tests
 
       - name: Run external generated Rust application through the exact image
         if: matrix.architecture == 'amd64'
@@ -1310,8 +1314,8 @@ jobs:
           TYPEDB_ADDRESS: localhost:1729
           TYPEDB_HTTP_PORT: "8000"
           TYPE_BRIDGE_RUST_PROJECTION_INTG_DATABASE: release_rust_projection_live
-          # The service is TypeDB 3.12.3, whose semantic profile is 3.12.1.
-          TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE: typedb-3.12.1/v1
+          # The service is the tested TypeDB server, on typedb-3.13.6/v1.
+          TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE: typedb-3.13.6/v1
           ACCEPTANCE_TARGET_DIR: ${{ runner.temp }}/release-rust-projection-target
         run: >-
           timeout --foreground 15m
@@ -1392,14 +1396,14 @@ jobs:
   # happened in producer jobs; this consumer performs no source build or repack.
   accept-live-artifact-parity:
     name: Accept generated live artifact parity
-    needs: [build-core-wheels, build-python, pack-node-package, build-v2-smoke-server]
+    needs: [build-core-wheels, build-python, pack-node-package, build-staged-smoke-server]
     runs-on: ubuntu-24.04
     services:
       typedb:
         # Pin the published linux/amd64 manifest used by GitHub-hosted runners;
         # it resolves to config
-        # sha256:afac1444a1699e627611d39d7864e6b80be5aa7f4039ca03c9cbe968c11ad4b9.
-        image: typedb/typedb:3.12.3@sha256:1b2baa93e282d6fc4aeb8e8784a8d275214621033ad1bd9d2e492f7fb1a34b40
+        # sha256:778e70918a721622e15b6177692f917754dfa34b84a10451ef826e55d4206219.
+        image: typedb/typedb:3.16.0-rc1@sha256:ab8eafe9b57e8299832e4bc3b5e9c9f845dca090f70fa24f49ac79aa6c525bb8
         ports:
           - 1729:1729
           - 8000:8000
@@ -1456,10 +1460,10 @@ jobs:
           name: generated-node-live-fixture
           path: tmp/release-live-artifacts/generated-node
 
-      - name: Download exact V2 smoke server
+      - name: Download exact staged smoke server
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: v2-smoke-server
+          name: staged-smoke-server
           path: tmp/release-live-artifacts/server
 
       - name: Export exact release candidate paths
@@ -1479,7 +1483,7 @@ jobs:
           )
           mapfile -t smoke_servers < <(
             find tmp/release-live-artifacts/server -maxdepth 1 -type f \
-              -name 'v2_smoke_server' -print
+              -name 'staged_smoke_server' -print
           )
           for count in \
             "core wheel:${#core_wheels[@]}" \
@@ -1495,9 +1499,9 @@ jobs:
           python_stage="$GITHUB_WORKSPACE/tmp/release-live-artifacts/generated-python"
           node_stage="$GITHUB_WORKSPACE/tmp/release-live-artifacts/generated-node"
           for required in \
-            "$python_stage/generated_v2/__init__.py" \
+            "$python_stage/generated_package/__init__.py" \
             "$python_stage/schema-authority.json" \
-            "$node_stage/generated_v2/dist/index.js" \
+            "$node_stage/generated_package/dist/index.js" \
             "$node_stage/generated_foreign/dist/index.js" \
             "$node_stage/schema-authority.json" \
             "$node_stage/harness/tests/projection-integration/generated-package-live.test.js" \
@@ -1514,7 +1518,7 @@ jobs:
             "$(realpath "${root_wheels[0]}")" >> "$GITHUB_ENV"
           printf 'TYPE_BRIDGE_NODE_PACKAGE=%s\n' \
             "$(realpath "${node_packages[0]}")" >> "$GITHUB_ENV"
-          printf 'TYPE_BRIDGE_V2_SMOKE_SERVER=%s\n' \
+          printf 'TYPE_BRIDGE_SMOKE_SERVER=%s\n' \
             "$(realpath "${smoke_servers[0]}")" >> "$GITHUB_ENV"
           printf 'TYPE_BRIDGE_GENERATED_PYTHON_STAGE=%s\n' \
             "$(realpath "$python_stage")" >> "$GITHUB_ENV"
@@ -1560,8 +1564,8 @@ jobs:
       - name: Run exact-wheel generated Python application
         env:
           TYPE_BRIDGE_GENERATED_PARITY_REPORT: ${{ runner.temp }}/release-generated-parity.xml
-          # The service is TypeDB 3.12.3, whose semantic profile is 3.12.1.
-          TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE: typedb-3.12.1/v1
+          # The service is the tested TypeDB server, on typedb-3.13.6/v1.
+          TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE: typedb-3.13.6/v1
         run: |
           cd "$RUNNER_TEMP"
           PATH="$RUNNER_TEMP/release-generated-parity/bin:$PATH" \
@@ -1592,8 +1596,9 @@ jobs:
           raise SystemExit(
               pytest.main(
                   [
-                      f"{test}::test_generated_package_preserves_application_operation_outcomes_live",
+                      f"{test}::test_generated_delete_answers_stored_values_and_players_live",
                       f"{test}::test_generated_projection_round_trips_live_models",
+                      f"{test}::test_sdk_queries_journey_live",
                       "--rootdir",
                       str(workspace),
                       "--import-mode=importlib",
@@ -1609,7 +1614,7 @@ jobs:
           )
           PY
 
-      - name: Require both generated Python journeys
+      - name: Require the generated Python journeys
         env:
           TYPE_BRIDGE_GENERATED_PARITY_REPORT: ${{ runner.temp }}/release-generated-parity.xml
         run: |
@@ -1628,13 +1633,14 @@ jobs:
               for key in ("tests", "failures", "errors", "skipped")
           }
           expected = {
-              "test_generated_package_preserves_application_operation_outcomes_live",
+              "test_generated_delete_answers_stored_values_and_players_live",
               "test_generated_projection_round_trips_live_models",
+              "test_sdk_queries_journey_live",
           }
           names = {case.get("name") for case in root.iter("testcase")}
           print(f"generated artifact parity: totals={totals} tests={sorted(names)}")
-          if totals != {"tests": 2, "failures": 0, "errors": 0, "skipped": 0}:
-              raise SystemExit(f"Generated parity did not pass exactly twice: {totals}")
+          if totals != {"tests": 3, "failures": 0, "errors": 0, "skipped": 0}:
+              raise SystemExit(f"Generated parity did not pass exactly three times: {totals}")
           if names != expected:
               raise SystemExit(f"Unexpected generated parity cases: {sorted(names)}")
           PY
@@ -1642,9 +1648,9 @@ jobs:
       - name: Run exact-package generated Node application
         working-directory: type-bridge-core/crates/node
         env:
-          # The service is TypeDB 3.12.3, whose semantic profile is 3.12.1.
-          TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE: typedb-3.12.1/v1
-          TYPEDB_VERSION: 3.12.3
+          # The service is the tested TypeDB server, on typedb-3.13.6/v1.
+          TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE: typedb-3.13.6/v1
+          TYPEDB_VERSION: 3.16.0-rc1
         run: >-
           node --test --test-concurrency=1
           "$TYPE_BRIDGE_GENERATED_NODE_STAGE/harness/tests/projection-integration/generated-package-live.test.js"
@@ -1655,7 +1661,7 @@ jobs:
       always() &&
       !cancelled() &&
       github.event_name == 'push' &&
-      github.ref == 'refs/tags/v2.3.4' &&
+      github.ref == 'refs/tags/v3.0.0' &&
       needs.channel-preflight.result == 'success' &&
       needs.release-tag-preflight.result == 'success' &&
       needs.accept-server-oci.result == 'success' &&
@@ -1851,7 +1857,7 @@ jobs:
               )
           PY
           digest="sha256:$(sha256sum "$stable_raw" | cut -d' ' -f1)"
-          for alias in "$SERVER_OCI_MINOR_ALIAS" 2 latest; do
+          for alias in "$SERVER_OCI_MINOR_ALIAS" 3 latest; do
             alias_raw="$RUNNER_TEMP/alias-${alias}.json"
             alias_error="$RUNNER_TEMP/alias-${alias}.err"
             if python "$TYPE_BRIDGE_SKOPEO_RUNNER" --registry-auth -- \
@@ -1976,7 +1982,7 @@ jobs:
               },
               "revision": os.environ["RELEASE_REVISION"],
               "tag": os.environ["RELEASE_TAG"],
-              "aliases": [os.environ["SERVER_OCI_MINOR_ALIAS"], "2", "latest"],
+              "aliases": [os.environ["SERVER_OCI_MINOR_ALIAS"], "3", "latest"],
               "attestations": {
                   name: url for name, url in attestation_urls.items() if url
               },
@@ -2009,7 +2015,7 @@ jobs:
       always() &&
       !cancelled() &&
       github.event_name == 'push' &&
-      github.ref == 'refs/tags/v2.3.4' &&
+      github.ref == 'refs/tags/v3.0.0' &&
       needs.channel-preflight.result == 'success' &&
       needs.release-tag-preflight.result == 'success'
     needs: [channel-preflight, release-tag-preflight]
@@ -2122,12 +2128,13 @@ jobs:
       always() &&
       !cancelled() &&
       github.event_name == 'push' &&
-      github.ref == 'refs/tags/v2.3.4' &&
+      github.ref == 'refs/tags/v3.0.0' &&
       needs.release-tag-preflight.result == 'success' &&
       needs.build-core-wheels.result == 'success' &&
       needs.build-core-sdist.result == 'success' &&
-      needs.publish-server-oci.result == 'success'
-    needs: [build-core-wheels, build-core-sdist, release-tag-preflight, publish-server-oci]
+      needs.publish-server-oci.result == 'success' &&
+      needs.publish-crates.result == 'success'
+    needs: [build-core-wheels, build-core-sdist, release-tag-preflight, publish-server-oci, publish-crates]
     runs-on: ubuntu-24.04
     environment: release
     permissions:
@@ -2222,7 +2229,7 @@ jobs:
       always() &&
       !cancelled() &&
       github.event_name == 'push' &&
-      github.ref == 'refs/tags/v2.3.4' &&
+      github.ref == 'refs/tags/v3.0.0' &&
       needs.release-tag-preflight.result == 'success' &&
       needs.build-python.result == 'success' &&
       needs.publish-core-pypi.result == 'success'
@@ -2307,7 +2314,7 @@ jobs:
       always() &&
       !cancelled() &&
       github.event_name == 'push' &&
-      github.ref == 'refs/tags/v2.3.4' &&
+      github.ref == 'refs/tags/v3.0.0' &&
       needs.release-tag-preflight.result == 'success' &&
       needs.publish-server-oci.result == 'success' &&
       needs.publish-node-npm.result == 'success' &&

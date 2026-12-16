@@ -7,7 +7,7 @@ use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::id::{TypeId, TypeKind};
 use type_bridge_contract::managed_scope::ManagedScopeId;
 use type_bridge_contract::migration::MigrationAppLabel;
-use type_bridge_contract::projection::BindingTarget;
+use type_bridge_contract::projection::{BindingTarget, CSymbolPrefix};
 use type_bridge_contract::schema::{
     DocumentFingerprint, DocumentId, SchemaDiagnostics, SourceSpan,
 };
@@ -15,7 +15,7 @@ use type_bridge_schema::{SchemaComment, SchemaDocument, YamlMapping, YamlNode};
 use type_bridge_schema_migration::{MigrationSafetyPolicy, SafetyClass, SafetyPolicyDecision};
 
 use crate::{
-    ExtensionRequirement, MigrationV2Directory, OutputDirectory, SchemaAuthorityOutputPath,
+    ExtensionRequirement, MigrationDirectory, OutputDirectory, SchemaAuthorityOutputPath,
     SchemaSetPath, SecretReference, SecretSlot, TypeBridgeConfig, TypeBridgeConfigServices,
     WorkspaceConfigError, WorkspaceConfigErrorCode, WorkspaceEnvironment, WorkspaceRoot,
     WorkspaceRootCa, WorkspaceTransportPolicy, confined_relative_path,
@@ -136,6 +136,7 @@ struct BindingWire {
     target: BindingTarget,
     output: SpannedString,
     names: Vec<(TypeId, SpannedString)>,
+    prefix: Option<SpannedString>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -147,7 +148,7 @@ struct WorkspaceWire {
     environments: Vec<(SpannedString, EnvironmentWire)>,
     extensions: Vec<ExtensionWire>,
     managed_scope: SpannedString,
-    migration_directory: SpannedString,
+    migration_directory: Option<SpannedString>,
     outputs: Vec<BindingWire>,
     schema_root: SpannedString,
     secrets: Vec<SecretWire>,
@@ -260,13 +261,21 @@ impl LocatedConfigSpec {
         let Self { origin, spec } = self;
         let TypeBridgeConfigSpec { document, wire } = spec;
         let schema_path = resolve_owned_path(&origin, &wire.schema_root, "schema.root")?;
-        let migration_path =
-            resolve_owned_path(&origin, &wire.migration_directory, "migrations.directory")?;
+        let default_directory = SpannedString {
+            value: "migrations".into(),
+            span: document.root().span().clone(),
+        };
+        let directory = wire
+            .migration_directory
+            .as_ref()
+            .unwrap_or(&default_directory);
+        let migration_path = resolve_owned_path(&origin, directory, "migrations.directory")?;
 
         let schema_set = SchemaSetPath::new(schema_path)
             .map_err(|error| sourced(error, &origin, &wire.schema_root.span))?;
-        let migration_v2_directory = MigrationV2Directory::new(migration_path)
-            .map_err(|error| sourced(error, &origin, &wire.migration_directory.span))?;
+        let mut migration_directory = MigrationDirectory::new(migration_path)
+            .map_err(|error| sourced(error, &origin, &directory.span))?;
+        migration_directory.configured = wire.migration_directory.is_some();
         let authority_output = wire
             .authority_output
             .as_ref()
@@ -303,7 +312,7 @@ impl LocatedConfigSpec {
             .app_label(app_label)
             .exclusive_managed_scope(managed_scope)
             .semantic_profile(semantic_profile)
-            .migration_v2_directory(migration_v2_directory);
+            .migration_directory(migration_directory);
         if let Some(output) = authority_output {
             builder = builder.schema_authority_output(output);
         }
@@ -342,6 +351,7 @@ impl LocatedConfigSpec {
             target,
             output,
             names,
+            prefix,
         } in wire.outputs
         {
             let field = output_field(target)?;
@@ -351,6 +361,12 @@ impl LocatedConfigSpec {
             builder = builder.output(target, directory);
             for (type_id, name) in names {
                 builder = builder.type_name_override(target, type_id, name.value);
+            }
+            if let Some(prefix) = prefix {
+                let value = CSymbolPrefix::new(prefix.value).map_err(|error| {
+                    contract_value(error, "bindings.c.prefix", &prefix.span, &origin)
+                })?;
+                builder = builder.c_symbol_prefix(value);
             }
         }
         for secret in wire.secrets {
@@ -452,8 +468,8 @@ fn validate_manifest_path_disjointness(
     let mut owned_paths = vec![
         ("schema_set", config.schema_set().as_path()),
         (
-            "migration_v2_directory",
-            config.migration_v2_directory().as_path(),
+            "migration_directory",
+            config.migration_directory().as_path(),
         ),
     ];
     for (target, directory) in config.outputs() {
@@ -927,7 +943,7 @@ fn parse_compatibility(
 fn parse_migrations(
     value: &YamlMapping,
     origin: &ConfigOrigin,
-) -> Result<(SpannedString, SpannedString, Option<SpannedString>), WorkspaceConfigError> {
+) -> Result<(Option<SpannedString>, SpannedString, Option<SpannedString>), WorkspaceConfigError> {
     let mut directory = None;
     let mut app_label = None;
     let mut destructive = None;
@@ -950,11 +966,9 @@ fn parse_migrations(
         .map(|value| scalar(value, "migrations.destructive", origin))
         .transpose()?;
     Ok((
-        scalar(
-            required(directory, "migrations.directory", value, origin)?,
-            "migrations.directory",
-            origin,
-        )?,
+        directory
+            .map(|node| scalar(node, "migrations.directory", origin))
+            .transpose()?,
         scalar(
             required(app_label, "migrations.app-label", value, origin)?,
             "migrations.app-label",
@@ -1100,9 +1114,13 @@ fn parse_bindings(
         let binding = mapping(entry.value(), field_name, origin)?;
         let mut output = None;
         let mut names = Vec::new();
+        let mut prefix = None;
         for field in binding.entries() {
             match field.key().value() {
                 "output" => output = Some(field.value()),
+                "prefix" if target == BindingTarget::C => {
+                    prefix = Some(scalar(field.value(), "bindings.c.prefix", origin)?);
+                }
                 "type-names" => {
                     for kind_entry in mapping(field.value(), "type-names", origin)?.entries() {
                         let kind = match kind_entry.key().value() {
@@ -1139,6 +1157,7 @@ fn parse_bindings(
                 origin,
             )?,
             names,
+            prefix,
         });
     }
     Ok(outputs)

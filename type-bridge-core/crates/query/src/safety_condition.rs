@@ -1,6 +1,7 @@
 //! Lower verifier-derived safety conditions into validated assertion plans.
 
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{TypeId, TypeKind};
 use type_bridge_contract::limits::StructuralLimits;
 use type_bridge_contract::migration_assertion::{
@@ -66,9 +67,8 @@ pub fn lower_condition_to_plan(
             no_orphan_attributes_plan(attribute, context)?
         }
         SafetyCondition::Unresolvable { reason, unlock } => {
-            return Err(failure(
-                DiagnosticCategory::UnsupportedCapability,
-                "safety_condition_unresolvable",
+            return Err(Diagnostic::new(
+                ErrorCode::SAFETY_CONDITION_UNRESOLVABLE,
                 "safety condition cannot be represented by the current assertion algebra",
             )
             .with_detail("reason", reason.as_str())
@@ -95,9 +95,8 @@ fn validate_condition_source(
         != context.resolved_schema().declared_identity_fingerprint()
         || condition.source_declared_identity() != context.managed_state().declared_identity()
     {
-        return Err(failure(
-            DiagnosticCategory::Integrity,
-            "safety_condition_source_identity_mismatch",
+        return Err(Diagnostic::new(
+            ErrorCode::SAFETY_CONDITION_SOURCE_IDENTITY_MISMATCH,
             "safety condition source identity does not match validation state",
         ));
     }
@@ -129,9 +128,8 @@ fn owns_minimum_plan(
     context: &MigrationAssertionValidationContext<'_>,
 ) -> Result<MigrationAssertionPlan, Diagnostic> {
     if minimum != 1 {
-        return Err(failure(
-            DiagnosticCategory::Integrity,
-            "safety_condition_invalid_owns_minimum",
+        return Err(Diagnostic::new(
+            ErrorCode::SAFETY_CONDITION_INVALID_OWNS_MINIMUM,
             "the lexical-not lowerer supports only an owns minimum of one",
         ));
     }
@@ -169,25 +167,22 @@ fn owns_maximum_plan(
         .checked_add(1)
         .and_then(|value| usize::try_from(value).ok())
         .ok_or_else(|| {
-            failure(
-                DiagnosticCategory::ResourceLimit,
-                "safety_condition_binding_limit",
+            Diagnostic::new(
+                ErrorCode::SAFETY_CONDITION_BINDING_LIMIT,
                 "owns maximum cannot fit the canonical binding range",
             )
         })?;
     let binding_count = violating_attributes.checked_add(1).ok_or_else(|| {
-        failure(
-            DiagnosticCategory::ResourceLimit,
-            "safety_condition_binding_limit",
+        Diagnostic::new(
+            ErrorCode::SAFETY_CONDITION_BINDING_LIMIT,
             "owns maximum cannot fit the canonical binding range",
         )
     })?;
     if !limits.allows_bindings(binding_count)
         || !StructuralLimits::CANONICAL.allows_bindings(binding_count)
     {
-        return Err(failure(
-            DiagnosticCategory::ResourceLimit,
-            "safety_condition_binding_limit",
+        return Err(Diagnostic::new(
+            ErrorCode::SAFETY_CONDITION_BINDING_LIMIT,
             "owns maximum assertion exceeds the binding ceiling",
         ));
     }
@@ -345,22 +340,12 @@ fn binding(index: usize, variable: &str) -> Result<AssertionBinding, Diagnostic>
 
 fn binding_id(index: usize) -> Result<BindingId, Diagnostic> {
     let index = u16::try_from(index).map_err(|_| {
-        failure(
-            DiagnosticCategory::ResourceLimit,
-            "safety_condition_binding_limit",
+        Diagnostic::new(
+            ErrorCode::SAFETY_CONDITION_BINDING_LIMIT,
             "condition binding ordinal exceeds the canonical range",
         )
     })?;
     BindingId::new(index)
-}
-
-fn failure(category: DiagnosticCategory, code: &'static str, message: &'static str) -> Diagnostic {
-    Diagnostic::new(
-        category,
-        DiagnosticCode::new(code)
-            .expect("static safety-condition lowering diagnostic code is canonical"),
-        message,
-    )
 }
 
 #[cfg(test)]
@@ -390,9 +375,13 @@ mod tests {
 
     fn test_safety_profile() -> SafetyDerivationProfile {
         SafetyDerivationProfile::new(
-            SemanticProfileBinding::typedb_3_12_1().expect("semantic profile"),
+            SemanticProfileBinding::resolve(
+                type_bridge_contract::fingerprint::SemanticProfileId::new("typedb-3.13.6/v1")
+                    .expect("profile"),
+            )
+            .expect("semantic profile"),
             SchemaLoweringProfileBinding::from_canonical_profile_bytes(
-                br#"{"id":"typedb-3.12.1-schema-lowering/v1","test_fixture":"safety-condition"}"#,
+                br#"{"id":"typedb-3.13.6-schema-lowering/v1","test_fixture":"safety-condition"}"#,
             )
             .expect("test lowering profile"),
         )
@@ -441,7 +430,7 @@ mod tests {
         type_bridge_schema::ResolvedSchema,
         type_bridge_contract::schema_delta::ManagedSchemaState,
     ) {
-        let profile = type_bridge_contract::fingerprint::SemanticProfileId::new("typedb-3.12.1/v1")
+        let profile = type_bridge_contract::fingerprint::SemanticProfileId::new("typedb-3.13.6/v1")
             .expect("profile");
         let resolved = resolve(source, &profile).expect("resolved source");
         let managed = managed_schema_state(

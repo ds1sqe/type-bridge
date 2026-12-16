@@ -1,5 +1,5 @@
+import { Iid } from "@type-bridge/node";
 import {
-  Actor,
   Aliases,
   Container,
   Counter,
@@ -10,10 +10,11 @@ import {
   Interaction,
   Membership,
   Nickname,
-  Party,
   Person,
   PlainActivity,
   PlayerStats,
+  type ProxyConnection,
+  QueryExecutionResourceLimits,
   Robot,
   RobotId,
   Score,
@@ -25,40 +26,32 @@ import {
   ValDecimal,
   ValDouble,
   ValDuration,
-  aggregate,
-  findEvents,
-  integerInput,
-  qualifyingScore,
-  type EventRef,
-  type FunctionToken,
-  type IntegerCall,
-  type IntegerInput,
-  type Page,
-  type Predicate,
-  type ProjectedModelManager,
-  type PersonRef,
-  type Query,
-  QuerySession,
-  ExchangeConnection,
-  RemoteQuerySession,
-  type RemoteQuery,
-  type RemoteQueryExchange,
-  type RemoteQueryLimits,
-  type ProxyConnection,
-  type QueryConnection,
-  QueryExecutionResourceLimits,
   connectProxy,
-  schemaAuthority,
-} from "./generated_v2/src/index.js";
-import { Plan, type PendingPlanAnswer, type RustDatabase } from "@type-bridge/node";
+  SEMANTIC_SCHEMA_FINGERPRINT,
+  PROJECTION_FINGERPRINT,
+} from "./generated_package/src/index.js";
+import {
+  Identifier as OrderedIdentifier,
+  Membership as OrderedMembership,
+  Person as OrderedPerson,
+  Score as OrderedScore,
+  Tag as OrderedTag,
+} from "./generated_ordered/src/index.js";
+
+type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
+type Assert<T extends true> = T;
+type SemanticFingerprintAlgorithm = Assert<Equal<typeof SEMANTIC_SCHEMA_FINGERPRINT.algorithm, "sha256">>;
+type ProjectionFingerprintDomain = Assert<Equal<typeof PROJECTION_FINGERPRINT.domain, "typebridge.binding.projection">>;
 
 const identifier = Identifier.create("person-1");
-const identifierBytes: Uint8Array = Identifier.encodeAttribute(identifier);
-const decodedIdentifier: Identifier = Identifier.decodeAttribute(identifierBytes);
+const identifierBytes = Identifier.encodeAttribute(identifier);
+type _identifierBytes = Assert<Equal<typeof identifierBytes, Uint8Array>>;
+const decodedIdentifier = Identifier.decodeAttribute(identifierBytes);
+type _decodedIdentifier = Assert<Equal<typeof decodedIdentifier, Identifier>>;
 const score = Score.create(3n);
-const person: Person = Person.create({
+const person = Person.create({
   identifier,
-  aliases: [Aliases.create("first"), Aliases.create("second")],
+  aliases: ["first", Aliases.create("second")],
   score,
   valBool: ValBool.create(true),
   valConstrained: ValConstrained.create(20n),
@@ -69,21 +62,41 @@ const person: Person = Person.create({
   valDouble: ValDouble.create(3.5),
   valDuration: ValDuration.create("PT3S"),
 });
-const event: Event = Event.create({ subject: person });
-const counter: Counter = Counter.create({ counterValue: CounterValue.create(1n) });
-const robot: Robot = Robot.create({
+const rawPerson = Person.create({
+  identifier: "person-1",
+  aliases: ["first", Aliases.create("second")],
+  score: 3n,
+  valBool: true,
+  valConstrained: 20n,
+  valDate: new Date("2026-07-29T00:00:00Z"),
+  valDatetime: new Date("2026-07-29T12:34:56Z"),
+  valDatetimeTz: new Date("2026-07-29T12:34:56Z"),
+  valDecimal: "3.5",
+  valDouble: 3.5,
+  valDuration: "PT3S",
+});
+type _rawPerson = Assert<Equal<typeof rawPerson, Person>>;
+type _person = Assert<Equal<typeof person, Person>>;
+const event = Event.create({ subject: person });
+type _event = Assert<Equal<typeof event, Event>>;
+const counter = Counter.create({ counterValue: CounterValue.create(1n) });
+type _counter = Assert<Equal<typeof counter, Counter>>;
+const robot = Robot.create({
   nickname: Nickname.create("actor-robot"),
   robotId: RobotId.create(1n),
   valConstrained: ValConstrained.create(20n),
 });
-const interaction: Interaction = Interaction.create({
+type _robot = Assert<Equal<typeof robot, Robot>>;
+const interaction = Interaction.create({
   actor: robot,
   identifier: Identifier.create("interaction-1"),
   target: person,
 });
-const plainActivity: PlainActivity = PlainActivity.create({ participant: person });
-const reference: PersonRef = Person.reference("person-iid", { identifier });
-const eventReference: EventRef = Event.reference("event-iid", {});
+type _interaction = Assert<Equal<typeof interaction, Interaction>>;
+const plainActivity = PlainActivity.create({ participant: person });
+type _plainActivity = Assert<Equal<typeof plainActivity, PlainActivity>>;
+const reference = Person.reference(new Iid("0xa1"), { identifier });
+const eventReference = Event.reference(new Iid("0xe1"), {});
 
 Employment.create({ employee: person });
 Container.create({ item: [eventReference] });
@@ -94,267 +107,29 @@ Membership.create({
   }),
 });
 
-const stats: PlayerStats = PlayerStats({ wins: 3n, nickname: null });
-const identifierValue: string = identifier.value;
-const scoreValue: bigint = score.value;
-const completeIid: string | null = person.iid;
-declare const database: RustDatabase;
-const personManager: ProjectedModelManager<Person> = Person.manager(database);
-personManager.insert(person);
-personManager.put(person);
-const insertedPeople: readonly Person[] = personManager.insertMany([person]);
-const putPeople: readonly Person[] = personManager.putMany([person]);
-personManager.update("0x1", person);
-personManager.delete(person);
-personManager.delete("0x1");
-const filteredPersonManager = personManager.filter({ score__gte: Score.create(3n) });
-const inPersonManager: ProjectedModelManager<Person> = personManager.filter({
-  score__in: [Score.create(3n), Score.create(4n)],
+const stats = PlayerStats({ wins: 3n, nickname: null });
+type _stats = Assert<Equal<typeof stats, PlayerStats>>;
+const identifierValue = identifier.value;
+type _identifierValue = Assert<Equal<typeof identifierValue, string>>;
+const scoreValue = score.value;
+type _scoreValue = Assert<Equal<typeof scoreValue, bigint>>;
+const completeIid = person.iid;
+type _completeIid = Assert<Equal<typeof completeIid, Iid | null>>;
+// An ordered package takes a multi-valued field and a role's players as lists.
+const first = OrderedPerson.create({
+  identifier: OrderedIdentifier.create("first"),
+  score: OrderedScore.create(1n),
+  tag: [OrderedTag.create("one"), OrderedTag.create("two")],
 });
-const missingPersonManager: ProjectedModelManager<Person> = personManager.filter({
-  aliases__isnull: true,
-});
-const iidPersonManager: ProjectedModelManager<Person> = personManager.filter({
-  iid__in: ["0x1", "0x2"],
-});
-const filteredPeople: readonly Person[] = filteredPersonManager.all();
-const firstFilteredPerson: Person | null = filteredPersonManager.first();
-const filteredPersonCount: bigint = filteredPersonManager.count();
-const filteredPersonExists: boolean = filteredPersonManager.exists();
-const functionToken: FunctionToken<
-  "find-events",
-  readonly [event: Event],
-  AsyncIterable<Event>
-> = findEvents;
-const querySession = new QuerySession(database);
-const personVar = querySession.exact(Person);
-const minimum: IntegerInput = integerInput(querySession, Score.create(2n));
-const qualifying: IntegerCall = qualifyingScore(querySession, personVar, minimum);
-const qualifyingPredicate: Predicate = qualifying.gteField(personVar.field(Person.score));
-const nestedQualifying: IntegerCall = qualifyingScore(querySession, personVar, qualifying);
-const nestedPredicate: Predicate = qualifying.gteCall(nestedQualifying);
-const eventVar = querySession.var(Event);
-const employmentVar = querySession.var(Employment);
-const partyVar = querySession.subtypes(Party);
-const actorVar = querySession.subtypes(Actor);
-const interactionVar = querySession.exact(Interaction);
-const identifierPredicate = personVar.field(Person.identifier).eq(identifier);
-const presentPredicate: Predicate = personVar.field(Person.score).isPresent();
-const missingPredicate: Predicate = personVar.field(Person.score).isMissing();
-const iidPredicate: Predicate = personVar.iid("0x1");
-const iidSetPredicate: Predicate = personVar.iidIn(["0x1", "0x2"]);
-const employeePredicate = employmentVar.role(Employment.employee).connects(personVar);
-const actorPredicate = interactionVar.role(Interaction.actor).connects(actorVar);
-const actorInteractionQuery: Query<Interaction> = querySession
-  .query(interactionVar)
-  .match(actorVar)
-  .where(
-    actorPredicate,
-    actorVar.field(Actor.nickname).contains(Nickname.create("actor")),
-  );
-const personQuery: Query<Person> = querySession
-  .query(personVar)
-  .where(identifierPredicate, qualifyingPredicate, nestedPredicate);
-const clonedPersonQuery: Query<Person> = personQuery.clone();
-const personQueryClosed: boolean = personQuery.isClosed;
-personQuery.close();
-const querySessionClosed: boolean = querySession.isClosed;
-querySession.close();
-const tupleQuery: Query<readonly [Person, Event]> = querySession.query(personVar, eventVar);
-const collectedQuery: Query<readonly Person[]> = querySession.query(
-  personVar.collect().distinct(),
-);
-const namedQuery: Query<Readonly<{ person: Person; events: readonly Event[] }>> =
-  querySession.queryNamed({
-    person: personVar,
-    events: eventVar.collect(),
-  });
-const sixteenQuery = querySession.query(
-  personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar,
-  personVar, personVar, personVar, personVar, personVar, personVar, personVar, personVar,
-);
-const personOne: Person = await personQuery.one();
-const personFirst: Person | null = await personQuery.first();
-const personRows: readonly Person[] = await personQuery.rows({ limit: 10n });
-const partyRows: readonly Party[] = await querySession.query(partyVar).rows({ limit: 10n });
-const personPage: Page<Person> = await personQuery.pageBy(personVar, { limit: 10n });
-const personCount: bigint = await personQuery.countBy(personVar);
-const personExists: boolean = await personQuery.existsBy(personVar);
-const scoreField = personVar.field(Person.score);
-const boolField = personVar.field(Person.valBool);
-const personAggregate: readonly [bigint, bigint, number | null] = await personQuery.aggregate(
-  personVar,
-  [aggregate.count(), aggregate.sum(scoreField), aggregate.mean(scoreField)] as const,
-);
-const groupedAggregate: readonly (
-  readonly [Employment, readonly [bigint, bigint | null]]
-)[] = await querySession
-  .query(personVar, employmentVar)
-  .where(employeePredicate)
-  .groupBy(personVar, employmentVar)
-  .aggregate([aggregate.count(), aggregate.max(scoreField)] as const);
-const fieldGroupedAggregate: readonly (
-  readonly [ValBool, readonly [bigint, bigint]]
-)[] = await personQuery
-  .groupBy(personVar, boolField)
-  .aggregate([aggregate.count(), aggregate.sum(scoreField)] as const);
-const tupleFieldGroupedAggregate: readonly (
-  readonly [readonly [ValBool, Score], readonly [bigint]]
-)[] = await personQuery
-  .groupBy(personVar, boolField, scoreField)
-  .aggregate([aggregate.count()] as const);
-declare const advertisement: Uint8Array;
-declare const exchange: (
-  request: Uint8Array,
-  signal?: AbortSignal,
-) => Promise<Uint8Array>;
-const exchangeConnection = new ExchangeConnection(advertisement, exchange, {
+const second = OrderedPerson.create({ identifier: OrderedIdentifier.create("second"), score: OrderedScore.create(2n), tag: [] });
+const orderedMembership = OrderedMembership.create({ member: [first, second] });
+type _orderedMembership = Assert<Equal<typeof orderedMembership, OrderedMembership>>;
+
+// The package root's proxy connection reads the package's step statements.
+const proxy = await connectProxy("http://127.0.0.1:8080", {
   answerLimits: new QueryExecutionResourceLimits({ items: 100n }),
 });
-const exchangeAdvertisement: Uint8Array = exchangeConnection.advertisement;
-const proxy: ProxyConnection = await connectProxy("http://127.0.0.1:8080", {
-  answerLimits: new QueryExecutionResourceLimits({ items: 100n }),
-});
-const connections: readonly QueryConnection[] = [database, proxy, exchangeConnection];
-const proxySession = new QuerySession(proxy);
-const proxyRows: readonly Person[] = await proxySession
-  .query(proxySession.exact(Person))
-  .rows({ limit: 10n });
-const remoteSession = new QuerySession(exchangeConnection, {
-  resources: new QueryExecutionResourceLimits({ items: 100n }),
-});
-// The 2.2.4 guide's remote example still compiles against the deprecated
-// aliases.
-const advertisementBytes: Uint8Array = advertisement;
-const legacyExchange: RemoteQueryExchange = exchange;
-const legacyLimits: RemoteQueryLimits = {
-  maxItems: 100n,
-  maxBytes: 8_388_608n,
-  maxCollectionMembers: 1_000n,
-  maxGraphNodes: 1_000n,
-  maxAttributeValues: 1_000n,
-  maxRolePlayers: 1_000n,
-  deadlineMs: 30_000n,
-};
-const remote = new RemoteQuerySession(
-  advertisementBytes,
-  legacyExchange,
-  legacyLimits,
-);
-const legacyPerson = remote.exact(Person);
-const legacyQuery: RemoteQuery<Person> = remote.query(legacyPerson);
-const legacyRows: readonly Person[] = await legacyQuery.rows({ limit: 50n });
-const legacySession: QuerySession = remote;
-const remotePersonVar = remoteSession.var(Person);
-const remotePartyVar = remoteSession.subtypes(Party);
-const remoteMinimum: IntegerInput = integerInput(remoteSession, Score.create(2n));
-const remoteQualifying: IntegerCall = qualifyingScore(
-  remoteSession,
-  remotePersonVar,
-  remoteMinimum,
-);
-const remoteNestedQualifying: IntegerCall = qualifyingScore(
-  remoteSession,
-  remotePersonVar,
-  remoteQualifying,
-);
-const remotePersonQuery: Query<Person> = remoteSession.query(remotePersonVar);
-const clonedRemotePersonQuery: Query<Person> = remotePersonQuery.clone();
-const remotePersonQueryClosed: boolean = remotePersonQuery.isClosed;
-remotePersonQuery.close();
-const remoteSessionClosed: boolean = remoteSession.isClosed;
-remoteSession.close();
-const remoteNamedQuery: Query<Readonly<{ person: Person }>> =
-  remoteSession.queryNamed({ person: remotePersonVar });
-const remoteOne: Promise<Person> = remotePersonQuery.one();
-const remoteRows: Promise<readonly Person[]> = remotePersonQuery.rows({ limit: 10n });
-const remotePartyRows: Promise<readonly Party[]> = remoteSession
-  .query(remotePartyVar)
-  .rows({ limit: 10n });
-const remotePage: Promise<Page<Person>> = remotePersonQuery.pageBy(remotePersonVar, {
-  limit: 10n,
-});
-const remoteCount: Promise<bigint> = remotePersonQuery.countBy(remotePersonVar);
-const remoteExists: Promise<boolean> = remotePersonQuery.existsBy(remotePersonVar);
-const remoteFirst: Promise<Person | null> = remotePersonQuery.first();
-const remoteScoreField = remotePersonVar.field(Person.score);
-const remoteAggregate: Promise<readonly [bigint, bigint]> = remotePersonQuery.aggregate(
-  remotePersonVar,
-  [aggregate.count(), aggregate.sum(remoteScoreField)] as const,
-);
-const remoteGroupedAggregate: Promise<readonly (
-  readonly [Person, readonly [number | null]]
-)[]> = remotePersonQuery
-  .groupBy(remotePersonVar, remotePersonVar)
-  .aggregate([aggregate.mean(remoteScoreField)] as const);
-
-void reference;
-void event;
-void counter;
-void interaction;
-void plainActivity;
-void stats;
-void identifierValue;
-void scoreValue;
-void completeIid;
-void personManager;
-void functionToken;
-void filteredPeople;
-void employeePredicate;
-void actorInteractionQuery;
-void tupleQuery;
-void collectedQuery;
-void namedQuery;
-void sixteenQuery;
-void exchangeAdvertisement;
-void connections;
-void proxyRows;
-void personOne;
-void clonedPersonQuery;
-void personQueryClosed;
-void querySessionClosed;
-void personFirst;
-void personRows;
-void partyRows;
-void personPage;
-void personCount;
-void personExists;
-void personAggregate;
-void groupedAggregate;
-void remoteNamedQuery;
-void clonedRemotePersonQuery;
-void remotePersonQueryClosed;
-void remoteSessionClosed;
-void remoteOne;
-void remoteRows;
-void remotePartyRows;
-void remotePage;
-void remoteCount;
-void remoteExists;
-void remoteFirst;
-void remoteAggregate;
-void remoteGroupedAggregate;
-void Employment.employee;
-void Event.subject;
-void Person.identifier;
-void legacyRows;
-void legacySession;
-
-// Staged plans take generated model, field and role tokens.
-async function stagedScore(db: RustDatabase): Promise<PendingPlanAnswer> {
-  const plan = Plan.builder();
-  const planPerson = plan.exact(Person);
-  const planEmployment = plan.subtypes(Employment);
-  const planScore = plan.field(planPerson, Person.score);
-  plan.links(planEmployment, Employment.employee, planPerson).where(planScore.lt(10n));
-  plan.update(planPerson, Person.score, plan.let("next_score", planScore.add(1n)));
-  const tx = db.stagedTransaction();
-  try {
-    const answer = tx.stage(plan.build(schemaAuthority()));
-    await tx.commit();
-    return answer;
-  } finally {
-    tx.close();
-  }
-}
-void stagedScore;
+type _proxy = Assert<Equal<typeof proxy, ProxyConnection>>;
+const proxyRows = await proxy.read(Person.all().limit(10));
+type _proxyRows = Assert<Equal<typeof proxyRows, Person[]>>;
+void [reference, eventReference, event, counter, interaction, plainActivity, stats, identifierValue, scoreValue, completeIid];

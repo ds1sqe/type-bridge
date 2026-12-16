@@ -18,6 +18,8 @@ from scripts.ci.check_typeql_text import python_violations, rust_violations
         'query = f"fetch {{ {fields} }};"',
         'query = f"sort {variable} desc;"',
         'query = f"@card({minimum}..{maximum})"',
+        'query = f"if {{ isset {variable}; }} then {{ {statement} }}"',
+        'query = f"try {{ {statement} }}"',
     ],
 )
 def test_python_builders_are_rejected(source: str) -> None:
@@ -47,6 +49,8 @@ def test_python_inputs_and_diagnostics_are_allowed(source: str) -> None:
         'let q = format!(r#"fetch {{"value": {value}}};"#);',
         'let q = format!("{variable} links ({players})");',
         'let q = format!("@doc({value})");',
+        'let q = format!("if {{ isset {variable}; }} then {{ {statement} }}");',
+        'let q = format!("try {{ {statement} }}");',
     ],
 )
 def test_rust_builders_are_rejected(source: str) -> None:

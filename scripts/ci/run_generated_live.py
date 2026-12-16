@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run generated projected-value and manager acceptance on the models profile server.
+"""Run generated projected-value acceptance on the models profile server.
 
 The semantic profile comes from ``TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE``
 (default: the profile models was frozen on); the guard requires that matrix
@@ -21,7 +21,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
 
@@ -37,6 +37,10 @@ NODE_HELPER = CORE / "crates/schema-codegen/tests/typescript_acceptance/live_sup
 C_SETUP = ROOT / "tests/support/provider/main.rs"
 C_PROVIDER_HELPER = CORE / "crates/schema-codegen/tests/support/c_provider.rs"
 ACCEPTANCE_TARGET_ENV = "ACCEPTANCE_TARGET_DIR"
+ACCEPTANCE_TARGET_HINT = (
+    f"the runner sets {ACCEPTANCE_TARGET_ENV} for its Rust and C producers from "
+    "CARGO_TARGET_DIR; unset it and set CARGO_TARGET_DIR instead"
+)
 DATABASE_GUARD_SOURCE = r"""
 import sys
 
@@ -77,11 +81,6 @@ if failures:
         print(failure, file=sys.stderr)
     raise SystemExit(1)
 """
-
-
-RUST_HARNESS = CORE / "crates/schema-codegen/tests/rust_manager_live.rs"
-FOREIGN_SCHEMA_NEEDLE = "      foo__bar: { card: { min: 0, max: 1 } }"
-FOREIGN_SCHEMA_REPLACEMENT = "      foo__bar: { card: { min: 0, max: 2 } }"
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,15 +132,7 @@ class Profile:
 
     @property
     def COMPARATOR(self) -> Path:
-        return (
-            ROOT
-            / "scripts/ci"
-            / (
-                "compare_projected_live.py"
-                if self.name == "projected"
-                else "compare_manager_filter_live.py"
-            )
-        )
+        return ROOT / "scripts/ci/compare_projected_live.py"
 
     @property
     def PYTHON_PRODUCER(self) -> Path:
@@ -171,7 +162,6 @@ class Profile:
             ("Python producer", self.PYTHON_PRODUCER),
             ("Node producer", self.NODE_PRODUCER),
             ("Node helper", NODE_HELPER),
-            *((("Rust harness", RUST_HARNESS),) if self.name == "manager" else ()),
             ("Rust producer", self.RUST_PRODUCER),
             ("C harness", self.C_HARNESS),
             ("C consumer", self.C_CONSUMER),
@@ -181,7 +171,6 @@ class Profile:
 
 
 PROJECTED = Profile("projected", "typebridge_p2live")
-MANAGER = Profile("manager", "typebridge_p5manager")
 
 
 class RunnerError(RuntimeError):
@@ -201,7 +190,6 @@ class Fixture:
 @dataclass(frozen=True, slots=True)
 class Layout:
     profile: Profile
-    foreign_schema: Path
     root: Path
     python: Path
     node: Path
@@ -217,14 +205,19 @@ class Layout:
     c_database: str
 
     @classmethod
-    def under(cls, root: Path, nonce: str, profile: Profile = PROJECTED) -> Layout:
+    def under(
+        cls,
+        root: Path,
+        nonce: str,
+        profile: Profile = PROJECTED,
+        database_prefix: str | None = None,
+    ) -> Layout:
         if len(nonce) != 24 or any(character not in "0123456789abcdef" for character in nonce):
             raise RunnerError("database nonce must be exactly 24 lowercase hexadecimal characters")
         reports = root / "reports"
-        prefix = profile.database_prefix
+        prefix = profile.database_prefix if database_prefix is None else database_prefix.rstrip("_")
         return cls(
             profile=profile,
-            foreign_schema=root / "scratch/foreign-models.yaml",
             root=root,
             python=root / "python",
             node=root / "node",
@@ -286,7 +279,8 @@ def _validate_producer_sources(contract: ModuleType, profile: Profile = PROJECTE
 def _required_fixture(environment: Mapping[str, str], profile: Profile = PROJECTED) -> Fixture:
     present = [name for name in profile.RUNNER_OWNED_ENV if name in environment]
     if present:
-        raise RunnerError(f"runner-owned Projected live environment must be unset: {present}")
+        hint = f"; {ACCEPTANCE_TARGET_HINT}" if ACCEPTANCE_TARGET_ENV in present else ""
+        raise RunnerError(f"runner-owned Projected live environment must be unset: {present}{hint}")
     address = environment.get(profile.ADDRESS_ENV)
     if (
         not isinstance(address, str)
@@ -315,31 +309,24 @@ def _required_fixture(environment: Mapping[str, str], profile: Profile = PROJECT
 def _require_tools() -> None:
     if os.name != "posix":
         raise RunnerError("the Projected live fan-in requires POSIX process-group isolation")
-    for executable in ("cargo", "maturin", "npm", "node", "gcc", "clang"):
+    for executable in ("cargo", "uv", "uvx", "npm", "node", "gcc", "clang"):
         if shutil.which(executable) is None:
             raise RunnerError(f"required Projected live tool is unavailable: {executable}")
     tsc = NODE_PACKAGE / "node_modules/.bin/tsc"
     if not tsc.is_file() or not os.access(tsc, os.X_OK):
         raise RunnerError(
-            "required TypeScript compiler is unavailable; run npm ci in type-bridge-core/crates/node"
+            "required tsc in node_modules is unavailable; run npm ci in type-bridge-core/crates/node"
         )
 
 
 def _prepare(layout: Layout) -> None:
     metadata = layout.root.lstat()
     if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISDIR(metadata.st_mode):
-        raise RunnerError("the Manager stage root must be a real directory")
+        raise RunnerError("the Projected live stage root must be a real directory")
     layout.python.mkdir()
     layout.node.mkdir()
     layout.reports.mkdir()
     layout.scratch.mkdir()
-    if layout.profile == MANAGER:
-        source = SCHEMA.read_text(encoding="utf-8")
-        if source.count(FOREIGN_SCHEMA_NEEDLE) != 1:
-            raise RunnerError("the selected foo__bar foreign-schema seam drifted")
-        layout.foreign_schema.write_text(
-            source.replace(FOREIGN_SCHEMA_NEEDLE, FOREIGN_SCHEMA_REPLACEMENT, 1), encoding="utf-8"
-        )
     node_scope = layout.node / "node_modules/@type-bridge"
     node_scope.mkdir(parents=True)
     (node_scope / "node").symlink_to(NODE_PACKAGE, target_is_directory=True)
@@ -394,15 +381,12 @@ def _live_environment(
 def _database_guard(
     layout: Layout, fixture: Fixture, action: str, databases: tuple[str, ...], label: str
 ) -> CommandSpec:
-    profile = layout.profile
     return CommandSpec(
         label=label,
         arguments=(
             sys.executable,
             "-c",
-            DATABASE_GUARD_SOURCE.replace("Projected", "Manager")
-            if profile == MANAGER
-            else DATABASE_GUARD_SOURCE,
+            DATABASE_GUARD_SOURCE,
             action,
             fixture.address,
             fixture.http_port,
@@ -415,7 +399,12 @@ def _database_guard(
     )
 
 
-def command_plan(layout: Layout, fixture: Fixture) -> tuple[CommandSpec, ...]:
+def command_plan(
+    layout: Layout,
+    fixture: Fixture,
+    *,
+    target: Path | None = None,
+) -> tuple[CommandSpec, ...]:
     profile = layout.profile
     "Return the exact focused four-binding command ledger."
     python_environment = _live_environment(
@@ -425,15 +414,15 @@ def command_plan(layout: Layout, fixture: Fixture) -> tuple[CommandSpec, ...]:
     node_environment = _live_environment(layout, fixture, layout.node_report, layout.node_database)
     node_environment[profile.NODE_PACKAGE_ENV] = str(layout.node)
     rust_environment = _live_environment(layout, fixture, layout.rust_report, layout.rust_database)
-    rust_environment[ACCEPTANCE_TARGET_ENV] = str(layout.scratch / "rust-target")
+    rust_environment[ACCEPTANCE_TARGET_ENV] = str(target or layout.scratch / "rust-target")
     c_environment = _live_environment(layout, fixture, layout.c_report, layout.c_database)
-    c_environment[ACCEPTANCE_TARGET_ENV] = str(layout.scratch / "c-target")
-    c_environment["CARGO_TARGET_DIR"] = str(layout.scratch / "c-target")
+    c_environment[ACCEPTANCE_TARGET_ENV] = str(target or layout.scratch / "c-target")
+    c_environment["CARGO_TARGET_DIR"] = str(target or layout.scratch / "c-target")
     tsc = NODE_PACKAGE / "node_modules/.bin/tsc"
     return (
         CommandSpec(
             "install the Python native facade",
-            ("maturin", "develop"),
+            ("bash", str(ROOT / "scripts/ci/run_maturin.sh"), "develop"),
             CORE,
             600,
             {"TMPDIR": str(layout.scratch)},
@@ -446,32 +435,16 @@ def command_plan(layout: Layout, fixture: Fixture) -> tuple[CommandSpec, ...]:
             "verify exact fixture and four initially absent databases",
         ),
         CommandSpec(
-            "generate the local Python package"
-            if profile == MANAGER
-            else "generate the Python package",
+            "generate the Python package",
             _cargo_run_example(
                 "emit_python_acceptance", SCHEMA, layout.python / f"generated_{profile.name}"
             ),
             ROOT,
             600,
-            {"TMPDIR": str(layout.scratch)},
-        ),
-        *(
-            (
-                CommandSpec(
-                    "generate the foreign Python package",
-                    _cargo_run_example(
-                        "emit_python_acceptance",
-                        layout.foreign_schema,
-                        layout.python / "generated_manager_foreign",
-                    ),
-                    ROOT,
-                    600,
-                    {"TMPDIR": str(layout.scratch)},
-                ),
-            )
-            if profile == MANAGER
-            else ()
+            {
+                "TMPDIR": str(layout.scratch),
+                "TYPE_BRIDGE_ACCEPTANCE_MANAGED_SCOPE": "schema-codegen-acceptance",
+            },
         ),
         CommandSpec(
             "produce the Python report",
@@ -495,58 +468,23 @@ def command_plan(layout: Layout, fixture: Fixture) -> tuple[CommandSpec, ...]:
             {"TMPDIR": str(layout.scratch)},
         ),
         CommandSpec(
-            "generate the local TypeScript package"
-            if profile == MANAGER
-            else "generate the TypeScript package",
+            "generate the TypeScript package",
             _cargo_run_example(
                 "emit_typescript_acceptance", SCHEMA, layout.node / f"generated_{profile.name}"
             ),
             ROOT,
             600,
-            {"TMPDIR": str(layout.scratch)},
-        ),
-        *(
-            (
-                CommandSpec(
-                    "generate the foreign TypeScript package",
-                    _cargo_run_example(
-                        "emit_typescript_acceptance",
-                        layout.foreign_schema,
-                        layout.node / "generated_manager_foreign",
-                    ),
-                    ROOT,
-                    600,
-                    {"TMPDIR": str(layout.scratch)},
-                ),
-            )
-            if profile == MANAGER
-            else ()
+            {
+                "TMPDIR": str(layout.scratch),
+                "TYPE_BRIDGE_ACCEPTANCE_MANAGED_SCOPE": "schema-codegen-acceptance",
+            },
         ),
         CommandSpec(
-            "compile the local TypeScript package"
-            if profile == MANAGER
-            else "compile the TypeScript package",
+            "compile the TypeScript package",
             (str(tsc), "--project", str(layout.node / f"generated_{profile.name}/tsconfig.json")),
             ROOT,
             600,
             {"TMPDIR": str(layout.scratch)},
-        ),
-        *(
-            (
-                CommandSpec(
-                    "compile the foreign TypeScript package",
-                    (
-                        str(tsc),
-                        "--project",
-                        str(layout.node / "generated_manager_foreign/tsconfig.json"),
-                    ),
-                    ROOT,
-                    600,
-                    {"TMPDIR": str(layout.scratch)},
-                ),
-            )
-            if profile == MANAGER
-            else ()
         ),
         CommandSpec(
             "produce the Node report",
@@ -574,9 +512,7 @@ def command_plan(layout: Layout, fixture: Fixture) -> tuple[CommandSpec, ...]:
                 "type-bridge-schema-codegen",
                 "--test",
                 f"rust_{profile.name}_live",
-                "generated_rust_manager_live_runs_when_explicitly_configured"
-                if profile == MANAGER
-                else "generated_rust_projected_live_producer_runs_when_explicitly_configured",
+                "generated_rust_projected_live_producer_runs_when_explicitly_configured",
                 "--",
                 "--exact",
                 "--nocapture",
@@ -608,8 +544,8 @@ def command_plan(layout: Layout, fixture: Fixture) -> tuple[CommandSpec, ...]:
             600,
             {
                 "TMPDIR": str(layout.scratch),
-                ACCEPTANCE_TARGET_ENV: str(layout.scratch / "c-target"),
-                "CARGO_TARGET_DIR": str(layout.scratch / "c-target"),
+                ACCEPTANCE_TARGET_ENV: c_environment[ACCEPTANCE_TARGET_ENV],
+                "CARGO_TARGET_DIR": c_environment["CARGO_TARGET_DIR"],
             },
         ),
         CommandSpec(
@@ -624,11 +560,9 @@ def command_plan(layout: Layout, fixture: Fixture) -> tuple[CommandSpec, ...]:
                 "type-bridge-schema-codegen",
                 "--test",
                 f"c_{profile.name}_live",
-                "c_manager_live_runs_when_explicitly_configured"
-                if profile == MANAGER
-                else "generated_c17_projected_live_subset_round_trips_exact_3_12_1",
+                "generated_c17_projected_live_subset_round_trips",
                 "--",
-                *(() if profile == MANAGER else ("--ignored",)),
+                "--ignored",
                 "--exact",
                 "--nocapture",
             ),
@@ -644,9 +578,7 @@ def command_plan(layout: Layout, fixture: Fixture) -> tuple[CommandSpec, ...]:
             "verify the C database was removed",
         ),
         CommandSpec(
-            "compare exactly four focused live reports"
-            if profile == MANAGER
-            else "compare exactly four live reports",
+            "compare exactly four live reports",
             (
                 sys.executable,
                 str(profile.COMPARATOR),
@@ -830,7 +762,12 @@ def run(
     _validate_producer_sources(contract, profile)
     _require_tools()
     with tempfile.TemporaryDirectory(prefix=f"typebridge-{profile.name}-live-") as temporary:
-        layout = Layout.under(Path(temporary).resolve(), secrets.token_hex(12), profile)
+        layout = Layout.under(
+            Path(temporary).resolve(),
+            secrets.token_hex(12),
+            profile,
+            environment.get("TB_SDK_DATABASE_PREFIX"),
+        )
         _prepare(layout)
         producer_reports = {
             "produce the Python report": layout.python_report,
@@ -841,7 +778,12 @@ def run(
         comparison = ""
         owns_database_names = False
         try:
-            for command in command_plan(layout, fixture):
+            configured_target = environment.get("CARGO_TARGET_DIR")
+            for command in command_plan(
+                layout,
+                fixture,
+                target=Path(configured_target) if configured_target else None,
+            ):
                 report = producer_reports.get(command.label)
                 if report is not None and (report.exists() or report.is_symlink()):
                     raise RunnerError(f"report path exists before {command.label}: {report}")
@@ -850,10 +792,7 @@ def run(
                     owns_database_names = True
                 if report is not None:
                     _require_regular_report(report, command.label, contract)
-                if command.label in {
-                    "compare exactly four live reports",
-                    "compare exactly four focused live reports",
-                }:
+                if command.label == "compare exactly four live reports":
                     comparison = completed.stdout
         except RunnerError as error:
             if owns_database_names and (not isinstance(error, UnsafeProcessGroupError)):
@@ -880,131 +819,13 @@ def run(
         return comparison
 
 
-TLS_ADDRESS_ENV = "TYPEDB_TLS_ADDRESS"
-
-TLS_HTTP_PORT_ENV = "TYPEDB_TLS_HTTP_PORT"
-
-TLS_ROOT_CA_ENV = "TYPEDB_TLS_ROOT_CA"
-
-SELECTED_COMMANDS = frozenset(
-    {
-        "install the Python native facade",
-        "generate the local Python package",
-        "generate the foreign Python package",
-        "produce the Python report",
-        "build the Node package",
-        "generate the local TypeScript package",
-        "generate the foreign TypeScript package",
-        "compile the local TypeScript package",
-        "compile the foreign TypeScript package",
-        "produce the Node report",
-    }
-)
-
-
-def _required(environment: Mapping[str, str], name: str) -> str:
-    value = environment.get(name)
-    if value is None or value == "":
-        raise RunnerError(f"{name} is required for ordered custom-root TLS parity")
-    return value
-
-
-def _root_ca(environment: Mapping[str, str]) -> Path:
-    path = Path(_required(environment, TLS_ROOT_CA_ENV)).absolute()
-    try:
-        metadata = path.lstat()
-    except OSError as error:
-        raise RunnerError(f"{TLS_ROOT_CA_ENV} cannot be inspected: {error}") from error
-    if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISREG(metadata.st_mode):
-        raise RunnerError(f"{TLS_ROOT_CA_ENV} must be one regular non-symlink file")
-    return path
-
-
-def _fixture(environment: Mapping[str, str]) -> Fixture:
-    return _required_fixture(
-        {
-            MANAGER.ADDRESS_ENV: _required(environment, TLS_ADDRESS_ENV),
-            MANAGER.HTTP_PORT_ENV: _required(environment, TLS_HTTP_PORT_ENV),
-        },
-        MANAGER,
-    )
-
-
-def _parity_report(python_path: Path, node_path: Path) -> str:
-    try:
-        python_report = json.loads(python_path.read_bytes())
-        node_report = json.loads(node_path.read_bytes())
-    except (OSError, json.JSONDecodeError, RecursionError) as error:
-        raise RunnerError(f"ordered TLS report could not be loaded: {error}") from error
-    if not isinstance(python_report, dict) or not isinstance(node_report, dict):
-        raise RunnerError("ordered TLS reports must be JSON objects")
-    python_binding = python_report.pop("binding", None)
-    node_binding = node_report.pop("binding", None)
-    if python_binding != "python" or node_binding != "node" or python_report != node_report:
-        raise RunnerError("ordered Python and Node TLS reports are not semantically identical")
-    summary = {
-        "bindings": ["node", "python"],
-        "format": "typebridge.manager-filter-tls-summary/v1",
-        "semantic_profile": python_report.get("semantic_profile"),
-        "status": "passed",
-        "transport": "custom_root_tls",
-        "wrong_trust": "rejected",
-    }
-    return _load_live_contract(MANAGER).canonical_json_bytes(summary).decode()
-
-
-def run_tls(environment: Mapping[str, str] = os.environ) -> str:
-    fixture = _fixture(environment)
-    root_ca = _root_ca(environment)
-    contract = _load_live_contract(MANAGER)
-    for label, path in (
-        ("Python producer", MANAGER.PYTHON_PRODUCER),
-        ("Node producer", MANAGER.NODE_PRODUCER),
-    ):
-        contract.validate_producer_source(path.read_bytes())
-    for executable in ("cargo", "maturin", "npm", "node"):
-        if shutil.which(executable) is None:
-            raise RunnerError(f"required ordered TLS tool is unavailable: {executable}")
-    tsc = NODE_PACKAGE / "node_modules/.bin/tsc"
-    if not tsc.is_file() or not os.access(tsc, os.X_OK):
-        raise RunnerError("the TypeScript compiler is unavailable; run npm ci first")
-    with tempfile.TemporaryDirectory(prefix="typebridge-manager-tls-") as temporary:
-        layout = Layout.under(Path(temporary).resolve(), secrets.token_hex(12), MANAGER)
-        _prepare(layout)
-        for command in command_plan(layout, fixture):
-            if command.label not in SELECTED_COMMANDS:
-                continue
-            if command.environment is not None and command.label in {
-                "produce the Python report",
-                "produce the Node report",
-            }:
-                environment = dict(command.environment)
-                environment[TLS_ROOT_CA_ENV] = str(root_ca)
-                if command.label == "produce the Node report":
-                    environment["NODE_EXTRA_CA_CERTS"] = str(root_ca)
-                command = replace(command, environment=environment)
-            _run(command)
-        _require_regular_report(layout.python_report, "Python TLS producer", contract)
-        _require_regular_report(layout.node_report, "Node TLS producer", contract)
-        return _parity_report(layout.python_report, layout.node_report)
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("suite", choices=("projected", "manager", "manager-tls"))
+    parser.add_argument("suite", choices=("projected",))
     parser.add_argument("--output", type=Path)
     arguments = parser.parse_args(argv)
-    if arguments.suite == "manager-tls" and arguments.output is not None:
-        parser.error("manager-tls emits a summary and does not publish four-binding reports")
     try:
-        summary = (
-            run_tls()
-            if arguments.suite == "manager-tls"
-            else run(
-                output=arguments.output,
-                profile=PROJECTED if arguments.suite == "projected" else MANAGER,
-            )
-        )
+        summary = run(output=arguments.output)
     except (RunnerError, OSError, ValueError) as error:
         print(f"Generated {arguments.suite} acceptance failed: {error}", file=sys.stderr)
         return 1

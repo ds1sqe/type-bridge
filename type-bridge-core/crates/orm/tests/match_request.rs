@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
+use type_bridge_contract::error_code::ErrorCategory;
 
 use type_bridge_orm::_registry::DescriptorFingerprintRoot;
 use type_bridge_orm::*;
@@ -526,7 +527,6 @@ fn checked_in_diagnostics_cover_the_complete_public_request_algebra() {
         assert_eq!(validated.request(), &request);
         assert_eq!(validated.capabilities(), &expected_capabilities);
         assert_eq!(validated.schema_fingerprint(), &expected_fingerprint);
-        validated.recheck_schema(&registry).unwrap();
     }
 
     assert!(
@@ -628,7 +628,6 @@ fn parsed_diagnostic_is_only_revalidation_preparation() {
     assert_eq!(validated.request(), &request);
     assert_eq!(validated.schema_fingerprint(), &fingerprint);
     assert_eq!(validated.capabilities(), &capabilities);
-    validated.recheck_schema(&registry).unwrap();
 }
 
 #[test]
@@ -658,7 +657,7 @@ fn diagnostic_errors_and_versions_fail_closed_through_public_api() {
     ];
     for (bytes, expected_code) in cases {
         let error = UnvalidatedMatchRequest::from_canonical_bytes(bytes.as_bytes()).unwrap_err();
-        assert_eq!(error.category(), MatchErrorCategory::InvalidPlan);
+        assert_eq!(error.category(), ErrorCategory::InvalidPlan);
         assert_eq!(error_code(&error), expected_code);
         assert!(!error.path().is_empty());
     }
@@ -667,7 +666,7 @@ fn diagnostic_errors_and_versions_fail_closed_through_public_api() {
     assert_eq!(error_code(&malformed), "malformed_diagnostic");
     let oversized = vec![b' '; MAX_DIAGNOSTIC_BYTES + 1];
     let too_large = UnvalidatedMatchRequest::from_canonical_bytes(&oversized).unwrap_err();
-    assert_eq!(too_large.category(), MatchErrorCategory::ResourceLimit);
+    assert_eq!(too_large.category(), ErrorCategory::ResourceLimit);
     assert_eq!(error_code(&too_large), "diagnostic_too_large");
 }
 
@@ -726,17 +725,16 @@ fn structural_limits_pin_boundaries_and_validator_enforcement() {
 
     let registry = registry(false);
     let at_limit = request_with_distinct_output_slots(&registry, MAX_SELECTED_SLOTS);
-    let validated = UnvalidatedMatchRequest::from_request(at_limit)
+    UnvalidatedMatchRequest::from_request(at_limit)
         .unwrap()
         .validate(&registry)
         .unwrap();
-    validated.recheck_schema(&registry).unwrap();
 
     let over_limit = request_with_distinct_output_slots(&registry, MAX_SELECTED_SLOTS + 1);
     let diagnostic = UnvalidatedMatchRequest::from_request(over_limit.clone()).unwrap();
     assert_eq!(diagnostic.request(), &over_limit);
     let error = diagnostic.validate(&registry).unwrap_err();
-    assert_eq!(error.category(), MatchErrorCategory::InvalidPlan);
+    assert_eq!(error.category(), ErrorCategory::InvalidPlan);
     assert_eq!(error_code(&error), "selection_cap_exceeded");
     assert_eq!(error.path().segments(), &[MatchErrorPathSegment::Output]);
 }

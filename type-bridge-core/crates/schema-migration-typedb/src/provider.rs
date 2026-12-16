@@ -1,29 +1,37 @@
 //! TypeDB implementation of the provider-neutral migration execution seam.
 //!
 //! Fencing model: every provider schema transaction reads the exact managed
-//! fence-mirror row first. The pinned TypeDB 3.12.1 exclusion semantics then
+//! fence-mirror row first. The pinned TypeDB exclusion semantics then
 //! block a competing takeover until this transaction finishes, so the
 //! in-transaction fence recheck immediately before commit satisfies the
 //! same-transaction fencing contract rather than an advisory check.
+
+pub(crate) mod data;
+use type_bridge_contract::error_code::ErrorCode;
+use type_bridge_contract::migration_data::DataStep;
+use type_bridge_schema_migration::{
+    DataStepDirection, MigrationExecutionControl, VerifiedSchemaMigrationManifest,
+};
 
 use std::sync::Arc;
 
 #[cfg(test)]
 use type_bridge_contract::capability::CapabilityId;
 use type_bridge_contract::capability::CapabilitySet;
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::limits::StructuralLimits;
 use type_bridge_contract::migration_backfill::AttributeBackfillPlan;
 #[cfg(test)]
 use type_bridge_contract::migration_backfill::COPY_ATTRIBUTE_BACKFILL_CAPABILITY;
-use type_bridge_contract::schema::{DocumentId, ManagedSchemaState};
+use type_bridge_contract::query_plan::QueryPlan;
+use type_bridge_contract::schema::{DeclaredSchema, DocumentId, ManagedSchemaState};
 use type_bridge_core_lib::version::{GeneratedPackageRelease, Version};
 use type_bridge_orm::migration_assertion::{
     MigrationAssertionExecutionContext, MigrationAssertionExecutionError,
     execute_migration_assertion,
 };
-use type_bridge_orm::session::backend::QueryResult;
+use type_bridge_orm::session::staged::PlanAnswer;
 use type_bridge_orm::{
     ClassifiedCommitError, CommitFailureCertainty, Database, OrmError,
     OwnedTransaction as Transaction,
@@ -38,7 +46,7 @@ use type_bridge_schema_migration::{
     VerifiedMigrationApplyPlan, migration_runtime_capability_vocabulary,
 };
 
-use crate::backfill::LoweredBackfill;
+use crate::backfill::NativeBackfill;
 use crate::observation::{
     ManagedObservationAuthority, observe_managed_state_from_export_with_authority,
 };
@@ -62,8 +70,8 @@ pub struct TypeDbExecutionBinding {
 }
 
 impl TypeDbExecutionBinding {
-    /// Validate and bind one database pair on a TypeDB minor line and patch floor the
-    /// context's semantic profile requires (see [`migration_server_for_profile`]).
+    /// Validate and bind one database pair for a context whose semantic profile
+    /// runs connected migrations (see [`require_supported_migration_profile`]).
     ///
     /// Reuse this value (or a clone) for every provider and store that must
     /// participate in one execution. Each successful call creates a fresh
@@ -134,19 +142,20 @@ fn require_lease_binding(
     if lease.is_bound_to(expected) {
         Ok(())
     } else {
-        Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_execution_binding_mismatch",
+        Err(Diagnostic::new(
+            ErrorCode::MIGRATION_TYPEDB_EXECUTION_BINDING_MISMATCH,
             "migration lease belongs to a different TypeDB execution binding",
         ))
     }
 }
 
-/// TypeDB 3.12.1 execution provider bound to one managed/journal pair and context.
+/// TypeDB execution provider bound to one managed/journal pair and context.
 ///
 /// Every execution method rejects unbound leases and leases issued under a
 /// different [`TypeDbExecutionBinding`] before opening a TypeDB transaction.
 pub struct TypeDbMigrationProvider {
+    user_steps: crate::MigrationUserSteps,
+    schema_authorities: Vec<DeclaredSchema>,
     binding: TypeDbExecutionBinding,
     legacy_binding: Option<(LegacyExecutionBinding, String)>,
     observation_authority: ManagedObservationAuthority,
@@ -154,13 +163,25 @@ pub struct TypeDbMigrationProvider {
 }
 
 impl TypeDbMigrationProvider {
+    /// Attach process-local user functions for this execution.
+    pub fn with_user_steps(mut self, steps: crate::MigrationUserSteps) -> Self {
+        self.user_steps = steps;
+        self
+    }
+
     /// Construct a provider from one shared exact TypeDB execution binding.
     ///
     /// Pass the same binding used to construct the cooperating
-    /// [`crate::TypeDbMigrationStore`].
-    pub fn new(binding: &TypeDbExecutionBinding) -> Result<Self, Diagnostic> {
+    /// [`crate::TypeDbMigrationStore`], and the replayed plan's `schema_authorities()`.
+    /// These declared schemas supply data domains without an extra schema query.
+    pub fn new(
+        binding: &TypeDbExecutionBinding,
+        schema_authorities: &[DeclaredSchema],
+    ) -> Result<Self, Diagnostic> {
         binding.require_supported()?;
         Ok(Self {
+            user_steps: crate::MigrationUserSteps::default(),
+            schema_authorities: schema_authorities.to_vec(),
             binding: binding.clone(),
             legacy_binding: None,
             observation_authority: ManagedObservationAuthority::ExactPortable,
@@ -211,6 +232,32 @@ impl TypeDbMigrationProvider {
         require_managed_state_execution_context(state, context, state_role)
     }
 
+    fn backfill_authority(
+        &self,
+        plan: &AttributeBackfillPlan,
+    ) -> Result<&DeclaredSchema, Diagnostic> {
+        let profile = plan.managed_semantics().as_fingerprint().semantic_profile();
+        let context = match &self.profile_bridge_source {
+            Some(source) if profile == Some(source.semantic_profile()) => source,
+            _ => &self.binding.context,
+        };
+        self.schema_authorities
+            .iter()
+            .find(|schema| {
+                type_bridge_schema::managed_schema_state(schema, context)
+                    .ok()
+                    .is_some_and(|state| {
+                        state.managed_semantic_schema() == plan.managed_semantics()
+                    })
+            })
+            .ok_or_else(|| {
+                Diagnostic::new(
+                    ErrorCode::MIGRATION_TYPEDB_BACKFILL_DECLARED_AUTHORITY_MISSING,
+                    "native backfill requires matching planning schema authority",
+                )
+            })
+    }
+
     /// Bind the runner-validated legacy pair state into every managed SCHEMA
     /// transaction opened by this provider.
     pub(crate) fn new_with_legacy_binding(
@@ -218,18 +265,10 @@ impl TypeDbMigrationProvider {
         legacy_binding: LegacyExecutionBinding,
         managed_scope: String,
         observation_authority: ManagedObservationAuthority,
+        schema_authorities: &[DeclaredSchema],
     ) -> Result<Self, Diagnostic> {
-        let mut provider = Self::new(binding)?;
+        let mut provider = Self::new(binding, schema_authorities)?;
         provider.legacy_binding = Some((legacy_binding, managed_scope));
-        provider.observation_authority = observation_authority;
-        Ok(provider)
-    }
-
-    pub(crate) fn new_with_observation_authority(
-        binding: &TypeDbExecutionBinding,
-        observation_authority: ManagedObservationAuthority,
-    ) -> Result<Self, Diagnostic> {
-        let mut provider = Self::new(binding)?;
         provider.observation_authority = observation_authority;
         Ok(provider)
     }
@@ -271,6 +310,33 @@ impl TypeDbMigrationProvider {
 }
 
 impl MigrationExecutionProvider for TypeDbMigrationProvider {
+    fn validate_data_step(
+        &self,
+        step: &DataStep,
+        direction: DataStepDirection,
+    ) -> Result<(), Diagnostic> {
+        data::validate(step, direction, &self.user_steps)
+    }
+    fn observe_data_step<'a>(
+        &'a self,
+        lease: &'a MigrationLease,
+        manifest: &'a VerifiedSchemaMigrationManifest,
+        step: &'a DataStep,
+        direction: DataStepDirection,
+    ) -> ExecutionFuture<'a, bool> {
+        Box::pin(self.observe_data(lease, manifest, step, direction))
+    }
+    fn execute_data_step<'a>(
+        &'a self,
+        lease: &'a MigrationLease,
+        manifest: &'a VerifiedSchemaMigrationManifest,
+        step: &'a DataStep,
+        direction: DataStepDirection,
+        control: &'a MigrationExecutionControl,
+    ) -> GroupCommitFuture<'a> {
+        Box::pin(self.execute_data(lease, manifest, step, direction, control))
+    }
+
     fn available_capabilities(&self) -> &CapabilitySet {
         self.binding.context.available_capabilities()
     }
@@ -289,7 +355,7 @@ impl MigrationExecutionProvider for TypeDbMigrationProvider {
             self.binding.require_lease(lease)?;
             plan.required_capabilities()
                 .ensure_supported_by(self.available_capabilities())?;
-            let lowered = LoweredBackfill::new(plan, direction);
+            let lowered = NativeBackfill::new(plan, direction, self.backfill_authority(plan)?)?;
             let mut transaction = self
                 .binding
                 .managed_database
@@ -299,13 +365,7 @@ impl MigrationExecutionProvider for TypeDbMigrationProvider {
             let observed = async {
                 require_active_managed_fence(&mut transaction, lease).await?;
                 require_no_backfill_conflict(&mut transaction, &lowered).await?;
-                let incomplete = query_has_answers(
-                    &mut transaction,
-                    &lowered
-                        .incomplete_witness()
-                        .map_err(backfill_lowering_error)?,
-                )
-                .await?;
+                let incomplete = query_has_answers(&mut transaction, &lowered.incomplete).await?;
                 require_active_managed_fence(&mut transaction, lease).await?;
                 if incomplete {
                     Ok(BackfillRecoveryObservation::Incomplete)
@@ -339,7 +399,12 @@ impl MigrationExecutionProvider for TypeDbMigrationProvider {
                 .ensure_supported_by(self.available_capabilities())
                 .map_err(definitely_aborted)?;
             let plan_fingerprint = plan.fingerprint().map_err(definitely_aborted)?;
-            let lowered = LoweredBackfill::new(plan, direction);
+            let lowered = NativeBackfill::new(
+                plan,
+                direction,
+                self.backfill_authority(plan).map_err(definitely_aborted)?,
+            )
+            .map_err(definitely_aborted)?;
             let mut changed = 0_u64;
             let mut transaction_groups = 0_u32;
             loop {
@@ -356,15 +421,10 @@ impl MigrationExecutionProvider for TypeDbMigrationProvider {
                 let mutation = async {
                     require_active_managed_fence(&mut transaction, lease).await?;
                     require_no_backfill_conflict(&mut transaction, &lowered).await?;
-                    let affected = query_answer_count(
-                        &mut transaction,
-                        &lowered.mutation_group().map_err(backfill_lowering_error)?,
-                    )
-                    .await?;
+                    let affected = query_answer_count(&mut transaction, &lowered.mutation).await?;
                     if affected > u64::from(plan.partition().batch_rows()) {
-                        return Err(failure(
-                            DiagnosticCategory::Integrity,
-                            "migration_typedb_backfill_batch_overflow",
+                        return Err(Diagnostic::new(
+                            ErrorCode::MIGRATION_TYPEDB_BACKFILL_BATCH_OVERFLOW,
                             "TypeDB returned more backfill answers than the canonical batch bound",
                         ));
                     }
@@ -406,9 +466,8 @@ impl MigrationExecutionProvider for TypeDbMigrationProvider {
                 changed = changed.checked_add(affected).ok_or_else(|| {
                     backfill_failure(
                         transaction_groups.saturating_add(1),
-                        failure(
-                            DiagnosticCategory::ResourceLimit,
-                            "migration_typedb_backfill_count_overflow",
+                        Diagnostic::new(
+                            ErrorCode::MIGRATION_TYPEDB_BACKFILL_COUNT_OVERFLOW,
                             "backfill changed-row count exceeded the supported range",
                         ),
                     )
@@ -416,9 +475,8 @@ impl MigrationExecutionProvider for TypeDbMigrationProvider {
                 transaction_groups = transaction_groups.checked_add(1).ok_or_else(|| {
                     backfill_failure(
                         transaction_groups.saturating_add(1),
-                        failure(
-                            DiagnosticCategory::ResourceLimit,
-                            "migration_typedb_backfill_group_count_overflow",
+                        Diagnostic::new(
+                            ErrorCode::MIGRATION_TYPEDB_BACKFILL_GROUP_COUNT_OVERFLOW,
                             "backfill transaction-group count exceeded the supported range",
                         ),
                     )
@@ -434,9 +492,8 @@ impl MigrationExecutionProvider for TypeDbMigrationProvider {
             if !matches!(observation, BackfillRecoveryObservation::Complete(_)) {
                 return Err(backfill_failure(
                     transaction_groups,
-                    failure(
-                        DiagnosticCategory::Integrity,
-                        "migration_typedb_backfill_postcondition_failed",
+                    Diagnostic::new(
+                        ErrorCode::MIGRATION_TYPEDB_BACKFILL_POSTCONDITION_FAILED,
                         "backfill mutation ended without satisfying its exact postcondition",
                     ),
                 ));
@@ -502,9 +559,8 @@ impl MigrationExecutionProvider for TypeDbMigrationProvider {
                 }
             };
             if observed != *source {
-                let primary = failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_typedb_prepare_source_mismatch",
+                let primary = Diagnostic::new(
+                    ErrorCode::MIGRATION_TYPEDB_PREPARE_SOURCE_MISMATCH,
                     "live managed state is not the exact transaction-group source",
                 );
                 return finish_provider_schema_guard(
@@ -517,6 +573,7 @@ impl MigrationExecutionProvider for TypeDbMigrationProvider {
             Ok(Box::new(TypeDbPreparedGroup {
                 transaction,
                 capabilities: self.binding.context.available_capabilities(),
+                schema_authorities: &self.schema_authorities,
                 source: observed,
                 local_token: self.binding.local_token.clone(),
             }) as Box<dyn PreparedMigrationGroup + 'a>)
@@ -525,6 +582,7 @@ impl MigrationExecutionProvider for TypeDbMigrationProvider {
 }
 
 struct TypeDbPreparedGroup<'a> {
+    schema_authorities: &'a [DeclaredSchema],
     transaction: Transaction,
     capabilities: &'a CapabilitySet,
     source: ManagedSchemaState,
@@ -537,10 +595,23 @@ impl PreparedMigrationGroup for TypeDbPreparedGroup<'_> {
         plan: &'a ValidatedMigrationAssertionPlan,
     ) -> ExecutionFuture<'a, ()> {
         Box::pin(async move {
+            let authority = self
+                .schema_authorities
+                .iter()
+                .find(|schema| {
+                    schema.declared_identity_fingerprint() == self.source.declared_identity()
+                })
+                .ok_or_else(|| {
+                    Diagnostic::new(
+                        ErrorCode::MIGRATION_TYPEDB_DECLARED_AUTHORITY_MISSING,
+                        "assertion execution requires the exact planning schema authority",
+                    )
+                })?;
             execute_migration_assertion(
                 &mut self.transaction,
                 plan,
                 MigrationAssertionExecutionContext::new(
+                    authority,
                     &self.source,
                     self.capabilities,
                     StructuralLimits::CANONICAL,
@@ -625,53 +696,71 @@ fn group_commit_certainty(error: &ClassifiedCommitError) -> GroupCommitCertainty
     }
 }
 
-/// Compose the exact execution capability vocabulary for TypeDB 3.12.1.
+/// Compose the exact execution capability vocabulary for TypeDB migrations.
 pub fn execution_capability_vocabulary() -> Result<CapabilitySet, Diagnostic> {
     migration_runtime_capability_vocabulary()
 }
 
-fn backfill_lowering_error(_: type_bridge_core_lib::__internal::TqlError) -> Diagnostic {
-    failure(
-        DiagnosticCategory::InvalidContract,
-        "migration_typedb_backfill_typeql_shape",
-        "validated backfill cannot be lowered to TypeQL",
-    )
-}
-
 async fn require_no_backfill_conflict(
     transaction: &mut Transaction,
-    lowered: &LoweredBackfill<'_>,
+    lowered: &NativeBackfill,
 ) -> Result<(), Diagnostic> {
-    let Some(query) = lowered
-        .conflict_witness()
-        .map_err(backfill_lowering_error)?
-    else {
+    let Some(query) = &lowered.conflict else {
         return Ok(());
     };
-    if query_has_answers(transaction, &query).await? {
-        return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_backfill_destination_conflict",
+    if query_has_answers(transaction, query).await? {
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_TYPEDB_BACKFILL_DESTINATION_CONFLICT,
             "backfill destination contains a value different from its source",
         ));
     }
     Ok(())
 }
 
-async fn query_has_answers(transaction: &mut Transaction, query: &str) -> Result<bool, Diagnostic> {
+async fn query_has_answers(
+    transaction: &mut Transaction,
+    query: &QueryPlan,
+) -> Result<bool, Diagnostic> {
     Ok(query_answer_count(transaction, query).await? != 0)
 }
 
-async fn query_answer_count(transaction: &mut Transaction, query: &str) -> Result<u64, Diagnostic> {
-    let count = match transaction.query(query).await.map_err(map_orm_error)? {
-        QueryResult::Ok => 0,
-        QueryResult::Rows(rows) => rows.len(),
-        QueryResult::Documents(documents) => documents.len(),
+async fn query_answer_count(
+    transaction: &mut Transaction,
+    query: &QueryPlan,
+) -> Result<u64, Diagnostic> {
+    // Preserve the previous executor policy; the plan bounds witnesses and batches.
+    let limits = type_bridge_orm::QueryExecutionResourceLimits {
+        collect_phase_timestamps: false,
+        timeout_milliseconds: type_bridge_orm::QueryTimeout::NONE,
+        items: u64::MAX,
+        bytes: u64::MAX,
+        graph_nodes: u64::MAX,
+        attribute_values: u64::MAX,
+        collection_members: u64::MAX,
+        role_players: u64::MAX,
+        statements: Some(1),
+    };
+    let mut answers = transaction
+        .execute_plans(
+            std::slice::from_ref(query),
+            &limits,
+            &type_bridge_orm::AnswerCancellation::default(),
+            type_bridge_orm::QueryExecutionDeadline::for_limits(limits),
+        )
+        .await
+        .map_err(map_orm_error)?;
+    let count = match answers.pop() {
+        Some(PlanAnswer::Rows(rows)) if answers.is_empty() => rows.len(),
+        _ => {
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_TYPEDB_BACKFILL_ANSWER_SHAPE,
+                "native backfill must return exactly one row answer",
+            ));
+        }
     };
     u64::try_from(count).map_err(|_| {
-        failure(
-            DiagnosticCategory::ResourceLimit,
-            "migration_typedb_backfill_answer_count_overflow",
+        Diagnostic::new(
+            ErrorCode::MIGRATION_TYPEDB_BACKFILL_ANSWER_COUNT_OVERFLOW,
             "backfill provider answer count exceeded the supported range",
         )
     })
@@ -700,62 +789,41 @@ async fn finish_provider_data_guard<T>(
     finish_provider_schema_guard(transaction, primary, operation).await
 }
 
-/// Return the newest measured TypeDB release connected migrations use for a
-/// workspace semantic profile, or `None` when the profile cannot run them.
+/// Require a semantic profile that connected migrations support.
 ///
-/// The pairing is the generated-package release map, so a workspace's
-/// migrations and its generated packages always target the same server:
-///
-/// | Semantic profile | Measured floors (newest returned) |
-/// |------------------|------------------------------------|
-/// | `typedb-3.12.1/v1` | `3.12.3` |
-/// | `typedb-3.13.6/v1` | `3.13.6`, `3.14.0` |
-#[must_use]
-pub fn migration_server_for_profile(semantic_profile: &SemanticProfileId) -> Option<Version> {
-    GeneratedPackageRelease::for_profile(semantic_profile.as_str())
-        .map(GeneratedPackageRelease::server)
-}
-
-/// Require a semantic profile that connected migrations support and return
-/// the newest measured server release it pairs with.
-///
-/// This check is pure: it performs no credential, filesystem, or database work.
+/// The servers it runs on are the support window's, which the connection
+/// gate enforces. This check is pure: it performs no credential, filesystem,
+/// or database work.
 pub fn require_supported_migration_profile(
     semantic_profile: &SemanticProfileId,
-) -> Result<Version, Diagnostic> {
-    migration_release(semantic_profile).map(GeneratedPackageRelease::server)
-}
-
-/// The patch floors a semantic profile's migrations run on.
-fn migration_release(
-    semantic_profile: &SemanticProfileId,
-) -> Result<GeneratedPackageRelease, Diagnostic> {
-    GeneratedPackageRelease::for_profile(semantic_profile.as_str()).ok_or_else(|| {
-        let supported = supported_migration_profiles().join(", ");
-        failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_semantic_profile_unsupported",
-            format!(
-                "semantic profile {} cannot run connected TypeDB migrations; expected one of \
-                 {supported}",
-                semantic_profile.as_str()
-            ),
-        )
-        .with_detail("semantic_profile", semantic_profile.as_str().to_owned())
-        .with_detail("expected_semantic_profiles", supported)
-    })
+) -> Result<(), Diagnostic> {
+    if GeneratedPackageRelease::for_profile(semantic_profile.as_str()).is_some() {
+        return Ok(());
+    }
+    let supported = supported_migration_profiles().join(", ");
+    Err(Diagnostic::new(
+        ErrorCode::MIGRATION_TYPEDB_SEMANTIC_PROFILE_UNSUPPORTED,
+        format!(
+            "semantic profile {} cannot run connected TypeDB migrations; expected one of \
+             {supported}",
+            semantic_profile.as_str()
+        ),
+    )
+    .with_detail("semantic_profile", semantic_profile.as_str().to_owned())
+    .with_detail("expected_semantic_profiles", supported))
 }
 
 fn supported_migration_profiles() -> Vec<String> {
     MigrationProfile::ALL
         .into_iter()
         .map(MigrationProfile::semantic_profile_id)
-        .filter(|profile| migration_server_for_profile(profile).is_some())
+        .filter(|profile| GeneratedPackageRelease::for_profile(profile.as_str()).is_some())
         .map(|profile| profile.as_str().to_owned())
         .collect()
 }
 
-/// Require a TypeDB server meeting a semantic profile's patch floors.
+/// Require a semantic profile that runs connected migrations and a connection
+/// that negotiated its server version.
 ///
 /// The profile is checked first. This check reads only the version
 /// negotiated by the existing connection; it performs no database lookup,
@@ -764,28 +832,12 @@ pub fn require_supported_migration_server_for_profile(
     database: &Database,
     semantic_profile: &SemanticProfileId,
 ) -> Result<(), Diagnostic> {
-    let expected = migration_release(semantic_profile)?;
-    require_supported_server_version(
-        semantic_profile,
-        expected,
-        negotiated_server_version(database),
-    )
-}
-
-/// Require TypeDB 3.12.3+, the patch floor for semantic profile `typedb-3.12.1/v1`.
-#[deprecated(
-    since = "2.3.0",
-    note = "use require_supported_migration_server_for_profile; removed in 3.0"
-)]
-pub fn require_supported_migration_server(database: &Database) -> Result<(), Diagnostic> {
-    require_supported_migration_server_for_profile(
-        database,
-        &MigrationProfile::Typedb3_12_1.semantic_profile_id(),
-    )
+    require_supported_migration_profile(semantic_profile)?;
+    require_negotiated_server_version(negotiated_server_version(database))
 }
 
 /// Require a supported semantic profile and, on both members of one
-/// managed/journal pair, a server meeting that profile's patch floors.
+/// managed/journal pair, a connection that negotiated its server version.
 ///
 /// The profile gate runs first, followed by pair identity, managed-server
 /// identity, and journal-server identity. Every check consumes only
@@ -796,11 +848,9 @@ pub fn require_supported_migration_execution_binding(
     journal_database: &Database,
     context: &ManagedDeltaContext,
 ) -> Result<(), Diagnostic> {
-    let expected = migration_release(context.semantic_profile())?;
+    require_supported_migration_profile(context.semantic_profile())?;
     require_migration_database_pair_identity(managed_database, journal_database)?;
-    require_supported_pair_server_versions(
-        context.semantic_profile(),
-        expected,
+    require_negotiated_pair_server_versions(
         negotiated_server_version(managed_database),
         negotiated_server_version(journal_database),
     )?;
@@ -843,9 +893,8 @@ pub(crate) fn require_managed_state_execution_context(
     state_role: &'static str,
 ) -> Result<(), Diagnostic> {
     if state.scope().id() != context.scope_id() {
-        return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_state_scope_mismatch",
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_TYPEDB_STATE_SCOPE_MISMATCH,
             "managed migration state differs from the provider execution scope",
         )
         .with_detail("state_role", state_role)
@@ -857,9 +906,8 @@ pub(crate) fn require_managed_state_execution_context(
         .as_fingerprint()
         .semantic_profile();
     if state_profile != Some(context.semantic_profile()) {
-        let mut error = failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_state_semantic_profile_mismatch",
+        let mut error = Diagnostic::new(
+            ErrorCode::MIGRATION_TYPEDB_STATE_SEMANTIC_PROFILE_MISMATCH,
             "managed migration state differs from the provider semantic profile",
         )
         .with_detail("state_role", state_role)
@@ -882,45 +930,24 @@ fn negotiated_server_version(database: &Database) -> Option<Version> {
     database.server_version()
 }
 
-fn require_supported_pair_server_versions(
-    semantic_profile: &SemanticProfileId,
-    expected: GeneratedPackageRelease,
+fn require_negotiated_pair_server_versions(
     managed_version: Option<Version>,
     journal_version: Option<Version>,
 ) -> Result<(), Diagnostic> {
-    require_supported_server_version(semantic_profile, expected, managed_version)
+    require_negotiated_server_version(managed_version)
         .map_err(|error| error.with_detail("database_role", "managed"))?;
-    require_supported_server_version(semantic_profile, expected, journal_version)
+    require_negotiated_server_version(journal_version)
         .map_err(|error| error.with_detail("database_role", "journal"))
 }
 
-fn require_supported_server_version(
-    semantic_profile: &SemanticProfileId,
-    expected: GeneratedPackageRelease,
-    version: Option<Version>,
-) -> Result<(), Diagnostic> {
-    let version = version.ok_or_else(|| {
-        failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_server_version_unknown",
+fn require_negotiated_server_version(version: Option<Version>) -> Result<(), Diagnostic> {
+    match version {
+        Some(_) => Ok(()),
+        None => Err(Diagnostic::new(
+            ErrorCode::MIGRATION_TYPEDB_SERVER_VERSION_UNKNOWN,
             "migration execution requires a negotiated TypeDB server version",
-        )
-    })?;
-    if !expected.admits(&version) {
-        let admitted = expected.to_string();
-        return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_server_version_unsupported",
-            format!(
-                "migration execution on semantic profile {} requires TypeDB {admitted}",
-                semantic_profile.as_str()
-            ),
-        )
-        .with_detail("server_version", version.to_string())
-        .with_detail("expected_server_version", admitted)
-        .with_detail("semantic_profile", semantic_profile.as_str().to_owned()));
+        )),
     }
-    Ok(())
 }
 
 fn observation_document() -> Result<DocumentId, Diagnostic> {
@@ -931,18 +958,21 @@ fn map_assertion_error(error: MigrationAssertionExecutionError) -> Diagnostic {
     if let Some(diagnostic) = error.diagnostic() {
         return diagnostic.clone();
     }
-    failure(
-        DiagnosticCategory::Integrity,
-        "migration_typedb_assertion_failed",
+    Diagnostic::new(
+        ErrorCode::MIGRATION_TYPEDB_ASSERTION_FAILED,
         "migration assertion execution failed against live provider data",
     )
     .with_detail("assertion", error.to_string())
 }
 
-fn map_orm_error(error: OrmError) -> Diagnostic {
-    failure(
-        DiagnosticCategory::InvalidContract,
-        "migration_typedb_provider_error",
+pub(crate) fn map_orm_error(error: OrmError) -> Diagnostic {
+    if let OrmError::ExecutionDiagnostic(diagnostic) = &error
+        && diagnostic.code() == ErrorCode::TRANSACTION_ROLLBACK_ONLY
+    {
+        return Diagnostic::new(diagnostic.code(), diagnostic.error_message());
+    }
+    Diagnostic::new(
+        ErrorCode::MIGRATION_TYPEDB_PROVIDER_ERROR,
         "TypeDB migration execution provider operation failed",
     )
     .with_detail("provider", error.to_string())
@@ -970,9 +1000,8 @@ fn provider_schema_cleanup_failure(
     primary: Option<&Diagnostic>,
     operation: &'static str,
 ) -> Diagnostic {
-    let mut diagnostic = failure(
-        DiagnosticCategory::Integrity,
-        "migration_typedb_schema_guard_cleanup_uncertain",
+    let mut diagnostic = Diagnostic::new(
+        ErrorCode::MIGRATION_TYPEDB_SCHEMA_GUARD_CLEANUP_UNCERTAIN,
         "provider schema transaction termination was not acknowledged",
     )
     .with_detail("operation", operation)
@@ -983,18 +1012,6 @@ fn provider_schema_cleanup_failure(
             .with_detail("primary", primary.to_string());
     }
     diagnostic
-}
-
-fn failure(
-    category: DiagnosticCategory,
-    code: &'static str,
-    message: impl Into<String>,
-) -> Diagnostic {
-    Diagnostic::new(
-        category,
-        DiagnosticCode::new(code).expect("static diagnostic code is valid"),
-        message,
-    )
 }
 
 pub(crate) async fn rollback_and_close(transaction: &mut Transaction) -> Result<(), OrmError> {
@@ -1016,7 +1033,7 @@ mod tests {
     use type_bridge_orm::DatabaseConnectionAuthority;
     use type_bridge_orm::session::backend::{BoxFuture, DriverBackend, TransactionOps, TxType};
     use type_bridge_schema::BUILTIN_SCHEMA_CAPABILITY_IDS;
-    use type_bridge_schema_migration::typedb_3_12_1_profile;
+    use type_bridge_schema_migration::MigrationProfile;
 
     struct NoIoBackend {
         calls: Arc<AtomicUsize>,
@@ -1072,17 +1089,15 @@ mod tests {
     }
 
     #[test]
-    fn migration_profiles_pair_with_their_newest_server() {
-        assert_eq!(
-            migration_server_for_profile(&profile("typedb-3.12.1/v1")),
-            Some(Version::new(3, 12, 3))
-        );
-        assert_eq!(
-            migration_server_for_profile(&profile("typedb-3.13.6/v1")),
-            Some(Version::new(3, 14, 0))
-        );
-        for unsupported in ["typedb-3.11.5/v1", "typedb-3.12.3/v1", "typedb-3.14.0/v1"] {
-            assert_eq!(migration_server_for_profile(&profile(unsupported)), None);
+    fn only_the_listed_profile_runs_connected_migrations() {
+        require_supported_migration_profile(&profile("typedb-3.13.6/v1"))
+            .expect("the listed profile runs connected migrations");
+        for unsupported in [
+            "typedb-0.0.0/v1",
+            "typedb-3.12.1/v1",
+            "typedb-3.12.3/v1",
+            "typedb-3.14.0/v1",
+        ] {
             let error = require_supported_migration_profile(&profile(unsupported))
                 .expect_err("only paired profiles run connected migrations");
             assert_eq!(
@@ -1090,94 +1105,30 @@ mod tests {
                 "migration_typedb_semantic_profile_unsupported"
             );
         }
-        // Every schema-transition registry has a connected server, and no other
-        // profile does.
+        // Every active schema-transition registry runs connected migrations; a
+        // retired registry only replays history.
         for migration_profile in MigrationProfile::ALL {
-            assert!(
-                migration_server_for_profile(&migration_profile.semantic_profile_id()).is_some()
+            assert_eq!(
+                require_supported_migration_profile(&migration_profile.semantic_profile_id())
+                    .is_ok(),
+                !migration_profile.is_retired()
             );
         }
-        assert_eq!(
-            supported_migration_profiles(),
-            ["typedb-3.12.1/v1", "typedb-3.13.6/v1"]
-        );
+        assert_eq!(supported_migration_profiles(), ["typedb-3.13.6/v1"]);
     }
 
     #[test]
-    fn migration_server_gate_accepts_the_profile_patch_floors() {
-        let accepted = [
-            ("typedb-3.12.1/v1", (3, 12, 3)),
-            ("typedb-3.13.6/v1", (3, 13, 6)),
-            ("typedb-3.13.6/v1", (3, 14, 0)),
-            ("typedb-3.12.1/v1", (3, 12, 7)),
-            ("typedb-3.13.6/v1", (3, 13, 9)),
-            ("typedb-3.13.6/v1", (3, 14, 1)),
-            ("typedb-3.13.6/v1", (3, 15, 0)),
-            ("typedb-3.13.6/v1", (4, 0, 0)),
-        ];
-        for (id, (major, minor, patch)) in accepted {
-            let semantic_profile = profile(id);
-            let expected = migration_release(&semantic_profile).expect("paired profile");
-            require_supported_server_version(
-                &semantic_profile,
-                expected,
-                version(major, minor, patch),
-            )
-            .expect("the profile patch floor is accepted");
+    fn migration_server_gate_requires_a_negotiated_version() {
+        require_negotiated_server_version(version(3, 16, 0))
+            .expect("a negotiated version is accepted");
+        let unknown = require_negotiated_server_version(None).expect_err("unknown must reject");
+        assert_eq!(
+            unknown.code().as_str(),
+            "migration_typedb_server_version_unknown"
+        );
 
-            let unknown = require_supported_server_version(&semantic_profile, expected, None)
-                .expect_err("unknown must reject");
-            assert_eq!(
-                unknown.code().as_str(),
-                "migration_typedb_server_version_unknown"
-            );
-        }
-
-        let refused = [
-            ("typedb-3.12.1/v1", (3, 13, 6)),
-            ("typedb-3.13.6/v1", (3, 12, 3)),
-            ("typedb-3.12.1/v1", (3, 11, 5)),
-            ("typedb-3.13.6/v1", (3, 11, 5)),
-            ("typedb-3.12.1/v1", (3, 12, 2)),
-            ("typedb-3.13.6/v1", (3, 13, 5)),
-            ("typedb-3.12.1/v1", (3, 14, 0)),
-            ("typedb-3.12.1/v1", (3, 15, 0)),
-            ("typedb-3.12.1/v1", (4, 0, 0)),
-        ];
-        for (id, (major, minor, patch)) in refused {
-            let semantic_profile = profile(id);
-            let expected = migration_release(&semantic_profile).expect("paired profile");
-            let admitted = expected.to_string();
-            let error = require_supported_server_version(
-                &semantic_profile,
-                expected,
-                version(major, minor, patch),
-            )
-            .expect_err("every other server must reject");
-            assert_eq!(
-                error.code().as_str(),
-                "migration_typedb_server_version_unsupported"
-            );
-            assert!(
-                error.message().contains(&admitted),
-                "the refusal names the profile's servers: {}",
-                error.message()
-            );
-            assert_eq!(
-                error.details().get("expected_server_version"),
-                Some(&type_bridge_contract::diagnostic::DiagnosticDetailValue::Text(admitted))
-            );
-        }
-
-        let semantic_profile = profile("typedb-3.12.1/v1");
-        let expected = migration_release(&semantic_profile).expect("paired profile");
-        let managed = require_supported_pair_server_versions(
-            &semantic_profile,
-            expected,
-            None,
-            version(3, 12, 3),
-        )
-        .expect_err("managed identity is checked first");
+        let managed = require_negotiated_pair_server_versions(None, None)
+            .expect_err("managed identity is checked first");
         assert_eq!(
             managed.details().get("database_role"),
             Some(
@@ -1186,13 +1137,8 @@ mod tests {
                 )
             )
         );
-        let journal = require_supported_pair_server_versions(
-            &semantic_profile,
-            expected,
-            version(3, 12, 3),
-            version(3, 11, 5),
-        )
-        .expect_err("journal identity is checked after the managed identity");
+        let journal = require_negotiated_pair_server_versions(version(3, 16, 0), None)
+            .expect_err("journal identity is checked after the managed identity");
         assert_eq!(
             journal.details().get("database_role"),
             Some(
@@ -1201,13 +1147,8 @@ mod tests {
                 )
             )
         );
-        require_supported_pair_server_versions(
-            &semantic_profile,
-            expected,
-            version(3, 12, 3),
-            version(3, 12, 3),
-        )
-        .expect("both pair members carry the exact negotiated version");
+        require_negotiated_pair_server_versions(version(3, 16, 0), version(3, 16, 0))
+            .expect("both pair members carry the exact negotiated version");
     }
 
     #[test]
@@ -1220,13 +1161,14 @@ mod tests {
             "missing",
         );
         let unsupported =
-            require_supported_migration_server_for_profile(&database, &profile("typedb-3.11.5/v1"))
+            require_supported_migration_server_for_profile(&database, &profile("typedb-0.0.0/v1"))
                 .expect_err("an unsupported profile rejects before the server");
         assert_eq!(
             unsupported.code().as_str(),
             "migration_typedb_semantic_profile_unsupported"
         );
-        for id in ["typedb-3.12.1/v1", "typedb-3.13.6/v1"] {
+        const MEASURED_PROFILES: &[&str] = &["typedb-3.13.6/v1"];
+        for id in MEASURED_PROFILES.iter().copied() {
             let error = require_supported_migration_server_for_profile(&database, &profile(id))
                 .expect_err("a backend without version identity must reject");
             assert_eq!(
@@ -1252,11 +1194,11 @@ mod tests {
             Box::new(NoIoBackend {
                 calls: Arc::clone(&calls),
             }),
-            "missing__tbv2_journal",
+            "missing__tb_journal",
             authority,
         );
         let unsupported =
-            SemanticProfileId::new("typedb-3.11.5/v1").expect("valid unsupported profile");
+            SemanticProfileId::new("typedb-0.0.0/v1").expect("valid unsupported profile");
         let unsupported_context = ManagedDeltaContext::new(
             ManagedScopeId::new("provider-binding-gate").expect("managed scope"),
             unsupported,
@@ -1276,21 +1218,22 @@ mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 0);
 
         for migration_profile in MigrationProfile::ALL {
-            let supported_context = ManagedDeltaContext::new(
+            let context = ManagedDeltaContext::new(
                 ManagedScopeId::new("provider-binding-gate").expect("managed scope"),
                 migration_profile.semantic_profile_id(),
                 CapabilitySet::new(),
             );
-            let server_error = require_supported_migration_execution_binding(
-                &database,
-                &journal,
-                &supported_context,
-            )
-            .expect_err("a supported profile still requires negotiated server identity");
-            assert_eq!(
-                server_error.code().as_str(),
+            let error =
+                require_supported_migration_execution_binding(&database, &journal, &context)
+                    .expect_err("execution needs an active profile and a negotiated server");
+            // A retired profile only replays history; an active one still
+            // requires negotiated server identity.
+            let expected = if migration_profile.is_retired() {
+                "migration_typedb_semantic_profile_unsupported"
+            } else {
                 "migration_typedb_server_version_unknown"
-            );
+            };
+            assert_eq!(error.code().as_str(), expected);
         }
         assert_eq!(calls.load(Ordering::SeqCst), 0);
     }
@@ -1299,7 +1242,11 @@ mod tests {
     fn execution_capability_vocabulary_is_a_closed_superset() {
         let capabilities = execution_capability_vocabulary().expect("capability vocabulary");
         let authority_capabilities = type_bridge_schema::schema_authority_capability_vocabulary();
-        for capability in typedb_3_12_1_profile().required_capabilities.iter() {
+        for capability in MigrationProfile::Typedb3_13_6
+            .profile()
+            .required_capabilities
+            .iter()
+        {
             assert!(capabilities.contains(capability));
         }
         for capability in BUILTIN_SCHEMA_CAPABILITY_IDS {
@@ -1317,7 +1264,8 @@ mod tests {
             let id = CapabilityId::new(extra).expect("extra capability");
             assert!(capabilities.contains(&id));
         }
-        let expected: std::collections::BTreeSet<String> = typedb_3_12_1_profile()
+        let expected: std::collections::BTreeSet<String> = MigrationProfile::Typedb3_13_6
+            .profile()
             .required_capabilities
             .iter()
             .map(ToString::to_string)
@@ -1340,6 +1288,11 @@ mod tests {
                 .iter()
                 .map(ToString::to_string),
             )
+            .chain(
+                type_bridge_contract::query_plan::query_plan_capability_vocabulary()
+                    .iter()
+                    .map(ToString::to_string),
+            )
             .collect();
         let actual: std::collections::BTreeSet<String> =
             capabilities.iter().map(ToString::to_string).collect();
@@ -1347,7 +1300,11 @@ mod tests {
         let backfill = CapabilityId::new(COPY_ATTRIBUTE_BACKFILL_CAPABILITY).unwrap();
         let schema_only: CapabilitySet = capabilities
             .iter()
-            .filter(|capability| *capability != &backfill)
+            .filter(|capability| {
+                *capability != &backfill
+                    && !type_bridge_contract::query_plan::query_plan_capability_vocabulary()
+                        .contains(capability)
+            })
             .cloned()
             .collect();
         schema_only
@@ -1389,9 +1346,8 @@ mod tests {
     fn backfill_failure_certainty_accounts_for_prior_commits() {
         let before_commit = backfill_failure(
             0,
-            failure(
-                DiagnosticCategory::InvalidContract,
-                "test_backfill_failure",
+            Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_BACKFILL_OBSERVATION_MISMATCH,
                 "test backfill failure",
             ),
         );
@@ -1402,9 +1358,8 @@ mod tests {
 
         let after_commit = backfill_failure(
             1,
-            failure(
-                DiagnosticCategory::InvalidContract,
-                "test_backfill_failure",
+            Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_BACKFILL_OBSERVATION_MISMATCH,
                 "test backfill failure",
             ),
         );

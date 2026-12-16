@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import signal
 import subprocess
 import sys
@@ -28,6 +29,19 @@ def capture(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
     commands: list[list[str]] = []
     monkeypatch.setattr(RUNNER, "run", lambda command, **_kwargs: commands.append(command))
     return commands
+
+
+def test_run_inherits_stderr_when_capturing_stdout(capfd: pytest.CaptureFixture[str]) -> None:
+    child = "import os, sys; print(os.fstat(2).st_ino); print('progress', file=sys.stderr)"
+    assert RUNNER.run([sys.executable, "-c", child], capture=True) == str(os.fstat(2).st_ino)
+    assert capfd.readouterr().err == "progress\n"
+
+
+def test_run_can_capture_a_scenario_failure(capsys: pytest.CaptureFixture[str]) -> None:
+    child = "import sys; print('attempt', file=sys.stderr); sys.exit('internal_failure')"
+    with pytest.raises(RUNNER.RunnerError, match="^internal_failure$"):
+        RUNNER.run([sys.executable, "-c", child], capture=True, capture_stderr=True)
+    assert capsys.readouterr().err == "attempt\ninternal_failure\n"
 
 
 def test_fragment_ledger_covers_each_binding_and_exact_validator(
@@ -74,7 +88,7 @@ def test_comparator_ledger_uses_four_queries_reports(
     assert len(commands[0]) == 2 + len(RUNNER.BINDINGS)
 
 
-def test_phase_report_ledger_uses_all_three_validated_fan_ins(
+def test_phase_report_ledger_uses_both_validated_fan_ins(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     commands = capture(monkeypatch)
@@ -82,11 +96,10 @@ def test_phase_report_ledger_uses_all_three_validated_fan_ins(
         tmp_path,
         {"TYPEDB_ADDRESS": "127.0.0.1:1729", "TYPEDB_HTTP_PORT": "8000"},
     )
-    assert len(commands) == 3
+    assert len(commands) == 2
     for marker in (
         "run_projected_parity.py",
         "projected",
-        "manager",
     ):
         assert (
             sum(
@@ -121,6 +134,70 @@ def test_cleanup_evidence_is_exact_and_non_inferential(tmp_path: Path) -> None:
     assert path.read_bytes() == RUNNER.codec_contract.canonical_json_bytes(
         json.loads(path.read_bytes())
     )
+
+
+def test_live_database_names_can_use_the_assigned_lane_prefix() -> None:
+    assert RUNNER.database_name({}, "queries", "node").startswith("type_bridge_queries_node_")
+    for suite in ("queries", "models", "serialization"):
+        for binding in RUNNER.BINDINGS:
+            assert RUNNER.database_name(
+                {"TB_SDK_DATABASE_PREFIX": "runner_test_"}, suite, binding
+            ).startswith(f"runner_test_{suite}_{binding}_")
+
+
+def test_serialization_producers_name_their_databases_from_the_prefix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    environments: list[dict[str, str]] = []
+    monkeypatch.setattr(
+        RUNNER, "run", lambda _command, **kwargs: environments.append(kwargs.get("env", {}))
+    )
+    monkeypatch.setattr(RUNNER, "node_live", lambda _pattern, env: environments.append(env))
+    RUNNER.codec_live(
+        tmp_path,
+        {
+            "TB_SDK_DATABASE_PREFIX": "lane_x",
+            RUNNER.profile_matrix.SEMANTIC_PROFILE_ENV: "typedb-3.13.6/v1",
+            "TYPEDB_VERSION": "3.16.0-rc1",
+        },
+    )
+    names = {
+        name: value
+        for environment in environments
+        for name, value in environment.items()
+        if name.endswith("_DATABASE")
+    }
+    assert sorted(names) == [
+        "TYPEDB_DATABASE",
+        "TYPE_BRIDGE_C_PROJECTION_INTG_DATABASE",
+        "TYPE_BRIDGE_NODE_INTG_DATABASE",
+        "TYPE_BRIDGE_RUST_PROJECTION_INTG_DATABASE",
+    ]
+    assert all(value.startswith("lane_x_serialization_") for value in names.values())
+
+
+def test_database_prefix_option_names_every_database(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("TB_SDK_DATABASE_PREFIX", raising=False)
+    monkeypatch.delenv("TB_SDK_WRITES_DATABASE_PREFIX", raising=False)
+    seen: list[dict[str, str]] = []
+
+    def writes(directory: Path, environment: dict[str, str], *, live: bool) -> dict[str, Path]:
+        seen.append(environment)
+        (directory / "comparison.json").write_text("{}\n")
+        return {"comparison.json": directory / "comparison.json"}
+
+    monkeypatch.setattr(RUNNER, "writes", writes)
+    argv = ["writes", "--offline", "--semantic-profile", "typedb-3.13.6/v1"]
+    output = tmp_path / "published"
+    assert RUNNER.main([*argv, "--database-prefix", "lane_x_", "--output", str(output)]) == 0
+    assert seen[0]["TB_SDK_DATABASE_PREFIX"] == "lane_x"
+    assert seen[0]["TB_SDK_WRITES_DATABASE_PREFIX"] == "lane_x_writes"
+    # A prefix that cannot name a database fails before any work starts.
+    refused = tmp_path / "refused"
+    assert RUNNER.main([*argv, "--database-prefix", "lane-x", "--output", str(refused)]) == 1
+    assert len(seen) == 1 and not refused.exists()
 
 
 def test_assembly_runs_each_real_composer_and_one_fan_in(
@@ -241,12 +318,30 @@ def test_c_consumer_is_bound_only_to_query_artifacts() -> None:
     ],
 )
 @pytest.mark.parametrize("fail", [False, True])
+@pytest.mark.parametrize("record_candidates", [False, True])
 def test_suite_runs_in_order_and_publishes_only_validated_reports(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suite: str, stages: tuple[str, ...], fail: bool
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    suite: str,
+    stages: tuple[str, ...],
+    fail: bool,
+    record_candidates: bool,
 ) -> None:
+    record_candidates = record_candidates and suite in {"queries", "models"}
     calls: list[str] = []
     scratch: list[Path] = []
     names = [f"{binding}.json" for binding in RUNNER.BINDINGS]
+    published_names = names[:]
+    if suite in {"queries", "models"}:
+        published_names += [f"plans/{name}" for name in names] + ["plans/summary.json"]
+    monkeypatch.setattr(RUNNER, "run", lambda *_args, **_kwargs: "")
+    monkeypatch.setattr(RUNNER.plan_parity, "compare_twins", lambda *_args, **_kwargs: {})
+    monkeypatch.setattr(
+        RUNNER.plan_parity, "agreed_plan_stacks", lambda *_args, **_kwargs: {"terminals.one": []}
+    )
+    candidate_name = "plan-candidates/typedb-3.13.6_v1/terminals.one.json"
+    if record_candidates:
+        published_names.append(candidate_name)
 
     def stage(name: str) -> Any:
         def produce(directory: Path, *_args: Any) -> tuple[Path, ...]:
@@ -266,6 +361,10 @@ def test_suite_runs_in_order_and_publishes_only_validated_reports(
                 paths.append(path)
             if fail:
                 raise RUNNER.RunnerError("validation failed")
+            if suite in {"queries", "models"}:
+                (directory / "plans").mkdir()
+                for filename in names:
+                    (directory / "plans" / filename).write_bytes(f"plans/{filename}".encode())
             return tuple(paths)
 
         return produce
@@ -274,6 +373,8 @@ def test_suite_runs_in_order_and_publishes_only_validated_reports(
         monkeypatch.setattr(RUNNER, name, stage(name))
     output = tmp_path / "published"
     argv = [suite, "--output", str(output)]
+    if record_candidates:
+        argv.append("--record-plan-candidates")
     if suite == "artifacts":
         argv += [
             item
@@ -295,12 +396,61 @@ def test_suite_runs_in_order_and_publishes_only_validated_reports(
     if not fail:
         assert sorted(
             path.relative_to(output).as_posix() for path in output.rglob("*.json")
-        ) == sorted(names)
-        for name in names:
+        ) == sorted(published_names)
+        for name in published_names:
+            if name == "plans/summary.json":
+                expected = (
+                    {
+                        "bindings": list(RUNNER.BINDINGS),
+                        "calls": 1,
+                        "semantic_profile": "typedb-3.13.6/v1",
+                        "committed_twins_checked": False,
+                    }
+                    if record_candidates
+                    else {}
+                )
+                assert json.loads((output / name).read_bytes()) == expected
+                continue
+            if name == candidate_name:
+                assert (output / name).read_bytes() == b"[]\n"
+                continue
             assert (output / name).read_bytes() == name.encode()
 
 
-@pytest.mark.parametrize("argv", [["artifacts"], ["queries", "--cli", "unused"]])
+def test_candidate_disagreement_publishes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(RUNNER, "run", lambda *_args, **_kwargs: "")
+    for name in ("model_projections", "model_artifacts", "model_proofs", "model_live"):
+        monkeypatch.setattr(RUNNER, name, lambda *_args: None)
+    monkeypatch.setattr(
+        RUNNER,
+        "assemble_models",
+        lambda *_args: tuple(tmp_path / f"{binding}.json" for binding in RUNNER.BINDINGS),
+    )
+
+    def disagree(*_args: Any) -> None:
+        raise RUNNER.plan_parity.ContractError("plan_binding_drift", "different actual stacks")
+
+    monkeypatch.setattr(RUNNER.plan_parity, "agreed_plan_stacks", disagree)
+    output = tmp_path / "published"
+    assert RUNNER.main(["models", "--record-plan-candidates", "--output", str(output)]) == 1
+    assert not output.exists()
+
+
+def test_inherited_acceptance_target_fails_before_execution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("ACCEPTANCE_TARGET_DIR", str(tmp_path / "target"))
+    monkeypatch.setattr(RUNNER, "execute", lambda *_args: pytest.fail("must not execute"))
+    assert RUNNER.main(["models", "--output", str(tmp_path / "reports")]) == 1
+    assert "set CARGO_TARGET_DIR instead" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [["artifacts"], ["queries", "--cli", "unused"], ["writes", "--record-plan-candidates"]],
+)
 def test_invalid_artifact_arguments_fail_before_execution(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, argv: list[str]
 ) -> None:
@@ -320,7 +470,7 @@ def test_administration_owns_provider_and_always_cleans_up(
     def run(command: list[str], **kwargs: Any) -> str:
         commands.append(command)
         if "up" in command:
-            assert kwargs["env"]["TYPEDB_IMAGE"] == "typedb/typedb:3.12.3"
+            assert kwargs["env"]["TYPEDB_IMAGE"] == "typedb/typedb:3.16.0-rc1"
             assert kwargs["env"]["TYPEDB_PORT"] == "0"
             assert kwargs["env"]["TYPEDB_HTTP_PORT"] == "0"
         if command[0] == "cargo":
@@ -396,8 +546,8 @@ def test_full_c_uses_suite_directories_for_every_binding(
     [
         (
             "query_live",
-            "test_generated_projection_round_trips_live_models",
-            "generated package round-trips exact models on TypeDB",
+            "test_sdk_queries_journey_live",
+            "the queries journey reads its records with step statements",
             "live_c17_generated_person_and_membership_crud_round_trips_on_profile_server",
         ),
         (
@@ -434,10 +584,16 @@ def test_live_suites_keep_all_four_producers(
     for binding in RUNNER.BINDINGS:
         (fragments / f"{binding}-0.json").write_text("{}")
     commands = capture(monkeypatch)
-    args: list[Any] = [tmp_path, {}]
+    native_calls: list[tuple[Any, ...]] = []
+    monkeypatch.setattr(
+        RUNNER.plan_parity, "native_witness", lambda *args, **_kwargs: native_calls.append(args)
+    )
+    args: list[Any] = [tmp_path, {RUNNER.profile_matrix.SEMANTIC_PROFILE_ENV: "typedb-3.13.6/v1"}]
     if function == "query_live":
         args.append("0" * 64)
     getattr(RUNNER, function)(*args)
+    # Queries and models dispatch from a capture build; serialization does not.
+    assert len(native_calls) == (0 if function == "codec_live" else 4)
     assert (
         sum(any(item.endswith(f"::{python_test}") for item in command) for command in commands) == 1
     )
@@ -536,7 +692,7 @@ def test_writes_runs_every_suite_in_its_own_directory(
     monkeypatch.setattr(RUNNER, "writes_suite", writes_suite)
     files = RUNNER.writes(tmp_path, {}, live=True)
     assert calls == [(tmp_path / suite, suite, True) for suite in RUNNER.WRITES_SUITES]
-    assert RUNNER.WRITES_SUITES == ("purchase", "constraints", "shop")
+    assert RUNNER.WRITES_SUITES == ("purchase", "constraints", "shop", "subtypes", "scenarios")
     assert sorted(files) == sorted(
         f"{suite}/{name}"
         for suite in RUNNER.WRITES_SUITES
@@ -569,7 +725,7 @@ def test_writes_run_runs_every_binding_and_reports_each_failure(
 
 def test_writes_refuses_a_profile_without_staged_plans(tmp_path: Path) -> None:
     environment = {RUNNER.profile_matrix.SEMANTIC_PROFILE_ENV: "typedb-3.12.1/v1"}
-    with pytest.raises(RUNNER.RunnerError, match="typedb-3.13.6/v1"):
+    with pytest.raises(RUNNER.RunnerError, match="typedb-3.12.1/v1"):
         RUNNER.writes(tmp_path, environment, live=False)
 
 
@@ -579,24 +735,52 @@ def test_writes_refuses_a_profile_without_staged_plans(tmp_path: Path) -> None:
         ("purchase", "purchase", "purchase_models"),
         ("constraints", "purchase", "purchase_models"),
         ("shop", "shop", "shop_models"),
+        ("subtypes", "purchase", "purchase_models"),
+        ("scenarios", "shop/scenarios", "shop_models"),
     ],
 )
 def test_writes_builds_every_binding_program_from_the_generated_packages(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suite: str, programs_dir: str, package: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    suite: str,
+    programs_dir: str,
+    package: str,
 ) -> None:
     generated = tmp_path / "generated"
     for binding in ("python", "typescript/src", "rust", "c"):
         (generated / binding).mkdir(parents=True)
     (tmp_path / "run").mkdir()
-    commands = capture(monkeypatch)
+    builds = []
+
+    def record_build(command: list[str], *, env: dict, **_kwargs: Any) -> None:
+        builds.append((command, env))
+
+    monkeypatch.setattr(RUNNER, "run", record_build)
     programs = RUNNER.writes_programs(tmp_path / "run", suite, generated, {})
+    commands = [command for command, _ in builds]
+    # The programs print their own plan bytes, so every build is the plain library's.
+    for _, env in builds:
+        assert "type_bridge_test_plan_capture" not in env.get("RUSTFLAGS", "")
+    assert all(extra.keys() <= {"PYTHONPATH"} for _, _, extra in programs.values())
+    assert not any("develop" in command for command in commands)
     assert set(programs) == set(RUNNER.BINDINGS)
     assert programs["python"][0][-1].endswith(f"examples/{programs_dir}/python/program.py")
     assert (tmp_path / "run/python" / package).is_dir()
     assert programs["node"][0] == ["node", "dist/program.js"]
-    assert (generated / "typescript/src/program.ts").is_file()
+    node_source = ROOT / "examples" / programs_dir / ("node" if suite == "scenarios" else "ts")
+    files = ("program.ts", "statements.ts") if suite == "scenarios" else ("program.ts",)
+    for filename in files:
+        compiled_source = generated / "typescript/src" / filename
+        assert compiled_source.read_bytes() == (node_source / filename).read_bytes()
     assert (tmp_path / "run/rust/src/main.rs").is_file()
     assert "--offline" in programs["rust"][0]
     compile_c = next(command for command in commands if command[0] == "cc")
     assert "-Werror" in compile_c
     assert any(item.endswith(f"examples/{programs_dir}/c/program.c") for item in compile_c)
+
+
+def test_race_trace_counts_conflicts_across_packer_claims() -> None:
+    commits, peak, conflicts = RUNNER.race_trace(
+        ["conflict STC2 1", "conflict STC2 2", "conflict STC2 1", "conflict STC2 1"]
+    )
+    assert (commits, peak, conflicts) == ([], 3, 4)

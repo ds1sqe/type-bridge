@@ -34,7 +34,7 @@ def generate_package(stage: Path, schema: Path, *, app_label: str, scope: str) -
         "format: typebridge.schema-set/v1\nsources: [fragments/*.yaml]\n"
     )
     # Offline and byte-checked against the frozen serialization vectors, so the profile
-    # stays the catalog's own (typedb-3.12.1/v1) on every lane.
+    # stays the catalog's own (typedb-3.13.6/v1) on every lane.
     (workspace / "typebridge.yaml").write_text(
         f"""format: typebridge.workspace/v1
 schema:
@@ -42,7 +42,7 @@ schema:
   ownership: exclusive
   managed-scope: {scope}
 compatibility:
-  semantic-profile: typedb-3.12.1/v1
+  semantic-profile: typedb-3.13.6/v1
 migrations:
   directory: migrations/v2
   app-label: {app_label}
@@ -186,7 +186,7 @@ def test_sdk_serialization_canonical_codec(tmp_path: Path) -> None:
     )
     foreign_schema = tmp_path / "schema-foreign.yaml"
     source = SCHEMA.read_text(encoding="utf-8")
-    foreign_source = source.replace("range: { min: 0, max: 80 }", "range: { min: 0, max: 79 }", 1)
+    foreign_source = source.replace("range: { min: 0, max: 80 }", "range: { min: 0, max: 81 }", 1)
     assert foreign_source != source
     foreign_schema.write_text(foreign_source, encoding="utf-8")
     foreign_package = generate_package(

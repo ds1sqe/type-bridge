@@ -1,5 +1,7 @@
 //! Immutable generated migration-catalog inspection for Python.
 
+mod user_steps;
+
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -14,7 +16,7 @@ use type_bridge_schema_migration::{
 };
 use type_bridge_schema_migration::{MigrationCatalog, migration_runtime_capability_vocabulary};
 
-use crate::orm_runtime::{PyRustDatabase, provider_block_on};
+use crate::orm_runtime::{PyDatabase, provider_block_on};
 
 /// Wakeable cancellation owner for migration execution.
 #[pyclass(name = "MigrationCancellation")]
@@ -150,11 +152,26 @@ impl PyMigrationHistoryEntry {
 /// Generated-package-owned, source-free migration catalog.
 #[pyclass(name = "MigrationCatalog", frozen)]
 pub struct PyMigrationCatalog {
+    user_steps: std::sync::Mutex<user_steps::UserSteps>,
     inner: MigrationCatalog,
 }
 
 #[pymethods]
 impl PyMigrationCatalog {
+    #[pyo3(signature = (step_id, forward, reverse=None))]
+    fn register(
+        &self,
+        py: Python<'_>,
+        step_id: &str,
+        forward: Py<PyAny>,
+        reverse: Option<Py<PyAny>>,
+    ) -> PyResult<()> {
+        self.user_steps
+            .lock()
+            .expect("migration callback registry")
+            .register(py, step_id, forward, reverse)
+    }
+
     fn fingerprint_json(&self) -> PyResult<String> {
         serde_json::to_string(self.inner.fingerprint()).map_err(py_catalog_error)
     }
@@ -201,6 +218,11 @@ impl PyMigrationCatalog {
             .map(|plan| PyMigrationPreview {
                 inner: Arc::new(PyMigrationPreviewState {
                     catalog: self.inner.clone(),
+                    user_steps: self
+                        .user_steps
+                        .lock()
+                        .expect("migration callback registry")
+                        .clone(),
                     plan: PyMigrationPreviewInner::Apply(plan),
                 }),
             })
@@ -217,6 +239,11 @@ impl PyMigrationCatalog {
             .map(|plan| PyMigrationPreview {
                 inner: Arc::new(PyMigrationPreviewState {
                     catalog: self.inner.clone(),
+                    user_steps: self
+                        .user_steps
+                        .lock()
+                        .expect("migration callback registry")
+                        .clone(),
                     plan: PyMigrationPreviewInner::Rollback(plan),
                 }),
             })
@@ -226,7 +253,7 @@ impl PyMigrationCatalog {
     fn verify(
         &self,
         py: Python<'_>,
-        database: &PyRustDatabase,
+        database: &PyDatabase,
     ) -> PyResult<PyMigrationVerificationReport> {
         let (database, runtime) = database.handles();
         provider_block_on(
@@ -241,7 +268,7 @@ impl PyMigrationCatalog {
     fn applied_migrations(
         &self,
         py: Python<'_>,
-        database: &PyRustDatabase,
+        database: &PyDatabase,
     ) -> PyResult<Vec<PyMigrationIdentity>> {
         let (database, runtime) = database.handles();
         provider_block_on(
@@ -264,6 +291,7 @@ enum PyMigrationPreviewInner {
 }
 
 struct PyMigrationPreviewState {
+    user_steps: user_steps::UserSteps,
     catalog: MigrationCatalog,
     plan: PyMigrationPreviewInner,
 }
@@ -337,12 +365,12 @@ impl PyMigrationPreview {
 
     fn authorize(&self, approvals: &PyMigrationApprovalSet) -> PyResult<PyMigrationPlan> {
         if !Arc::ptr_eq(&self.inner, &approvals.preview) {
-            return Err(py_catalog_code(
-                "migration_approval_plan_mismatch",
-                String::new(),
+            return Err(crate::errors::table_error(
+                type_bridge_contract::error_code::ErrorCode::MIGRATION_APPROVAL_PLAN_MISMATCH,
             ));
         }
         Ok(PyMigrationPlan {
+            user_steps: self.inner.user_steps.clone(),
             catalog: self.inner.catalog.clone(),
             plan: authorize_plan(&self.inner, &approvals.approvals)?,
         })
@@ -358,19 +386,23 @@ pub struct PyMigrationApprovalBuilder {
 #[pymethods]
 impl PyMigrationApprovalBuilder {
     fn approve(&mut self, index: usize) -> PyResult<()> {
-        let safety = preview_safety(&self.preview.plan, index)
-            .ok_or_else(|| py_catalog_code("migration_approval_index_invalid", String::new()))?;
+        let safety = preview_safety(&self.preview.plan, index).ok_or_else(|| {
+            py_catalog_code(
+                type_bridge_contract::error_code::ErrorCode::MIGRATION_APPROVAL_INDEX_INVALID,
+                String::new(),
+            )
+        })?;
         match MigrationSafetyPolicy::default_policy().decision(safety) {
             SafetyPolicyDecision::RequireApproval => {
                 self.selected.insert(index);
                 Ok(())
             }
             SafetyPolicyDecision::Allow => Err(py_catalog_code(
-                "migration_approval_not_required",
+                type_bridge_contract::error_code::ErrorCode::MIGRATION_APPROVAL_NOT_REQUIRED,
                 String::new(),
             )),
             SafetyPolicyDecision::Reject => Err(py_catalog_code(
-                "migration_approval_policy_rejected",
+                type_bridge_contract::error_code::ErrorCode::MIGRATION_APPROVAL_POLICY_REJECTED,
                 String::new(),
             )),
         }
@@ -399,6 +431,7 @@ impl PyMigrationApprovalSet {
 
 #[pyclass(name = "MigrationPlan", frozen)]
 pub struct PyMigrationPlan {
+    user_steps: user_steps::UserSteps,
     #[allow(dead_code)]
     catalog: MigrationCatalog,
     plan: PyMigrationPreviewInner,
@@ -519,7 +552,7 @@ impl PyMigrationPlan {
     fn execute(
         &self,
         py: Python<'_>,
-        database: &PyRustDatabase,
+        database: &PyDatabase,
         holder: String,
     ) -> PyResult<PyMigrationExecutionReport> {
         self.execute_controlled(py, database, holder, None, None, None)
@@ -529,7 +562,7 @@ impl PyMigrationPlan {
     fn execute_controlled(
         &self,
         py: Python<'_>,
-        database: &PyRustDatabase,
+        database: &PyDatabase,
         holder: String,
         timeout_milliseconds: Option<u64>,
         resources: Option<&PyMigrationExecutionResources>,
@@ -544,8 +577,7 @@ impl PyMigrationPlan {
                 Instant::now()
                     .checked_add(Duration::from_millis(milliseconds))
                     .ok_or_else(|| {
-                        py_catalog_code(
-                            "migration_execution_invalid_timeout",
+                        py_catalog_code(type_bridge_contract::error_code::ErrorCode::MIGRATION_EXECUTION_INVALID_TIMEOUT,
                             "timeout exceeds the monotonic clock range".to_owned(),
                         )
                     })
@@ -559,16 +591,18 @@ impl PyMigrationPlan {
             resources.map(|value| value.inner).unwrap_or_default(),
         );
         let (database, runtime) = database.handles();
+        let user_steps = self.user_steps.bind(&runtime)?;
         match &self.plan {
             PyMigrationPreviewInner::Apply(plan) => provider_block_on(
                 py,
                 runtime.as_ref(),
-                type_bridge_schema_migration_typedb::execute_catalog_apply_plan_controlled(
+                type_bridge_schema_migration_typedb::execute_catalog_apply_plan_controlled_with_user_steps(
                     database,
                     &self.catalog,
                     &holder,
                     plan,
                     &control,
+                    &user_steps,
                 )
                 .instrument(entry.clone()),
             )
@@ -578,12 +612,13 @@ impl PyMigrationPlan {
             PyMigrationPreviewInner::Rollback(plan) => provider_block_on(
                 py,
                 runtime.as_ref(),
-                type_bridge_schema_migration_typedb::execute_catalog_rollback_plan_controlled(
+                type_bridge_schema_migration_typedb::execute_catalog_rollback_plan_controlled_with_user_steps(
                     database,
                     &self.catalog,
                     &holder,
                     plan,
                     &control,
+                    &user_steps,
                 )
                 .instrument(entry.clone()),
             )
@@ -681,15 +716,19 @@ impl PyMigrationPreviewEntry {
 }
 
 /// Open canonical generated history bytes under their generated schema authority.
-#[pyfunction]
+#[pyfunction(signature = (schema_authority, history_bundle, registry=None))]
 fn open_migration_catalog(
     schema_authority: &Bound<'_, PyBytes>,
     history_bundle: &Bound<'_, PyBytes>,
+    registry: Option<Py<PyAny>>,
 ) -> PyResult<PyMigrationCatalog> {
     let capabilities = migration_runtime_capability_vocabulary().map_err(py_catalog_diagnostic)?;
     let authority =
         decode_schema_authority(schema_authority.as_bytes(), &capabilities).map_err(|error| {
-            py_catalog_code("generated_schema_authority_invalid", error.to_string())
+            py_catalog_code(
+                type_bridge_contract::error_code::ErrorCode::GENERATED_SCHEMA_AUTHORITY_INVALID,
+                error.to_string(),
+            )
         })?;
     let context = ManagedDeltaContext::new(
         authority.managed_scope().id().clone(),
@@ -697,7 +736,10 @@ fn open_migration_catalog(
         capabilities,
     );
     MigrationCatalog::open(history_bundle.as_bytes(), &context)
-        .map(|inner| PyMigrationCatalog { inner })
+        .map(|inner| PyMigrationCatalog {
+            inner,
+            user_steps: user_steps::UserSteps::new(registry).into(),
+        })
         .map_err(py_catalog_diagnostic)
 }
 
@@ -723,9 +765,10 @@ fn migration_set(
 fn py_plan_error(error: MigrationApplyPlanError) -> PyErr {
     match error {
         MigrationApplyPlanError::Contract(error) => py_catalog_diagnostic(error),
-        MigrationApplyPlanError::Schema(_) => {
-            py_catalog_code("migration_preview_schema_replay_failed", String::new())
-        }
+        MigrationApplyPlanError::Schema(_) => py_catalog_code(
+            type_bridge_contract::error_code::ErrorCode::MIGRATION_PREVIEW_SCHEMA_REPLAY_FAILED,
+            String::new(),
+        ),
         MigrationApplyPlanError::Lowering(error) => py_catalog_code(error.code(), String::new()),
     }
 }
@@ -773,12 +816,7 @@ fn authorize_plan(
     match &state.plan {
         PyMigrationPreviewInner::Apply(plan) => state
             .catalog
-            .authorize_apply(
-                &plan.applied_migrations().iter().cloned().collect(),
-                &MigrationApplyTarget::Explicit(plan.target_frontier().iter().cloned().collect()),
-                &policy,
-                approvals,
-            )
+            .authorize_apply_preview(plan, &policy, approvals)
             .map(PyMigrationPreviewInner::Apply),
         PyMigrationPreviewInner::Rollback(plan) => state
             .catalog
@@ -812,15 +850,18 @@ fn safety_name(safety: type_bridge_schema::SafetyClass) -> &'static str {
 }
 
 fn py_catalog_diagnostic(error: type_bridge_contract::diagnostic::Diagnostic) -> PyErr {
-    py_catalog_code(error.code().as_str(), error.to_string())
+    crate::errors::contract_error(&error)
 }
 
 fn py_catalog_error(error: serde_json::Error) -> PyErr {
-    py_catalog_code("migration_catalog_encoding_failed", error.to_string())
+    py_catalog_code(
+        type_bridge_contract::error_code::ErrorCode::MIGRATION_CATALOG_ENCODING_FAILED,
+        error.to_string(),
+    )
 }
 
-fn py_catalog_code(code: &str, _detail: String) -> PyErr {
-    pyo3::exceptions::PyValueError::new_err(format!("migration catalog rejected [{code}]"))
+fn py_catalog_code(code: type_bridge_contract::error_code::ErrorCode, _detail: String) -> PyErr {
+    crate::errors::table_error(code)
 }
 
 fn python_execution_report(
@@ -994,6 +1035,7 @@ mod tests {
         let graph = MigrationHistoryGraph::from_verified(std::iter::empty()).unwrap();
         let bundle = VerifiedMigrationHistoryBundle::from_graph(&graph).unwrap();
         let catalog = PyMigrationCatalog {
+            user_steps: Default::default(),
             inner: type_bridge_schema_migration::MigrationCatalog::from_verified_bundle(bundle)
                 .unwrap(),
         };
@@ -1007,26 +1049,24 @@ mod tests {
 
     #[test]
     fn python_preview_owns_exact_approval_and_authorization_chain() {
+        crate::test_python::initialize();
         let graph = MigrationHistoryGraph::from_verified(std::iter::empty()).unwrap();
         let bundle = VerifiedMigrationHistoryBundle::from_graph(&graph).unwrap();
         let bytes = encode_verified_migration_history_bundle(&bundle).unwrap();
         let context = ManagedDeltaContext::new(
             ManagedScopeId::new("python-migration-approval").unwrap(),
-            SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+            SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
             migration_runtime_capability_vocabulary().unwrap(),
         );
         let catalog = PyMigrationCatalog {
+            user_steps: Default::default(),
             inner: type_bridge_schema_migration::MigrationCatalog::open(&bytes, &context).unwrap(),
         };
         let preview = catalog.preview_apply(Vec::new(), None).unwrap();
         let approvals = preview.approval_builder().finish().unwrap();
         assert_eq!(approvals.__len__(), 0);
-        assert!(
-            preview
-                .authorize(&approvals)
-                .unwrap()
-                .execution_authorized()
-        );
+        let authorized = preview.authorize(&approvals).unwrap();
+        assert!(authorized.execution_authorized());
         let foreign = catalog.preview_apply(Vec::new(), None).unwrap();
         assert!(foreign.authorize(&approvals).is_err());
     }

@@ -7,7 +7,7 @@ use type_bridge_contract::managed_scope::{EXCLUSIVE_MANAGED_SCOPE_PROFILE_ID, Ma
 use type_bridge_contract::migration::MigrationAppLabel;
 use type_bridge_contract::projection::BindingTarget;
 use type_bridge_workspace::{
-    ExtensionRegistryService, ExtensionRequirement, MigrationV2Directory, OutputDirectory,
+    ExtensionRegistryService, ExtensionRequirement, MigrationDirectory, OutputDirectory,
     SchemaAuthorityOutputPath, SchemaSetPath, SecretReference, SecretReferenceService, SecretSlot,
     TypeBridgeConfig, TypeBridgeConfigBuilder, TypeBridgeConfigServices, WorkspaceConfigErrorCode,
     WorkspaceRoot, WorkspaceServiceError, WorkspaceSourceService, c_symbol_prefix_for_app_label,
@@ -129,17 +129,17 @@ fn base_builder() -> TypeBridgeConfigBuilder {
         .schema_set(SchemaSetPath::new("schema/schema.yaml").unwrap())
         .app_label(MigrationAppLabel::new("example").unwrap())
         .exclusive_managed_scope(ManagedScopeId::new("example-schema").unwrap())
-        .semantic_profile(SemanticProfileId::new("typedb-3.12.1/v1").unwrap())
-        .migration_v2_directory(MigrationV2Directory::new("migrations/v2").unwrap())
+        .semantic_profile(SemanticProfileId::new("typedb-3.13.6/v1").unwrap())
+        .migration_directory(MigrationDirectory::new("migrations/v2").unwrap())
 }
 
-fn builder_with_paths(schema_set: &str, migration_v2_directory: &str) -> TypeBridgeConfigBuilder {
+fn builder_with_paths(schema_set: &str, migration_directory: &str) -> TypeBridgeConfigBuilder {
     TypeBridgeConfig::builder(root())
         .schema_set(SchemaSetPath::new(schema_set).unwrap())
         .app_label(MigrationAppLabel::new("example").unwrap())
         .exclusive_managed_scope(ManagedScopeId::new("example-schema").unwrap())
-        .semantic_profile(SemanticProfileId::new("typedb-3.12.1/v1").unwrap())
-        .migration_v2_directory(MigrationV2Directory::new(migration_v2_directory).unwrap())
+        .semantic_profile(SemanticProfileId::new("typedb-3.13.6/v1").unwrap())
+        .migration_directory(MigrationDirectory::new(migration_directory).unwrap())
 }
 
 fn services<'a>(
@@ -196,7 +196,7 @@ fn typed_builder_retains_exact_policy_and_uses_injected_services() {
         Path::new(VIRTUAL_ROOT).join("schema/schema.yaml")
     );
     assert_eq!(
-        config.migration_v2_absolute_path(),
+        config.migration_absolute_path(),
         Path::new(VIRTUAL_ROOT).join("migrations/v2")
     );
     assert_eq!(config.app_label().as_str(), "example");
@@ -205,7 +205,7 @@ fn typed_builder_retains_exact_policy_and_uses_injected_services() {
         config.managed_scope().profile().id().as_str(),
         EXCLUSIVE_MANAGED_SCOPE_PROFILE_ID
     );
-    assert_eq!(config.semantic_profile().as_str(), "typedb-3.12.1/v1");
+    assert_eq!(config.semantic_profile().as_str(), "typedb-3.13.6/v1");
     assert_eq!(config.outputs().len(), 4);
     assert_eq!(
         config.schema_authority_output().unwrap().as_path(),
@@ -225,8 +225,16 @@ fn typed_builder_retains_exact_policy_and_uses_injected_services() {
 }
 
 #[test]
-fn c_symbol_prefix_is_reversible_for_short_labels_and_golden_for_long_labels() {
-    for (label, expected) in [("example", "tb_example"), ("a_b-c", "tb_a_ub_hc")] {
+fn c_symbol_prefix_is_the_plain_label_and_golden_for_long_labels() {
+    for (label, expected) in [
+        ("example", "tb_example"),
+        ("a_b-c", "tb_a_b_c"),
+        ("shop-2", "tb_shop_2"),
+        ("shop2", "tb_shop2"),
+        ("my-shop", "tb_my_shop"),
+        ("my_shop", "tb_my_shop"),
+        ("gen-smoke_v1", "tb_gen_smoke_v1"),
+    ] {
         let label = MigrationAppLabel::new(label).unwrap();
         assert_eq!(c_symbol_prefix_for_app_label(&label).as_str(), expected);
     }
@@ -235,6 +243,11 @@ fn c_symbol_prefix_is_reversible_for_short_labels_and_golden_for_long_labels() {
     assert_eq!(
         c_symbol_prefix_for_app_label(&boundary).as_str(),
         format!("tb_{}", "a".repeat(60))
+    );
+    let separated = MigrationAppLabel::new(format!("{}-b", "a".repeat(58))).unwrap();
+    assert_eq!(
+        c_symbol_prefix_for_app_label(&separated).as_str(),
+        format!("tb_{}_b", "a".repeat(58))
     );
 
     let long = MigrationAppLabel::new("a".repeat(61)).unwrap();
@@ -245,27 +258,41 @@ fn c_symbol_prefix_is_reversible_for_short_labels_and_golden_for_long_labels() {
 }
 
 #[test]
-fn c_symbol_prefix_namespaces_and_collision_domains_are_disjoint() {
-    let underscore = c_symbol_prefix_for_app_label(&MigrationAppLabel::new("a_b").unwrap());
-    let hyphen = c_symbol_prefix_for_app_label(&MigrationAppLabel::new("a-b").unwrap());
-    assert_ne!(underscore, hyphen);
-    assert_eq!(underscore.as_str(), "tb_a_ub");
-    assert_eq!(hyphen.as_str(), "tb_a_hb");
+fn c_symbol_prefix_routes_non_portable_spellings_to_the_digest_lane() {
+    // `tb_shop_` and `tb_a__b` are not valid prefixes, so these labels take
+    // the digest lane instead of an escape.
+    for label in ["shop-", "shop_", "a--b", "a-_b"] {
+        let prefix = c_symbol_prefix_for_app_label(&MigrationAppLabel::new(label).unwrap());
+        assert_eq!(prefix.as_str().len(), 63, "{label}");
+        assert!(prefix.as_str().starts_with("tbh_sha256_"), "{label}");
+    }
+}
 
-    let first = c_symbol_prefix_for_app_label(
-        &MigrationAppLabel::new(format!("{}a", "z".repeat(254))).unwrap(),
-    );
-    let second = c_symbol_prefix_for_app_label(
-        &MigrationAppLabel::new(format!("{}b", "z".repeat(254))).unwrap(),
-    );
+#[test]
+fn c_symbol_prefix_lanes_are_disjoint_but_short_spellings_may_clash() {
+    // Plain prefixes are not injective; separately generated packages that
+    // clash are resolved by a `type-names` override or another app label.
+    let prefix = |app: &str| c_symbol_prefix_for_app_label(&MigrationAppLabel::new(app).unwrap());
+    assert_eq!(prefix("a_b"), prefix("a-b"));
+    for (left, left_root, right, right_root) in [
+        ("shop", "a_item", "shop-a", "item"),
+        ("my", "shop_item", "my-shop", "item"),
+    ] {
+        assert_eq!(
+            format!("{}_{left_root}", prefix(left)),
+            format!("{}_{right_root}", prefix(right))
+        );
+    }
+
+    let first = prefix(&format!("{}a", "z".repeat(254)));
+    let second = prefix(&format!("{}b", "z".repeat(254)));
     assert_ne!(first, second);
     for shortened in [first, second] {
         assert_eq!(shortened.as_str().len(), 63);
         assert!(shortened.as_str().starts_with("tbh_sha256_"));
     }
 
-    let longest_short =
-        c_symbol_prefix_for_app_label(&MigrationAppLabel::new("a".repeat(60)).unwrap());
+    let longest_short = prefix(&"a".repeat(60));
     assert_eq!(longest_short.as_str().len(), 63);
     assert!(longest_short.as_str().starts_with("tb_a"));
     assert!(!longest_short.as_str().starts_with("tbh_sha256_"));
@@ -416,12 +443,18 @@ fn schema_migration_and_output_paths_are_portable_and_confined() {
         SchemaSetPath::new("schema/schema.yml").unwrap_err().code(),
         WorkspaceConfigErrorCode::InvalidSchemaSetPath
     );
+    for path in ["migrations", "history/custom", "migrations/v2"] {
+        assert_eq!(
+            MigrationDirectory::new(path).unwrap().as_path(),
+            Path::new(path)
+        );
+    }
     assert_eq!(
-        MigrationV2Directory::new("migrations").unwrap_err().code(),
-        WorkspaceConfigErrorCode::InvalidMigrationV2Directory
+        MigrationDirectory::default().as_path(),
+        Path::new("migrations")
     );
     assert_eq!(
-        MigrationV2Directory::new("../v2").unwrap_err().code(),
+        MigrationDirectory::new("../v2").unwrap_err().code(),
         WorkspaceConfigErrorCode::PathNotConfined
     );
     assert_eq!(
@@ -431,9 +464,7 @@ fn schema_migration_and_output_paths_are_portable_and_confined() {
         WorkspaceConfigErrorCode::PathNotConfined
     );
     assert_eq!(
-        MigrationV2Directory::new("migrations/v2")
-            .unwrap()
-            .as_path(),
+        MigrationDirectory::new("migrations/v2").unwrap().as_path(),
         Path::new("migrations/v2")
     );
 
@@ -530,22 +561,48 @@ fn frozen_semantic_profiles_and_all_required_fields_fail_closed() {
     assert_eq!(error.code(), WorkspaceConfigErrorCode::MissingRequiredField);
     assert_eq!(error.detail(), Some("schema_set"));
 
-    let band8 = TypeBridgeConfig::builder(root())
+    let retired_profile = format!("typedb-3.{}.5/v1", 12 - 1);
+    let error = TypeBridgeConfig::builder(root())
         .schema_set(SchemaSetPath::new("schema/schema.yaml").unwrap())
         .app_label(MigrationAppLabel::new("example").unwrap())
         .exclusive_managed_scope(ManagedScopeId::new("example-schema").unwrap())
-        .semantic_profile(SemanticProfileId::new("typedb-3.11.5/v1").unwrap())
-        .migration_v2_directory(MigrationV2Directory::new("migrations/v2").unwrap())
+        .semantic_profile(SemanticProfileId::new(&retired_profile).unwrap())
+        .migration_directory(MigrationDirectory::new("migrations/v2").unwrap())
         .build(&services(&source, &secrets, &extensions))
-        .expect("the retained TypeDB 3.11 semantic profile is supported for generation");
-    assert_eq!(band8.semantic_profile().as_str(), "typedb-3.11.5/v1");
+        .unwrap_err();
+    assert_eq!(
+        error.code(),
+        WorkspaceConfigErrorCode::UnsupportedSemanticProfile
+    );
+    assert_eq!(error.detail(), Some(retired_profile.as_str()));
+    assert_eq!(error.hint(), None);
+
+    // The 3.12.1 profile keeps its code and names the 2.3.x upgrade path.
+    let error = TypeBridgeConfig::builder(root())
+        .schema_set(SchemaSetPath::new("schema/schema.yaml").unwrap())
+        .app_label(MigrationAppLabel::new("example").unwrap())
+        .exclusive_managed_scope(ManagedScopeId::new("example-schema").unwrap())
+        .semantic_profile(SemanticProfileId::new("typedb-3.12.1/v1").unwrap())
+        .migration_directory(MigrationDirectory::new("migrations/v2").unwrap())
+        .build(&services(&source, &secrets, &extensions))
+        .unwrap_err();
+    assert_eq!(
+        error.code(),
+        WorkspaceConfigErrorCode::UnsupportedSemanticProfile
+    );
+    assert_eq!(error.detail(), Some("typedb-3.12.1/v1"));
+    assert_eq!(
+        error.hint(),
+        type_bridge_schema_migration::MigrationProfile::Typedb3_12_1.retired_upgrade_hint()
+    );
+    assert!(error.hint().is_some());
 
     let error = TypeBridgeConfig::builder(root())
         .schema_set(SchemaSetPath::new("schema/schema.yaml").unwrap())
         .app_label(MigrationAppLabel::new("example").unwrap())
         .exclusive_managed_scope(ManagedScopeId::new("example-schema").unwrap())
         .semantic_profile(SemanticProfileId::new("typedb-3.10.0/v1").unwrap())
-        .migration_v2_directory(MigrationV2Directory::new("migrations/v2").unwrap())
+        .migration_directory(MigrationDirectory::new("migrations/v2").unwrap())
         .build(&services(&source, &secrets, &extensions))
         .unwrap_err();
     assert_eq!(
@@ -679,7 +736,7 @@ fn workspace_owned_paths_reject_equality_and_name_both_fields() {
         error.code(),
         WorkspaceConfigErrorCode::OverlappingWorkspacePath
     );
-    assert_eq!(error.detail(), Some("migration_v2_directory,output.python"));
+    assert_eq!(error.detail(), Some("migration_directory,output.python"));
 
     let error = base_builder()
         .output(
@@ -721,7 +778,7 @@ fn workspace_owned_paths_reject_equality_and_name_both_fields() {
     );
     assert_eq!(
         error.detail(),
-        Some("migration_v2_directory,artifact.schema_authority")
+        Some("migration_directory,artifact.schema_authority")
     );
 
     let error = base_builder()
@@ -758,7 +815,7 @@ fn workspace_owned_paths_reject_ancestor_descendant_nesting_deterministically() 
         error.code(),
         WorkspaceConfigErrorCode::OverlappingWorkspacePath
     );
-    assert_eq!(error.detail(), Some("schema_set,migration_v2_directory"));
+    assert_eq!(error.detail(), Some("schema_set,migration_directory"));
 
     let error = base_builder()
         .output(
@@ -900,28 +957,30 @@ fn normalized_endpoint_sets_reject_managed_and_reserved_journal_aliases() {
     let source = CanonicalSource::new();
     let secrets = AcceptSecrets::new();
     let extensions = AcceptExtensions::new();
-    let error = base_builder()
-        .environment(
-            "primary",
-            environment("DB-1.EXAMPLE.:1729,[2001:0db8::1]:01730", "production"),
-        )
-        .environment(
-            "journal-alias",
-            environment("[2001:db8::1]:1730", "production__tbv2_journal"),
-        )
-        .build(&services(&source, &secrets, &extensions))
-        .unwrap_err();
-    assert_eq!(
-        error.code(),
-        WorkspaceConfigErrorCode::EnvironmentDatabaseCollision
-    );
-    assert_eq!(error.detail(), Some("journal-alias,primary"));
+    for suffix in ["__tb_journal", "__tbv2_journal"] {
+        let error = base_builder()
+            .environment(
+                "primary",
+                environment("DB-1.EXAMPLE.:1729,[2001:0db8::1]:01730", "production"),
+            )
+            .environment(
+                "journal-alias",
+                environment("[2001:db8::1]:1730", &format!("production{suffix}")),
+            )
+            .build(&services(&source, &secrets, &extensions))
+            .unwrap_err();
+        assert_eq!(
+            error.code(),
+            WorkspaceConfigErrorCode::EnvironmentDatabaseCollision
+        );
+        assert_eq!(error.detail(), Some("journal-alias,primary"));
+    }
 
     base_builder()
         .environment("primary", environment("db-1.example:1729", "production"))
         .environment(
             "separate-cluster",
-            environment("db-2.example:1729", "production__tbv2_journal"),
+            environment("db-2.example:1729", "production__tb_journal"),
         )
         .build(&services(&source, &secrets, &extensions))
         .expect("database namespaces on distinct endpoint sets do not alias");

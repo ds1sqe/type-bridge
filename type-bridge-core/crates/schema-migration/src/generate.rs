@@ -7,12 +7,15 @@
 //! no timestamps, no environment — so a clean checkout regenerates identical
 //! bytes.
 
+use crate::function_dependencies::apply_delta;
+use crate::function_dependencies::diff_managed;
 use std::error::Error;
 use std::fmt;
 use std::io::{Read as _, Write};
 use std::path::PathBuf;
+use type_bridge_contract::error_code::ErrorCode;
 
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::limits::StructuralLimits;
 use type_bridge_contract::migration::{
     MigrationId, MigrationStep, MigrationStepId, SchemaDeltaStep,
@@ -23,8 +26,7 @@ use type_bridge_contract::schema::{DeclaredSchema, SchemaDelta};
 use type_bridge_query::{MigrationAssertionValidationContext, lower_condition_to_plan};
 use type_bridge_schema::{
     ManagedDeltaContext, SafetyClass, SafetyConditionDomainIndex, SafetyDerivationProfile,
-    apply_delta, derive_safety_conditions_with_domain_index, diff_managed, inverse_delta,
-    managed_schema_state, resolve,
+    derive_safety_conditions_with_domain_index, inverse_delta, managed_schema_state, resolve,
 };
 
 use crate::history::MigrationHistoryGraph;
@@ -101,6 +103,15 @@ pub struct GeneratedMigration {
 }
 
 impl GeneratedMigration {
+    /// Encode a verified manifest for publication, as generation does.
+    pub fn new(manifest: VerifiedSchemaMigrationManifest) -> Result<Self, Diagnostic> {
+        let canonical_bytes = encode_verified_manifest(&manifest)?;
+        Ok(Self {
+            manifest,
+            canonical_bytes,
+        })
+    }
+
     /// Return the verified manifest.
     pub const fn manifest(&self) -> &VerifiedSchemaMigrationManifest {
         &self.manifest
@@ -160,20 +171,14 @@ impl From<SchemaLoweringDiagnostic> for MigrationPreviewError {
 /// graph is empty); a multi-head history is refused until an explicit merge
 /// migration joins it. Conditional operations receive verifier-derived
 /// assertion steps; the structural inverse is recorded only when the
-/// verifier accepts it as a real rollback program.
+/// verifier accepts it as a real rollback program. A context on a retired
+/// profile (see [`crate::MigrationProfile::is_retired`]) is accepted for
+/// history replay and test construction only; workspaces cannot select one.
 pub fn generate_next_migration(
     graph: &MigrationHistoryGraph,
     request: &MigrationGenerationRequest<'_>,
 ) -> Result<MigrationGenerationOutcome, Diagnostic> {
-    for (id, _) in graph.manifests() {
-        if id.app_label().as_str() != request.app_label {
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_generation_foreign_app_label",
-                "history contains a migration from a different application lineage",
-            ));
-        }
-    }
+    require_app_label(graph, request.app_label)?;
 
     let (source, parents) = match graph.default_head()? {
         None => (request.genesis_source, Vec::new()),
@@ -190,6 +195,7 @@ pub fn generate_next_migration(
     let desired_state =
         managed_schema_state(request.desired, request.context).map_err(delta_diagnostic)?;
     if source_state == desired_state {
+        crate::manifest::require_authored_name(&allocate_migration_name(graph, request.base_name))?;
         return Ok(MigrationGenerationOutcome::UpToDate);
     }
     let delta = diff_managed(source, request.desired, request.context).map_err(delta_diagnostic)?;
@@ -199,19 +205,19 @@ pub fn generate_next_migration(
         allocate_migration_name(graph, request.base_name),
     )?;
     if graph.manifest(&id).is_some() {
-        return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_generation_duplicate_name",
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_GENERATION_DUPLICATE_NAME,
             "allocated migration identity already exists in verified history",
         ));
     }
 
-    let steps = author_steps(&delta, source, request.desired, request.context, true)?;
+    let ids = ("schema-delta", "");
+    let steps = author_steps(&delta, source, request.desired, request.context, true, ids)?;
     let draft = SchemaMigrationDraft::new(id.clone(), parents.clone(), steps)?;
     let manifest = match build_verified_manifest(draft, (source, request.context)) {
         Ok(manifest) => manifest,
         Err(diagnostic) if REVERSE_REJECTION_CODES.contains(&diagnostic.code().as_str()) => {
-            let steps = author_steps(&delta, source, request.desired, request.context, false)?;
+            let steps = author_steps(&delta, source, request.desired, request.context, false, ids)?;
             let draft = SchemaMigrationDraft::new(id, parents, steps)?;
             build_verified_manifest(draft, (source, request.context))?
         }
@@ -235,15 +241,51 @@ pub fn generate_backfill_migration(
     graph: &MigrationHistoryGraph,
     request: &BackfillMigrationGenerationRequest<'_>,
 ) -> Result<GeneratedMigration, Diagnostic> {
-    for (id, _) in graph.manifests() {
-        if id.app_label().as_str() != request.app_label {
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_generation_foreign_app_label",
-                "history contains a migration from a different application lineage",
-            ));
-        }
+    request.plan.require_new_authoring()?;
+    let generic = MigrationGenerationRequest {
+        app_label: request.app_label,
+        base_name: request.base_name,
+        genesis_source: request.genesis_source,
+        desired: request.desired,
+        context: request.context,
+    };
+    generate_data_steps(
+        graph,
+        &generic,
+        vec![MigrationStep::backfill(
+            MigrationStepId::new("backfill")?,
+            request.plan.clone(),
+        )?],
+        ErrorCode::MIGRATION_BACKFILL_GENERATION_SCHEMA_DRIFT,
+    )
+}
+
+/// Author ordered atomic data steps against the exact committed schema head.
+pub fn generate_data_migration(
+    graph: &MigrationHistoryGraph,
+    request: &MigrationGenerationRequest<'_>,
+    steps: &[type_bridge_contract::migration_data::DataStep],
+) -> Result<GeneratedMigration, Diagnostic> {
+    if steps.is_empty() {
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_DATA_STEPS_EMPTY,
+            "data migration requires at least one step",
+        ));
     }
+    generate_data_steps(
+        graph,
+        request,
+        steps.iter().cloned().map(MigrationStep::Data).collect(),
+        ErrorCode::MIGRATION_DATA_GENERATION_SCHEMA_DRIFT,
+    )
+}
+fn generate_data_steps(
+    graph: &MigrationHistoryGraph,
+    request: &MigrationGenerationRequest<'_>,
+    steps: Vec<MigrationStep>,
+    drift_code: ErrorCode,
+) -> Result<GeneratedMigration, Diagnostic> {
+    require_app_label(graph, request.app_label)?;
     let (source, parents) = match graph.default_head()? {
         None => (request.genesis_source, Vec::new()),
         Some(head) => (
@@ -258,10 +300,9 @@ pub fn generate_backfill_migration(
     let desired_state =
         managed_schema_state(request.desired, request.context).map_err(delta_diagnostic)?;
     if source_state != desired_state {
-        return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_backfill_generation_schema_drift",
-            "backfill authoring requires current Split-YAML to equal the committed head",
+        return Err(Diagnostic::new(
+            drift_code,
+            "data authoring requires current Split-YAML to equal the committed head",
         ));
     }
 
@@ -270,20 +311,33 @@ pub fn generate_backfill_migration(
         allocate_migration_name(graph, request.base_name),
     )?;
     if graph.manifest(&id).is_some() {
-        return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_generation_duplicate_name",
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_GENERATION_DUPLICATE_NAME,
             "allocated migration identity already exists in verified history",
         ));
     }
-    let step = MigrationStep::backfill(MigrationStepId::new("backfill")?, request.plan.clone())?;
-    let draft = SchemaMigrationDraft::new(id, parents, vec![step])?;
+    let draft = SchemaMigrationDraft::new(id, parents, steps)?;
     let manifest = build_verified_manifest(draft, (source, request.context))?;
     let canonical_bytes = encode_verified_manifest(&manifest)?;
     Ok(GeneratedMigration {
         manifest,
         canonical_bytes,
     })
+}
+
+/// Refuse a history holding a migration of another application lineage
+/// (`migration_generation_foreign_app_label`).
+pub fn require_app_label(graph: &MigrationHistoryGraph, app_label: &str) -> Result<(), Diagnostic> {
+    if graph
+        .manifests()
+        .any(|(id, _)| id.app_label().as_str() != app_label)
+    {
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_GENERATION_FOREIGN_APP_LABEL,
+            "history contains a migration from a different application lineage",
+        ));
+    }
+    Ok(())
 }
 
 /// Render the review-only TypeQL preview of a verified manifest.
@@ -306,6 +360,42 @@ pub fn render_migration_preview(
     let mut pending = Vec::new();
     let mut queries = Vec::new();
     for step in manifest.steps() {
+        if let Some((_, plan)) = step.as_backfill() {
+            // The review artifact binds the complete plan, not a mutable source
+            // intent filename which is absent from canonical history.
+            let bytes = type_bridge_contract::codec::to_canonical_json(plan)?;
+            queries.push(format!(
+                "-- binding-neutral backfill migration: {}/{}\n-- canonical backfill plan: {}",
+                manifest.id().app_label().as_str(),
+                manifest.id().name().as_str(),
+                String::from_utf8_lossy(&bytes)
+            ));
+            continue;
+        }
+        if let Some(data) = step.as_data() {
+            let reverse = if data.reverse().is_some() {
+                "reverse declared"
+            } else {
+                "IRREVERSIBLE: no reverse declared"
+            };
+            queries.push(format!(
+                "-- atomic data step {} ({reverse})",
+                data.id().as_str()
+            ));
+            match data.forward() {
+                type_bridge_contract::migration_data::DataProgram::Typeql { text } => {
+                    queries.push(text.clone())
+                }
+                type_bridge_contract::migration_data::DataProgram::User { step_id } => queries
+                    .push(format!(
+                        "-- registered SDK callback: {} (code is not in the manifest)",
+                        step_id.as_str()
+                    )),
+                type_bridge_contract::migration_data::DataProgram::Plan { .. } => queries
+                    .push("-- canonical query-plan v3 bytes are embedded in the manifest".into()),
+            }
+            continue;
+        }
         let Some(schema_step) = step.as_schema_delta() else {
             pending.push(step);
             continue;
@@ -364,7 +454,9 @@ pub fn try_acquire_migration_authoring_lock(
 /// cannot accidentally validate one history and publish into another. An
 /// existing manifest is a conflict, never an overwrite. Both files are
 /// written completely to confined, flushed temporaries and published with
-/// no-replace links, preview first and authority manifest last.
+/// no-replace links, preview first and authority manifest last. When a
+/// directory sync after the links fails, both published files are withdrawn;
+/// one that cannot be removed is named in the error's `leftover` detail.
 pub fn write_generated_migration_under_lock(
     lock: &MigrationAuthoringLock<'_>,
     generated: &GeneratedMigration,
@@ -442,14 +534,32 @@ pub fn write_generated_migration_under_lock(
             write_failed("manifest publication link", &error)
         });
     }
-    if let Err(error) = sync_authoring_directory(directory) {
-        let _ = directory.remove_file(manifest_temp.as_ref());
-        let _ = directory.remove_file(preview_temp.as_ref());
-        return Err(error);
-    }
+    // A failed sync after the links withdraws what this call published, so
+    // an error never leaves a manifest behind unnamed.
+    let withdraw = |error: Diagnostic| {
+        let leftover = std::iter::once(&manifest_name)
+            .chain(published_preview.then_some(&preview_name))
+            .filter(|name| {
+                directory
+                    .remove_file(name.as_ref())
+                    .is_err_and(|removal| removal.kind() != std::io::ErrorKind::NotFound)
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        // Best effort: the error already reports the failed sync.
+        let _ = sync_authoring_directory(directory);
+        if leftover.is_empty() {
+            error
+        } else {
+            error.with_detail("leftover", leftover)
+        }
+    };
+    let synced = sync_authoring_directory(directory);
     let _ = directory.remove_file(manifest_temp.as_ref());
     let _ = directory.remove_file(preview_temp.as_ref());
-    sync_authoring_directory(directory)?;
+    synced
+        .and_then(|()| sync_authoring_directory(directory))
+        .map_err(withdraw)?;
     Ok(PathBuf::from(manifest_name))
 }
 
@@ -515,15 +625,25 @@ fn publish_no_replace(
 }
 
 fn sync_authoring_directory(directory: &MigrationDirectory) -> Result<(), Diagnostic> {
+    #[cfg(test)]
+    if tests::FAILING_SYNC.with(|countdown| {
+        let left = countdown.get();
+        countdown.set(left.saturating_sub(1));
+        left == 1
+    }) {
+        return Err(write_failed(
+            "directory sync",
+            &std::io::Error::other("injected"),
+        ));
+    }
     directory
         .sync_all()
         .map_err(|error| write_failed("directory sync", &error))
 }
 
 fn write_conflict() -> Diagnostic {
-    failure(
-        DiagnosticCategory::InvalidContract,
-        "migration_generation_write_conflict",
+    Diagnostic::new(
+        ErrorCode::MIGRATION_GENERATION_WRITE_CONFLICT,
         "generated migration file already exists in the target directory",
     )
 }
@@ -533,9 +653,8 @@ fn write_conflict() -> Diagnostic {
 /// permissions, exhaustion, and platform quirks without tracing the
 /// filesystem calls.
 fn write_failed(operation: &'static str, error: &std::io::Error) -> Diagnostic {
-    failure(
-        DiagnosticCategory::Integrity,
-        "migration_generation_write_failed",
+    Diagnostic::new(
+        ErrorCode::MIGRATION_GENERATION_WRITE_FAILED,
         format!("generated migration file could not be created: {operation}: {error}"),
     )
 }
@@ -546,13 +665,25 @@ fn write_failed(operation: &'static str, error: &std::io::Error) -> Diagnostic {
 /// order; names without a numeric prefix simply do not participate.
 #[must_use]
 pub fn allocate_migration_name(graph: &MigrationHistoryGraph, base_name: &str) -> String {
-    let next = graph
+    format!("{:04}_{base_name}", next_ordinal(graph))
+}
+
+/// Return one more than the largest leading ordinal in the history.
+pub(crate) fn next_ordinal(graph: &MigrationHistoryGraph) -> u64 {
+    graph
         .manifests()
         .filter_map(|(id, _)| leading_ordinal(id.name().as_str()))
         .max()
         .unwrap_or(0)
-        .saturating_add(1);
-    format!("{next:04}_{base_name}")
+        .saturating_add(1)
+}
+
+/// Return a migration name without its `digits_` ordinal prefix.
+pub(crate) fn unnumbered_name(name: &str) -> &str {
+    match name.split_once('_') {
+        Some((_, rest)) if leading_ordinal(name).is_some() && !rest.is_empty() => rest,
+        _ => name,
+    }
 }
 
 fn leading_ordinal(name: &str) -> Option<u64> {
@@ -563,13 +694,60 @@ fn leading_ordinal(name: &str) -> Option<u64> {
     digits.parse().ok()
 }
 
-/// Author verifier-derived assertion steps followed by the single delta step.
+/// Author `source` -> `target` as the steps `make` would: verifier-derived
+/// assertions, then one delta with its reverse when the verifier accepts it as
+/// a rollback. `None` when both reach one managed state. The delta is named
+/// `delta_id` and its assertions `<delta_id>-assert-<operation>-<n>`. Returns
+/// the steps with the schema they reach.
+pub(crate) fn author_delta_segment(
+    source: &DeclaredSchema,
+    target: &DeclaredSchema,
+    context: &ManagedDeltaContext,
+    delta_id: &str,
+) -> Result<Option<(Vec<MigrationStep>, DeclaredSchema)>, Diagnostic> {
+    if managed_schema_state(source, context).map_err(delta_diagnostic)?
+        == managed_schema_state(target, context).map_err(delta_diagnostic)?
+    {
+        return Ok(None);
+    }
+    let delta = diff_managed(source, target, context).map_err(delta_diagnostic)?;
+    let prefix = format!("{delta_id}-");
+    let ids = (delta_id, prefix.as_str());
+    let steps = author_steps(&delta, source, target, context, true, ids)?;
+    let (steps, verified) = match verify_steps(steps.clone(), source, context) {
+        Ok(verified) => (steps, verified),
+        Err(diagnostic) if REVERSE_REJECTION_CODES.contains(&diagnostic.code().as_str()) => {
+            let steps = author_steps(&delta, source, target, context, false, ids)?;
+            let verified = verify_steps(steps.clone(), source, context)?;
+            (steps, verified)
+        }
+        Err(diagnostic) => return Err(diagnostic),
+    };
+    Ok(Some((steps, verified.target_schema().clone())))
+}
+
+/// Replay `steps` from `source` as one parentless manifest would.
+pub(crate) fn verify_steps(
+    steps: Vec<MigrationStep>,
+    source: &DeclaredSchema,
+    context: &ManagedDeltaContext,
+) -> Result<VerifiedSchemaMigrationManifest, Diagnostic> {
+    let probe = MigrationId::new("probe", "probe")?;
+    build_verified_manifest(
+        SchemaMigrationDraft::new(probe, Vec::new(), steps)?,
+        (source, context),
+    )
+}
+
+/// Author verifier-derived assertion steps followed by the single delta step,
+/// named by `(delta id, assertion id prefix)`.
 fn author_steps(
     delta: &SchemaDelta,
     source: &DeclaredSchema,
     target: &DeclaredSchema,
     context: &ManagedDeltaContext,
     with_reverse: bool,
+    (delta_id, assertion_prefix): (&str, &str),
 ) -> Result<Vec<MigrationStep>, Diagnostic> {
     let safety_profile = SafetyDerivationProfile::new(
         SemanticProfileBinding::resolve(context.semantic_profile().clone())?,
@@ -581,9 +759,8 @@ fn author_steps(
             .next()
             .map(|diagnostic| diagnostic.diagnostic().clone())
             .unwrap_or_else(|| {
-                failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_generation_resolution_failed",
+                Diagnostic::new(
+                    ErrorCode::MIGRATION_GENERATION_RESOLUTION_FAILED,
                     "assertion source resolution failed without a diagnostic",
                 )
             })
@@ -617,7 +794,7 @@ fn author_steps(
                 StructuralLimits::CANONICAL,
             )?;
             steps.push(MigrationStep::assertion(
-                MigrationStepId::new(format!("assert-{ordinal}-{index}"))?,
+                MigrationStepId::new(format!("{assertion_prefix}assert-{ordinal}-{index}"))?,
                 validated.plan().clone(),
                 AssertionExpectation::NoRows,
             )?);
@@ -629,21 +806,81 @@ fn author_steps(
         None
     };
     steps.push(MigrationStep::from(SchemaDeltaStep::new(
-        MigrationStepId::new("schema-delta")?,
+        MigrationStepId::new(delta_id)?,
         delta.clone(),
         reverse,
     )?));
     Ok(steps)
 }
 
-fn failure(
-    category: DiagnosticCategory,
-    code: &'static str,
-    message: impl Into<String>,
-) -> Diagnostic {
-    Diagnostic::new(
-        category,
-        DiagnosticCode::new(code).expect("static generation diagnostic code is canonical"),
-        message,
-    )
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use type_bridge_contract::capability::CapabilitySet;
+    use type_bridge_contract::codec::FormatVersion;
+    use type_bridge_contract::fingerprint::SemanticProfileId;
+    use type_bridge_contract::managed_scope::ManagedScopeId;
+    use type_bridge_contract::schema::{DocumentId, SourcedSchemaFact};
+
+    use super::*;
+
+    thread_local! {
+        /// Fail the n-th directory sync of this thread (1-based); 0 never.
+        pub(super) static FAILING_SYNC: Cell<usize> = const { Cell::new(0) };
+    }
+
+    #[test]
+    fn a_failed_sync_after_the_links_withdraws_both_files() {
+        let context = ManagedDeltaContext::new(
+            ManagedScopeId::new("example").unwrap(),
+            SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
+            crate::migration_runtime_capability_vocabulary().unwrap(),
+        );
+        let genesis = DeclaredSchema::from_facts(
+            FormatVersion::V1,
+            CapabilitySet::new(),
+            Vec::<SourcedSchemaFact>::new(),
+        )
+        .unwrap();
+        let desired = type_bridge_schema_compat::typeql_to_declared(
+            DocumentId::new("sync.tql").unwrap(),
+            "define entity person;",
+        )
+        .unwrap();
+        let graph = MigrationHistoryGraph::from_verified(Vec::new()).unwrap();
+        let MigrationGenerationOutcome::Generated(generated) = generate_next_migration(
+            &graph,
+            &MigrationGenerationRequest {
+                app_label: "example",
+                base_name: "person",
+                genesis_source: &genesis,
+                desired: &desired,
+                context: &context,
+            },
+        )
+        .unwrap() else {
+            panic!("the schema changes");
+        };
+        // The first sync follows the links; the second, the temporaries' removal.
+        for failing in [1, 2] {
+            let root = tempfile::tempdir().unwrap();
+            let directory = MigrationDirectory::open_ambient(root.path()).unwrap();
+            let lock = try_acquire_migration_authoring_lock(&directory).unwrap();
+            FAILING_SYNC.with(|countdown| countdown.set(failing));
+            let error = write_generated_migration_under_lock(&lock, &generated, "-- preview\n")
+                .expect_err("the injected sync fails");
+            assert_eq!(error.code().as_str(), "migration_generation_write_failed");
+            assert!(!error.details().contains_key("leftover"), "{error}");
+            for name in [generated.file_name(), generated.preview_file_name()] {
+                assert!(!root.path().join(&name).exists(), "{failing}: {name}");
+            }
+            let temporaries = std::fs::read_dir(root.path())
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .filter(|name| name.ends_with(".tmp"))
+                .collect::<Vec<_>>();
+            assert!(temporaries.is_empty(), "{temporaries:?}");
+        }
+    }
 }

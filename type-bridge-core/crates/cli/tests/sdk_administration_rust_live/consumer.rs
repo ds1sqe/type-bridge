@@ -9,13 +9,14 @@ async fn fixture_runtime() -> TypeDBRuntime {
         &env::var("TYPEDB_ADDRESS").unwrap_or_else(|_| "127.0.0.1:1729".to_owned()),
         &env::var("TYPEDB_USERNAME").unwrap_or_else(|_| "admin".to_owned()),
         &env::var("TYPEDB_PASSWORD").unwrap_or_else(|_| "password".to_owned()),
-        ConnectOptions {
-            http_port: env::var("TYPEDB_HTTP_PORT")
+        {
+let mut options = ConnectOptions::default();
+options.http_port = env::var("TYPEDB_HTTP_PORT")
                 .unwrap_or_else(|_| "8000".to_owned())
                 .parse()
-                .expect("HTTP port is valid"),
-            ..ConnectOptions::default()
-        },
+                .expect("HTTP port is valid");
+options
+},
     )
     .await
     .expect("fixture runtime connects")
@@ -50,13 +51,10 @@ async fn fixture_count(runtime: &TypeDBRuntime, database: &str, query: &str) -> 
     count
 }
 
-#[tokio::main]
-async fn main() {
-    let database_name =
-        env::var("TYPE_BRIDGE_SDK_ADMINISTRATION_DATABASE").expect("isolated database name is provided");
+async fn connect(database_name: &str) -> type_bridge::Database<type_bridge_generated_schema::AppSchema> {
     let options = type_bridge::ConnectionOptions::new(
         env::var("TYPEDB_ADDRESS").unwrap_or_else(|_| "127.0.0.1:1729".to_owned()),
-        database_name.clone(),
+        database_name.to_owned(),
     )
     .credentials(
         env::var("TYPEDB_USERNAME").unwrap_or_else(|_| "admin".to_owned()),
@@ -68,11 +66,128 @@ async fn main() {
             .parse()
             .expect("HTTP port is valid"),
     );
-    let database = type_bridge::Database::connect(options)
+    type_bridge::Database::connect(options)
         .await
         .expect("exact TypeDB server connects")
         .with_schema(SCHEMA)
-        .expect("generated schema authority binds");
+        .expect("generated schema authority binds")
+}
+
+/// Apply the merged history's south branch, then its arm and join.
+async fn merged_history() -> (serde_json::Value, bool) {
+    let bundle = std::fs::read(
+        env::var("TYPE_BRIDGE_SDK_ADMINISTRATION_MERGED_HISTORY").expect("merged history path"),
+    )
+    .expect("merged history reads");
+    let catalog = SCHEMA
+        .open_migration_catalog(&bundle)
+        .expect("merged history opens under the package authority");
+    let database = connect(
+        &env::var("TYPE_BRIDGE_SDK_ADMINISTRATION_MERGED_DATABASE").expect("merged database name"),
+    )
+    .await;
+    assert_eq!(
+        database.inspect_database_pair().await.expect("merged pair inspects"),
+        type_bridge::ManagedDatabasePairState::Absent,
+    );
+    database.create_database().await.expect("merged database creates");
+    let order = |preview: &type_bridge::MigrationPreview<_>| {
+        (0..preview.len())
+            .map(|index| {
+                let id = preview.entry(index).expect("preview entry").id().clone();
+                format!("{}/{}", id.app_label().as_str(), id.name().as_str())
+            })
+            .collect::<Vec<_>>()
+    };
+    let fresh = order(&catalog.preview_apply(Vec::new(), None).expect("fresh preview builds"));
+    let south = catalog
+        .identity("administration", "0002_south")
+        .expect("south identity constructs");
+    let preview = catalog
+        .preview_apply(Vec::new(), Some(vec![south.clone()]))
+        .expect("south preview builds");
+    preview
+        .authorize(&preview.approval_builder().finish().expect("approvals freeze"))
+        .expect("south plan authorizes")
+        .execute(&database, "administration-rust-merged-south")
+        .await
+        .expect("south branch applies");
+    let applied = catalog
+        .applied_migrations(&database)
+        .await
+        .expect("applied ledger reads");
+    let south_state = catalog.verify(&database).await.unwrap();
+    let preview = catalog
+        .preview_apply(applied.clone(), None)
+        .expect("join preview builds");
+    let join = order(&preview);
+    let report = preview
+        .authorize(&preview.approval_builder().finish().expect("approvals freeze"))
+        .expect("join plan authorizes")
+        .execute(&database, "administration-rust-merged-join")
+        .await
+        .expect("arm and join apply");
+    assert!(catalog.verify(&database).await.unwrap().is_clean());
+    let joined = catalog.applied_migrations(&database).await.expect("joined ledger reads");
+    let remaining = catalog
+        .preview_apply(joined.clone(), None)
+        .expect("remaining preview builds")
+        .len();
+    let sync = catalog.identity("administration", "0003_sync").unwrap();
+    let rollback = catalog
+        .preview_rollback(joined, vec![sync.clone()])
+        .expect("join-only rollback previews");
+    rollback
+        .authorize(&rollback.approval_builder().finish().unwrap())
+        .expect("join rollback authorizes")
+        .execute(&database, "administration-rust-join-only-rollback")
+        .await
+        .expect("join rolls back");
+    let on_arm = catalog.applied_migrations(&database).await.expect("rolled-back ledger reads");
+    let arm = catalog.identity("administration", "0003_sync-arm-2").unwrap();
+    assert!(on_arm.contains(&arm) && !on_arm.contains(&sync));
+    let noop = catalog
+        .preview_apply(on_arm.clone(), Some(vec![south]))
+        .expect("applied south head previews");
+    assert!(noop.is_empty());
+    let authorized = noop.authorize(&noop.approval_builder().finish().unwrap())
+        .expect("the no-op authorizes with the arm at the frontier");
+    assert!(authorized.execution_authorized());
+    let undo_arm = catalog.preview_rollback(on_arm, [arm]).unwrap();
+    let mut approvals = undo_arm.approval_builder();
+    approvals.approve(0).unwrap();
+    undo_arm.authorize(&approvals.finish().unwrap()).unwrap()
+        .execute(&database, "administration-rust-arm-rollback").await.unwrap();
+    assert_eq!(catalog.applied_migrations(&database).await.unwrap(), applied);
+    assert_eq!(catalog.verify(&database).await.unwrap(), south_state);
+    database
+        .plan_database_delete()
+        .await
+        .expect("merged deletion is admitted")
+        .execute()
+        .await
+        .expect("merged deletion executes");
+    let absent = database.inspect_database_pair().await.expect("merged pair inspects")
+        == type_bridge::ManagedDatabasePairState::Absent;
+    database.close().expect("merged database closes");
+    (
+        json!({
+            "catalog_entries": catalog.len(),
+            "catalog_fingerprint": catalog.fingerprint().digest().to_hex(),
+            "fresh_order": fresh,
+            "join_order": join,
+            "join_status": format!("{:?}", report.status()).to_lowercase(),
+            "remaining": remaining,
+        }),
+        absent,
+    )
+}
+
+#[tokio::main]
+async fn main() {
+    let database_name =
+        env::var("TYPE_BRIDGE_SDK_ADMINISTRATION_DATABASE").expect("isolated database name is provided");
+    let database = connect(&database_name).await;
     assert_eq!(
         database
             .inspect_database_pair()
@@ -322,6 +437,7 @@ async fn main() {
         .execute(&database, "administration-rust-backfill-reapply")
         .await
         .expect("retired backfill reapplies");
+    let (merged, merged_absent) = merged_history().await;
 
     let deletion = database
         .plan_database_delete()
@@ -368,28 +484,28 @@ async fn main() {
                 }
             },
             "cancellation": {
-                "code": cancelled.code(),
+                "code": cancelled.code().as_str(),
                 "category": cancelled.category().as_str(),
                 "before_effect": true
             },
             "resource_limits": {
-                "code": limited.code(),
+                "code": limited.code().as_str(),
                 "category": limited.category().as_str(),
                 "bounded": true
             },
             "migration_probe": {
                 "initial_status": format!("{:?}", initial_report.status()).to_lowercase(),
-                "conflict_code": conflict.code(),
+                "conflict_code": conflict.code().as_str(),
                 "conflict_visible_destination_count": conflict_visible_destination_count,
                 "forward_changed": forward.changed(),
                 "forward_transaction_groups": forward.transaction_groups(),
                 "equal_copy_count": equal_copy_count,
                 "retry_changed": retry_changed,
-                "rollback_without_approval_code": rollback_without_approval.code(),
+                "rollback_without_approval_code": rollback_without_approval.code().as_str(),
                 "reverse_changed": reverse.changed(),
                 "remaining_destination_count": remaining_destination_count,
                 "rollback_status": format!("{:?}", rollback_report.status()).to_lowercase(),
-                "unknown_target_code": unknown_target.code(),
+                "unknown_target_code": unknown_target.code().as_str(),
                 "repeat_rollback_status": repeat_rollback_status,
                 "reapply_status": format!("{:?}", reapply_report.status()).to_lowercase()
             },
@@ -398,12 +514,13 @@ async fn main() {
                 "catalog_fingerprint": catalog.fingerprint().digest().to_hex(),
                 "apply_order": apply_order,
                 "rollback_order": rollback_order,
-                "backfill_steps": backfill_steps
+                "backfill_steps": backfill_steps,
+                "merged_history": merged
             },
             "lifecycle": {"explicit_close": true, "repeat_close": true},
             "cleanup": {
-                "managed_database_absent": final_state == type_bridge::ManagedDatabasePairState::Absent,
-                "journal_database_absent": final_state == type_bridge::ManagedDatabasePairState::Absent
+                "managed_database_absent": final_state == type_bridge::ManagedDatabasePairState::Absent && merged_absent,
+                "journal_database_absent": final_state == type_bridge::ManagedDatabasePairState::Absent && merged_absent
             }
         })
     );

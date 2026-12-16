@@ -12,7 +12,7 @@ use type_bridge_contract::projected_record::{
 };
 use type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic;
 
-use crate::{AnswerCancellation, Error, ModelValidationPhase};
+use crate::{AnswerCancellation, Error};
 
 /// Tighten-only structural and byte ceilings for canonical codec work.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -235,5 +235,5 @@ fn limit_error(error: Diagnostic, input: bool) -> Error {
 }
 
 fn codec_error(error: SdkExecutionDiagnostic) -> Error {
-    Error::from_sdk_execution(error, ModelValidationPhase::Input)
+    Error::from_sdk(error)
 }

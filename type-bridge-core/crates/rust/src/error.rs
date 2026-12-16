@@ -1,101 +1,30 @@
-//! Error handling for the public TypeBridge client.
+//! The one TypeBridge error.
+//!
+//! Every fallible call returns [`Error`]: a code from the core code table,
+//! the code's category, a message, a typed path and details, and for a
+//! failed commit the provider outcome. Python, TypeScript and C report the
+//! same codes and categories.
 
 use std::collections::BTreeMap;
 use std::error::Error as StdError;
 use std::fmt;
 
+pub use type_bridge_contract::error_code::{CommitFailure, ErrorCategory, ErrorCode};
+use type_bridge_contract::failure::Failure;
+use type_bridge_contract::id::{TypeId, TypeKind};
+use type_bridge_contract::schema::OwnsFactId;
 use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCategory, SdkDiagnosticDetailValue, SdkDiagnosticPathSegment,
-    SdkExecutionDiagnostic, SdkProjectionEvidenceSlotPresence, SdkQueryDiagnosticCategory,
-    SdkQueryDiagnosticPathKind,
+    SdkDiagnosticDetailValue, SdkDiagnosticPathSegment, SdkExecutionDiagnostic,
+    SdkProjectionEvidenceSlotPresence, SdkQueryDiagnosticPathKind,
 };
 use type_bridge_orm::match_request::MatchError;
-use type_bridge_orm::{
-    ProjectedCrudCompatibilityCause, ProjectedCrudCompatibilityFailure,
-    ProjectedCrudCompatibilityStage,
-};
-
-use crate::hooks::{CrudOperation, ModelKind};
-
-/// Stable public classification for TypeBridge client failures.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[non_exhaustive]
-pub enum ErrorCategory {
-    /// Connection establishment or connectivity failed.
-    Connection,
-    /// Generated or installed schema authority failed verification.
-    Schema,
-    /// Generated input or provider evidence failed model validation.
-    ModelValidation,
-    /// Generated package or provider evidence failed an integrity contract.
-    Integrity,
-    /// A typed query was invalid before provider execution.
-    QueryAuthoring,
-    /// The provider failed while executing an accepted query.
-    QueryExecution,
-    /// A transaction lifecycle operation failed.
-    Transaction,
-    /// A remote envelope, reply, transport, or integrity contract failed.
-    Remote,
-    /// The selected provider or remote executor lacks a required capability.
-    Capability,
-    /// A canonical client, provider, or remote resource ceiling was exceeded.
-    ResourceLimit,
-    /// Cooperative cancellation interrupted the operation.
-    Cancelled,
-    /// A requested entity or schema element was not found.
-    NotFound,
-    /// A generated-model lifecycle hook rejected or failed an operation.
-    Lifecycle,
-    /// An underlying database operation failed outside a narrower category.
-    Database,
-    /// A client invariant failed outside the stable categories above.
-    Other,
-}
-
-impl ErrorCategory {
-    /// Return the stable language-neutral category spelling.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Connection => "connection",
-            Self::Schema => "schema",
-            Self::ModelValidation => "model_validation",
-            Self::Integrity => "integrity",
-            Self::QueryAuthoring => "query_authoring",
-            Self::QueryExecution => "query_execution",
-            Self::Transaction => "transaction",
-            Self::Remote => "remote",
-            Self::Capability => "capability",
-            Self::ResourceLimit => "resource_limit",
-            Self::Cancelled => "cancelled",
-            Self::NotFound => "not_found",
-            Self::Lifecycle => "lifecycle",
-            Self::Database => "database",
-            Self::Other => "other",
-        }
-    }
-}
-
-impl fmt::Display for ErrorCategory {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.as_str())
-    }
-}
-
-/// Stage at which generated-model evidence failed validation.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ModelValidationPhase {
-    /// Generated constructor input failed before provider execution.
-    Input,
-    /// Provider row evidence failed while hydrating a generated model.
-    Hydration,
-}
 
 /// One typed value from a structured engine or remote diagnostic.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum ErrorDetail {
+    /// One process clock and ordered execution phase timestamps.
+    ExecutionTimeline(type_bridge_contract::execution_timeline::ExecutionTimeline),
     /// Textual context.
     Text(String),
     /// A signed integer.
@@ -104,34 +33,10 @@ pub enum ErrorDetail {
     Boolean(bool),
     /// An ordered list of text values.
     TextList(Vec<String>),
-    /// The exact canonical typed-query category.
-    QueryCategory(QueryDiagnosticCategory),
     /// One bounded canonical query or contract identity.
     QueryIdentity(String),
     /// An ordered bounded list of canonical query or contract identities.
     QueryIdentityList(Vec<String>),
-}
-
-/// Stable public typed-query diagnostic categories.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[non_exhaustive]
-pub enum QueryDiagnosticCategory {
-    /// The immutable query plan is invalid.
-    InvalidPlan,
-    /// A terminal cardinality contract was not satisfied.
-    Cardinality,
-    /// The provider lacks a required query capability.
-    UnsupportedCapability,
-    /// Request-relevant schema authority changed.
-    StaleSchema,
-    /// A query resource ceiling was crossed.
-    ResourceLimit,
-    /// Cooperative cancellation interrupted execution.
-    Cancelled,
-    /// The provider failed before complete evidence was available.
-    Provider,
-    /// Result evidence did not match the validated invocation.
-    ResultDecode,
 }
 
 /// Stable structural locations within a typed query request or result.
@@ -196,939 +101,480 @@ pub enum ErrorPathSegment {
     ContractIdentity(String),
 }
 
-/// Complete typed metadata supplied by one structured engine or remote
-/// diagnostic.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ErrorDiagnostic {
+/// Where a refused generated-model value came from.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ModelValidationPhase {
+    /// The caller supplied it.
+    Input,
+    /// The database returned it.
+    Hydration,
+}
+
+/// A TypeBridge refusal or failure.
+///
+/// [`Self::category`] and [`Self::code`] are stable; [`Self::message`] is
+/// diagnostic text. [`Self::retry_safe`] is false only when a commit outcome
+/// is unknown: safe to retry does not mean likely to succeed. `Display`
+/// prints `code: message`.
+pub struct Error(Box<Inner>);
+
+/// Boxed so `Result<T, Error>` stays one pointer wide.
+struct Inner {
+    code: ErrorCode,
+    message: String,
     path: Vec<ErrorPathSegment>,
     details: BTreeMap<String, ErrorDetail>,
-}
-
-impl ErrorDiagnostic {
-    /// Return the typed diagnostic path.
-    #[must_use]
-    pub fn path(&self) -> &[ErrorPathSegment] {
-        &self.path
-    }
-
-    /// Return the deterministic typed detail map.
-    #[must_use]
-    pub fn details(&self) -> &BTreeMap<String, ErrorDetail> {
-        &self.details
-    }
-}
-
-/// Primary error type for the TypeBridge client SDK.
-#[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
-pub enum Error {
-    /// Generated-model evidence did not match the installed schema projection.
-    #[error("Model validation failed during {phase:?}: {message}")]
-    ModelValidation {
-        /// Validation stage at which the evidence failed.
-        phase: ModelValidationPhase,
-        /// Stable language-neutral failure code.
-        code: String,
-        /// Canonical path to the rejected value or model evidence.
-        path: Vec<String>,
-        /// Human-readable failure summary.
-        message: String,
-        /// Optional underlying error that caused the validation failure.
-        #[source]
-        source: Option<Box<dyn StdError + Send + Sync + 'static>>,
-    },
-
-    /// A structured engine or remote-contract failure mapped into stable
-    /// client-owned categories, codes, and paths.
-    #[error("{category} error [{code}]: {message}")]
-    Classified {
-        /// Stable public error category.
-        category: ErrorCategory,
-        /// Model-validation phase when applicable to this failure.
-        phase: Option<ModelValidationPhase>,
-        /// Stable language-neutral failure code.
-        code: String,
-        /// Canonical flattened path to the rejected contract member.
-        path: Vec<String>,
-        /// Typed engine or remote diagnostic metadata, when supplied.
-        diagnostic: Option<Box<ErrorDiagnostic>>,
-        /// Human-readable failure summary.
-        message: String,
-        /// Optional underlying error that caused the classified failure.
-        #[source]
-        source: Option<Box<dyn StdError + Send + Sync + 'static>>,
-    },
-
-    /// Schema verification or installation failed.
-    #[error("Schema verification failed: {message}")]
-    SchemaVerification {
-        /// Human-readable schema verification failure summary.
-        message: String,
-        /// Optional underlying schema decoding or installation error.
-        #[source]
-        source: Option<Box<dyn StdError + Send + Sync + 'static>>,
-    },
-
-    /// Connection to the database failed.
-    #[error("Connection error: {message}")]
-    Connection {
-        /// Human-readable connection failure summary.
-        message: String,
-        /// Optional underlying transport or provider error.
-        #[source]
-        source: Option<Box<dyn StdError + Send + Sync + 'static>>,
-    },
-
-    /// Database query or operation failed.
-    #[error("Query execution error: {message}")]
-    QueryExecution {
-        /// Human-readable query execution failure summary.
-        message: String,
-        /// Optional underlying provider or remote execution error.
-        #[source]
-        source: Option<Box<dyn StdError + Send + Sync + 'static>>,
-    },
-
-    /// Database transaction failed.
-    #[error("Transaction error: {message}")]
-    Transaction {
-        /// Human-readable transaction failure summary.
-        message: String,
-        /// Optional underlying provider transaction error.
-        #[source]
-        source: Option<Box<dyn StdError + Send + Sync + 'static>>,
-    },
-
-    /// Requested schema element or database entity was not found.
-    #[error("Entity not found: {message}")]
-    NotFound {
-        /// Human-readable description of the missing resource.
-        message: String,
-        /// Optional underlying lookup error.
-        #[source]
-        source: Option<Box<dyn StdError + Send + Sync + 'static>>,
-    },
-
-    /// Underlying database error.
-    #[error("Database error: {message}")]
-    Database {
-        /// Human-readable database failure summary.
-        message: String,
-        /// Optional underlying database driver error.
-        #[source]
-        source: Option<Box<dyn StdError + Send + Sync + 'static>>,
-    },
-
-    /// Client request or execution error.
-    #[error("Client error: {message}")]
-    Other {
-        /// Human-readable client failure summary.
-        message: String,
-        /// Optional underlying error outside the narrower variants.
-        #[source]
-        source: Option<Box<dyn StdError + Send + Sync + 'static>>,
-    },
+    failure: Option<Failure>,
+    commit_failure: Option<CommitFailure>,
+    source: Option<Box<dyn StdError + Send + Sync + 'static>>,
 }
 
 impl Error {
-    pub(crate) fn from_contract_diagnostic(
-        error: type_bridge_contract::diagnostic::Diagnostic,
-    ) -> Self {
-        use type_bridge_contract::diagnostic::DiagnosticCategory;
-
-        let category = match error.category() {
-            DiagnosticCategory::InvalidContract => ErrorCategory::Other,
-            DiagnosticCategory::UnsupportedCapability => ErrorCategory::Capability,
-            DiagnosticCategory::ResourceLimit => ErrorCategory::ResourceLimit,
-            DiagnosticCategory::Cancelled => ErrorCategory::Cancelled,
-            DiagnosticCategory::Integrity => ErrorCategory::Integrity,
-        };
-        let code = error.code().as_str().to_owned();
-        let message = error.to_string();
-        Self::classified_with_diagnostic(
-            category,
-            None,
-            code,
-            Vec::new(),
-            None,
-            message,
-            Some(Box::new(error)),
-        )
+    /// The code's category.
+    #[must_use]
+    pub fn category(&self) -> ErrorCategory {
+        self.0.code.category()
     }
 
-    #[allow(dead_code)]
-    pub(crate) fn model_validation(
-        phase: ModelValidationPhase,
-        code: impl Into<String>,
+    /// The stable code, such as [`ErrorCode::QUERY_PLAN_DURATION_RANGE`].
+    #[must_use]
+    pub const fn code(&self) -> ErrorCode {
+        self.0.code
+    }
+
+    /// Diagnostic text; a raw query's text is the provider's, verbatim.
+    #[must_use]
+    pub fn message(&self) -> &str {
+        &self.0.message
+    }
+
+    /// Where in the operation the refusal happened.
+    #[must_use]
+    pub fn path(&self) -> &[ErrorPathSegment] {
+        &self.0.path
+    }
+
+    /// Deterministic typed context, by name.
+    #[must_use]
+    pub const fn details(&self) -> &BTreeMap<String, ErrorDetail> {
+        &self.0.details
+    }
+
+    /// The value-free provider outcome of a failed query or commit.
+    #[must_use]
+    pub const fn failure(&self) -> Option<&Failure> {
+        self.0.failure.as_ref()
+    }
+
+    /// How a failed commit ended, when this error is about a commit.
+    #[must_use]
+    pub const fn commit_failure(&self) -> Option<CommitFailure> {
+        self.0.commit_failure
+    }
+
+    /// Whether repeating the whole transaction cannot duplicate a commit:
+    /// false only when a commit outcome is unknown. Deterministic
+    /// rejections fail again unchanged.
+    #[must_use]
+    pub fn retry_safe(&self) -> bool {
+        // A raw refusal after an unknown commit names that outcome in its
+        // `commit_outcome` detail without being a commit failure itself.
+        self.0.commit_failure != Some(CommitFailure::OutcomeUnknown)
+            && !matches!(self.0.details.get("commit_outcome"), Some(ErrorDetail::Text(outcome)) if outcome == "unknown")
+    }
+
+    /// One application-owned remote transport failure.
+    ///
+    /// A `code` the code table does not know is reported as
+    /// `remote_code_unknown`, with the given code in detail `remote_code`.
+    /// `commit_outcome_unknown` (a lost reply) and
+    /// `commit_definitely_aborted` (a refused commit) carry their commit
+    /// outcome.
+    #[must_use]
+    pub fn remote(
+        code: &str,
+        message: impl Into<String>,
+        source: Option<Box<dyn StdError + Send + Sync + 'static>>,
+    ) -> Self {
+        let mut details = BTreeMap::new();
+        let known = remote_code(code, &mut details);
+        let mut error = Self::coded(known, Vec::new(), message, source);
+        error.0.details = details;
+        error.0.commit_failure = match known {
+            ErrorCode::COMMIT_OUTCOME_UNKNOWN => Some(CommitFailure::OutcomeUnknown),
+            ErrorCode::COMMIT_DEFINITELY_ABORTED => Some(CommitFailure::Rejected),
+            _ => None,
+        };
+        error
+    }
+
+    /// A Rust-side refusal with its code, a flat generated path and text.
+    pub(crate) fn coded(
+        code: ErrorCode,
         path: Vec<String>,
         message: impl Into<String>,
         source: Option<Box<dyn StdError + Send + Sync + 'static>>,
     ) -> Self {
-        Self::ModelValidation {
-            phase,
-            code: code.into(),
-            path,
+        let mut typed = Vec::with_capacity(path.len());
+        for segment in &path {
+            append_generated_path_segment(&mut typed, segment);
+        }
+        Self(Box::new(Inner {
+            code,
             message: message.into(),
+            path: typed,
+            details: BTreeMap::new(),
+            failure: None,
+            commit_failure: None,
             source,
+        }))
+    }
+
+    /// A generated-model refusal. A value the database returned that breaks
+    /// an input rule is `stored_value_constraint_violation`, naming the rule.
+    /// The same refusal once more, without its source; a step's fault is
+    /// reported each time its plan is explained or staged.
+    pub(crate) fn again(&self) -> Self {
+        Self(Box::new(Inner {
+            code: self.0.code,
+            message: self.0.message.clone(),
+            path: self.0.path.clone(),
+            details: self.0.details.clone(),
+            failure: self.0.failure.clone(),
+            commit_failure: self.0.commit_failure,
+            source: None,
+        }))
+    }
+
+    /// Name the field on `owns` unless the refusal already has a path.
+    pub(crate) fn of_field(mut self, owns: &OwnsFactId) -> Self {
+        if self.0.path.is_empty() {
+            self.0.path = vec![
+                typed_sdk_path(&SdkDiagnosticPathSegment::Type(owns.owner().clone())),
+                typed_sdk_path(&SdkDiagnosticPathSegment::Field(owns.clone())),
+            ];
+        }
+        self
+    }
+
+    pub(crate) fn model_validation(
+        phase: ModelValidationPhase,
+        code: ErrorCode,
+        path: Vec<String>,
+        message: impl Into<String>,
+        source: Option<Box<dyn StdError + Send + Sync + 'static>>,
+    ) -> Self {
+        if phase == ModelValidationPhase::Hydration
+            && code.category() == ErrorCategory::InvalidInput
+        {
+            let stored = ErrorCode::STORED_VALUE_CONSTRAINT_VIOLATION;
+            let mut error = Self::coded(stored, path, stored.message(), source);
+            error
+                .0
+                .details
+                .insert("rule".into(), ErrorDetail::Text(code.as_str().to_owned()));
+            return error;
+        }
+        Self::coded(code, path, message, source)
+    }
+
+    /// The generated validators' dotted path: this error's typed path,
+    /// spelled `entity:person.person:tag[1]`.
+    pub(crate) fn generated_field_path(&self) -> String {
+        let typed: Vec<ErrorPathSegment> = match StdError::source(self)
+            .and_then(|source| source.downcast_ref::<SdkExecutionDiagnostic>())
+        {
+            Some(diagnostic) => diagnostic.path().iter().map(typed_sdk_path).collect(),
+            None => self.0.path.clone(),
+        };
+        let flat = typed.into_iter().filter_map(|segment| match segment {
+            ErrorPathSegment::Index(index) => Some(format!("[{index}]")),
+            ErrorPathSegment::Argument(name)
+            | ErrorPathSegment::Field(name)
+            | ErrorPathSegment::Identifier(name) => Some(name),
+            _ => None,
+        });
+        let mut path = String::new();
+        for segment in flat {
+            if !segment.starts_with('[') && !path.is_empty() {
+                path.push('.');
+            }
+            path.push_str(&segment);
+        }
+        path
+    }
+
+    /// The error for a core execution diagnostic, as every SDK reports it.
+    pub(crate) fn from_sdk(diagnostic: SdkExecutionDiagnostic) -> Self {
+        Self::from_sdk_with_path(diagnostic, typed_sdk_path)
+    }
+
+    /// A projected batch diagnostic; its argument segments stay arguments.
+    pub(crate) fn from_projected_batch(diagnostic: SdkExecutionDiagnostic) -> Self {
+        Self::from_sdk_with_path(diagnostic, typed_projected_batch_path)
+    }
+
+    fn from_sdk_with_path(
+        diagnostic: SdkExecutionDiagnostic,
+        path: fn(&SdkDiagnosticPathSegment) -> ErrorPathSegment,
+    ) -> Self {
+        let details: BTreeMap<String, ErrorDetail> = diagnostic
+            .error_details()
+            .map(|(name, value)| (name.as_str().to_owned(), flatten_sdk_detail(value)))
+            .collect();
+        Self(Box::new(Inner {
+            code: diagnostic.code(),
+            message: diagnostic.error_message().to_owned(),
+            path: diagnostic.path().iter().map(path).collect(),
+            details,
+            failure: diagnostic.failure().cloned(),
+            commit_failure: diagnostic.commit_failure_kind(),
+            source: Some(Box::new(diagnostic)),
+        }))
+    }
+
+    /// The error for a core contract diagnostic.
+    pub(crate) fn from_contract_diagnostic(
+        diagnostic: type_bridge_contract::diagnostic::Diagnostic,
+    ) -> Self {
+        use type_bridge_contract::diagnostic::{DiagnosticDetailValue, DiagnosticPathSegment};
+        let details: BTreeMap<String, ErrorDetail> = diagnostic
+            .details()
+            .iter()
+            .map(|(name, value)| {
+                let value = match value {
+                    DiagnosticDetailValue::Text(value) => ErrorDetail::Text(value.clone()),
+                    DiagnosticDetailValue::Long(value) => ErrorDetail::Long(*value),
+                    DiagnosticDetailValue::Boolean(value) => ErrorDetail::Boolean(*value),
+                    DiagnosticDetailValue::TextList(values) => {
+                        ErrorDetail::TextList(values.clone())
+                    }
+                };
+                (name.clone(), value)
+            })
+            .collect();
+        let path = diagnostic
+            .path()
+            .segments()
+            .iter()
+            .map(|segment| match segment {
+                DiagnosticPathSegment::Field(value) => ErrorPathSegment::Field(value.clone()),
+                DiagnosticPathSegment::Index(value) => ErrorPathSegment::Index(*value),
+                DiagnosticPathSegment::Identifier(value) => {
+                    ErrorPathSegment::Identifier(value.clone())
+                }
+            })
+            .collect();
+        Self(Box::new(Inner {
+            code: diagnostic.code(),
+            message: diagnostic.message().to_owned(),
+            path,
+            details,
+            failure: None,
+            commit_failure: None,
+            source: Some(Box::new(diagnostic)),
+        }))
+    }
+
+    /// The error for a failed raw query: TypeDB's text, verbatim; its code
+    /// as detail `provider_code`; a failed raw commit's outcome.
+    pub(crate) fn from_raw(error: type_bridge_orm::session::raw::RawQueryError) -> Self {
+        // The core's raw error form names the details; read them from it.
+        let form = error.error_json();
+        let details = form["details"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(name, detail)| {
+                let value = &detail["value"];
+                let text = || value.as_str().unwrap_or_default().to_owned();
+                let detail = match detail["kind"].as_str() {
+                    Some("count" | "byte_count") => text()
+                        .parse::<i64>()
+                        .map_or_else(|_| ErrorDetail::Text(text()), ErrorDetail::Long),
+                    Some("boolean") => ErrorDetail::Boolean(value.as_bool().unwrap_or_default()),
+                    Some("query_identity") => ErrorDetail::QueryIdentity(text()),
+                    _ => ErrorDetail::Text(text()),
+                };
+                (name.clone(), detail)
+            })
+            .collect();
+        Self(Box::new(Inner {
+            code: error.error_code(),
+            message: error.message.clone(),
+            path: Vec::new(),
+            details,
+            failure: None,
+            commit_failure: error.commit_failure(),
+            source: Some(Box::new(error)),
+        }))
+    }
+
+    /// A failed commit, naming how it ended.
+    pub(crate) fn from_commit(error: type_bridge_orm::session::staged::CommitError) -> Self {
+        let mut commit = Self::from_sdk(error.diagnostic());
+        commit.0.source = Some(Box::new(error));
+        commit
+    }
+
+    /// A staging or pending-answer refusal.
+    pub(crate) fn from_pending(error: type_bridge_orm::session::staged::PendingError) -> Self {
+        use type_bridge_orm::session::staged::PendingError;
+        match error {
+            PendingError::InvalidPlan(diagnostic) | PendingError::NotAllowedInKind(diagnostic) => {
+                Self::from_contract_diagnostic(*diagnostic)
+            }
+            error => Self::from_sdk(
+                error
+                    .sdk_diagnostic()
+                    .expect("every other pending failure has an SDK diagnostic"),
+            ),
         }
     }
 
-    pub(crate) fn classified(
-        category: ErrorCategory,
-        phase: Option<ModelValidationPhase>,
-        code: impl Into<String>,
-        path: Vec<String>,
-        message: impl Into<String>,
-        source: Option<Box<dyn StdError + Send + Sync + 'static>>,
+    pub(crate) fn from_match(error: MatchError) -> Self {
+        Self::from_sdk(type_bridge_orm::lower_match_error(&error))
+    }
+
+    /// An ORM failure of a write, a connection or a local check.
+    pub(crate) fn from_orm(error: type_bridge_orm::OrmError) -> Self {
+        use type_bridge_contract::sdk_diagnostic::SdkProviderOperation;
+        let operation = if matches!(error, type_bridge_orm::OrmError::Connection(_)) {
+            SdkProviderOperation::Connect
+        } else {
+            SdkProviderOperation::Write
+        };
+        Self::from_orm_at(error, operation)
+    }
+
+    /// An ORM failure of a provider `operation`, which names it in detail
+    /// `operation`.
+    pub(crate) fn from_orm_at(
+        error: type_bridge_orm::OrmError,
+        operation: type_bridge_contract::sdk_diagnostic::SdkProviderOperation,
     ) -> Self {
-        Self::classified_with_diagnostic(category, phase, code, path, None, message, source)
+        Self::from_sdk(type_bridge_orm::lower_execution_error(error, operation))
     }
 
     pub(crate) fn projection_evidence_rejection(
         presence: SdkProjectionEvidenceSlotPresence,
     ) -> Self {
-        let error = SdkExecutionDiagnostic::classify_detached_semantic_schema_fingerprint_rejection(
-            presence,
-        );
-        let code = error.code().as_str().to_owned();
-        let message = error.message().as_str().to_owned();
-        let path = error.path().iter().map(flatten_sdk_path).collect();
-        let diagnostic = ErrorDiagnostic {
-            path: error
-                .path()
-                .iter()
-                .map(|segment| match segment {
-                    SdkDiagnosticPathSegment::Argument(value) => {
-                        ErrorPathSegment::Argument(value.as_str().to_owned())
-                    }
-                    other => typed_sdk_path(other),
-                })
-                .collect(),
-            details: error
-                .details()
-                .iter()
-                .map(|(name, value)| (name.as_str().to_owned(), flatten_sdk_detail(value)))
-                .collect(),
-        };
-        Self::classified_with_diagnostic(
-            ErrorCategory::Integrity,
-            None,
-            code,
-            path,
-            Some(diagnostic),
-            message,
-            Some(Box::new(error)),
-        )
-    }
-
-    fn classified_with_diagnostic(
-        category: ErrorCategory,
-        phase: Option<ModelValidationPhase>,
-        code: impl Into<String>,
-        path: Vec<String>,
-        diagnostic: Option<ErrorDiagnostic>,
-        message: impl Into<String>,
-        source: Option<Box<dyn StdError + Send + Sync + 'static>>,
-    ) -> Self {
-        Self::Classified {
-            category,
-            phase,
-            code: code.into(),
-            path,
-            diagnostic: diagnostic.map(Box::new),
-            message: message.into(),
-            source,
-        }
-    }
-
-    /// Typed provider outcome carried by the canonical diagnostic source.
-    #[must_use]
-    pub fn failure(&self) -> Option<type_bridge_contract::failure::Failure> {
-        let mut source = StdError::source(self);
-        while let Some(error) = source {
-            if let Some(diagnostic) = error.downcast_ref::<SdkExecutionDiagnostic>() {
-                return diagnostic.failure().cloned();
-            }
-            if let Some(error) = error.downcast_ref::<type_bridge_orm::OrmError>() {
-                return error.failure();
-            }
-            source = error.source();
-        }
-        None
-    }
-
-    /// Construct one application-owned remote transport failure.
-    ///
-    /// Transport implementations should use a stable lowercase snake-case
-    /// code so callers can handle the failure without parsing its message.
-    #[must_use]
-    pub fn remote(
-        code: impl Into<String>,
-        message: impl Into<String>,
-        source: Option<Box<dyn StdError + Send + Sync + 'static>>,
-    ) -> Self {
-        Self::classified(
-            ErrorCategory::Remote,
-            None,
-            code,
-            Vec::new(),
-            message,
-            source,
-        )
-    }
-
-    pub(crate) fn from_match(error: MatchError, phase: ModelValidationPhase) -> Self {
-        Self::from_sdk_execution(type_bridge_orm::lower_match_error(&error), phase)
-    }
-
-    pub(crate) fn from_sdk_execution(
-        error: SdkExecutionDiagnostic,
-        model_phase: ModelValidationPhase,
-    ) -> Self {
-        let code = error.code().as_str().to_owned();
-        let message = error.message().as_str().to_owned();
-        let path = error.path().iter().map(flatten_sdk_path).collect();
-        let diagnostic_path = error.path().iter().map(typed_sdk_path).collect();
-        let details = error
-            .details()
-            .iter()
-            .map(|(name, value)| (name.as_str().to_owned(), flatten_sdk_detail(value)))
-            .collect();
-        let diagnostic = ErrorDiagnostic {
-            path: diagnostic_path,
-            details,
-        };
-        if let Some(query_category) = sdk_query_category(&error) {
-            let (category, phase) = match query_category {
-                SdkQueryDiagnosticCategory::InvalidPlan => (ErrorCategory::QueryAuthoring, None),
-                SdkQueryDiagnosticCategory::Cardinality
-                | SdkQueryDiagnosticCategory::ResultDecode => {
-                    (ErrorCategory::ModelValidation, Some(model_phase))
-                }
-                SdkQueryDiagnosticCategory::UnsupportedCapability => {
-                    (ErrorCategory::Capability, None)
-                }
-                SdkQueryDiagnosticCategory::StaleSchema => (ErrorCategory::Schema, None),
-                SdkQueryDiagnosticCategory::ResourceLimit => (ErrorCategory::ResourceLimit, None),
-                SdkQueryDiagnosticCategory::Cancelled => (ErrorCategory::Cancelled, None),
-                SdkQueryDiagnosticCategory::Provider => (ErrorCategory::QueryExecution, None),
-                _ => (ErrorCategory::Other, None),
-            };
-            return Self::classified_with_diagnostic(
-                category,
-                phase,
-                code,
-                path,
-                Some(diagnostic),
-                message,
-                Some(Box::new(error)),
-            );
-        }
-        match error.category() {
-            SdkDiagnosticCategory::InvalidInput | SdkDiagnosticCategory::Integrity => {
-                Self::ModelValidation {
-                    phase: model_phase,
-                    code,
-                    path,
-                    message,
-                    source: Some(Box::new(error)),
-                }
-            }
-            SdkDiagnosticCategory::Provider => Self::QueryExecution {
-                message,
-                source: Some(Box::new(error)),
-            },
-            SdkDiagnosticCategory::Transaction => Self::Transaction {
-                message,
-                source: Some(Box::new(error)),
-            },
-            SdkDiagnosticCategory::UnsupportedCapability => Self::classified_with_diagnostic(
-                ErrorCategory::Capability,
-                None,
-                code,
-                path,
-                Some(diagnostic),
-                message,
-                Some(Box::new(error)),
+        Self::from_projected_batch(
+            SdkExecutionDiagnostic::classify_detached_semantic_schema_fingerprint_rejection(
+                presence,
             ),
-            SdkDiagnosticCategory::ResourceLimit => Self::classified_with_diagnostic(
-                ErrorCategory::ResourceLimit,
-                None,
-                code,
-                path,
-                Some(diagnostic),
-                message,
-                Some(Box::new(error)),
-            ),
-            SdkDiagnosticCategory::Cancelled => Self::classified_with_diagnostic(
-                ErrorCategory::Cancelled,
-                None,
-                code,
-                path,
-                Some(diagnostic),
-                message,
-                Some(Box::new(error)),
-            ),
-            SdkDiagnosticCategory::Internal => Self::classified_with_diagnostic(
-                ErrorCategory::Other,
-                None,
-                code,
-                path,
-                Some(diagnostic),
-                message,
-                Some(Box::new(error)),
-            ),
-            _ => Self::Other {
-                message,
-                source: Some(Box::new(error)),
-            },
-        }
-    }
-
-    #[cfg(feature = "typedb")]
-    pub(crate) fn from_direct_connection(error: SdkExecutionDiagnostic) -> Self {
-        let category = match error.category() {
-            SdkDiagnosticCategory::InvalidInput | SdkDiagnosticCategory::Provider => {
-                ErrorCategory::Connection
-            }
-            SdkDiagnosticCategory::Integrity => ErrorCategory::Integrity,
-            SdkDiagnosticCategory::UnsupportedCapability => ErrorCategory::Capability,
-            SdkDiagnosticCategory::ResourceLimit => ErrorCategory::ResourceLimit,
-            SdkDiagnosticCategory::Cancelled => ErrorCategory::Cancelled,
-            SdkDiagnosticCategory::Transaction | SdkDiagnosticCategory::Internal => {
-                ErrorCategory::Other
-            }
-            _ => ErrorCategory::Other,
-        };
-        let code = error.code().as_str().to_owned();
-        let message = error.message().as_str().to_owned();
-        let path = error.path().iter().map(flatten_sdk_path).collect();
-        let diagnostic = ErrorDiagnostic {
-            path: error.path().iter().map(typed_sdk_path).collect(),
-            details: error
-                .details()
-                .iter()
-                .map(|(name, value)| (name.as_str().to_owned(), flatten_sdk_detail(value)))
-                .collect(),
-        };
-        Self::classified_with_diagnostic(
-            category,
-            None,
-            code,
-            path,
-            Some(diagnostic),
-            message,
-            Some(Box::new(error)),
         )
-    }
-
-    pub(crate) fn from_projected_batch(
-        error: SdkExecutionDiagnostic,
-        model_phase: ModelValidationPhase,
-    ) -> Self {
-        let (category, phase) = match error.category() {
-            SdkDiagnosticCategory::InvalidInput => {
-                (ErrorCategory::ModelValidation, Some(model_phase))
-            }
-            SdkDiagnosticCategory::Integrity => (ErrorCategory::Integrity, Some(model_phase)),
-            SdkDiagnosticCategory::Provider => (ErrorCategory::QueryExecution, None),
-            SdkDiagnosticCategory::Transaction => (ErrorCategory::Transaction, None),
-            SdkDiagnosticCategory::UnsupportedCapability => (ErrorCategory::Capability, None),
-            SdkDiagnosticCategory::ResourceLimit => (ErrorCategory::ResourceLimit, None),
-            SdkDiagnosticCategory::Cancelled => (ErrorCategory::Cancelled, None),
-            SdkDiagnosticCategory::Internal => (ErrorCategory::Other, None),
-            _ => (ErrorCategory::Other, None),
-        };
-        let code = error.code().as_str().to_owned();
-        let message = error.message().as_str().to_owned();
-        let path = error.path().iter().map(flatten_sdk_path).collect();
-        let diagnostic = ErrorDiagnostic {
-            path: error
-                .path()
-                .iter()
-                .map(typed_projected_batch_path)
-                .collect(),
-            details: error
-                .details()
-                .iter()
-                .map(|(name, value)| (name.as_str().to_owned(), flatten_sdk_detail(value)))
-                .collect(),
-        };
-        Self::classified_with_diagnostic(
-            category,
-            phase,
-            code,
-            path,
-            Some(diagnostic),
-            message,
-            Some(Box::new(error)),
-        )
-    }
-
-    pub(crate) fn with_projected_batch_row(self, ordinal: u64) -> Self {
-        let row_path = [
-            ErrorPathSegment::Argument("rows".to_owned()),
-            ErrorPathSegment::Index(ordinal),
-        ];
-        match self {
-            Self::ModelValidation {
-                phase,
-                code,
-                mut path,
-                message,
-                source,
-            } => {
-                let mut typed_path = Vec::with_capacity(path.len().saturating_add(2));
-                typed_path.extend(row_path);
-                for segment in &path {
-                    append_generated_path_segment(&mut typed_path, segment);
-                }
-                path.insert(0, format!("[{ordinal}]"));
-                path.insert(0, "rows".to_owned());
-                Self::classified_with_diagnostic(
-                    ErrorCategory::ModelValidation,
-                    Some(phase),
-                    code,
-                    path,
-                    Some(ErrorDiagnostic {
-                        path: typed_path,
-                        details: BTreeMap::new(),
-                    }),
-                    message,
-                    source,
-                )
-            }
-            Self::Classified {
-                category,
-                phase,
-                code,
-                mut path,
-                diagnostic,
-                message,
-                source,
-            } => {
-                path.insert(0, format!("[{ordinal}]"));
-                path.insert(0, "rows".to_owned());
-                let mut diagnostic = diagnostic.map_or_else(
-                    || ErrorDiagnostic {
-                        path: Vec::new(),
-                        details: BTreeMap::new(),
-                    },
-                    |diagnostic| *diagnostic,
-                );
-                diagnostic.path.splice(0..0, row_path);
-                Self::classified_with_diagnostic(
-                    category,
-                    phase,
-                    code,
-                    path,
-                    Some(diagnostic),
-                    message,
-                    source,
-                )
-            }
-            other => other,
-        }
-    }
-
-    pub(crate) fn from_projected_crud(
-        error: ProjectedCrudCompatibilityFailure,
-        kind: ModelKind,
-        operation: Option<CrudOperation>,
-    ) -> Self {
-        let (diagnostic, stage, cause) = error.into_parts();
-        let code = diagnostic.code().as_str();
-
-        if code == "mutation_rehydration_missing" {
-            let message = match (kind, operation) {
-                (ModelKind::Entity, Some(CrudOperation::Update)) => {
-                    "updated entity was not returned"
-                }
-                (ModelKind::Entity, _) => "written entity was not returned",
-                (ModelKind::Relation, _) => "written relation was not returned",
-            };
-            return Self::model_validation(
-                ModelValidationPhase::Hydration,
-                "missing_post_write_row",
-                vec!["iid".into()],
-                message,
-                None,
-            );
-        }
-        if code == "relation_hydration_ambiguous" {
-            return Self::model_validation(
-                ModelValidationPhase::Hydration,
-                "ambiguous_provider_row",
-                vec!["iid".into()],
-                "provider returned multiple coalesced rows for one exact IID",
-                None,
-            );
-        }
-        if code == "hydrated_type_mismatch" {
-            let message = match kind {
-                ModelKind::Entity => "provider entity row has the wrong exact concrete type",
-                ModelKind::Relation => "provider relation row has the wrong exact concrete type",
-            };
-            return Self::model_validation(
-                ModelValidationPhase::Hydration,
-                "wrong_concrete_type",
-                vec!["type".into()],
-                message,
-                None,
-            );
-        }
-        if code == "hydrated_iid_missing" {
-            let message = match kind {
-                ModelKind::Entity => "provider entity row omitted its IID",
-                ModelKind::Relation => "provider relation row omitted its IID",
-            };
-            return Self::model_validation(
-                ModelValidationPhase::Hydration,
-                "missing_iid",
-                vec!["iid".into()],
-                message,
-                None,
-            );
-        }
-        if code == "hydrated_iid_mismatch" {
-            let message = match kind {
-                ModelKind::Entity => "provider entity row contains a noncanonical IID",
-                ModelKind::Relation => "provider relation row contains a noncanonical IID",
-            };
-            return Self::model_validation(
-                ModelValidationPhase::Hydration,
-                "noncanonical_iid",
-                vec!["iid".into()],
-                message,
-                None,
-            );
-        }
-        if kind == ModelKind::Relation
-            && code == "noncanonical_iid"
-            && diagnostic
-                .path()
-                .iter()
-                .any(|segment| matches!(segment, SdkDiagnosticPathSegment::Role(_)))
-        {
-            return Self::model_validation(
-                ModelValidationPhase::Input,
-                "noncanonical_player_iid",
-                projected_role_path(&diagnostic, "iid"),
-                "relation reference IID must be canonical",
-                None,
-            );
-        }
-        if kind == ModelKind::Relation
-            && diagnostic
-                .path()
-                .iter()
-                .any(|segment| matches!(segment, SdkDiagnosticPathSegment::Role(_)))
-            && matches!(
-                cause.as_ref(),
-                Some(ProjectedCrudCompatibilityCause::Orm(
-                    type_bridge_orm::OrmError::Hydration { .. }
-                ))
-            )
-        {
-            return Self::model_validation(
-                ModelValidationPhase::Hydration,
-                "invalid_player_attributes",
-                projected_role_path(&diagnostic, "attributes"),
-                "provider role player attributes are outside the projected descriptor",
-                cause.and_then(projected_cause_source),
-            );
-        }
-        if kind == ModelKind::Relation
-            && code == "runtime_projection_mismatch"
-            && diagnostic
-                .path()
-                .iter()
-                .any(|segment| matches!(segment, SdkDiagnosticPathSegment::Role(_)))
-        {
-            return Self::model_validation(
-                ModelValidationPhase::Hydration,
-                "invalid_player_attributes",
-                projected_role_path(&diagnostic, "attributes"),
-                "provider role player attributes are outside the projected descriptor",
-                cause.and_then(projected_cause_source),
-            );
-        }
-        if kind == ModelKind::Relation {
-            let mapped = match code {
-                "hydrated_player_iid_missing" => Some((
-                    "missing_player_iid",
-                    "iid",
-                    "provider role player omitted its IID",
-                )),
-                "hydrated_player_iid_invalid" => Some((
-                    "noncanonical_player_iid",
-                    "iid",
-                    "provider role player contains a noncanonical IID",
-                )),
-                "hydrated_player_type_missing" => Some((
-                    "missing_player_type",
-                    "type",
-                    "provider role player omitted its concrete type",
-                )),
-                "hydrated_role_player_not_accepted" => Some((
-                    "player_not_allowed",
-                    "type",
-                    "provider role player type is outside the role",
-                )),
-                "projected_player_type_ambiguous" => Some((
-                    "invalid_installed_projection",
-                    "type",
-                    "projected player authority is ambiguous",
-                )),
-                _ => None,
-            };
-            if let Some((legacy_code, suffix, message)) = mapped {
-                return Self::model_validation(
-                    ModelValidationPhase::Hydration,
-                    legacy_code,
-                    projected_role_path(&diagnostic, suffix),
-                    message,
-                    None,
-                );
-            }
-        }
-
-        if let Some(cause) = cause {
-            return match cause {
-                ProjectedCrudCompatibilityCause::Orm(error) => {
-                    if stage == ProjectedCrudCompatibilityStage::Hydration {
-                        Self::from_orm_hydration(error)
-                    } else {
-                        Self::from_orm(error)
-                    }
-                }
-                ProjectedCrudCompatibilityCause::Commit(error) => {
-                    Self::from_orm(error.into_orm_error())
-                }
-            };
-        }
-        Self::from_sdk_execution(
-            diagnostic,
-            if stage == ProjectedCrudCompatibilityStage::Hydration {
-                ModelValidationPhase::Hydration
-            } else {
-                ModelValidationPhase::Input
-            },
-        )
-    }
-
-    pub(crate) fn from_hook(error: crate::hooks::HookError) -> Self {
-        let code = match error {
-            crate::hooks::HookError::Rejected { .. } => "lifecycle_hook_rejected",
-            crate::hooks::HookError::Internal { .. } => "lifecycle_hook_failed",
-        };
-        Self::classified(
-            ErrorCategory::Lifecycle,
-            None,
-            code,
-            Vec::new(),
-            error.to_string(),
-            Some(Box::new(error)),
-        )
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn from_orm(err: type_bridge_orm::OrmError) -> Self {
-        // Typed provider failures stay in their released variants; the
-        // retained OrmError source still answers `Error::failure()`.
-        match err {
-            type_bridge_orm::OrmError::Match(error) => {
-                Self::from_match(error, ModelValidationPhase::Input)
-            }
-            error @ type_bridge_orm::OrmError::Connection(_) => Self::Connection {
-                message: error.to_string(),
-                source: Some(Box::new(error)),
-            },
-            error @ type_bridge_orm::OrmError::QueryExecution(_) => Self::QueryExecution {
-                message: error.to_string(),
-                source: Some(Box::new(error)),
-            },
-            error @ type_bridge_orm::OrmError::Transaction(_) => Self::Transaction {
-                message: error.to_string(),
-                source: Some(Box::new(error)),
-            },
-            error @ type_bridge_orm::OrmError::NotFound(_) => Self::NotFound {
-                message: error.to_string(),
-                source: Some(Box::new(error)),
-            },
-            error @ type_bridge_orm::OrmError::Hydration { .. } => Self::ModelValidation {
-                phase: ModelValidationPhase::Hydration,
-                code: "invalid_provider_evidence".into(),
-                path: vec![],
-                message: error.to_string(),
-                source: Some(Box::new(error)),
-            },
-            error => Self::Database {
-                message: error.to_string(),
-                source: Some(Box::new(error)),
-            },
-        }
-    }
-
-    pub(crate) fn from_orm_hydration(err: type_bridge_orm::OrmError) -> Self {
-        match err {
-            type_bridge_orm::OrmError::Match(error) => {
-                Self::from_match(error, ModelValidationPhase::Hydration)
-            }
-            error => Self::from_orm(error),
-        }
-    }
-
-    /// Return the stable public failure category.
-    #[must_use]
-    pub const fn category(&self) -> ErrorCategory {
-        match self {
-            Self::ModelValidation { .. } => ErrorCategory::ModelValidation,
-            Self::Classified { category, .. } => *category,
-            Self::SchemaVerification { .. } => ErrorCategory::Schema,
-            Self::Connection { .. } => ErrorCategory::Connection,
-            Self::QueryExecution { .. } => ErrorCategory::QueryExecution,
-            Self::Transaction { .. } => ErrorCategory::Transaction,
-            Self::NotFound { .. } => ErrorCategory::NotFound,
-            Self::Database { .. } => ErrorCategory::Database,
-            Self::Other { .. } => ErrorCategory::Other,
-        }
-    }
-
-    /// Return the exact common SDK diagnostic category, when this error
-    /// directly retains one.
-    ///
-    /// This is an additive, lossless view for generated manager and projected
-    /// batch diagnostics. [`Self::category`] remains the released Rust
-    /// compatibility classification and may intentionally map SDK
-    /// `invalid_input` to [`ErrorCategory::ModelValidation`].
-    #[must_use]
-    pub fn sdk_category(&self) -> Option<&'static str> {
-        StdError::source(self)
-            .and_then(|source| source.downcast_ref::<SdkExecutionDiagnostic>())
-            .map(|diagnostic| diagnostic.category().as_str())
-    }
-
-    /// Return the error message string.
-    #[must_use]
-    pub fn message(&self) -> &str {
-        match self {
-            Self::ModelValidation { message, .. }
-            | Self::Classified { message, .. }
-            | Self::SchemaVerification { message, .. }
-            | Self::Connection { message, .. }
-            | Self::QueryExecution { message, .. }
-            | Self::Transaction { message, .. }
-            | Self::NotFound { message, .. }
-            | Self::Database { message, .. }
-            | Self::Other { message, .. } => message,
-        }
-    }
-
-    /// Return the stable machine-readable failure code, when available.
-    #[must_use]
-    pub fn code(&self) -> Option<&str> {
-        match self {
-            Self::ModelValidation { code, .. } | Self::Classified { code, .. } => Some(code),
-            _ => None,
-        }
-    }
-
-    /// Return the owned structured diagnostic path, when available.
-    #[must_use]
-    pub fn path(&self) -> Option<&[String]> {
-        match self {
-            Self::ModelValidation { path, .. } | Self::Classified { path, .. } => Some(path),
-            _ => None,
-        }
-    }
-
-    /// Return the typed diagnostic path, when the source supplied one.
-    ///
-    /// [`Self::path`] remains available as the compatibility-oriented textual
-    /// projection of the same path.
-    #[must_use]
-    pub fn diagnostic_path(&self) -> Option<&[ErrorPathSegment]> {
-        match self {
-            Self::Classified { diagnostic, .. } => diagnostic.as_deref().map(ErrorDiagnostic::path),
-            _ => None,
-        }
-    }
-
-    /// Return deterministic typed diagnostic details, when available.
-    #[must_use]
-    pub fn details(&self) -> Option<&BTreeMap<String, ErrorDetail>> {
-        match self {
-            Self::Classified { diagnostic, .. } => {
-                diagnostic.as_deref().map(ErrorDiagnostic::details)
-            }
-            _ => None,
-        }
-    }
-
-    /// Return the model-validation phase, when applicable.
-    #[must_use]
-    pub const fn model_validation_phase(&self) -> Option<ModelValidationPhase> {
-        match self {
-            Self::ModelValidation { phase, .. } => Some(*phase),
-            Self::Classified { phase, .. } => *phase,
-            _ => None,
-        }
     }
 }
 
-fn flatten_sdk_path(segment: &SdkDiagnosticPathSegment) -> String {
-    match segment {
-        SdkDiagnosticPathSegment::Argument(value) => value.as_str().to_owned(),
-        SdkDiagnosticPathSegment::Index(value) => format!("[{value}]"),
-        SdkDiagnosticPathSegment::Type(_) => "type".into(),
-        SdkDiagnosticPathSegment::Field(value) => value.attribute().label().as_str().to_owned(),
-        SdkDiagnosticPathSegment::Role(value) => value.label().as_str().to_owned(),
-        SdkDiagnosticPathSegment::Query(value) => value.as_str().to_owned(),
-        SdkDiagnosticPathSegment::QueryBinding(value) => format!("binding[{value}]"),
-        SdkDiagnosticPathSegment::QueryField { owner, name } => {
-            format!("{}.{}", owner.as_str(), name.as_str())
-        }
-        SdkDiagnosticPathSegment::QueryRole { owner, name } => {
-            format!("{}.{}", owner.as_str(), name.as_str())
-        }
-        SdkDiagnosticPathSegment::QueryRoleEdge(value) => format!("role_edge[{value}]"),
-        SdkDiagnosticPathSegment::QueryOutputSlot(value) => format!("output[{value}]"),
-        SdkDiagnosticPathSegment::QueryOutputName(value)
-        | SdkDiagnosticPathSegment::ContractField(value)
-        | SdkDiagnosticPathSegment::ContractIdentity(value) => value.as_str().to_owned(),
-        _ => "diagnostic".into(),
-    }
-}
-
-fn projected_role_path(diagnostic: &SdkExecutionDiagnostic, suffix: &'static str) -> Vec<String> {
-    let role = diagnostic.path().iter().find_map(|segment| {
-        let SdkDiagnosticPathSegment::Role(role) = segment else {
-            return None;
-        };
-        Some(role.label().as_str())
-    });
-    let index = diagnostic.path().iter().find_map(|segment| {
-        let SdkDiagnosticPathSegment::Index(index) = segment else {
-            return None;
-        };
-        Some(*index)
-    });
-    let head = match (role, index) {
-        (Some(role), Some(index)) => format!("{role}[{index}]"),
-        (Some(role), None) => role.to_owned(),
-        _ => "roles".to_owned(),
+/// A generated model's validation refusal as the SDK error of `phase`.
+pub(crate) fn map_validation_error(
+    error: crate::__codegen::ValidationError,
+    phase: ModelValidationPhase,
+) -> Error {
+    let code = error.code();
+    let field = error.field();
+    let path = if field.is_empty() {
+        Vec::new()
+    } else {
+        field.split('.').map(str::to_owned).collect()
     };
-    vec![head, suffix.to_owned()]
+    let message = error.to_string();
+    Error::model_validation(phase, code, path, message, Some(Box::new(error)))
 }
 
-fn projected_cause_source(
-    cause: ProjectedCrudCompatibilityCause,
-) -> Option<Box<dyn StdError + Send + Sync + 'static>> {
-    match cause {
-        ProjectedCrudCompatibilityCause::Orm(error) => Some(Box::new(error)),
-        ProjectedCrudCompatibilityCause::Commit(error) => Some(Box::new(error)),
+#[cfg(test)]
+impl Error {
+    /// The code a validator or transport reported, in the table or not.
+    pub(crate) fn reported_code(&self) -> &str {
+        match self.0.details.get("remote_code") {
+            Some(ErrorDetail::QueryIdentity(code)) => code,
+            _ => self.0.code.as_str(),
+        }
     }
+
+    /// The refused rule: a stored value's `rule`, else the reported code.
+    pub(crate) fn rule(&self) -> &str {
+        match self.0.details.get("rule") {
+            Some(ErrorDetail::Text(rule)) => rule,
+            _ => self.reported_code(),
+        }
+    }
+}
+
+/// The table code for a `code` a server or an application transport sent;
+/// one the table lacks is `remote_code_unknown`, with the code in detail
+/// `remote_code`.
+fn remote_code(code: &str, details: &mut BTreeMap<String, ErrorDetail>) -> ErrorCode {
+    ErrorCode::find(code).unwrap_or_else(|| {
+        details.insert(
+            "remote_code".into(),
+            ErrorDetail::QueryIdentity(code.to_owned()),
+        );
+        ErrorCode::REMOTE_CODE_UNKNOWN
+    })
+}
+
+impl From<type_bridge_orm::session::staged::CommitError> for Error {
+    fn from(error: type_bridge_orm::session::staged::CommitError) -> Self {
+        Self::from_commit(error)
+    }
+}
+
+impl From<type_bridge_orm::session::staged::PendingError> for Error {
+    fn from(error: type_bridge_orm::session::staged::PendingError) -> Self {
+        Self::from_pending(error)
+    }
+}
+
+impl fmt::Debug for Error {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Error")
+            .field("category", &self.category())
+            .field("code", &self.0.code)
+            .field("message", &self.0.message)
+            .field("path", &self.0.path)
+            .field("details", &self.0.details)
+            .field("failure", &self.0.failure)
+            .field("commit_failure", &self.0.commit_failure)
+            .finish_non_exhaustive()
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}: {}", self.0.code, self.0.message)
+    }
+}
+
+impl StdError for Error {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        self.0
+            .source
+            .as_deref()
+            .map(|source| source as &(dyn StdError + 'static))
+    }
+}
+
+/// A type as a path names it: `entity:person`.
+fn type_identifier(type_id: &TypeId) -> String {
+    let kind = match type_id.kind() {
+        TypeKind::Entity => "entity",
+        TypeKind::Relation => "relation",
+        TypeKind::Attribute => "attribute",
+        TypeKind::Struct => "struct",
+    };
+    format!("{kind}:{}", type_id.label().as_str())
+}
+
+/// A field as a path names it, with its declaring owner: `person:name`.
+fn field_identifier(owns: &OwnsFactId) -> String {
+    format!(
+        "{}:{}",
+        owns.owner().label().as_str(),
+        owns.attribute().label().as_str()
+    )
 }
 
 fn typed_sdk_path(segment: &SdkDiagnosticPathSegment) -> ErrorPathSegment {
@@ -1137,21 +583,12 @@ fn typed_sdk_path(segment: &SdkDiagnosticPathSegment) -> ErrorPathSegment {
             ErrorPathSegment::Field(value.as_str().to_owned())
         }
         SdkDiagnosticPathSegment::Index(value) => ErrorPathSegment::Index(*value),
-        SdkDiagnosticPathSegment::Type(value) => ErrorPathSegment::Identifier(format!(
-            "{}:{}",
-            match value.kind() {
-                type_bridge_contract::id::TypeKind::Entity => "entity",
-                type_bridge_contract::id::TypeKind::Relation => "relation",
-                type_bridge_contract::id::TypeKind::Attribute => "attribute",
-                type_bridge_contract::id::TypeKind::Struct => "struct",
-            },
-            value.label().as_str()
-        )),
-        SdkDiagnosticPathSegment::Field(value) => ErrorPathSegment::Identifier(format!(
-            "{}:{}",
-            value.owner().label().as_str(),
-            value.attribute().label().as_str()
-        )),
+        SdkDiagnosticPathSegment::Type(value) => {
+            ErrorPathSegment::Identifier(type_identifier(value))
+        }
+        SdkDiagnosticPathSegment::Field(value) => {
+            ErrorPathSegment::Identifier(field_identifier(value))
+        }
         SdkDiagnosticPathSegment::Role(value) => ErrorPathSegment::Identifier(format!(
             "{}:{}",
             value.declaring_relation().as_str(),
@@ -1197,12 +634,12 @@ fn typed_projected_batch_path(segment: &SdkDiagnosticPathSegment) -> ErrorPathSe
 
 fn append_generated_path_segment(path: &mut Vec<ErrorPathSegment>, segment: &str) {
     let Some(first_index) = segment.find('[') else {
-        path.push(ErrorPathSegment::Field(segment.to_owned()));
+        path.push(generated_name_segment(segment));
         return;
     };
     let mut parsed = Vec::new();
     if first_index > 0 {
-        parsed.push(ErrorPathSegment::Field(segment[..first_index].to_owned()));
+        parsed.push(generated_name_segment(&segment[..first_index]));
     }
     let mut remainder = &segment[first_index..];
     while remainder.starts_with('[') {
@@ -1224,15 +661,30 @@ fn append_generated_path_segment(path: &mut Vec<ErrorPathSegment>, segment: &str
     }
 }
 
+/// A schema identifier (`entity:person`, `person:tag`) is named as a core
+/// diagnostic names it; any other name is a generated member.
+fn generated_name_segment(name: &str) -> ErrorPathSegment {
+    if name.contains(':') {
+        ErrorPathSegment::Identifier(name.to_owned())
+    } else {
+        ErrorPathSegment::Field(name.to_owned())
+    }
+}
+
 fn flatten_sdk_detail(value: &SdkDiagnosticDetailValue) -> ErrorDetail {
     match value {
+        SdkDiagnosticDetailValue::ExecutionTimeline(value) => {
+            ErrorDetail::ExecutionTimeline(value.clone())
+        }
         SdkDiagnosticDetailValue::Boolean(value) => ErrorDetail::Boolean(*value),
         SdkDiagnosticDetailValue::Count(value) | SdkDiagnosticDetailValue::ByteCount(value) => {
             i64::try_from(*value)
                 .map_or_else(|_| ErrorDetail::Text(value.to_string()), ErrorDetail::Long)
         }
         SdkDiagnosticDetailValue::Capability(value) => ErrorDetail::Text(value.as_str().to_owned()),
-        SdkDiagnosticDetailValue::ValueType(value) => ErrorDetail::Text(value.as_str().to_owned()),
+        SdkDiagnosticDetailValue::ValueType(value) => {
+            ErrorDetail::Text(value.as_str().into_owned())
+        }
         SdkDiagnosticDetailValue::Type(value) => {
             ErrorDetail::Text(value.label().as_str().to_owned())
         }
@@ -1250,9 +702,7 @@ fn flatten_sdk_detail(value: &SdkDiagnosticDetailValue) -> ErrorDetail {
             ErrorDetail::Text(value.as_str().to_owned())
         }
         SdkDiagnosticDetailValue::Signed(value) => ErrorDetail::Long(*value),
-        SdkDiagnosticDetailValue::QueryCategory(value) => {
-            ErrorDetail::QueryCategory(query_category(*value))
-        }
+        SdkDiagnosticDetailValue::Code(value) => ErrorDetail::Text(value.as_str().to_owned()),
         SdkDiagnosticDetailValue::QueryIdentity(value) => {
             ErrorDetail::QueryIdentity(value.as_str().to_owned())
         }
@@ -1263,33 +713,6 @@ fn flatten_sdk_detail(value: &SdkDiagnosticDetailValue) -> ErrorDetail {
                 .collect(),
         ),
         _ => ErrorDetail::Text("diagnostic".into()),
-    }
-}
-
-fn sdk_query_category(error: &SdkExecutionDiagnostic) -> Option<SdkQueryDiagnosticCategory> {
-    error.details().iter().find_map(|(name, value)| {
-        (name.as_str() == "query_category").then(|| {
-            let SdkDiagnosticDetailValue::QueryCategory(category) = value else {
-                return None;
-            };
-            Some(*category)
-        })?
-    })
-}
-
-const fn query_category(value: SdkQueryDiagnosticCategory) -> QueryDiagnosticCategory {
-    match value {
-        SdkQueryDiagnosticCategory::InvalidPlan => QueryDiagnosticCategory::InvalidPlan,
-        SdkQueryDiagnosticCategory::Cardinality => QueryDiagnosticCategory::Cardinality,
-        SdkQueryDiagnosticCategory::UnsupportedCapability => {
-            QueryDiagnosticCategory::UnsupportedCapability
-        }
-        SdkQueryDiagnosticCategory::StaleSchema => QueryDiagnosticCategory::StaleSchema,
-        SdkQueryDiagnosticCategory::ResourceLimit => QueryDiagnosticCategory::ResourceLimit,
-        SdkQueryDiagnosticCategory::Cancelled => QueryDiagnosticCategory::Cancelled,
-        SdkQueryDiagnosticCategory::Provider => QueryDiagnosticCategory::Provider,
-        SdkQueryDiagnosticCategory::ResultDecode => QueryDiagnosticCategory::ResultDecode,
-        _ => QueryDiagnosticCategory::ResultDecode,
     }
 }
 
@@ -1314,8 +737,66 @@ mod tests {
     use super::*;
 
     #[test]
-    fn typed_failure_keeps_the_released_variant_and_structural_outcome() {
-        use type_bridge_contract::failure::{Failure, LockKind, Phase, Reason};
+    fn execution_timeline_detail_is_preserved() {
+        let timeline: type_bridge_contract::execution_timeline::ExecutionTimeline =
+            serde_json::from_value(serde_json::json!({
+                "anchor_unix_milliseconds": 1000,
+                "stamps": [
+                    {"phase": "fired", "offset_milliseconds": 0},
+                    {"phase": "failed", "offset_milliseconds": 5, "failing_phase": "fired"}
+                ]
+            }))
+            .unwrap();
+        let diagnostic = SdkExecutionDiagnostic::internal_failure()
+            .try_with_detail(
+                type_bridge_contract::sdk_diagnostic::SdkDiagnosticName::new("execution_timeline")
+                    .unwrap(),
+                SdkDiagnosticDetailValue::ExecutionTimeline(timeline.clone()),
+            )
+            .unwrap();
+        let error = Error::from_sdk(diagnostic);
+        assert_eq!(
+            error.details().get("execution_timeline"),
+            Some(&ErrorDetail::ExecutionTimeline(timeline))
+        );
+    }
+
+    #[test]
+    fn a_commit_failure_names_its_outcome_and_hides_provider_text() {
+        for (certainty, expected) in [
+            (
+                type_bridge_orm::CommitFailureCertainty::DefinitelyAborted,
+                CommitFailure::Rejected,
+            ),
+            (
+                type_bridge_orm::CommitFailureCertainty::Unknown,
+                CommitFailure::OutcomeUnknown,
+            ),
+        ] {
+            let diagnostic = type_bridge_orm::lower_classified_commit_error(
+                type_bridge_orm::ClassifiedCommitError::Driver {
+                    certainty,
+                    message: "SECRET_SENTINEL".into(),
+                },
+            );
+            let error = Error::from_orm(type_bridge_orm::OrmError::ExecutionDiagnostic(Box::new(
+                diagnostic.clone(),
+            )));
+            assert_eq!(error.category(), ErrorCategory::Transaction);
+            assert_eq!(error.code(), diagnostic.code().as_str());
+            assert_eq!(error.commit_failure(), Some(expected));
+            assert_eq!(
+                error.retry_safe(),
+                expected != CommitFailure::OutcomeUnknown
+            );
+            assert!(!error.details().contains_key("commit_outcome"));
+            assert!(!format!("{error} {error:?}").contains("SECRET_SENTINEL"));
+        }
+    }
+
+    #[test]
+    fn a_typed_conflict_is_a_commit_conflict() {
+        use type_bridge_contract::failure::{LockKind, Phase, Reason};
         let failure = Failure::Rejected {
             phase: Phase::Commit,
             reason: Reason::Conflict {
@@ -1323,53 +804,115 @@ mod tests {
             },
             op_index: Some(3),
         };
-        let diagnostic = SdkExecutionDiagnostic::from_failure(&failure, Default::default());
-        let error = Error::from_sdk_execution(diagnostic, ModelValidationPhase::Input);
-        assert_eq!(error.failure(), Some(failure));
-        assert!(matches!(error, Error::Transaction { .. }));
+        let error = Error::from_sdk(SdkExecutionDiagnostic::from_failure(
+            &failure,
+            Default::default(),
+        ));
+        assert_eq!(error.failure(), Some(&failure));
+        assert_eq!(error.commit_failure(), Some(CommitFailure::Conflict));
         assert_eq!(error.category(), ErrorCategory::Transaction);
-        assert!(StdError::source(&error).is_some());
+        assert!(error.retry_safe());
     }
 
-    #[cfg(feature = "typedb")]
     #[test]
-    fn orm_typed_failure_keeps_the_released_variant() {
-        let orm = type_bridge_orm::OrmError::QueryExecution(
-            "[CNT9] TypeDB query rejected: unique constraint".to_owned(),
+    fn a_stored_value_names_the_input_rule_it_broke() {
+        let input = Error::model_validation(
+            ModelValidationPhase::Input,
+            ErrorCode::WRONG_SCALAR_DOMAIN,
+            vec!["score".into()],
+            "wrong domain",
+            None,
         );
-        let failure = orm.failure().expect("runtime rendering is typed");
-        let error = Error::from_orm(orm);
-        assert!(matches!(error, Error::QueryExecution { .. }));
-        assert_eq!(error.failure(), Some(failure));
+        assert_eq!(input.code(), ErrorCode::WRONG_SCALAR_DOMAIN);
+        assert_eq!(input.category(), ErrorCategory::InvalidInput);
+        let stored = Error::model_validation(
+            ModelValidationPhase::Hydration,
+            ErrorCode::WRONG_SCALAR_DOMAIN,
+            vec!["score".into()],
+            "wrong domain",
+            None,
+        );
+        assert_eq!(stored.code(), ErrorCode::STORED_VALUE_CONSTRAINT_VIOLATION);
+        assert_eq!(stored.category(), ErrorCategory::Integrity);
+        assert_eq!(
+            stored.details().get("rule"),
+            Some(&ErrorDetail::Text("wrong_scalar_domain".into()))
+        );
+        assert_eq!(stored.path(), [ErrorPathSegment::Field("score".into())]);
     }
-    #[test]
-    fn public_error_categories_and_remote_constructor_are_stable() {
-        let categories = [
-            (ErrorCategory::Connection, "connection"),
-            (ErrorCategory::Schema, "schema"),
-            (ErrorCategory::ModelValidation, "model_validation"),
-            (ErrorCategory::Integrity, "integrity"),
-            (ErrorCategory::QueryAuthoring, "query_authoring"),
-            (ErrorCategory::QueryExecution, "query_execution"),
-            (ErrorCategory::Transaction, "transaction"),
-            (ErrorCategory::Remote, "remote"),
-            (ErrorCategory::Capability, "capability"),
-            (ErrorCategory::ResourceLimit, "resource_limit"),
-            (ErrorCategory::NotFound, "not_found"),
-            (ErrorCategory::Lifecycle, "lifecycle"),
-            (ErrorCategory::Database, "database"),
-            (ErrorCategory::Other, "other"),
-        ];
-        for (category, spelling) in categories {
-            assert_eq!(category.as_str(), spelling);
-            assert_eq!(category.to_string(), spelling);
-        }
 
-        let error = Error::remote("remote_transport", "connection reset", None);
-        assert_eq!(error.category(), ErrorCategory::Remote);
-        assert_eq!(error.code(), Some("remote_transport"));
-        assert_eq!(error.path(), Some(&[][..]));
-        assert_eq!(error.message(), "connection reset");
+    #[test]
+    fn a_remote_code_outside_the_table_is_kept_as_a_detail() {
+        let known = Error::remote("resource_in_use", "busy", None);
+        assert_eq!(known.code(), ErrorCode::RESOURCE_IN_USE);
+        assert!(known.details().is_empty());
+        let unknown = Error::remote("remote_transport", "connection reset", None);
+        assert_eq!(unknown.code(), ErrorCode::REMOTE_CODE_UNKNOWN);
+        assert_eq!(unknown.category(), ErrorCategory::Provider);
+        assert_eq!(
+            unknown.details().get("remote_code"),
+            Some(&ErrorDetail::QueryIdentity("remote_transport".into()))
+        );
+        assert_eq!(unknown.message(), "connection reset");
+        assert_eq!(unknown.to_string(), "remote_code_unknown: connection reset");
+        assert_eq!(unknown.commit_failure(), None);
+        let lost = Error::remote("commit_outcome_unknown", "reply lost", None);
+        assert_eq!(lost.commit_failure(), Some(CommitFailure::OutcomeUnknown));
+        assert!(!lost.retry_safe());
+        let refused = Error::remote("commit_definitely_aborted", "STC2", None);
+        assert_eq!(refused.commit_failure(), Some(CommitFailure::Rejected));
+        assert!(refused.retry_safe());
+    }
+
+    #[test]
+    fn a_server_refusal_under_an_unknown_code_is_remote_code_unknown() {
+        let refusal =
+            SdkExecutionDiagnostic::from_remote_code("application_policy_refusal").unwrap();
+        let error = Error::from_pending(type_bridge_orm::session::staged::PendingError::Refused {
+            op_index: None,
+            diagnostic: Box::new(refusal),
+        });
+        assert_eq!(error.code(), ErrorCode::REMOTE_CODE_UNKNOWN);
+        assert_eq!(
+            error.details().get("remote_code"),
+            Some(&ErrorDetail::QueryIdentity(
+                "application_policy_refusal".into()
+            ))
+        );
+    }
+
+    #[test]
+    fn a_raw_refusal_after_an_unknown_commit_is_not_retry_safe() {
+        let error = Error::from_raw(type_bridge_orm::session::raw::RawQueryError {
+            details: None,
+            code: "raw_transaction_closed".into(),
+            message: "closed".into(),
+            status: 400,
+            provider_code: None,
+            commit_outcome: None,
+            outcome_unknown: true,
+        });
+        assert_eq!(error.code(), ErrorCode::RAW_TRANSACTION_CLOSED);
+        assert_eq!(error.commit_failure(), None);
+        assert!(!error.retry_safe());
+    }
+
+    #[test]
+    fn an_sdk_refusal_keeps_its_own_text_and_a_query_refusal_its_code_text() {
+        use type_bridge_contract::sdk_diagnostic::SdkDiagnosticMessage;
+
+        let own = Error::from_sdk(SdkExecutionDiagnostic::new(
+            ErrorCode::THING_DELETED,
+            SdkDiagnosticMessage::new("A deleted snapshot, as the site words it").unwrap(),
+        ));
+        assert_eq!(own.message(), "A deleted snapshot, as the site words it");
+        let query = Error::from_sdk(SdkExecutionDiagnostic::from_code(
+            ErrorCode::QUERY_PLAN_DURATION_RANGE,
+        ));
+        assert_eq!(
+            query.message(),
+            ErrorCode::QUERY_PLAN_DURATION_RANGE.message()
+        );
     }
 }
 
@@ -1378,18 +921,12 @@ mod tests {
 mod typed_failure_live;
 #[cfg(all(test, feature = "typedb"))]
 #[tokio::test]
-#[ignore = "requires an owned TypeDB 3.13.6 container and failure-smoke environment"]
+#[ignore = "requires an owned TypeDB 3.16 container and failure-smoke environment"]
 async fn live_provider_failures_reach_rust_error() {
     for (case, error) in typed_failure_live::observations("tb_failure_rust").await {
-        let error = Error::from_sdk_execution(
-            typed_failure_live::diagnostic(error),
-            ModelValidationPhase::Input,
-        );
+        let error = Error::from_sdk(typed_failure_live::diagnostic(error));
         let failure = error.failure().expect("typed failure retained by SDK");
-        assert!(matches!(
-            error,
-            Error::Transaction { .. } | Error::QueryExecution { .. }
-        ));
+        assert_eq!(error.retry_safe(), case != "paused");
         assert_eq!(failure.retry_safe(), case != "paused");
         assert!(!format!("{error} {error:?}").contains("SECRET_SENTINEL"));
         println!("{case}: {}", failure.host_json());

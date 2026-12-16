@@ -5,20 +5,23 @@ Usage::
     python -m perf.drivers.python.pipelines --out FILE --cli PATH
         [--iterations N] [--warmup N] [--pipeline NAME]... [--work-dir DIR]
 
-The same data pipelines, seeds and plans as the Rust driver
+The same data pipelines, seeds and statements as the Rust driver
 (``type-bridge-core/crates/perf/src/bin/pipelines.rs``), written as the
 ``type-bridge-perf-pipelines/v1`` report. ``migration_apply`` is a CLI
 operation with no Python SDK entry, so only the Rust report has it.
 
-Each iteration is timed from the Python call that starts building its plans
-to the last decoded answer. Stage times come from the private recorder
+The pipelines fire step values of the workspace's generated ``perf_models``
+package through its ``connect``.
+
+Each iteration is timed from the Python call that starts building its
+statements to the last decoded answer. Stage times come from the private recorder
 ``type_bridge_core._perf_stages()``, which exists only in a binding built
 with ``--features perf-stages``. TypeDB comes from ``TYPEDB_ADDRESS``,
 ``TYPEDB_HTTP_PORT``, ``TYPEDB_USERNAME`` and ``TYPEDB_PASSWORD``.
 
 ``--binding`` instead times the offline ops of ``perf.harness.binding``
-with no TypeDB (the CLI still sets up the workspace for the declared
-schema) and writes a ``type-bridge-perf-binding/v1`` report.
+with no TypeDB (the CLI still sets up the workspace for its generated
+package) and writes a ``type-bridge-perf-binding/v1`` report.
 """
 
 from __future__ import annotations
@@ -32,18 +35,15 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from types import ModuleType
+from typing import TYPE_CHECKING, Any
 
 import type_bridge_core
-from type_bridge_core import (
-    PyRustDatabase,
-    QueryV2Authority,
-    query_v2_authority,
-    query_v2_query_only_authority,
-)
 
-from perf.drivers.workspace import PROFILE, SCOPE, Workspace, drop
-from type_bridge.plan import Count, Matched, Plan, Rows
+from perf.drivers.workspace import Workspace
+
+if TYPE_CHECKING:
+    from type_bridge.steps import StepConnection
 
 FORMAT = "type-bridge-perf-pipelines/v1"
 BINDING_FORMAT = "type-bridge-perf-binding/v1"
@@ -66,215 +66,121 @@ PIPELINES: dict[str, int] = {
 BINDING_OPS = ("build_purchase", "build_rows_1k", "encode_rows_1k")
 
 
-# ------------------------------------------------------------------ tokens
-# The generated token shapes for the purchase schema, as the race driver
-# (tests/live/races/driver.py) hand-makes them.
+# -------------------------------------------------------------- statements
+# Step values of the generated package, which ``main`` loads.
 
 
-def _model(kind: str, label: str) -> type[Any]:
-    name = label.title().replace("-", "")
-    return type(name, (), {"__type_id__": json.dumps({"kind": kind, "label": label})})
+def insert_one(m: ModuleType, number: int) -> Any:
+    return m.Item.insert(item_id=f"new-{number}", stock=number, price=5).count()
 
 
-Item = _model("entity", "item")
-Account = _model("entity", "account")
-Doctor = _model("entity", "doctor")
-Purchase = _model("relation", "purchase")
+def insert_rows(m: ModuleType, prefix: str, numbers: range) -> Any:
+    """One statement over given rows; it answers the inserted models."""
+    return m.Item.insert([m.Item(item_id=f"{prefix}{n}", stock=n, price=5) for n in numbers])
 
 
-@dataclass(frozen=True)
-class _Token:
-    owner: type[Any]
-    fact: dict[str, object]
+def fetch_key(m: ModuleType, key: str) -> Any:
+    item = m.Item.where(m.Item.item_id == key)
+    return m.select(item.stock, item.price)
 
 
-def _field(owner: type[Any], attribute: str) -> _Token:
-    return _Token(owner, {"id": {"owner": json.loads(owner.__type_id__), "attribute": attribute}})
+def fetch_stocked(m: ModuleType) -> Any:
+    item = m.Item.where(m.Item.stock >= FILTER_STOCK)
+    return m.select(item.item_id, item.stock)
 
 
-def _role(owner: type[Any], label: str) -> _Token:
-    return _Token(owner, {"role": {"declaring_relation": "purchase", "label": label}})
+def restock_key(m: ModuleType, key: str) -> Any:
+    item = m.Item.where(m.Item.item_id == key)
+    return item.set(stock=item.stock + 1).count()
 
 
-ITEM_ID, STOCK, PRICE = (_field(Item, name) for name in ("item-id", "stock", "price"))
-ACCOUNT_ID, BALANCE = _field(Account, "account-id"), _field(Account, "balance")
-NAME, ON_CALL = _field(Doctor, "name"), _field(Doctor, "on-call")
-ORDER_ID = _field(Purchase, "order-id")
-BUYER, BOUGHT = _role(Purchase, "buyer"), _role(Purchase, "item")
+def delete_key(m: ModuleType, key: str) -> Any:
+    return m.Item.where(m.Item.item_id == key).delete().count()
 
 
-# ------------------------------------------------------------------- plans
+def buy(m: ModuleType, order: str) -> Any:
+    """The one-statement purchase of ``I1`` by ``A1``, the binding ops' purchase."""
+    item = m.Item.get("I1").where(m.Item.stock > 0)
+    buyer = m.Account.get("A1").where(m.Account.balance >= item.price)
+    return m.plan(
+        buyer,
+        item.set(stock=item.stock - 1),
+        buyer.set(balance=buyer.balance - item.price),
+        m.Purchase.insert(order_id=order, buyer=buyer, item=item),
+    )
 
 
-def insert_items(authority: QueryV2Authority, prefix: str, numbers: range) -> Plan:
-    plan = Plan.builder()
-    item_id = plan.input("item_id", "string")
-    stock = plan.input("stock", "long")
-    price = plan.input("price", "long")
-    plan.insert(Item).field(ITEM_ID, item_id).field(STOCK, stock).field(PRICE, price)
-    for number in numbers:
-        plan.row([item_id.value(f"{prefix}{number}"), stock.value(number), price.value(5)])
-    return plan.build(authority)
+def touch(m: ModuleType) -> Any:
+    """Rewrite every doctor's on-call value with itself, taking its lock."""
+    doctor = m.Doctor.all()
+    return doctor.set(on_call=doctor.on_call).count()
 
 
-def fetch_by_key(authority: QueryV2Authority, key: str) -> Plan:
-    plan = Plan.builder()
-    item = plan.exact(Item)
-    item_id = plan.input("item_id", "string")
-    stock, price = plan.field(item, STOCK), plan.field(item, PRICE)
-    plan.where_(plan.field(item, ITEM_ID).eq(item_id)).returning([stock, price])
-    plan.row([item_id.value(key)])
-    return plan.build(authority)
-
-
-def fetch_filtered(authority: QueryV2Authority) -> Plan:
-    plan = Plan.builder()
-    item = plan.exact(Item)
-    item_key, stock = plan.field(item, ITEM_ID), plan.field(item, STOCK)
-    plan.where_(stock.ge(FILTER_STOCK)).returning([item_key, stock])
-    return plan.build(authority)
-
-
-def restock(authority: QueryV2Authority, key: str) -> Plan:
-    plan = Plan.builder()
-    item = plan.exact(Item)
-    item_id = plan.input("item_id", "string")
-    stock = plan.field(item, STOCK)
-    plan.where_(plan.field(item, ITEM_ID).eq(item_id))
-    plan.update(item, STOCK, plan.let_("next_stock", stock + 1))
-    plan.row([item_id.value(key)])
-    return plan.build(authority)
-
-
-def delete_item(authority: QueryV2Authority, key: str) -> Plan:
-    plan = Plan.builder()
-    item = plan.exact(Item)
-    item_id = plan.input("item_id", "string")
-    plan.where_(plan.field(item, ITEM_ID).eq(item_id)).delete(item)
-    plan.row([item_id.value(key)])
-    return plan.build(authority)
-
-
-def owners(authority: QueryV2Authority) -> Plan:
-    plan = Plan.builder()
-    plan.insert(Item).field(ITEM_ID, "I1").field(STOCK, 1_000_000).field(PRICE, 1)
-    plan.insert(Account).field(ACCOUNT_ID, "A1").field(BALANCE, 1_000_000_000)
-    return plan.build(authority)
-
-
-def doctors(authority: QueryV2Authority) -> Plan:
-    plan = Plan.builder()
-    name = plan.input("name", "string")
-    plan.insert(Doctor).field(NAME, name).field(ON_CALL, True)
-    for number in range(DOCTORS):
-        plan.row([name.value(f"D{number}")])
-    return plan.build(authority)
-
-
-def purchase(authority: QueryV2Authority, order: str) -> Plan:
-    plan = Plan.builder()
-    item = plan.exact(Item)
-    buyer = plan.exact(Account)
-    order_id = plan.input("order_id", "string")
-    stock, price = plan.field(item, STOCK), plan.field(item, PRICE)
-    balance = plan.field(buyer, BALANCE)
-    plan.where_(plan.field(item, ITEM_ID).eq("I1"))
-    plan.where_(plan.field(buyer, ACCOUNT_ID).eq("A1"))
-    plan.where_(stock.gt(0)).where_(balance.ge(price))
-    plan.update(item, STOCK, plan.let_("next_stock", stock - 1))
-    plan.update(buyer, BALANCE, plan.let_("next_balance", balance - price))
-    plan.insert(Purchase).field(ORDER_ID, order_id).player(BUYER, buyer).player(BOUGHT, item)
-    plan.row([order_id.value(order)])
-    return plan.build(authority)
-
-
-def touch(authority: QueryV2Authority) -> Plan:
-    plan = Plan.builder()
-    doctor = plan.exact(Doctor)
-    plan.update(doctor, ON_CALL, plan.field(doctor, ON_CALL))
-    return plan.build(authority)
-
-
-def orders(authority: QueryV2Authority, prefix: str, rows: int) -> Plan:
-    plan = Plan.builder()
-    item = plan.exact(Item)
-    buyer = plan.exact(Account)
-    order_id = plan.input("order_id", "string")
-    plan.where_(plan.field(item, ITEM_ID).eq("I1"))
-    plan.where_(plan.field(buyer, ACCOUNT_ID).eq("A1"))
-    plan.insert(Purchase).field(ORDER_ID, order_id).player(BUYER, buyer).player(BOUGHT, item)
-    for number in range(rows):
-        plan.row([order_id.value(f"{prefix}{number}")])
-    return plan.build(authority)
+def orders(m: ModuleType, prefix: str, rows: int) -> Any:
+    """Orders ``{prefix}{n}`` of ``I1`` by ``A1``: one statement over given rows with players."""
+    return m.Purchase.insert(
+        [
+            m.Purchase.insert(
+                order_id=f"{prefix}{n}", buyer=m.Account.get("A1"), item=m.Item.get("I1")
+            )
+            for n in range(rows)
+        ]
+    ).count()
 
 
 # --------------------------------------------------------------- iterations
 
 
-def commit(
-    db: PyRustDatabase, kind: Literal["read", "write"], plans: Sequence[Plan]
-) -> list[object]:
-    """Stage ``plans`` in one transaction, commit, and decode their answers."""
-    tx = db.staged_transaction(kind)
-    try:
-        pending = [tx.stage(plan) for plan in plans]
-        tx.commit()
-    finally:
-        tx.close()
-    return [answer.result() for answer in pending]
-
-
 def expect(answer: object, rows: int) -> None:
-    if isinstance(answer, Matched):
-        actual = answer.count
-    elif isinstance(answer, Count):
-        actual = answer.count
-    elif isinstance(answer, Rows):
-        actual = len(answer.rows)
+    if isinstance(answer, int):
+        actual = answer
+    elif isinstance(answer, list):
+        actual = len(answer)  # pyright: ignore[reportUnknownArgumentType]
     else:
         raise AssertionError(f"unexpected answer {answer!r}")
     if actual != rows:
         raise AssertionError(f"{actual} rows, expected {rows}")
 
 
-def seed(name: str, db: PyRustDatabase, authority: QueryV2Authority, iterations: int) -> None:
+def seed(name: str, db: StepConnection, m: ModuleType, iterations: int) -> None:
     if name in ("fetch_by_key", "fetch_filtered", "update"):
-        commit(db, "write", [insert_items(authority, "item-", range(SEEDED_ITEMS))])
+        db.write(insert_rows(m, "item-", range(SEEDED_ITEMS)))
     elif name == "delete":
-        commit(db, "write", [insert_items(authority, "doomed-", range(iterations))])
+        db.write(insert_rows(m, "doomed-", range(iterations)))
     elif name == "staged_mixed":
-        commit(db, "write", [owners(authority), doctors(authority)])
+        # One stocked item and one funded account, enough for every purchase,
+        # and the on-call doctors the touch rewrites.
+        db.write(m.Item.insert(item_id="I1", stock=1_000_000, price=1))
+        db.write(m.Account.insert(account_id="A1", balance=1_000_000_000))
+        db.write(
+            m.Doctor.insert([m.Doctor.insert(name=f"D{n}", on_call=True) for n in range(DOCTORS)])
+        )
 
 
-def iteration(name: str, db: PyRustDatabase, authority: QueryV2Authority, number: int) -> None:
+def iteration(name: str, db: StepConnection, m: ModuleType, number: int) -> None:
     key = f"item-{number % SEEDED_ITEMS}"
     if name == "insert_one":
-        expect(
-            commit(db, "write", [insert_items(authority, "new-", range(number, number + 1))])[0], 1
-        )
+        expect(db.write(insert_one(m, number)), 1)
     elif name == "fetch_by_key":
-        expect(commit(db, "read", [fetch_by_key(authority, key)])[0], 1)
+        expect(db.read(fetch_key(m, key)), 1)
     elif name == "fetch_filtered":
-        expect(commit(db, "read", [fetch_filtered(authority)])[0], SEEDED_ITEMS - FILTER_STOCK)
+        expect(db.read(fetch_stocked(m)), SEEDED_ITEMS - FILTER_STOCK)
     elif name == "update":
-        expect(commit(db, "write", [restock(authority, key)])[0], 1)
+        expect(db.write(restock_key(m, key)), 1)
     elif name == "delete":
-        expect(commit(db, "write", [delete_item(authority, f"doomed-{number}")])[0], 1)
+        expect(db.write(delete_key(m, f"doomed-{number}")), 1)
     elif name == "batch_given_rows_1k":
-        plan = insert_items(authority, f"batch-{number}-", range(BATCH_ROWS))
-        expect(commit(db, "write", [plan])[0], BATCH_ROWS)
+        expect(db.write(insert_rows(m, f"batch-{number}-", range(BATCH_ROWS)).count()), BATCH_ROWS)
     elif name == "staged_mixed":
-        plans = [
-            purchase(authority, f"O{number}"),
-            touch(authority),
-            orders(authority, f"B{number}-", MIXED_BATCH_ROWS),
-        ]
-        bought, touched, batch = commit(db, "write", plans)
-        expect(bought, 1)
-        expect(touched, DOCTORS)
-        expect(batch, MIXED_BATCH_ROWS)
+        with db.write() as tx:
+            bought = tx.stage(buy(m, f"O{number}").count())
+            touched = tx.stage(touch(m))
+            batch = tx.stage(orders(m, f"B{number}-", MIXED_BATCH_ROWS))
+        expect(bought.result(), 1)
+        expect(touched.result(), DOCTORS)
+        expect(batch.result(), MIXED_BATCH_ROWS)
     else:
-        raise ValueError(f"{name} is not a data pipeline")
+        raise ValueError(f"{name} is not a step data pipeline")
 
 
 # ------------------------------------------------------------------- driver
@@ -305,44 +211,46 @@ def _stage_reader() -> Callable[[], dict[str, int]]:
     return reader
 
 
-def connect(config: Config, database: str) -> PyRustDatabase:
-    return PyRustDatabase.connect(
-        config.address,
-        database,
-        username=config.username,
-        password=config.password,
-        http_port=config.http_port,
+def connect_steps(config: Config, m: ModuleType, database: str) -> StepConnection:
+    policy = m.DirectConnectionPolicy(
+        config.address, database, config.username, config.password, config.http_port
     )
+    return m.connect(policy)
+
+
+def measure(
+    config: Config, stages: Callable[[], dict[str, int]], run: Callable[[int], None]
+) -> list[dict[str, object]]:
+    samples: list[dict[str, object]] = []
+    for number in range(config.warmup + config.iterations):
+        stages()
+        started = time.perf_counter_ns()
+        run(number)
+        total = time.perf_counter_ns() - started
+        recorded = stages()
+        if number >= config.warmup:
+            samples.append({"total_ns": total, "stages": dict(sorted(recorded.items()))})
+    return samples
 
 
 def run_pipeline(
     name: str,
     config: Config,
     workspace: Workspace,
-    declared: bytes,
+    m: ModuleType,
     stages: Callable[[], dict[str, int]],
 ) -> list[dict[str, object]]:
     database = f"tb_perf_py_{os.getpid()}_{name}"
     try:
         workspace.apply(database)
-        db = connect(config, database)
+        db = connect_steps(config, m, database)
         try:
-            authority = query_v2_query_only_authority(db, declared, SCOPE, PROFILE)
-            seed(name, db, authority, config.warmup + config.iterations)
-            samples: list[dict[str, object]] = []
-            for number in range(config.warmup + config.iterations):
-                stages()
-                started = time.perf_counter_ns()
-                iteration(name, db, authority, number)
-                total = time.perf_counter_ns() - started
-                recorded = stages()
-                if number >= config.warmup:
-                    samples.append({"total_ns": total, "stages": dict(sorted(recorded.items()))})
-            return samples
+            seed(name, db, m, config.warmup + config.iterations)
+            return measure(config, stages, lambda number: iteration(name, db, m, number))
         finally:
             db.close()
     finally:
-        drop(config.address, config.http_port, config.username, config.password, database)
+        workspace.drop(database, config.username, config.password)
 
 
 def parse(argv: Sequence[str] | None, env: dict[str, str]) -> Config:
@@ -375,14 +283,18 @@ def parse(argv: Sequence[str] | None, env: dict[str, str]) -> Config:
     )
 
 
-def binding(config: Config, declared: bytes) -> dict[str, object]:
-    """Time the offline ops: no database opens, since staging needs a connected one."""
-    authority = query_v2_authority(declared, SCOPE, PROFILE)
-    rows = insert_items(authority, "batch-", range(BATCH_ROWS))
+def binding(config: Config, m: ModuleType) -> dict[str, object]:
+    """Time the offline ops: no database opens, since staging needs a connected one.
+
+    Each op takes a step statement's plan bytes, which builds its plans:
+    the purchase and the 1k-row insert from their values, and the same
+    insert's plan bytes again from its statement value.
+    """
+    rows = insert_rows(m, "batch-", range(BATCH_ROWS))
     calls: dict[str, Callable[[], object]] = {
-        "build_purchase": lambda: purchase(authority, "O0"),
-        "build_rows_1k": lambda: insert_items(authority, "batch-", range(BATCH_ROWS)),
-        "encode_rows_1k": rows.canonical_bytes,
+        "build_purchase": lambda: buy(m, "O0").plan_bytes(),
+        "build_rows_1k": lambda: insert_rows(m, "batch-", range(BATCH_ROWS)).plan_bytes(),
+        "encode_rows_1k": rows.plan_bytes,
     }
     ops = []
     for name in BINDING_OPS:
@@ -402,10 +314,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     config = parse(argv, dict(os.environ))
     stages = _stage_reader()
     workspace = Workspace.create(config.work_dir, config.cli, config.address, config.http_port)
-    declared = workspace.declared()
+    package = workspace.models()
     if config.binding:
         config.out.parent.mkdir(parents=True, exist_ok=True)
-        text = json.dumps(binding(config, declared), indent=2) + "\n"
+        text = json.dumps(binding(config, package), indent=2) + "\n"
         config.out.write_text(text, encoding="utf-8")
         return 0
     pipelines = []
@@ -413,7 +325,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if config.only and name not in config.only:
             continue
         print(f"pipeline {name}", file=sys.stderr)
-        samples = run_pipeline(name, config, workspace, declared, stages)
+        samples = run_pipeline(name, config, workspace, package, stages)
         pipelines.append({"name": name, "operations": operations, "samples": samples})
     report = {
         "format": FORMAT,

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import hashlib
 import json
 import os
@@ -16,37 +17,42 @@ import sys
 import tempfile
 import time
 from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import c_artifact_journey as artifact_journey
 import sdk_artifacts_compare as conformance
+import sdk_plan_parity as plan_parity
 import sdk_profile_matrix as profile_matrix
 import sdk_serialization_compare as codec_contract
 import sdk_writes_compare as writes_contract
 import standalone_cli_artifact as cli_artifact
 from persist_binding_reports import PublishError, publish_files
+from run_generated_live import ACCEPTANCE_TARGET_ENV, ACCEPTANCE_TARGET_HINT
 
 ROOT = Path(__file__).resolve().parents[2]
 CORE = ROOT / "type-bridge-core"
 NODE = CORE / "crates/node"
 BINDINGS = ("python", "node", "rust", "c")
 SUITES = tuple(profile_matrix.SUITES)
-# Suites outside the FULL-C report fan-in: `writes` runs one staged program in
-# every binding and needs the staged surface of TypeDB 3.13.6.
+# Suites outside the FULL-C report fan-in.
 STAGED_SUITES = ("writes",)
 WRITES = ROOT / "tests/contracts/sdk_conformance/writes"
 # Each suite directory: its own schema and generated packages, one program per SDK.
-WRITES_SUITES = ("purchase", "constraints", "shop")
+WRITES_SUITES = ("purchase", "constraints", "shop", "subtypes", "scenarios")
 # The program directory each suite runs and the module name its programs
 # import the generated Python package under.
 WRITES_PROGRAMS = {
     "purchase": (ROOT / "examples/purchase", "purchase_models"),
     "constraints": (ROOT / "examples/purchase", "purchase_models"),
     "shop": (ROOT / "examples/shop", "shop_models"),
+    "scenarios": (ROOT / "examples/shop/scenarios", "shop_models"),
+    "subtypes": (ROOT / "examples/purchase", "purchase_models"),
 }
+type WritesPrograms = dict[str, tuple[list[str], Path, dict[str, str]]]
+
 WRITES_FIXTURE_TIMEOUT = 600.0
 PYTHON_PROVIDER = ROOT / "tests/integration/schema/test_sdk_serialization_codec.py"
 NODE_PROVIDER = CORE / "crates/schema-codegen/tests/typescript_acceptance/codec_check.py"
@@ -74,7 +80,11 @@ def lane(profile: str | None, environment: Mapping[str, str]) -> profile_matrix.
         profile = environment.get(profile_matrix.SEMANTIC_PROFILE_ENV) or (
             profile_matrix.catalog_profile("artifacts")
         )
-    return profile_matrix.select_lane(profile, error=_runner_error)
+    return profile_matrix.with_server(
+        profile_matrix.select_lane(profile, error=_runner_error),
+        profile_matrix.expected_server(environment),
+        error=_runner_error,
+    )
 
 
 def typedb_version(environment: Mapping[str, str]) -> str:
@@ -83,12 +93,26 @@ def typedb_version(environment: Mapping[str, str]) -> str:
     return environment.get("TYPEDB_VERSION") or lane(None, environment).live_server_version
 
 
+def database_name(environment: Mapping[str, str], suite: str, binding: str) -> str:
+    """Keep default fixture names while allowing an owned lane prefix."""
+    prefix = environment.get("TB_SDK_DATABASE_PREFIX", "type_bridge").rstrip("_")
+    name = f"{prefix}_{suite}_{binding}_{os.getpid()}"
+    if (
+        len(name) > 64
+        or not name
+        or any(not (char.isascii() and (char.isalnum() or char == "_")) for char in name)
+    ):
+        raise RunnerError("SDK database names require a bounded ASCII identifier prefix")
+    return name
+
+
 def run(
     command: list[str],
     *,
     env: dict[str, str] | None = None,
     cwd: Path = ROOT,
     capture: bool = False,
+    capture_stderr: bool = False,
 ) -> str:
     result = subprocess.run(
         command,
@@ -97,9 +121,17 @@ def run(
         check=False,
         text=True,
         stdout=subprocess.PIPE if capture else None,
+        stderr=subprocess.PIPE if capture_stderr else None,
     )
+    if result.stderr:
+        sys.stderr.write(result.stderr)
     if result.returncode != 0:
-        raise RunnerError(f"command failed with exit {result.returncode}: {' '.join(command)}")
+        detail = (result.stderr or "").strip().splitlines()
+        raise RunnerError(
+            detail[-1]
+            if detail
+            else f"command failed with exit {result.returncode}: {' '.join(command)}"
+        )
     return result.stdout.strip() if capture else ""
 
 
@@ -227,7 +259,9 @@ def query_proofs(directory: Path, environment: dict[str, str], nonce: str) -> No
             ),
         ),
         "c": (
-            cargo_test("type-bridge-c", "query::tests::sdk_queries_c_deterministic_proof_fragment"),
+            cargo_test(
+                "type-bridge-c", "query::queries_proof::sdk_queries_c_deterministic_proof_fragment"
+            ),
         ),
     }
     produce_proofs("queries", directory, environment, nonce, commands)
@@ -239,18 +273,27 @@ def query_environment(
     fragments = sorted((directory / "fragments").glob(f"{binding}-*.json"))
     if not fragments:
         raise RunnerError(f"{binding} queries proof fragments are missing")
-    result = environment | {
-        "TYPE_BRIDGE_SDK_QUERIES_REPORT": str(directory / f"reports/{binding}.json"),
-        "TYPE_BRIDGE_SDK_QUERIES_PROOF_FRAGMENTS": os.pathsep.join(str(path) for path in fragments),
-        "TYPE_BRIDGE_SDK_QUERIES_PROOF_RUN_NONCE": nonce,
-    }
+    result = (
+        environment
+        | {
+            "TYPE_BRIDGE_SDK_QUERIES_REPORT": str(directory / f"reports/{binding}.json"),
+            "TYPE_BRIDGE_SDK_QUERIES_PROOF_FRAGMENTS": os.pathsep.join(
+                str(path) for path in fragments
+            ),
+            "TYPE_BRIDGE_SDK_QUERIES_PROOF_RUN_NONCE": nonce,
+        }
+        | plan_capture_environment(directory / "capture", binding)
+    )
     return result
 
 
 def query_live(directory: Path, environment: dict[str, str], nonce: str) -> None:
     (directory / "reports").mkdir()
+    (directory / "plans").mkdir()
+    (directory / "capture").mkdir()
     python_env = query_environment(environment, directory, "python", nonce) | {
-        "USE_DOCKER": "false"
+        "USE_DOCKER": "false",
+        "TYPEDB_DATABASE": database_name(environment, "queries", "python"),
     }
     run(
         [
@@ -260,19 +303,21 @@ def query_live(directory: Path, environment: dict[str, str], nonce: str) -> None
             "-q",
             "-m",
             "integration",
-            "tests/integration/schema/test_generated_projection_live.py::test_generated_projection_round_trips_live_models",
+            "tests/integration/schema/test_generated_projection_live.py::test_sdk_queries_journey_live",
         ],
         env=python_env,
     )
-    run(["npm", "run", "build"], cwd=NODE, env=environment)
     run(["npm", "run", "typecheck:projection-integration"], cwd=NODE, env=environment)
     node_env = query_environment(environment, directory, "node", nonce) | {
         "TYPE_BRIDGE_SDK_QUERIES_VALIDATOR_PYTHON": str(Path(sys.executable).resolve()),
-        "TYPE_BRIDGE_NODE_INTG_DATABASE": f"type_bridge_queries_node_{os.getpid()}",
+        "TYPE_BRIDGE_NODE_INTG_DATABASE": database_name(environment, "queries", "node"),
     }
-    node_live("generated package round-trips exact models on TypeDB", node_env)
+    node_live("the queries journey reads its records with step statements", node_env)
     rust_env = query_environment(environment, directory, "rust", nonce) | {
-        "TYPE_BRIDGE_RUST_PROJECTION_INTG_DATABASE": f"type_bridge_queries_rust_{os.getpid()}"
+        "TYPE_BRIDGE_RUST_PROJECTION_INTG_DATABASE": database_name(environment, "queries", "rust"),
+        "ACCEPTANCE_TARGET_DIR": environment.get(
+            "CARGO_TARGET_DIR", str(directory / "rust-target")
+        ),
     }
     run(
         rust_live(
@@ -282,7 +327,7 @@ def query_live(directory: Path, environment: dict[str, str], nonce: str) -> None
     )
     c_target = Path(environment.get("CARGO_TARGET_DIR", directory / "c-target"))
     c_env = query_environment(environment, directory, "c", nonce) | {
-        "TYPE_BRIDGE_C_PROJECTION_INTG_DATABASE": f"type_bridge_queries_c_{os.getpid()}",
+        "TYPE_BRIDGE_C_PROJECTION_INTG_DATABASE": database_name(environment, "queries", "c"),
         "TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER": "1",
         "ACCEPTANCE_TARGET_DIR": str(c_target),
         "CARGO_TARGET_DIR": str(c_target),
@@ -308,6 +353,17 @@ def query_live(directory: Path, environment: dict[str, str], nonce: str) -> None
         ),
         env=c_env,
     )
+    profile = environment[profile_matrix.SEMANTIC_PROFILE_ENV]
+    capture = directory / "capture"
+    for binding in BINDINGS:
+        plan_parity.native_witness(
+            "queries",
+            profile,
+            binding,
+            capture / f"{binding}-native.jsonl",
+            directory / f"plans/{binding}.json",
+            identities=capture / f"{binding}-records.jsonl",
+        )
 
 
 def compare_queries(directory: Path, environment: dict[str, str]) -> None:
@@ -334,14 +390,6 @@ def model_projections(directory: Path, environment: dict[str, str]) -> None:
             "run_generated_live.py", "projected", "--output", str(directory / "projected-live")
         ),
         env=projected_environment,
-    )
-    manager_environment = environment | {
-        "TYPE_BRIDGE_MANAGER_LIVE_ADDRESS": environment["TYPEDB_ADDRESS"],
-        "TYPE_BRIDGE_MANAGER_LIVE_HTTP_PORT": environment["TYPEDB_HTTP_PORT"],
-    }
-    run(
-        python_command("run_generated_live.py", "manager", "--output", str(directory / "manager")),
-        env=manager_environment,
     )
 
 
@@ -400,7 +448,7 @@ def model_proofs(directory: Path, environment: dict[str, str], nonce: str) -> No
             "type-bridge-node",
             "runtime_projection::tests::sdk_models_node_data_plane_fragment",
         ),
-        "rust": ("type-bridge", "transaction::tests::sdk_models_rust_data_plane_fragment"),
+        "rust": ("type-bridge", "data_plane_proof::sdk_models_rust_data_plane_fragment"),
         "c": ("type-bridge-c", "runtime::tests::sdk_models_c_data_plane_fragment"),
     }
     commands = {
@@ -413,10 +461,21 @@ def model_proofs(directory: Path, environment: dict[str, str], nonce: str) -> No
 def model_live(directory: Path, environment: dict[str, str]) -> None:
     supplements = directory / "supplements"
     supplements.mkdir()
-    python_env = environment | {
-        "USE_DOCKER": "false",
-        "TYPE_BRIDGE_SDK_MODELS_PYTHON_SUPPLEMENT": str(supplements / "python.json"),
-    }
+    plans = directory / "counter-plans"
+    plans.mkdir()
+
+    def capture(binding: str) -> dict[str, str]:
+        return plan_capture_environment(plans, binding)
+
+    python_env = (
+        environment
+        | {
+            "USE_DOCKER": "false",
+            "TYPEDB_DATABASE": database_name(environment, "models", "python"),
+            "TYPE_BRIDGE_SDK_MODELS_PYTHON_SUPPLEMENT": str(supplements / "python.json"),
+        }
+        | capture("python")
+    )
     run(
         [
             "uv",
@@ -431,27 +490,58 @@ def model_live(directory: Path, environment: dict[str, str]) -> None:
     )
     run(["npm", "run", "build"], cwd=NODE, env=environment)
     run(["npm", "run", "typecheck:projection-integration"], cwd=NODE, env=environment)
-    node_env = environment | {
-        "TYPE_BRIDGE_SDK_MODELS_NODE_SUPPLEMENT": str(supplements / "node.json"),
-        "TYPE_BRIDGE_NODE_INTG_DATABASE": f"type_bridge_models_node_{os.getpid()}",
-    }
+    node_env = (
+        environment
+        | {
+            "TYPE_BRIDGE_SDK_MODELS_NODE_SUPPLEMENT": str(supplements / "node.json"),
+            "TYPE_BRIDGE_NODE_INTG_DATABASE": database_name(environment, "models", "node"),
+        }
+        | capture("node")
+    )
     node_live("node.sdk_models_data_model_runtime_live", node_env)
-    rust_env = environment | {
-        "TYPE_BRIDGE_SDK_MODELS_RUST_SUPPLEMENT": str(supplements / "rust.json"),
-        "TYPE_BRIDGE_RUST_PROJECTION_INTG_DATABASE": f"type_bridge_models_rust_{os.getpid()}",
-    }
+    rust_env = (
+        environment
+        | {
+            "TYPE_BRIDGE_SDK_MODELS_RUST_SUPPLEMENT": str(supplements / "rust.json"),
+            "TYPE_BRIDGE_RUST_PROJECTION_INTG_DATABASE": database_name(
+                environment, "models", "rust"
+            ),
+            "ACCEPTANCE_TARGET_DIR": environment.get(
+                "CARGO_TARGET_DIR", str(directory / "rust-target")
+            ),
+        }
+        | capture("rust")
+    )
     run(
         rust_live(
             "generated_rust_projection_round_trips_exact_live_models", "rust_projection_live"
         ),
         env=rust_env,
     )
-    c_env = environment | {
-        "TYPE_BRIDGE_SDK_MODELS_C_SUPPLEMENT": str(supplements / "c.json"),
-        "TYPE_BRIDGE_C_QUERY_INTG_DATABASE": f"type_bridge_models_c_{os.getpid()}",
-        "TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER": "1",
-    }
+    c_env = (
+        environment
+        | {
+            "TYPE_BRIDGE_SDK_MODELS_C_SUPPLEMENT": str(supplements / "c.json"),
+            "TYPE_BRIDGE_C_QUERY_INTG_DATABASE": database_name(environment, "models", "c"),
+            "TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER": "1",
+            "ACCEPTANCE_TARGET_DIR": environment.get(
+                "CARGO_TARGET_DIR", str(directory / "c-target")
+            ),
+        }
+        | capture("c")
+    )
     run(rust_live("sdk_models_data_model_runtime_live", "c_projection_live"), env=c_env)
+    (directory / "plans").mkdir()
+    profile = environment[profile_matrix.SEMANTIC_PROFILE_ENV]
+    for binding in BINDINGS:
+        plan_parity.native_witness(
+            "models",
+            profile,
+            binding,
+            plans / f"{binding}-native.jsonl",
+            directory / f"plans/{binding}.json",
+            identities=plans / f"{binding}-records.jsonl",
+        )
 
 
 def assemble_models(directory: Path, environment: dict[str, str], nonce: str) -> tuple[Path, ...]:
@@ -465,8 +555,6 @@ def assemble_models(directory: Path, environment: dict[str, str], nonce: str) ->
                 str(directory / f"projected-parity/{binding}.json"),
                 "--projected-live",
                 str(directory / f"projected-live/{binding}.json"),
-                "--manager",
-                str(directory / f"manager/{binding}.json"),
                 "--atomic-generation",
                 str(directory / "atomic-generation.json"),
                 "--field-identity",
@@ -592,6 +680,7 @@ def codec_offline(directory: Path, environment: dict[str, str]) -> None:
 def codec_live(directory: Path, environment: dict[str, str]) -> None:
     python_env = environment | {
         "USE_DOCKER": "false",
+        "TYPEDB_DATABASE": database_name(environment, "serialization", "python"),
         "TYPE_BRIDGE_SDK_SERIALIZATION_PYTHON_EVIDENCE": str(directory / "python-live.json"),
     }
     run(
@@ -609,7 +698,7 @@ def codec_live(directory: Path, environment: dict[str, str]) -> None:
     write_cleanup(directory / "python-cleanup.json", "python")
     node_env = environment | {
         "TYPE_BRIDGE_SDK_SERIALIZATION_NODE_EVIDENCE": str(directory / "node-live.json"),
-        "TYPE_BRIDGE_NODE_INTG_DATABASE": f"type_bridge_serialization_node_{os.getpid()}",
+        "TYPE_BRIDGE_NODE_INTG_DATABASE": database_name(environment, "serialization", "node"),
         "TYPEDB_VERSION": typedb_version(environment),
     }
     run(["npm", "run", "typecheck:projection-integration"], cwd=NODE, env=node_env)
@@ -617,7 +706,9 @@ def codec_live(directory: Path, environment: dict[str, str]) -> None:
     write_cleanup(directory / "node-cleanup.json", "node")
     rust_env = environment | {
         "TYPE_BRIDGE_SDK_SERIALIZATION_RUST_EVIDENCE": str(directory / "rust-live.json"),
-        "TYPE_BRIDGE_RUST_PROJECTION_INTG_DATABASE": f"type_bridge_serialization_rust_{os.getpid()}",
+        "TYPE_BRIDGE_RUST_PROJECTION_INTG_DATABASE": database_name(
+            environment, "serialization", "rust"
+        ),
     }
     run(
         rust_live(
@@ -628,7 +719,7 @@ def codec_live(directory: Path, environment: dict[str, str]) -> None:
     write_cleanup(directory / "rust-cleanup.json", "rust")
     c_env = environment | {
         "TYPE_BRIDGE_SDK_SERIALIZATION_C_EVIDENCE": str(directory / "c-live.json"),
-        "TYPE_BRIDGE_C_PROJECTION_INTG_DATABASE": f"type_bridge_serialization_c_{os.getpid()}",
+        "TYPE_BRIDGE_C_PROJECTION_INTG_DATABASE": database_name(environment, "serialization", "c"),
         "TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER": "1",
     }
     run(
@@ -923,10 +1014,44 @@ def cargo_target(environment: Mapping[str, str]) -> Path:
     return Path(environment.get("CARGO_TARGET_DIR", CORE / "target"))
 
 
-def writes_profile(suite: str) -> str:
-    return json.loads((WRITES / suite / "program.json").read_text(encoding="utf-8"))[
-        "semantic_profile"
-    ]
+def plan_capture_flags(environment: Mapping[str, str]) -> dict[str, str]:
+    """Build with the internal plan capture in a Cargo target of its own.
+
+    A syncing ``uv run`` would put the plain Python module back over the
+    capture one, so it does not sync.
+    """
+    return {
+        "RUSTFLAGS": environment.get("RUSTFLAGS", "") + " --cfg type_bridge_test_plan_capture",
+        "CARGO_TARGET_DIR": str(cargo_target(environment) / "plan-capture"),
+        "UV_NO_SYNC": "1",
+    }
+
+
+def plan_capture_environment(directory: Path, binding: str) -> dict[str, str]:
+    """Where a capture build records the plans a producer labels, and its records."""
+    label = directory / f"{binding}-label"
+    identities = directory / f"{binding}-records.jsonl"
+    label.write_text("")
+    identities.write_text("")
+    return {
+        "TYPE_BRIDGE_TEST_PLAN_CAPTURE": str(directory / f"{binding}-native.jsonl"),
+        "TYPE_BRIDGE_TEST_PLAN_CAPTURE_LABEL": str(label),
+        "TYPE_BRIDGE_TEST_PLAN_CAPTURE_RECORDS": str(identities),
+    }
+
+
+@contextmanager
+def plain_builds_after(environment: dict[str, str]) -> Iterator[None]:
+    """Reinstall the plain Python module and Node addon when the block ends.
+
+    A capture suite installs both into the checkout, where later steps would
+    load them; the plain builds are still cached in the ordinary target.
+    """
+    try:
+        yield
+    finally:
+        run(["bash", str(ROOT / "scripts/ci/run_maturin.sh"), "develop"], cwd=CORE, env=environment)
+        run(["npm", "run", "build:native"], cwd=NODE, env=environment)
 
 
 def writes_packages(directory: Path, suite: str, environment: dict[str, str]) -> Path:
@@ -958,7 +1083,7 @@ def writes_rust_manifest(generated: Path) -> str:
     rust = CORE / "crates/rust"
     return (
         '[package]\nname = "sdk-writes-purchase"\nversion = "0.0.0"\nedition = "2024"\n'
-        "publish = false\n\n[dependencies]\n"
+        "publish = false\n\n[features]\nconstraints = []\nsubtypes = []\n\n[dependencies]\n"
         f'models = {{ package = "type-bridge-generated-schema", path = "{generated}" }}\n'
         f'type-bridge = {{ path = "{rust}", features = ["typedb"] }}\n'
         'serde_json = "1"\n'
@@ -969,7 +1094,7 @@ def writes_rust_manifest(generated: Path) -> str:
 
 def writes_programs(
     directory: Path, suite: str, generated: Path, environment: dict[str, str]
-) -> dict[str, tuple[list[str], Path, dict[str, str]]]:
+) -> WritesPrograms:
     """Build each binding's program; return its command, directory and environment."""
 
     programs, package = WRITES_PROGRAMS[suite]
@@ -997,7 +1122,10 @@ def writes_programs(
         cwd=typescript,
         env=environment,
     )
-    shutil.copy2(programs / "ts/program.ts", typescript / "src/program.ts")
+    node_source = programs / ("node" if suite == "scenarios" else "ts")
+    shutil.copy2(node_source / "program.ts", typescript / "src")
+    if (source := node_source / "statements.ts").is_file():
+        shutil.copy2(source, typescript / "src")
     run(
         ["node", str(NODE / "node_modules/typescript/bin/tsc"), "-p", "tsconfig.json"],
         cwd=typescript,
@@ -1008,10 +1136,14 @@ def writes_programs(
     # The consumer resolves offline from the workspace lockfile's versions.
     consumer = directory / "rust"
     (consumer / "src").mkdir(parents=True)
-    shutil.copy2(programs / "rust/main.rs", consumer / "src/main.rs")
+    shutil.copy2(programs / "rust/main.rs", consumer / "src")
+    if (source := programs / "rust/statements.rs").is_file():
+        shutil.copy2(source, consumer / "src")
     shutil.copy2(CORE / "Cargo.lock", consumer / "Cargo.lock")
     (consumer / "Cargo.toml").write_text(writes_rust_manifest(generated / "rust"))
     manifest = ["--quiet", "--offline", "--manifest-path", str(consumer / "Cargo.toml")]
+    if suite in {"constraints", "subtypes"}:
+        manifest.extend(["--features", suite])
     run(["cargo", "build", *manifest], env=environment)
     rust = (["cargo", "run", *manifest], consumer, {})
 
@@ -1042,6 +1174,8 @@ def writes_programs(
             str(generated / "c/include"),
             "-I",
             str(CORE / "crates/c/include"),
+            *(["-DTYPE_BRIDGE_WRITES_CONSTRAINTS=1"] if suite == "constraints" else []),
+            *(["-DTYPE_BRIDGE_WRITES_SUBTYPES=1"] if suite == "subtypes" else []),
             str(programs / "c/program.c"),
             str(generated / "c/src/models.c"),
             "-L",
@@ -1078,10 +1212,8 @@ def writes_fixture(
         str(CORE / "Cargo.toml"),
         "-p",
         "type-bridge-server",
-        "--features",
-        "v2-query",
         "--test",
-        "v3_staged_integration_tests",
+        "staged_integration_tests",
     ]
     run([*command, "--no-run"], env=environment)
     fixture_env = environment | {
@@ -1102,6 +1234,14 @@ def writes_fixture(
                 raise RunnerError("the writes fixture did not start in time")
             time.sleep(0.2)
         fixture = json.loads((fixture_dir / "fixture.json").read_text(encoding="utf-8"))
+        profile = environment[profile_matrix.SEMANTIC_PROFILE_ENV]
+        if fixture["profile"] != profile:
+            raise RunnerError(f"the writes fixture serves {fixture['profile']}")
+        expected_version = typedb_version(environment)
+        if fixture["server_version"] != expected_version:
+            raise RunnerError(
+                f"the writes fixture serves TypeDB {fixture['server_version']}, expected {expected_version}"
+            )
         yield fixture
         (fixture_dir / "stop").touch()
         if process.wait(timeout=WRITES_FIXTURE_TIMEOUT) != 0:
@@ -1120,7 +1260,7 @@ def writes_fixture(
 
 
 def writes_run(
-    programs: dict[str, tuple[list[str], Path, dict[str, str]]],
+    programs: WritesPrograms,
     suite: str,
     environment: dict[str, str],
     targets: Mapping[str, Mapping[str, str]],
@@ -1160,11 +1300,304 @@ def writes_run(
     return outputs
 
 
+def shop_target(target: dict[str, Any]) -> dict[str, str]:
+    return {
+        "TYPE_BRIDGE_SDK_WRITES_DIRECT_DATABASE": target["direct_database"],
+        "TYPE_BRIDGE_SDK_WRITES_PROXY_ENDPOINT": target["proxy_endpoint"],
+    }
+
+
+def race_trace(lines: list[str]) -> tuple[list[dict], int, int]:
+    """Group provider write results at each native commit; the driver names a retry's cause."""
+    commits = []
+    writes = []
+    peak = 1
+    conflicts = 0
+    for line in lines:
+        if line.startswith("conflict "):
+            _, code, attempt = line.split()
+            if code != "STC2":
+                raise ValueError(f"unexpected conflict code {code}")
+            conflicts += 1
+            peak = max(peak, int(attempt) + 1)
+            if commits:
+                commits[-1]["conflict"] = code
+        elif line.startswith("{"):
+            event = json.loads(line)
+            fields = event.get("fields", {})
+            if (
+                event.get("name") == "type_bridge.io.provider"
+                and fields.get("writes")
+                and "outcome" in fields
+            ):
+                writes.append(fields["fingerprint"])
+            elif event.get("name") == "type_bridge.plan.commit" and "outcome" in fields:
+                commits.append({"writes": writes, "outcome": fields["outcome"]})
+                writes = []
+    if writes:
+        raise ValueError("provider writes have no commit outcome")
+    return commits, peak, conflicts
+
+
+async def race_buyers(
+    programs: WritesPrograms,
+    cast: list[tuple[str, str]],
+    story: dict[str, Any],
+    route: str,
+    environment: dict[str, str],
+) -> list[dict[str, Any]]:
+    repeats = story.get("repeat_until_empty", False)
+    mode = ["race-until-empty" if repeats else "race"]
+    if refusal := story["answer"].get("refusal"):
+        mode.append(refusal)
+    ready = asyncio.Barrier(len(cast))
+
+    async def buy(sdk: str, buyer: str) -> dict[str, Any]:
+        command, cwd, extra = programs[sdk]
+        result: dict[str, Any] = {"sdk": sdk, "packer" if repeats else "buyer": buyer}
+        with tempfile.TemporaryFile() as errors:
+            settings = environment | extra
+            if route == "direct":
+                settings["RUST_LOG"] = "type_bridge.io=debug,type_bridge.plan=debug"
+            process = None
+            try:
+                async with asyncio.timeout(120):
+                    process = await asyncio.create_subprocess_exec(
+                        *command,
+                        story["statement"],
+                        buyer,
+                        route,
+                        *mode,
+                        cwd=cwd,
+                        env=settings,
+                        stdin=subprocess.PIPE,
+                        stdout=subprocess.PIPE,
+                        stderr=errors,
+                        start_new_session=True,
+                    )
+                    assert process.stdout is not None
+                    if await process.stdout.readline() != b"ready\n":
+                        raise RunnerError("racer stopped before release")
+                    await ready.wait()
+                    assert process.stdin is not None
+                    process.stdin.write(b"\n")
+                    result["release_ns"] = time.monotonic_ns()
+                    process.stdin.close()
+                    replies = []
+                    async for line in process.stdout:
+                        now = time.monotonic_ns()
+                        if not line.endswith(b"\n"):
+                            raise RunnerError("incomplete racer answer")
+                        replies.append(json.loads(line))
+                        result.setdefault("first_answer_ns", now)
+                    await process.wait()
+                    if process.returncode:
+                        raise RunnerError(f"racer exited {process.returncode}")
+                    if repeats:
+                        claims = replies
+                        if not claims:
+                            raise RunnerError("missing final claim")
+                        result["stopped"] = claims.pop()
+                        models = []
+                        for claim in claims:
+                            if not (
+                                isinstance(claim, list)
+                                and len(claim) == 2
+                                and claim[0] == "models"
+                                and isinstance(claim[1], list)
+                                and len(claim[1]) == 1
+                            ):
+                                raise RunnerError(f"expected one order per claim, got {claim!r}")
+                            models.extend(claim[1])
+                        result["answer"] = ["models", models]
+                    else:
+                        (result["answer"],) = replies
+            except (
+                OSError,
+                TimeoutError,
+                ValueError,
+                RunnerError,
+                asyncio.BrokenBarrierError,
+            ) as error:
+                await ready.abort()
+                result["error"] = str(error) or type(error).__name__
+            finally:
+                if process is not None and process.returncode is None:
+                    # Cargo and uv can have a driver child still waiting for release.
+                    with suppress(ProcessLookupError):
+                        os.killpg(process.pid, signal.SIGKILL)
+                    await process.communicate()
+            errors.seek(0)
+            lines = errors.read().decode(errors="replace").splitlines()
+            try:
+                commits, result["attempts"], result["conflicts"] = race_trace(lines)
+                if route == "direct":
+                    result["commits"] = commits
+            except (ValueError, TypeError, KeyError) as error:
+                result.update(error=f"invalid racer trace: {error}", attempts=0)
+            if "error" in result:
+                detail = "\n".join(
+                    line for line in lines if not line.startswith(("{", "conflict "))
+                )
+                if detail:
+                    result["error"] += ": " + detail[-2000:]
+        return result
+
+    return await asyncio.gather(*(buy(sdk, buyer) for sdk, buyer in cast))
+
+
+def run_shop_race(
+    case: Path,
+    name: str,
+    story: dict[str, Any],
+    programs: WritesPrograms,
+    environment: dict[str, str],
+    outputs: dict[str, Any],
+) -> str:
+    peaks = dict.fromkeys(writes_contract.TRANSPORTS, 0)
+    for number in range(1, writes_contract.RACE_ROUNDS + 1):
+        directory = case / str(number)
+        directory.mkdir()
+        cast = writes_contract.race_cast(story["cast"], number)
+        results = {}
+        with writes_fixture(directory, "scenarios", environment) as fixture:
+            (target,) = fixture["bindings"].values()
+            for route in writes_contract.TRANSPORTS:
+                racers = asyncio.run(
+                    race_buyers(
+                        programs,
+                        cast,
+                        story,
+                        route,
+                        environment | shop_target(target),
+                    )
+                )
+                results[route] = {
+                    "before": target["before"][route],
+                    "keys": target["keys"][route],
+                    "racers": racers,
+                }
+                peaks[route] = max(peaks[route], *(r["attempts"] for r in racers))
+        (observed,) = fixture["observed"].values()
+        for route, result in results.items():
+            result["after"] = observed[f"{route}_state"]
+            if route == "proxy":
+                result["exchanges"] = observed["proxy_commits"]
+            # Store the shared observation once, with the first buyer.
+            outputs[cast[0][0]][name].setdefault(route, {})[str(number)] = result
+    server = typedb_version(environment)  # writes_fixture verified this pin for every round.
+    for route, peak in peaks.items():
+        print(f"{name} {route} {server}: peak attempts {peak}", file=sys.stderr)
+    return server
+
+
+def shop_plans(
+    programs: WritesPrograms,
+    stories: dict[str, Any],
+    recorded: dict[str, dict[str, list[str]]],
+    environment: dict[str, str],
+    outputs: dict[str, Any],
+) -> None:
+    """Each SDK's plan bytes for every recorded actor of every story it spells, offline."""
+    for name, story in stories.items():
+        if "statement" not in story or name not in recorded:
+            continue
+        waiting = story.get("waiting", {})
+        for sdk, (command, cwd, extra) in programs.items():
+            if f"{sdk}.statement" in waiting:
+                continue
+            built = outputs[sdk][name].setdefault("plans", {})
+            for actor in recorded[name]:
+                try:
+                    output = run(
+                        [*command, story["statement"], actor, "plans"],
+                        cwd=cwd,
+                        env=environment | extra,
+                        capture=True,
+                    )
+                    kind, plans = json.loads(output)
+                    built[actor] = plans if kind == "plans" else {"error": output}
+                except (RunnerError, ValueError, TypeError) as error:
+                    built[actor] = {"error": str(error)}
+
+
+def run_shop_scenarios(
+    directory: Path,
+    programs: WritesPrograms,
+    environment: dict[str, str],
+    *,
+    live: bool,
+) -> tuple[dict[str, Any], str | None]:
+    stories, recorded = writes_contract.load_scenarios()
+    outputs: dict[str, Any] = {sdk: {name: {} for name in stories} for sdk in programs}
+    if not live:
+        shop_plans(programs, stories, recorded, environment, outputs)
+        return outputs, None
+    server_version = None
+    workspace = directory / "workspace"
+    run(
+        [
+            str(cargo_target(environment) / "debug/type-bridge"),
+            "migration",
+            "make",
+            "--name",
+            "open_the_shop",
+        ],
+        cwd=workspace,
+        env=environment,
+    )
+    (schema,) = (workspace / "migrations/v2").glob("*.typeql")
+    environment = environment | {"TB_SDK_WRITES_SCHEMA": str(schema)}
+    for name, story in stories.items():
+        if "statement" not in story:
+            continue
+        case = directory / name
+        case.mkdir()
+        statement, buyer = story["statement"], story["cast"][0]
+        settings = environment | {"TB_SDK_WRITES_SCENARIO": name}
+        if story.get("race"):
+            server_version = run_shop_race(case, name, story, programs, settings, outputs)
+            continue
+        runnable = [sdk for sdk in programs if f"{sdk}.statement" not in story.get("waiting", {})]
+        if not runnable:
+            continue
+        with writes_fixture(case, "scenarios", settings) as fixture:
+            for sdk in runnable:
+                command, cwd, extra = programs[sdk]
+                entry = outputs[sdk][name]
+                target = fixture["bindings"][sdk]
+                entry["keys"] = target["keys"]
+                for route in writes_contract.TRANSPORTS:
+                    try:
+                        output = run(
+                            [*command, statement, buyer, route],
+                            cwd=cwd,
+                            env=settings | extra | shop_target(target),
+                            capture=True,
+                            capture_stderr=True,
+                        )
+                        (entry[route],) = [json.loads(line) for line in output.splitlines()]
+                    except (RunnerError, ValueError, OSError, KeyError) as error:
+                        entry[route] = {"error": str(error)}
+        server_version = fixture["server_version"]
+        for sdk in runnable:
+            observed = fixture["observed"][sdk]
+            entry = outputs[sdk][name]
+            entry["state"] = {
+                route: observed[f"{route}_state"] for route in writes_contract.TRANSPORTS
+            }
+            # Keys read after the statement also name the things it inserted.
+            for route in writes_contract.TRANSPORTS:
+                entry["keys"][route] = entry["keys"][route] | observed[f"{route}_keys"]
+    return outputs, server_version
+
+
 def writes_reports(
     directory: Path,
     suite: str,
     outputs: dict[str, Any],
     profile: str,
+    server_version: str | None,
     observed: Mapping[str, Any] | None,
 ) -> tuple[Path, ...]:
     reports = directory / "reports"
@@ -1172,15 +1605,26 @@ def writes_reports(
     paths = []
     for binding in BINDINGS:
         output = outputs[binding]
-        report = {
+        report: dict[str, Any] = {
             "format": writes_contract.REPORT_FORMAT,
             "binding": binding,
             "program": suite,
             "semantic_profile": profile,
-            "plans": output["plans"],
-            "results": output["results"],
-            "observed": None if observed is None else observed[binding],
+            **({"server_version": server_version} if server_version is not None else {}),
         }
+        if suite == "scenarios":
+            report["scenarios"] = output
+        else:
+            report.update(
+                plans=output["plans"],
+                results=output["results"],
+                observed=None if observed is None else observed[binding],
+            )
+        if "read_back" in output:
+            report["read_back"] = output["read_back"]
+        # C carries none: its step explain answers TypeQL text.
+        if "explanation" in output:
+            report["explanation"] = output["explanation"]
         path = reports / f"{binding}.json"
         path.write_bytes(writes_contract.canonical_json_bytes(report))
         paths.append(path)
@@ -1192,22 +1636,24 @@ def writes_suite(
 ) -> dict[str, Path]:
     """One suite: plan bytes offline; with ``live``, results directly and over the proxy."""
 
-    expected_profile = writes_profile(suite)
+    expected_profile = writes_contract.writes_profile(suite)
     profile = environment[profile_matrix.SEMANTIC_PROFILE_ENV]
     if profile != expected_profile:
         raise RunnerError(f"the writes suite runs on {expected_profile}, not {profile}")
     generated = writes_packages(directory, suite, environment)
-    programs = writes_programs(directory, suite, generated, environment)
     observed = None
-    if live:
+    server_version = None
+    programs = writes_programs(directory, suite, generated, environment)
+    if suite == "scenarios":
+        outputs, server_version = run_shop_scenarios(directory, programs, environment, live=live)
+    elif live:
         with writes_fixture(directory, suite, environment) as fixture:
-            if fixture["profile"] != profile:
-                raise RunnerError(f"the writes fixture serves {fixture['profile']}")
+            server_version = fixture["server_version"]
             outputs = writes_run(programs, suite, environment, fixture["bindings"])
         observed = fixture["observed"]
     else:
         outputs = writes_run(programs, suite, environment, {})
-    paths = writes_reports(directory, suite, outputs, profile, observed)
+    paths = writes_reports(directory, suite, outputs, profile, server_version, observed)
     summary = directory / "comparison.json"
     summary.write_text(
         run(
@@ -1216,6 +1662,7 @@ def writes_suite(
             ),
             env=environment,
             capture=True,
+            capture_stderr=suite == "scenarios",
         )
         + "\n"
     )
@@ -1244,18 +1691,28 @@ def execute(
     if suite == "writes":
         return writes(directory, environment, live=not arguments.offline)
     if suite == "queries":
-        nonce = secrets.token_hex(32)
-        query_proofs(directory, environment, nonce)
-        query_live(directory, environment, nonce)
-        compare_queries(directory, environment)
-        return {f"{binding}.json": directory / f"reports/{binding}.json" for binding in BINDINGS}
-    if suite == "models":
-        nonce = secrets.token_hex(32)
-        model_projections(directory, environment)
-        model_artifacts(directory, environment)
-        model_proofs(directory, environment, nonce)
-        model_live(directory, environment)
-        reports = assemble_models(directory, environment, nonce)
+        with plain_builds_after(environment):
+            environment = environment | plan_capture_flags(environment)
+            nonce = secrets.token_hex(32)
+            run(["npm", "run", "build"], cwd=NODE, env=environment)
+            run(
+                ["bash", str(ROOT / "scripts/ci/run_maturin.sh"), "develop"],
+                cwd=CORE,
+                env=environment,
+            )
+            query_proofs(directory, environment, nonce)
+            query_live(directory, environment, nonce)
+            compare_queries(directory, environment)
+            reports = tuple(directory / f"reports/{binding}.json" for binding in BINDINGS)
+    elif suite == "models":
+        with plain_builds_after(environment):
+            environment = environment | plan_capture_flags(environment)
+            nonce = secrets.token_hex(32)
+            model_projections(directory, environment)
+            model_artifacts(directory, environment)
+            model_proofs(directory, environment, nonce)
+            model_live(directory, environment)
+            reports = assemble_models(directory, environment, nonce)
     elif suite == "administration":
         reports = administration(directory, environment)
     elif suite == "serialization":
@@ -1268,21 +1725,68 @@ def execute(
         reports = artifact_reports(directory, arguments, environment)
     else:
         raise RunnerError(f"unknown SDK suite: {suite}")
-    return {f"{binding}.json": path for binding, path in zip(BINDINGS, reports, strict=True)}
+    files = {f"{binding}.json": path for binding, path in zip(BINDINGS, reports, strict=True)}
+    if suite in {"queries", "models"}:
+        paths = {binding: directory / f"plans/{binding}.json" for binding in BINDINGS}
+        profile = environment[profile_matrix.SEMANTIC_PROFILE_ENV]
+        if arguments.record_plan_candidates:
+            stacks = plan_parity.agreed_plan_stacks(suite, profile, paths)
+            candidates = directory / "plan-candidates"
+            candidates.mkdir()
+            for call, stack in stacks.items():
+                path = candidates / f"{call}.json"
+                path.write_bytes(plan_parity.canonical_json_bytes(stack))
+                files[f"plan-candidates/{profile.replace('/', '_')}/{call}.json"] = path
+            summary = {
+                "bindings": list(BINDINGS),
+                "calls": len(stacks),
+                "semantic_profile": profile,
+                "committed_twins_checked": False,
+            }
+        else:
+            summary = plan_parity.compare_twins(suite, profile, paths)
+        summary_path = directory / "plan-parity.json"
+        summary_path.write_bytes(plan_parity.canonical_json_bytes(summary))
+        files |= {f"plans/{binding}.json": path for binding, path in paths.items()}
+        files["plans/summary.json"] = summary_path
+    return files
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        epilog=(
+            "Producers name their databases from TB_SDK_DATABASE_PREFIX and the writes "
+            "fixture from TB_SDK_WRITES_DATABASE_PREFIX; --database-prefix sets both. "
+            "TB_STAGED_PROXY_PORT_RANGE=first-last selects an inclusive proxy port range. "
+            "Unset variables preserve the default prefixes and OS-assigned ports."
+        ),
+    )
     parser.add_argument("suite", choices=(*SUITES, *STAGED_SUITES))
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--address", default="127.0.0.1:1729")
     parser.add_argument("--http-port", default="8000")
+    parser.add_argument(
+        "--database-prefix",
+        help=(
+            "name every database the run creates PREFIX_<suite>_... (sets "
+            "TB_SDK_DATABASE_PREFIX, and TB_SDK_WRITES_DATABASE_PREFIX as PREFIX_writes)"
+        ),
+    )
+    parser.add_argument(
+        "--record-plan-candidates",
+        action="store_true",
+        help="queries/models only: publish candidate twins agreed by the bindings declared for each coverage proof",
+    )
     parser.add_argument(
         "--semantic-profile",
         help=(
             "semantic profile to run (default: TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE, "
             "else the catalogs' own profile); selects the exact TypeDB server"
         ),
+    )
+    parser.add_argument(
+        "--expected-server-version", help="exact measured TypeDB server version for this profile"
     )
     artifact_inputs = (
         "predecessors",
@@ -1301,6 +1805,8 @@ def main(argv: list[str] | None = None) -> int:
         help="writes only: compare plan bytes without a TypeDB server",
     )
     arguments = parser.parse_args(argv)
+    if arguments.record_plan_candidates and arguments.suite not in {"queries", "models"}:
+        parser.error("--record-plan-candidates is only valid for queries and models")
     if arguments.offline and arguments.suite != "writes":
         parser.error("--offline is only valid for the writes suite")
     if arguments.suite == "artifacts":
@@ -1314,6 +1820,14 @@ def main(argv: list[str] | None = None) -> int:
         if output.exists() or output == ROOT or ROOT in output.parents:
             raise RunnerError("output must be a new directory outside the checkout")
         environment = os.environ.copy()
+        if ACCEPTANCE_TARGET_ENV in environment:
+            raise RunnerError(f"{ACCEPTANCE_TARGET_ENV} is runner-owned: {ACCEPTANCE_TARGET_HINT}")
+        if arguments.database_prefix is not None:
+            prefix = arguments.database_prefix.rstrip("_")
+            environment["TB_SDK_DATABASE_PREFIX"] = prefix
+            environment["TB_SDK_WRITES_DATABASE_PREFIX"] = f"{prefix}_writes"
+        # A prefix that cannot name a database fails before any work starts.
+        database_name(environment, arguments.suite, BINDINGS[0])
         if arguments.suite in {"queries", "models", "serialization", "writes"}:
             environment.update(
                 {
@@ -1328,9 +1842,11 @@ def main(argv: list[str] | None = None) -> int:
         profile = arguments.semantic_profile
         if arguments.suite == "writes" and profile is None:
             # The program has one profile; an unset lane selects it.
-            profile = environment.get(profile_matrix.SEMANTIC_PROFILE_ENV) or writes_profile(
-                WRITES_SUITES[0]
-            )
+            profile = environment.get(
+                profile_matrix.SEMANTIC_PROFILE_ENV
+            ) or writes_contract.writes_profile(WRITES_SUITES[0])
+        if arguments.expected_server_version is not None:
+            environment[profile_matrix.EXPECTED_SERVER_ENV] = arguments.expected_server_version
         identity = lane(profile, environment)
         environment[profile_matrix.SEMANTIC_PROFILE_ENV] = identity.semantic_profile
         environment["TYPEDB_VERSION"] = identity.live_server_version
@@ -1344,6 +1860,7 @@ def main(argv: list[str] | None = None) -> int:
         artifact_journey.JourneyError,
         cli_artifact.ArtifactError,
         codec_contract.ContractError,
+        plan_parity.ContractError,
         KeyError,
         OSError,
     ) as error:

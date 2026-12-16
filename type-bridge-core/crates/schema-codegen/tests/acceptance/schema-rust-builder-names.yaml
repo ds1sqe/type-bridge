@@ -1,0 +1,43 @@
+format: typebridge.schema/v2
+attributes:
+  x: { value: string }
+  new: { value: string }
+  build: { value: string }
+  From: { value: string }
+  into: { value: string }
+  into-encoded-create: { value: string }
+  clone: { value: string }
+  handle: { value: string }
+  matching: { value: string }
+  matching-by: { value: string }
+  by-iid: { value: string }
+  Insert: { value: string }
+  Put: { value: string }
+  insert-many: { value: string }
+  put-many: { value: string }
+  link: { value: string }
+  unlink: { value: string }
+  Delete: { value: string }
+  delete-returning: { value: string }
+  set: { value: string }
+  unset: { value: string }
+  models: { value: string }
+  subtypes: { value: string }
+  player-reference: { value: string }
+  token: { value: string }
+  type-id-json: { value: string }
+  where_: { value: string }
+  where-iid: { value: string }
+  deleted: { value: string }
+entities:
+  helper-names:
+    owns: [new, build, From, into, into-encoded-create, clone, handle, matching, matching-by, by-iid, Insert, Put, insert-many, put-many, link, unlink, Delete, delete-returning, set, unset, models, subtypes, player-reference, token, type-id-json, where_, where-iid, deleted]
+  account: {}
+relations:
+  shared: { owns: [x], relates: [x] }
+  transfer:
+    relates: { receiver: { card: 1 }, sender: { card: 1 } }
+plays:
+  account:
+    shared: [x]
+    transfer: { receiver: {}, sender: {} }

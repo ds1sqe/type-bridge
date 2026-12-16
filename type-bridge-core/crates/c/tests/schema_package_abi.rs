@@ -17,14 +17,8 @@ use type_bridge_c::{
     TypeBridgeGeneratedOpaqueInputV1, TypeBridgeGeneratedOutputRangeV1,
     TypeBridgeProjectedCreateDescriptorV1, TypeBridgeProjectedFieldInputV1,
     TypeBridgeProjectedReferenceDescriptorV1, TypeBridgeProjectedRoleInputV1,
-    TypeBridgeProjectedThingDescriptorV1, TypeBridgeProjectedTokenV1, TypeBridgeQueryDescriptorV1,
-    TypeBridgeQueryExecutionLimitsV1, TypeBridgeQueryFieldReferenceV1,
-    TypeBridgeQueryFunctionArgumentMemberV1, TypeBridgeQueryFunctionArgumentV1,
-    TypeBridgeQueryFunctionArgumentsGraphV1, TypeBridgeQueryFunctionArgumentsHeaderV1,
-    TypeBridgeQueryOrderDescriptorV1, TypeBridgeQueryPageMetadataV1,
-    TypeBridgeQueryReducedValueMetadataV1, TypeBridgeQueryReducerV1,
-    TypeBridgeQuerySelectionDescriptorV1, TypeBridgeQueryShapeSlotV1,
-    TypeBridgeQueryTerminalDescriptorV1, TypeBridgeSchemaPackage,
+    TypeBridgeProjectedThingDescriptorV1, TypeBridgeProjectedTokenV1,
+    TypeBridgeQueryExecutionLimitsV1, TypeBridgeSchemaPackage,
     TypeBridgeSchemaPackageChunkedDescriptorV1, TypeBridgeSchemaPackageDescriptorV1,
     TypeBridgeStatus,
 };
@@ -37,7 +31,7 @@ use type_bridge_contract::managed_scope::ManagedScopeId;
 use type_bridge_contract::projection::ProjectedTokenIdentity;
 use type_bridge_contract::projection::{
     BindingTarget, CSymbolPrefix, CodeResourceDigest, EmissionPlan, ProjectionConfig,
-    RuntimeProjection,
+    RuntimeProjection, TYPE_BRIDGE_C_ABI_MAJOR, TYPE_BRIDGE_C_ABI_MINOR,
 };
 use type_bridge_contract::projection_wire::decode_runtime_projection_verified;
 use type_bridge_contract::schema::DocumentId;
@@ -148,24 +142,20 @@ unsafe extern "C" {
     fn type_bridge_c_abi_major() -> u32;
     fn type_bridge_c_abi_minor() -> u32;
     fn type_bridge_runtime_version(out_version: *mut TypeBridgeByteView) -> TypeBridgeStatus;
-    fn type_bridge_schema_package_open_v1(
-        descriptor: *const TypeBridgeSchemaPackageDescriptorV1,
-        out_package: *mut *mut TypeBridgeSchemaPackage,
-        out_diagnostics: *mut *mut TypeBridgeDiagnostics,
-    ) -> TypeBridgeStatus;
-    fn type_bridge_schema_package_open_chunked_v1(
-        descriptor: *const TypeBridgeSchemaPackageChunkedDescriptorV1,
-        out_package: *mut *mut TypeBridgeSchemaPackage,
-        out_diagnostics: *mut *mut TypeBridgeDiagnostics,
-    ) -> TypeBridgeStatus;
-    fn type_bridge_schema_package_open_v2(
+    fn type_bridge_schema_package_open(
         descriptor: *const TypeBridgeSchemaPackageDescriptorV1,
         out_package: *mut *mut TypeBridgeSchemaPackage,
         out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
     ) -> TypeBridgeStatus;
-    fn type_bridge_schema_package_open_chunked_v2(
+    fn type_bridge_schema_package_open_chunked(
         descriptor: *const TypeBridgeSchemaPackageChunkedDescriptorV1,
         out_package: *mut *mut TypeBridgeSchemaPackage,
+        out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_migration_catalog_open(
+        package: *const TypeBridgeSchemaPackage,
+        bundle: TypeBridgeByteView,
+        out_catalog: *mut *mut std::ffi::c_void,
         out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
     ) -> TypeBridgeStatus;
     fn type_bridge_schema_package_close(
@@ -194,10 +184,6 @@ unsafe extern "C" {
     fn type_bridge_schema_package_semantic_profile(
         package: *const TypeBridgeSchemaPackage,
         out_value: *mut TypeBridgeByteView,
-    ) -> TypeBridgeStatus;
-    fn type_bridge_diagnostics_json(
-        diagnostics: *const TypeBridgeDiagnostics,
-        out_json: *mut TypeBridgeByteView,
     ) -> TypeBridgeStatus;
     fn type_bridge_diagnostics_close(
         diagnostics: *mut *mut TypeBridgeDiagnostics,
@@ -249,10 +235,6 @@ struct EmittedFixture {
 #[cfg(unix)]
 struct RelationEmittedFixture {
     package: GeneratedPackage,
-    membership_model_ordinal: u32,
-    membership_role_ordinal: u32,
-    container_model_ordinal: u32,
-    container_role_ordinal: u32,
 }
 
 #[derive(Debug)]
@@ -260,10 +242,6 @@ struct RelationEmittedFixture {
 struct OrderedProjectedEmittedFixture {
     package: GeneratedPackage,
     foreign_package: GeneratedPackage,
-    person_model_ordinal: u32,
-    person_aliases_field_ordinal: u32,
-    plain_activity_model_ordinal: u32,
-    plain_activity_participant_role_ordinal: u32,
 }
 
 impl EmittedDescriptorBytes {
@@ -272,8 +250,8 @@ impl EmittedDescriptorBytes {
             struct_size: size_of::<TypeBridgeSchemaPackageDescriptorV1>()
                 .try_into()
                 .expect("C descriptor size fits u32"),
-            abi_major: 1,
-            abi_minor: 6,
+            abi_major: TYPE_BRIDGE_C_ABI_MAJOR,
+            abi_minor: TYPE_BRIDGE_C_ABI_MINOR,
             schema_authority_json: view(&self.authority),
             declared_schema_json: view(&self.declared),
             runtime_projection_json: view(&self.projection),
@@ -325,8 +303,8 @@ impl ChunkedDescriptorParts {
         }
         TypeBridgeSchemaPackageChunkedDescriptorV1 {
             struct_size: size_of::<TypeBridgeSchemaPackageChunkedDescriptorV1>() as u32,
-            abi_major: 1,
-            abi_minor: 6,
+            abi_major: TYPE_BRIDGE_C_ABI_MAJOR,
+            abi_minor: TYPE_BRIDGE_C_ABI_MINOR,
             reserved0: 0,
             schema_authority_json: scatter(&self.authority),
             declared_schema_json: scatter(&self.declared),
@@ -394,7 +372,7 @@ fn emitted_fixture() -> EmittedFixture {
     let declared = normalize_documents(&documents).expect("C ABI fixture normalizes");
     let profile = SemanticProfileId::new(
         std::env::var("TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE")
-            .unwrap_or_else(|_| "typedb-3.12.1/v1".to_owned()),
+            .unwrap_or_else(|_| "typedb-3.13.6/v1".to_owned()),
     )
     .expect("profile is valid");
     let resolved = resolve(&declared, &profile).expect("C ABI fixture resolves");
@@ -451,7 +429,7 @@ fn emitted_relation_fixture() -> RelationEmittedFixture {
     )])
     .expect("relation C ABI fixture parses");
     let declared = normalize_documents(&documents).expect("relation C ABI fixture normalizes");
-    let profile = SemanticProfileId::new("typedb-3.12.1/v1").expect("profile is valid");
+    let profile = SemanticProfileId::new("typedb-3.13.6/v1").expect("profile is valid");
     let resolved = resolve(&declared, &profile).expect("relation C ABI fixture resolves");
     let available: CapabilitySet = BUILTIN_SCHEMA_CAPABILITY_IDS
         .iter()
@@ -474,43 +452,11 @@ fn emitted_relation_fixture() -> RelationEmittedFixture {
     )
     .expect("relation C ABI fixture projects");
 
-    let token_ordinals = |model_label: &str, role_label: &str| {
-        let model = projection
-            .models()
-            .values()
-            .find(|model| model.id().label().as_str() == model_label)
-            .unwrap_or_else(|| panic!("relation fixture omitted {model_label}"));
-        let role = model
-            .query_tokens()
-            .roles()
-            .values()
-            .find(|role| role.role().label().as_str() == role_label)
-            .unwrap_or_else(|| panic!("relation fixture omitted {model_label}:{role_label}"));
-        let model_ordinal = projection
-            .projected_token_ordinal(&ProjectedTokenIdentity::Model(model.id().clone()))
-            .expect("relation model has a projected token ordinal");
-        let role_ordinal = projection
-            .projected_token_ordinal(&ProjectedTokenIdentity::Role {
-                owner: model.id().clone(),
-                role: role.role().clone(),
-            })
-            .expect("relation role has a projected token ordinal");
-        (model_ordinal, role_ordinal)
-    };
-    let (membership_model_ordinal, membership_role_ordinal) =
-        token_ordinals("membership", "member");
-    let (container_model_ordinal, container_role_ordinal) = token_ordinals("container", "item");
     let package = emitter
         .emit(&projection, &authority)
         .expect("relation C ABI fixture emits");
 
-    RelationEmittedFixture {
-        package,
-        membership_model_ordinal,
-        membership_role_ordinal,
-        container_model_ordinal,
-        container_role_ordinal,
-    }
+    RelationEmittedFixture { package }
 }
 
 #[cfg(unix)]
@@ -523,7 +469,7 @@ fn emitted_ordered_projected_fixture() -> OrderedProjectedEmittedFixture {
     .expect("ordered Projected C ABI fixture parses");
     let declared =
         normalize_documents(&documents).expect("ordered Projected C ABI fixture normalizes");
-    let profile = SemanticProfileId::new("typedb-3.12.1/v1").expect("profile is valid");
+    let profile = SemanticProfileId::new("typedb-3.13.6/v1").expect("profile is valid");
     let resolved = resolve(&declared, &profile).expect("ordered Projected C ABI fixture resolves");
     let available: CapabilitySet = BUILTIN_SCHEMA_CAPABILITY_IDS
         .iter()
@@ -614,10 +560,6 @@ fn emitted_ordered_projected_fixture() -> OrderedProjectedEmittedFixture {
     OrderedProjectedEmittedFixture {
         package,
         foreign_package,
-        person_model_ordinal: ordinals.0,
-        person_aliases_field_ordinal: ordinals.1,
-        plain_activity_model_ordinal: ordinals.2,
-        plain_activity_participant_role_ordinal: ordinals.3,
     }
 }
 
@@ -690,7 +632,8 @@ fn native_library() -> Option<PathBuf> {
         let path = PathBuf::from(path);
         assert!(
             path.is_file(),
-            "explicit TypeBridge C shared library is absent"
+            "TYPE_BRIDGE_C_SHARED_LIBRARY is absent: {}",
+            path.display()
         );
         return Some(path);
     }
@@ -719,7 +662,7 @@ fn native_library_or_skip(test_name: &str) -> Option<PathBuf> {
 
     Some(native_library().unwrap_or_else(|| {
         panic!(
-            "{test_name} requires the TypeBridge C shared library; run `cargo build -p type-bridge-c --lib` before the test"
+            "{test_name} requires TYPE_BRIDGE_C_SHARED_LIBRARY pointing to the built shared library"
         )
     }))
 }
@@ -751,10 +694,15 @@ fn native_import_library(native_library: &Path) -> PathBuf {
     })
 }
 
+/// The installed runtime package version: the header's ABI, patch zero.
+fn abi_version() -> String {
+    format!("{TYPE_BRIDGE_C_ABI_MAJOR}.{TYPE_BRIDGE_C_ABI_MINOR}.0")
+}
+
 fn rust_abi_layout() -> Vec<usize> {
     let mut layout = vec![
-        1,
-        7,
+        TYPE_BRIDGE_C_ABI_MAJOR as usize,
+        TYPE_BRIDGE_C_ABI_MINOR as usize,
         TypeBridgeStatus::Ok as usize,
         TypeBridgeStatus::InvalidArgument as usize,
         TypeBridgeStatus::SchemaPackageRejected as usize,
@@ -764,6 +712,8 @@ fn rust_abi_layout() -> Vec<usize> {
         TypeBridgeStatus::Cancelled as usize,
         TypeBridgeStatus::CommitOutcomeUnknown as usize,
         TypeBridgeStatus::InUse as usize,
+        TypeBridgeStatus::CommitRejected as usize,
+        TypeBridgeStatus::CommitConflict as usize,
         TypeBridgeStatus::Panic as usize,
         1,  // generated alias-preflight descriptor version
         1,  // bytes
@@ -771,7 +721,6 @@ fn rust_abi_layout() -> Vec<usize> {
         3,  // schema package
         4,  // runtime
         5,  // database
-        6,  // read transaction
         7,  // write transaction
         8,  // cancellation
         9,  // projected value
@@ -783,22 +732,6 @@ fn rust_abi_layout() -> Vec<usize> {
         15, // schema diagnostics
         16, // execution diagnostics
         17, // complete generated create-args graph
-        18, // query session
-        19, // query binding
-        20, // query field
-        21, // query role
-        22, // query predicate
-        23, // query order
-        24, // query selection
-        25, // query
-        26, // query terminal
-        27, // query result
-        28, // query remote context
-        29, // query remote pending request
-        30, // query remote claim
-        31, // query function
-        32, // query function value
-        33, // query function call
         1,  // generated create graph version
         1020,
         65_535,
@@ -811,15 +744,8 @@ fn rust_abi_layout() -> Vec<usize> {
         2, // field token
         3, // role token
         4, // function token
-        1, // query descriptor version
         1, // query execution-limits version
-        16,
-        16,
-        256,
-        256,
-        65_535,
-        128,
-        30_000,
+        60_000,
         65_536,
         33_554_432,
         65_536,
@@ -828,7 +754,7 @@ fn rust_abi_layout() -> Vec<usize> {
         65_536,
         3,
         // direct defaults
-        30_000,
+        60_000,
         100_000,
         67_108_864,
         1_000_000,
@@ -837,7 +763,7 @@ fn rust_abi_layout() -> Vec<usize> {
         1_000_000,
         3,
         // proxy defaults
-        30_000,
+        60_000,
         65_536,
         33_554_432,
         65_536,
@@ -845,65 +771,7 @@ fn rust_abi_layout() -> Vec<usize> {
         65_536,
         65_536,
         3,
-        33_554_432,
-        1,  // exact match
-        2,  // subtype-inclusive match
-        1,  // equal
-        2,  // not equal
-        3,  // less than
-        4,  // less than or equal
-        5,  // greater than
-        6,  // greater than or equal
-        7,  // contains
-        8,  // starts with
-        9,  // ends with
-        10, // regex
-        1,  // predicate and
-        2,  // predicate or
-        3,  // predicate not
-        1,  // ascending
-        2,  // descending
-        1,  // missing reject
-        2,  // missing first
-        3,  // missing last
-        1,  // select one
-        2,  // select collect
-        1,  // positional shape
-        2,  // named shape
-        1,  // rows terminal
-        2,  // page terminal
-        3,  // count terminal
-        4,  // exists terminal
-        5,  // ungrouped reduction terminal
-        6,  // single-field reduction terminal
-        7,  // field-tuple reduction terminal
-        8,  // first terminal
-        1,  // exactly-one row cardinality
-        2,  // bounded-many row cardinality
-        1,  // count reducer
-        2,  // sum reducer
-        3,  // min reducer
-        4,  // max reducer
-        5,  // mean reducer
-        6,  // median reducer
-        7,  // standard-deviation reducer
-        1,  // rows result
-        2,  // page result
-        3,  // count result
-        4,  // ungrouped reduction result
-        5,  // single-field reduction result
-        6,  // field-tuple reduction result
-        7,  // exists result
-        0,  // no reduction group
-        1,  // thing reduction group
-        2,  // field reduction group
-        3,  // field-tuple reduction group
-        1,  // reduced count
-        2,  // reduced long
-        3,  // reduced double
-        1,  // function binding argument
-        2,  // function scalar-value argument
-        3,  // function prior-call argument
+        type_bridge_c::QUERY_STATEMENTS_UNSET as usize,
         TypeBridgeExecutionDiagnosticCategory::InvalidInput as usize,
         TypeBridgeExecutionDiagnosticCategory::UnsupportedCapability as usize,
         TypeBridgeExecutionDiagnosticCategory::ResourceLimit as usize,
@@ -912,6 +780,11 @@ fn rust_abi_layout() -> Vec<usize> {
         TypeBridgeExecutionDiagnosticCategory::Transaction as usize,
         TypeBridgeExecutionDiagnosticCategory::Cancelled as usize,
         TypeBridgeExecutionDiagnosticCategory::Internal as usize,
+        TypeBridgeExecutionDiagnosticCategory::InvalidContract as usize,
+        TypeBridgeExecutionDiagnosticCategory::InvalidPlan as usize,
+        TypeBridgeExecutionDiagnosticCategory::Cardinality as usize,
+        TypeBridgeExecutionDiagnosticCategory::StaleSchema as usize,
+        TypeBridgeExecutionDiagnosticCategory::ResultDecode as usize,
         TypeBridgeExecutionDiagnosticPathKind::Argument as usize,
         TypeBridgeExecutionDiagnosticPathKind::Index as usize,
         TypeBridgeExecutionDiagnosticPathKind::Type as usize,
@@ -1140,120 +1013,6 @@ fn rust_abi_layout() -> Vec<usize> {
         offset_of!(TypeBridgeExecutionDiagnosticDetailViewV1, tertiary),
         offset_of!(TypeBridgeExecutionDiagnosticDetailViewV1, quaternary),
         offset_of!(TypeBridgeExecutionDiagnosticDetailViewV1, reserved),
-        size_of::<TypeBridgeQueryFunctionArgumentV1>(),
-        align_of::<TypeBridgeQueryFunctionArgumentV1>(),
-        offset_of!(TypeBridgeQueryFunctionArgumentV1, struct_size),
-        offset_of!(TypeBridgeQueryFunctionArgumentV1, version),
-        offset_of!(TypeBridgeQueryFunctionArgumentV1, kind),
-        offset_of!(TypeBridgeQueryFunctionArgumentV1, reserved0),
-        offset_of!(TypeBridgeQueryFunctionArgumentV1, binding),
-        offset_of!(TypeBridgeQueryFunctionArgumentV1, value),
-        offset_of!(TypeBridgeQueryFunctionArgumentV1, call),
-        offset_of!(TypeBridgeQueryFunctionArgumentV1, reserved),
-        size_of::<TypeBridgeQueryFunctionArgumentMemberV1>(),
-        align_of::<TypeBridgeQueryFunctionArgumentMemberV1>(),
-        offset_of!(TypeBridgeQueryFunctionArgumentMemberV1, struct_size),
-        offset_of!(TypeBridgeQueryFunctionArgumentMemberV1, version),
-        offset_of!(TypeBridgeQueryFunctionArgumentMemberV1, args_offset),
-        offset_of!(TypeBridgeQueryFunctionArgumentMemberV1, reserved),
-        size_of::<TypeBridgeQueryFunctionArgumentsHeaderV1>(),
-        align_of::<TypeBridgeQueryFunctionArgumentsHeaderV1>(),
-        offset_of!(TypeBridgeQueryFunctionArgumentsHeaderV1, struct_size),
-        offset_of!(TypeBridgeQueryFunctionArgumentsHeaderV1, version),
-        offset_of!(TypeBridgeQueryFunctionArgumentsHeaderV1, reserved),
-        size_of::<TypeBridgeQueryFunctionArgumentsGraphV1>(),
-        align_of::<TypeBridgeQueryFunctionArgumentsGraphV1>(),
-        offset_of!(TypeBridgeQueryFunctionArgumentsGraphV1, struct_size),
-        offset_of!(TypeBridgeQueryFunctionArgumentsGraphV1, version),
-        offset_of!(TypeBridgeQueryFunctionArgumentsGraphV1, args),
-        offset_of!(TypeBridgeQueryFunctionArgumentsGraphV1, args_size),
-        offset_of!(TypeBridgeQueryFunctionArgumentsGraphV1, members),
-        offset_of!(TypeBridgeQueryFunctionArgumentsGraphV1, member_count),
-        offset_of!(TypeBridgeQueryFunctionArgumentsGraphV1, reserved),
-        size_of::<TypeBridgeQueryOrderDescriptorV1>(),
-        align_of::<TypeBridgeQueryOrderDescriptorV1>(),
-        offset_of!(TypeBridgeQueryOrderDescriptorV1, struct_size),
-        offset_of!(TypeBridgeQueryOrderDescriptorV1, version),
-        offset_of!(TypeBridgeQueryOrderDescriptorV1, field),
-        offset_of!(TypeBridgeQueryOrderDescriptorV1, expected_field),
-        offset_of!(TypeBridgeQueryOrderDescriptorV1, direction),
-        offset_of!(TypeBridgeQueryOrderDescriptorV1, missing),
-        offset_of!(TypeBridgeQueryOrderDescriptorV1, reserved0),
-        offset_of!(TypeBridgeQueryOrderDescriptorV1, reserved),
-        size_of::<TypeBridgeQuerySelectionDescriptorV1>(),
-        align_of::<TypeBridgeQuerySelectionDescriptorV1>(),
-        offset_of!(TypeBridgeQuerySelectionDescriptorV1, struct_size),
-        offset_of!(TypeBridgeQuerySelectionDescriptorV1, version),
-        offset_of!(TypeBridgeQuerySelectionDescriptorV1, binding),
-        offset_of!(TypeBridgeQuerySelectionDescriptorV1, expected_model),
-        offset_of!(TypeBridgeQuerySelectionDescriptorV1, expected_mode),
-        offset_of!(TypeBridgeQuerySelectionDescriptorV1, kind),
-        offset_of!(TypeBridgeQuerySelectionDescriptorV1, distinct),
-        offset_of!(TypeBridgeQuerySelectionDescriptorV1, reserved0),
-        offset_of!(TypeBridgeQuerySelectionDescriptorV1, orders),
-        offset_of!(TypeBridgeQuerySelectionDescriptorV1, order_count),
-        offset_of!(TypeBridgeQuerySelectionDescriptorV1, reserved),
-        size_of::<TypeBridgeQueryShapeSlotV1>(),
-        align_of::<TypeBridgeQueryShapeSlotV1>(),
-        offset_of!(TypeBridgeQueryShapeSlotV1, struct_size),
-        offset_of!(TypeBridgeQueryShapeSlotV1, version),
-        offset_of!(TypeBridgeQueryShapeSlotV1, selection),
-        offset_of!(TypeBridgeQueryShapeSlotV1, expected_model),
-        offset_of!(TypeBridgeQueryShapeSlotV1, expected_mode),
-        offset_of!(TypeBridgeQueryShapeSlotV1, expected_kind),
-        offset_of!(TypeBridgeQueryShapeSlotV1, reserved0),
-        offset_of!(TypeBridgeQueryShapeSlotV1, name),
-        offset_of!(TypeBridgeQueryShapeSlotV1, reserved),
-        size_of::<TypeBridgeQueryDescriptorV1>(),
-        align_of::<TypeBridgeQueryDescriptorV1>(),
-        offset_of!(TypeBridgeQueryDescriptorV1, struct_size),
-        offset_of!(TypeBridgeQueryDescriptorV1, version),
-        offset_of!(TypeBridgeQueryDescriptorV1, shape_kind),
-        offset_of!(TypeBridgeQueryDescriptorV1, reserved0),
-        offset_of!(TypeBridgeQueryDescriptorV1, slots),
-        offset_of!(TypeBridgeQueryDescriptorV1, slot_count),
-        offset_of!(TypeBridgeQueryDescriptorV1, reserved),
-        size_of::<TypeBridgeQueryReducerV1>(),
-        align_of::<TypeBridgeQueryReducerV1>(),
-        offset_of!(TypeBridgeQueryReducerV1, struct_size),
-        offset_of!(TypeBridgeQueryReducerV1, version),
-        offset_of!(TypeBridgeQueryReducerV1, kind),
-        offset_of!(TypeBridgeQueryReducerV1, reserved0),
-        offset_of!(TypeBridgeQueryReducerV1, input),
-        offset_of!(TypeBridgeQueryReducerV1, expected_field),
-        offset_of!(TypeBridgeQueryReducerV1, reserved),
-        size_of::<TypeBridgeQueryFieldReferenceV1>(),
-        align_of::<TypeBridgeQueryFieldReferenceV1>(),
-        offset_of!(TypeBridgeQueryFieldReferenceV1, struct_size),
-        offset_of!(TypeBridgeQueryFieldReferenceV1, version),
-        offset_of!(TypeBridgeQueryFieldReferenceV1, field),
-        offset_of!(TypeBridgeQueryFieldReferenceV1, expected_field),
-        offset_of!(TypeBridgeQueryFieldReferenceV1, reserved),
-        size_of::<TypeBridgeQueryTerminalDescriptorV1>(),
-        align_of::<TypeBridgeQueryTerminalDescriptorV1>(),
-        offset_of!(TypeBridgeQueryTerminalDescriptorV1, struct_size),
-        offset_of!(TypeBridgeQueryTerminalDescriptorV1, version),
-        offset_of!(TypeBridgeQueryTerminalDescriptorV1, kind),
-        offset_of!(TypeBridgeQueryTerminalDescriptorV1, cardinality),
-        offset_of!(TypeBridgeQueryTerminalDescriptorV1, root),
-        offset_of!(TypeBridgeQueryTerminalDescriptorV1, expected_root_model),
-        offset_of!(TypeBridgeQueryTerminalDescriptorV1, expected_root_mode),
-        offset_of!(TypeBridgeQueryTerminalDescriptorV1, reserved1),
-        offset_of!(TypeBridgeQueryTerminalDescriptorV1, orders),
-        offset_of!(TypeBridgeQueryTerminalDescriptorV1, order_count),
-        offset_of!(TypeBridgeQueryTerminalDescriptorV1, offset),
-        offset_of!(TypeBridgeQueryTerminalDescriptorV1, limit),
-        offset_of!(TypeBridgeQueryTerminalDescriptorV1, include_total),
-        offset_of!(TypeBridgeQueryTerminalDescriptorV1, reserved0),
-        offset_of!(TypeBridgeQueryTerminalDescriptorV1, group_binding),
-        offset_of!(TypeBridgeQueryTerminalDescriptorV1, expected_group_model),
-        offset_of!(TypeBridgeQueryTerminalDescriptorV1, expected_group_mode),
-        offset_of!(TypeBridgeQueryTerminalDescriptorV1, reserved2),
-        offset_of!(TypeBridgeQueryTerminalDescriptorV1, group_fields),
-        offset_of!(TypeBridgeQueryTerminalDescriptorV1, group_field_count),
-        offset_of!(TypeBridgeQueryTerminalDescriptorV1, reducers),
-        offset_of!(TypeBridgeQueryTerminalDescriptorV1, reducer_count),
-        offset_of!(TypeBridgeQueryTerminalDescriptorV1, reserved),
         size_of::<TypeBridgeQueryExecutionLimitsV1>(),
         align_of::<TypeBridgeQueryExecutionLimitsV1>(),
         offset_of!(TypeBridgeQueryExecutionLimitsV1, struct_size),
@@ -1266,26 +1025,8 @@ fn rust_abi_layout() -> Vec<usize> {
         offset_of!(TypeBridgeQueryExecutionLimitsV1, collection_members),
         offset_of!(TypeBridgeQueryExecutionLimitsV1, role_players),
         offset_of!(TypeBridgeQueryExecutionLimitsV1, statements),
-        offset_of!(TypeBridgeQueryExecutionLimitsV1, reserved0),
+        offset_of!(TypeBridgeQueryExecutionLimitsV1, collect_phase_timestamps),
         offset_of!(TypeBridgeQueryExecutionLimitsV1, reserved),
-        size_of::<TypeBridgeQueryPageMetadataV1>(),
-        align_of::<TypeBridgeQueryPageMetadataV1>(),
-        offset_of!(TypeBridgeQueryPageMetadataV1, struct_size),
-        offset_of!(TypeBridgeQueryPageMetadataV1, version),
-        offset_of!(TypeBridgeQueryPageMetadataV1, offset),
-        offset_of!(TypeBridgeQueryPageMetadataV1, limit),
-        offset_of!(TypeBridgeQueryPageMetadataV1, has_total),
-        offset_of!(TypeBridgeQueryPageMetadataV1, reserved0),
-        offset_of!(TypeBridgeQueryPageMetadataV1, total),
-        offset_of!(TypeBridgeQueryPageMetadataV1, reserved),
-        size_of::<TypeBridgeQueryReducedValueMetadataV1>(),
-        align_of::<TypeBridgeQueryReducedValueMetadataV1>(),
-        offset_of!(TypeBridgeQueryReducedValueMetadataV1, struct_size),
-        offset_of!(TypeBridgeQueryReducedValueMetadataV1, version),
-        offset_of!(TypeBridgeQueryReducedValueMetadataV1, kind),
-        offset_of!(TypeBridgeQueryReducedValueMetadataV1, present),
-        offset_of!(TypeBridgeQueryReducedValueMetadataV1, reserved0),
-        offset_of!(TypeBridgeQueryReducedValueMetadataV1, reserved),
     ]);
     layout
 }
@@ -1360,19 +1101,36 @@ unsafe fn copied_view(
     unsafe { std::slice::from_raw_parts(output.data, output.length) }.to_vec()
 }
 
-unsafe fn diagnostic_text(diagnostics: *const TypeBridgeDiagnostics) -> String {
-    let mut output = TypeBridgeByteView {
-        data: ptr::null(),
-        length: 0,
-    };
-    // SAFETY: `diagnostics` is live for the call and `output` is writable.
-    assert_eq!(
-        unsafe { type_bridge_diagnostics_json(diagnostics, &mut output) },
-        TypeBridgeStatus::Ok,
-    );
-    // SAFETY: the successful accessor returns live UTF-8 diagnostic JSON.
-    String::from_utf8(unsafe { std::slice::from_raw_parts(output.data, output.length) }.to_vec())
-        .expect("diagnostic JSON is UTF-8")
+unsafe fn admission_cause_text(diagnostics: *const TypeBridgeExecutionDiagnostics) -> String {
+    // SAFETY: caller retains this diagnostic owner throughout the borrowed reads.
+    let view = unsafe { one_execution_diagnostic(diagnostics) };
+    for index in 0..view.detail_count {
+        let mut detail =
+            std::mem::MaybeUninit::<TypeBridgeExecutionDiagnosticDetailViewV1>::uninit();
+        // SAFETY: output is a disjoint writable view and the owner remains live.
+        assert_eq!(
+            unsafe {
+                type_bridge_execution_diagnostics_detail_get_v1(
+                    diagnostics,
+                    0,
+                    index,
+                    detail.as_mut_ptr(),
+                )
+            },
+            TypeBridgeStatus::Ok
+        );
+        // SAFETY: successful accessor initialized the view.
+        let detail = unsafe { detail.assume_init() };
+        if detail.kind == TypeBridgeExecutionDiagnosticDetailKind::AdmissionCause {
+            // SAFETY: text borrows the live diagnostic owner.
+            assert_eq!(
+                unsafe { execution_view_text(detail.key) },
+                "admission_cause"
+            );
+            return unsafe { execution_view_text(detail.primary) };
+        }
+    }
+    panic!("admission failure must retain its structured cause");
 }
 
 unsafe fn execution_view_text(view: TypeBridgeByteView) -> String {
@@ -1435,7 +1193,7 @@ unsafe fn assert_missing_semantic_fingerprint_diagnostic(
         "projection_evidence_mismatch"
     );
     assert_eq!(view.path_count, 3);
-    assert_eq!(view.detail_count, 3);
+    assert_eq!(view.detail_count, 4);
 
     for (index, kind, expected_index, expected_primary) in [
         (
@@ -1507,7 +1265,7 @@ unsafe fn assert_missing_semantic_fingerprint_diagnostic(
                 type_bridge_execution_diagnostics_detail_get_v1(
                     diagnostics,
                     0,
-                    index,
+                    if index == 0 { 0 } else { index + 1 },
                     detail.as_mut_ptr(),
                 )
             },
@@ -1535,7 +1293,7 @@ fn assert_v2_flat_rejected(
     let mut diagnostics = NonNull::<TypeBridgeExecutionDiagnostics>::dangling().as_ptr();
     // SAFETY: the descriptor and both output slots remain live for the complete call.
     assert_eq!(
-        unsafe { type_bridge_schema_package_open_v2(descriptor, &mut package, &mut diagnostics) },
+        unsafe { type_bridge_schema_package_open(descriptor, &mut package, &mut diagnostics) },
         status,
     );
     assert!(package.is_null());
@@ -1544,7 +1302,7 @@ fn assert_v2_flat_rejected(
     let view = unsafe { one_execution_diagnostic(diagnostics) };
     assert_eq!(view.category, category);
     assert_eq!(view.path_count, path_count);
-    assert_eq!(view.detail_count, detail_count);
+    assert_eq!(view.detail_count, detail_count + 1);
     // SAFETY: the diagnostic handle remains live while its borrowed code is copied.
     assert_eq!(unsafe { execution_view_text(view.code) }, code);
     // SAFETY: this slot uniquely owns the returned diagnostic handle.
@@ -1564,7 +1322,7 @@ fn assert_v2_chunked_rejected(
     // SAFETY: the descriptor graph and both output slots remain live for the complete call.
     assert_eq!(
         unsafe {
-            type_bridge_schema_package_open_chunked_v2(descriptor, &mut package, &mut diagnostics)
+            type_bridge_schema_package_open_chunked(descriptor, &mut package, &mut diagnostics)
         },
         status,
     );
@@ -1574,7 +1332,7 @@ fn assert_v2_chunked_rejected(
     let view = unsafe { one_execution_diagnostic(diagnostics) };
     assert_eq!(view.category, category);
     assert_eq!(view.path_count, path_count);
-    assert_eq!(view.detail_count, detail_count);
+    assert_eq!(view.detail_count, detail_count + 1);
     // SAFETY: the diagnostic handle remains live while its borrowed code is copied.
     assert_eq!(unsafe { execution_view_text(view.code) }, code);
     // SAFETY: this slot uniquely owns the returned diagnostic handle.
@@ -1586,11 +1344,20 @@ fn assert_rejected(
     status: TypeBridgeStatus,
     code: &str,
 ) {
+    let status = if status == TypeBridgeStatus::SchemaPackageRejected {
+        if code.ends_with("layout_mismatch") {
+            TypeBridgeStatus::InvalidArgument
+        } else {
+            TypeBridgeStatus::ExecutionFailed
+        }
+    } else {
+        status
+    };
     let mut package = NonNull::<TypeBridgeSchemaPackage>::dangling().as_ptr();
-    let mut diagnostics = NonNull::<TypeBridgeDiagnostics>::dangling().as_ptr();
+    let mut diagnostics = NonNull::<TypeBridgeExecutionDiagnostics>::dangling().as_ptr();
     // SAFETY: the descriptor and both output slots are readable/writable for the call.
     let actual =
-        unsafe { type_bridge_schema_package_open_v1(descriptor, &mut package, &mut diagnostics) };
+        unsafe { type_bridge_schema_package_open(descriptor, &mut package, &mut diagnostics) };
     assert_eq!(actual, status);
     assert!(
         package.is_null(),
@@ -1601,20 +1368,20 @@ fn assert_rejected(
         "ordinary rejection must return structured diagnostics"
     );
     // SAFETY: the failed open returned a live diagnostic handle.
-    let json = unsafe { diagnostic_text(diagnostics) };
+    let json = unsafe { admission_cause_text(diagnostics) };
     assert!(
         json.contains(&format!("\"code\":\"{code}\"")),
         "diagnostics did not contain {code}: {json}",
     );
     // SAFETY: ownership of the returned handle is released through its exact close family.
     assert_eq!(
-        unsafe { type_bridge_diagnostics_close(&mut diagnostics) },
+        unsafe { type_bridge_execution_diagnostics_close(&mut diagnostics) },
         TypeBridgeStatus::Ok,
     );
     assert!(diagnostics.is_null());
     // SAFETY: repeated close of the now-null slot is explicitly idempotent.
     assert_eq!(
-        unsafe { type_bridge_diagnostics_close(&mut diagnostics) },
+        unsafe { type_bridge_execution_diagnostics_close(&mut diagnostics) },
         TypeBridgeStatus::Ok,
     );
 }
@@ -1622,6 +1389,37 @@ fn assert_rejected(
 /// The C half of the contract-form case in
 /// `tests/contracts/diagnostic-json.json`: Python, Node, and C report the
 /// same malformed schema authority as the same diagnostic JSON.
+#[test]
+fn schema_less_package_admission_is_refused_before_runtime_use() {
+    let bytes = emitted_fixture().bytes;
+    let mut descriptor = bytes.descriptor();
+    descriptor.schema_authority_json = TypeBridgeByteView {
+        data: ptr::null(),
+        length: 0,
+    };
+    let mut package = ptr::dangling_mut();
+    let mut diagnostics = ptr::null_mut();
+    // SAFETY: all retained evidence and independent output slots remain live.
+    assert_eq!(
+        unsafe { type_bridge_schema_package_open(&descriptor, &mut package, &mut diagnostics) },
+        TypeBridgeStatus::InvalidArgument
+    );
+    assert!(package.is_null());
+    // SAFETY: failed admission returned one live diagnostic handle.
+    let value: serde_json::Value =
+        serde_json::from_str(&unsafe { admission_cause_text(diagnostics) }).unwrap();
+    assert_eq!(value[0]["code"], "c_schema_descriptor_invalid_view");
+    assert_eq!(
+        value[0]["path"],
+        serde_json::json!([{"kind":"field","value":"schema_authority_json"}])
+    );
+    // SAFETY: the test owns the diagnostic handle.
+    assert_eq!(
+        unsafe { type_bridge_execution_diagnostics_close(&mut diagnostics) },
+        TypeBridgeStatus::Ok
+    );
+}
+
 #[test]
 fn malformed_authority_diagnostic_json_matches_the_golden() {
     let golden: serde_json::Value = serde_json::from_str(include_str!(
@@ -1640,19 +1438,103 @@ fn malformed_authority_diagnostic_json_matches_the_golden() {
     let mut descriptor = bytes.descriptor();
     descriptor.schema_authority_json = view(malformed);
     let mut package = NonNull::<TypeBridgeSchemaPackage>::dangling().as_ptr();
-    let mut diagnostics = NonNull::<TypeBridgeDiagnostics>::dangling().as_ptr();
+    let mut diagnostics = NonNull::<TypeBridgeExecutionDiagnostics>::dangling().as_ptr();
     // SAFETY: the descriptor and both output slots are readable/writable for the call.
     let status =
-        unsafe { type_bridge_schema_package_open_v1(&descriptor, &mut package, &mut diagnostics) };
-    assert_eq!(status, TypeBridgeStatus::SchemaPackageRejected);
+        unsafe { type_bridge_schema_package_open(&descriptor, &mut package, &mut diagnostics) };
+    assert_eq!(status, TypeBridgeStatus::ExecutionFailed);
     // SAFETY: the failed open returned a live diagnostic handle.
-    let json: serde_json::Value =
-        serde_json::from_str(&unsafe { diagnostic_text(diagnostics) }).unwrap();
-    assert_eq!(json, serde_json::Value::Array(vec![expected]));
+    let expected_bytes = type_bridge_contract::codec::to_canonical_json(&vec![expected]).unwrap();
+    assert_eq!(
+        unsafe { admission_cause_text(diagnostics) }.as_bytes(),
+        expected_bytes
+    );
+    assert_eq!(
+        unsafe { execution_view_text(one_execution_diagnostic(diagnostics).code) },
+        "projection_evidence_mismatch"
+    );
     // SAFETY: ownership of the returned handle is released through its close family.
     assert_eq!(
-        unsafe { type_bridge_diagnostics_close(&mut diagnostics) },
+        unsafe { type_bridge_execution_diagnostics_close(&mut diagnostics) },
         TypeBridgeStatus::Ok,
+    );
+}
+
+#[test]
+fn catalog_admission_preserves_the_golden_cause_and_fences_its_bytes() {
+    let golden: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../tests/contracts/diagnostic-json.json"
+    ))
+    .unwrap();
+    let expected = golden["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|case| case["id"] == "contract.malformed_canonical_json")
+        .unwrap()["diagnostic"]
+        .clone();
+    let expected_bytes = type_bridge_contract::codec::to_canonical_json(&vec![expected]).unwrap();
+    let bytes = emitted_fixture().bytes;
+    let mut package = ptr::null_mut();
+    let mut diagnostics = ptr::null_mut();
+    // SAFETY: descriptor and independent owner slots remain live.
+    assert_eq!(
+        unsafe {
+            type_bridge_schema_package_open(&bytes.descriptor(), &mut package, &mut diagnostics)
+        },
+        TypeBridgeStatus::Ok
+    );
+    let mut catalog = ptr::dangling_mut();
+    // SAFETY: package and byte view remain live, and outputs are disjoint.
+    assert_eq!(
+        unsafe {
+            type_bridge_migration_catalog_open(package, view(b"{"), &mut catalog, &mut diagnostics)
+        },
+        TypeBridgeStatus::InvalidArgument
+    );
+    assert!(catalog.is_null());
+    assert_eq!(
+        unsafe { admission_cause_text(diagnostics) }.as_bytes(),
+        expected_bytes
+    );
+    let summary = unsafe { one_execution_diagnostic(diagnostics) };
+    assert_eq!(
+        unsafe { execution_view_text(summary.code) },
+        "c_schema_descriptor_invalid_view"
+    );
+    let mut detail = std::mem::MaybeUninit::<TypeBridgeExecutionDiagnosticDetailViewV1>::uninit();
+    // The cause sorts before the classification details.
+    assert_eq!(
+        unsafe {
+            type_bridge_execution_diagnostics_detail_get_v1(diagnostics, 0, 0, detail.as_mut_ptr())
+        },
+        TypeBridgeStatus::Ok
+    );
+    let detail = unsafe { detail.assume_init() };
+    assert_eq!(
+        detail.kind,
+        TypeBridgeExecutionDiagnosticDetailKind::AdmissionCause
+    );
+    // SAFETY: the intentional interior output is refused before any write.
+    assert_eq!(
+        unsafe {
+            type_bridge_execution_diagnostics_detail_get_v1(
+                diagnostics,
+                0,
+                0,
+                detail.primary.data.cast_mut().cast(),
+            )
+        },
+        TypeBridgeStatus::InvalidArgument
+    );
+    assert_eq!(
+        unsafe { admission_cause_text(diagnostics) }.as_bytes(),
+        expected_bytes
+    );
+    unsafe { close_execution_diagnostics(&mut diagnostics) };
+    assert_eq!(
+        unsafe { type_bridge_schema_package_close(&mut package) },
+        TypeBridgeStatus::Ok
     );
 }
 
@@ -1702,6 +1584,8 @@ int main(void) {
   PRINT_VALUE(TYPE_BRIDGE_STATUS_CANCELLED);
   PRINT_VALUE(TYPE_BRIDGE_STATUS_COMMIT_OUTCOME_UNKNOWN);
   PRINT_VALUE(TYPE_BRIDGE_STATUS_IN_USE);
+  PRINT_VALUE(TYPE_BRIDGE_STATUS_COMMIT_REJECTED);
+  PRINT_VALUE(TYPE_BRIDGE_STATUS_COMMIT_CONFLICT);
   PRINT_VALUE(TYPE_BRIDGE_STATUS_PANIC);
   PRINT_VALUE(TYPE_BRIDGE_GENERATED_ALIAS_PREFLIGHT_VERSION);
   PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_BYTES);
@@ -1709,7 +1593,6 @@ int main(void) {
   PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_SCHEMA_PACKAGE);
   PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_RUNTIME);
   PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_DATABASE);
-  PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_READ_TRANSACTION);
   PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_WRITE_TRANSACTION);
   PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_CANCELLATION);
   PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_VALUE);
@@ -1721,22 +1604,6 @@ int main(void) {
   PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_DIAGNOSTICS);
   PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_EXECUTION_DIAGNOSTICS);
   PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_CREATE_ARGS_GRAPH);
-  PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_QUERY_SESSION);
-  PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_QUERY_BINDING);
-  PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_QUERY_FIELD);
-  PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_QUERY_ROLE);
-  PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_QUERY_PREDICATE);
-  PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_QUERY_ORDER);
-  PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_QUERY_SELECTION);
-  PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_QUERY);
-  PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_QUERY_TERMINAL);
-  PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_QUERY_RESULT);
-  PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_QUERY_REMOTE_CONTEXT);
-  PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_QUERY_REMOTE_PENDING);
-  PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_QUERY_REMOTE_CLAIM);
-  PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_QUERY_FUNCTION);
-  PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_QUERY_FUNCTION_VALUE);
-  PRINT_VALUE(TYPE_BRIDGE_GENERATED_INPUT_QUERY_FUNCTION_CALL);
   PRINT_VALUE(TYPE_BRIDGE_GENERATED_CREATE_GRAPH_VERSION);
   PRINT_VALUE(TYPE_BRIDGE_GENERATED_CREATE_MEMBER_COUNT_MAX);
   PRINT_VALUE(TYPE_BRIDGE_GENERATED_CREATE_HOSTED_OBJECT_BYTES_MAX);
@@ -1749,14 +1616,7 @@ int main(void) {
   PRINT_VALUE(TYPE_BRIDGE_PROJECTED_TOKEN_FIELD);
   PRINT_VALUE(TYPE_BRIDGE_PROJECTED_TOKEN_ROLE);
   PRINT_VALUE(TYPE_BRIDGE_PROJECTED_TOKEN_FUNCTION);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_DESCRIPTOR_VERSION);
   PRINT_VALUE(TYPE_BRIDGE_QUERY_EXECUTION_LIMITS_VERSION);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_SELECTED_SLOT_MAX);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_ORDER_TERM_MAX);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_BOOLEAN_TERM_MAX);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_FUNCTION_ARGUMENT_MAX);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_FUNCTION_ARGUMENTS_BYTES_MAX);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_OUTPUT_NAME_BYTES_MAX);
   PRINT_VALUE(TYPE_BRIDGE_QUERY_DEFAULT_TIMEOUT_MILLISECONDS);
   PRINT_VALUE(TYPE_BRIDGE_QUERY_DEFAULT_ITEMS);
   PRINT_VALUE(TYPE_BRIDGE_QUERY_DEFAULT_BYTES);
@@ -1781,65 +1641,7 @@ int main(void) {
   PRINT_VALUE(TYPE_BRIDGE_QUERY_PROXY_DEFAULT_COLLECTION_MEMBERS);
   PRINT_VALUE(TYPE_BRIDGE_QUERY_PROXY_DEFAULT_ROLE_PLAYERS);
   PRINT_VALUE(TYPE_BRIDGE_QUERY_PROXY_DEFAULT_STATEMENTS);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_REMOTE_ENVELOPE_BYTES_MAX);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_MATCH_EXACT);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_MATCH_SUBTYPES);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_COMPARE_EQUAL);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_COMPARE_NOT_EQUAL);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_COMPARE_LESS_THAN);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_COMPARE_LESS_THAN_OR_EQUAL);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_COMPARE_GREATER_THAN);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_COMPARE_GREATER_THAN_OR_EQUAL);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_COMPARE_CONTAINS);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_COMPARE_STARTS_WITH);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_COMPARE_ENDS_WITH);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_COMPARE_REGEX);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_PREDICATE_AND);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_PREDICATE_OR);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_PREDICATE_NOT);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_SORT_ASCENDING);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_SORT_DESCENDING);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_MISSING_REJECT);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_MISSING_FIRST);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_MISSING_LAST);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_SELECTION_ONE);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_SELECTION_COLLECT);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_SHAPE_POSITIONAL);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_SHAPE_NAMED);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_TERMINAL_ROWS);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_TERMINAL_PAGE);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_TERMINAL_COUNT);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_TERMINAL_EXISTS);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_TERMINAL_REDUCE);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_TERMINAL_REDUCE_FIELD);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_TERMINAL_REDUCE_FIELDS);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_TERMINAL_FIRST);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_ROWS_EXACTLY_ONE);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_ROWS_BOUNDED_MANY);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_REDUCER_COUNT);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_REDUCER_SUM);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_REDUCER_MIN);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_REDUCER_MAX);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_REDUCER_MEAN);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_REDUCER_MEDIAN);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_REDUCER_STD);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_RESULT_ROWS);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_RESULT_PAGE);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_RESULT_COUNT);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_RESULT_REDUCTION);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_RESULT_FIELD_REDUCTION);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_RESULT_FIELD_TUPLE_REDUCTION);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_RESULT_EXISTS);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_REDUCTION_GROUP_NONE);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_REDUCTION_GROUP_THING);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_REDUCTION_GROUP_FIELD);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_REDUCTION_GROUP_FIELDS);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_REDUCED_COUNT);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_REDUCED_LONG);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_REDUCED_DOUBLE);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_FUNCTION_ARGUMENT_BINDING);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_FUNCTION_ARGUMENT_VALUE);
-  PRINT_VALUE(TYPE_BRIDGE_QUERY_FUNCTION_ARGUMENT_CALL);
+  PRINT_VALUE(TYPE_BRIDGE_QUERY_STATEMENTS_UNSET);
   PRINT_VALUE(TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_INVALID_INPUT);
   PRINT_VALUE(TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_UNSUPPORTED_CAPABILITY);
   PRINT_VALUE(TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_RESOURCE_LIMIT);
@@ -1848,6 +1650,11 @@ int main(void) {
   PRINT_VALUE(TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_TRANSACTION);
   PRINT_VALUE(TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_CANCELLED);
   PRINT_VALUE(TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_INTERNAL);
+  PRINT_VALUE(TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_INVALID_CONTRACT);
+  PRINT_VALUE(TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_INVALID_PLAN);
+  PRINT_VALUE(TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_CARDINALITY);
+  PRINT_VALUE(TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_STALE_SCHEMA);
+  PRINT_VALUE(TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_RESULT_DECODE);
   PRINT_VALUE(TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_PATH_ARGUMENT);
   PRINT_VALUE(TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_PATH_INDEX);
   PRINT_VALUE(TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_PATH_TYPE);
@@ -2071,120 +1878,6 @@ int main(void) {
   PRINT_VALUE(offsetof(type_bridge_execution_diagnostic_detail_view_v1_t, tertiary));
   PRINT_VALUE(offsetof(type_bridge_execution_diagnostic_detail_view_v1_t, quaternary));
   PRINT_VALUE(offsetof(type_bridge_execution_diagnostic_detail_view_v1_t, reserved));
-  PRINT_VALUE(sizeof(type_bridge_query_function_argument_v1_t));
-  PRINT_VALUE(TYPE_BRIDGE_ALIGNOF(type_bridge_query_function_argument_v1_t));
-  PRINT_VALUE(offsetof(type_bridge_query_function_argument_v1_t, struct_size));
-  PRINT_VALUE(offsetof(type_bridge_query_function_argument_v1_t, version));
-  PRINT_VALUE(offsetof(type_bridge_query_function_argument_v1_t, kind));
-  PRINT_VALUE(offsetof(type_bridge_query_function_argument_v1_t, reserved0));
-  PRINT_VALUE(offsetof(type_bridge_query_function_argument_v1_t, binding));
-  PRINT_VALUE(offsetof(type_bridge_query_function_argument_v1_t, value));
-  PRINT_VALUE(offsetof(type_bridge_query_function_argument_v1_t, call));
-  PRINT_VALUE(offsetof(type_bridge_query_function_argument_v1_t, reserved));
-  PRINT_VALUE(sizeof(type_bridge_query_function_argument_member_v1_t));
-  PRINT_VALUE(TYPE_BRIDGE_ALIGNOF(type_bridge_query_function_argument_member_v1_t));
-  PRINT_VALUE(offsetof(type_bridge_query_function_argument_member_v1_t, struct_size));
-  PRINT_VALUE(offsetof(type_bridge_query_function_argument_member_v1_t, version));
-  PRINT_VALUE(offsetof(type_bridge_query_function_argument_member_v1_t, args_offset));
-  PRINT_VALUE(offsetof(type_bridge_query_function_argument_member_v1_t, reserved));
-  PRINT_VALUE(sizeof(type_bridge_query_function_arguments_header_v1_t));
-  PRINT_VALUE(TYPE_BRIDGE_ALIGNOF(type_bridge_query_function_arguments_header_v1_t));
-  PRINT_VALUE(offsetof(type_bridge_query_function_arguments_header_v1_t, struct_size));
-  PRINT_VALUE(offsetof(type_bridge_query_function_arguments_header_v1_t, version));
-  PRINT_VALUE(offsetof(type_bridge_query_function_arguments_header_v1_t, reserved));
-  PRINT_VALUE(sizeof(type_bridge_query_function_arguments_graph_v1_t));
-  PRINT_VALUE(TYPE_BRIDGE_ALIGNOF(type_bridge_query_function_arguments_graph_v1_t));
-  PRINT_VALUE(offsetof(type_bridge_query_function_arguments_graph_v1_t, struct_size));
-  PRINT_VALUE(offsetof(type_bridge_query_function_arguments_graph_v1_t, version));
-  PRINT_VALUE(offsetof(type_bridge_query_function_arguments_graph_v1_t, args));
-  PRINT_VALUE(offsetof(type_bridge_query_function_arguments_graph_v1_t, args_size));
-  PRINT_VALUE(offsetof(type_bridge_query_function_arguments_graph_v1_t, members));
-  PRINT_VALUE(offsetof(type_bridge_query_function_arguments_graph_v1_t, member_count));
-  PRINT_VALUE(offsetof(type_bridge_query_function_arguments_graph_v1_t, reserved));
-  PRINT_VALUE(sizeof(type_bridge_query_order_descriptor_v1_t));
-  PRINT_VALUE(TYPE_BRIDGE_ALIGNOF(type_bridge_query_order_descriptor_v1_t));
-  PRINT_VALUE(offsetof(type_bridge_query_order_descriptor_v1_t, struct_size));
-  PRINT_VALUE(offsetof(type_bridge_query_order_descriptor_v1_t, version));
-  PRINT_VALUE(offsetof(type_bridge_query_order_descriptor_v1_t, field));
-  PRINT_VALUE(offsetof(type_bridge_query_order_descriptor_v1_t, expected_field));
-  PRINT_VALUE(offsetof(type_bridge_query_order_descriptor_v1_t, direction));
-  PRINT_VALUE(offsetof(type_bridge_query_order_descriptor_v1_t, missing));
-  PRINT_VALUE(offsetof(type_bridge_query_order_descriptor_v1_t, reserved0));
-  PRINT_VALUE(offsetof(type_bridge_query_order_descriptor_v1_t, reserved));
-  PRINT_VALUE(sizeof(type_bridge_query_selection_descriptor_v1_t));
-  PRINT_VALUE(TYPE_BRIDGE_ALIGNOF(type_bridge_query_selection_descriptor_v1_t));
-  PRINT_VALUE(offsetof(type_bridge_query_selection_descriptor_v1_t, struct_size));
-  PRINT_VALUE(offsetof(type_bridge_query_selection_descriptor_v1_t, version));
-  PRINT_VALUE(offsetof(type_bridge_query_selection_descriptor_v1_t, binding));
-  PRINT_VALUE(offsetof(type_bridge_query_selection_descriptor_v1_t, expected_model));
-  PRINT_VALUE(offsetof(type_bridge_query_selection_descriptor_v1_t, expected_mode));
-  PRINT_VALUE(offsetof(type_bridge_query_selection_descriptor_v1_t, kind));
-  PRINT_VALUE(offsetof(type_bridge_query_selection_descriptor_v1_t, distinct));
-  PRINT_VALUE(offsetof(type_bridge_query_selection_descriptor_v1_t, reserved0));
-  PRINT_VALUE(offsetof(type_bridge_query_selection_descriptor_v1_t, orders));
-  PRINT_VALUE(offsetof(type_bridge_query_selection_descriptor_v1_t, order_count));
-  PRINT_VALUE(offsetof(type_bridge_query_selection_descriptor_v1_t, reserved));
-  PRINT_VALUE(sizeof(type_bridge_query_shape_slot_v1_t));
-  PRINT_VALUE(TYPE_BRIDGE_ALIGNOF(type_bridge_query_shape_slot_v1_t));
-  PRINT_VALUE(offsetof(type_bridge_query_shape_slot_v1_t, struct_size));
-  PRINT_VALUE(offsetof(type_bridge_query_shape_slot_v1_t, version));
-  PRINT_VALUE(offsetof(type_bridge_query_shape_slot_v1_t, selection));
-  PRINT_VALUE(offsetof(type_bridge_query_shape_slot_v1_t, expected_model));
-  PRINT_VALUE(offsetof(type_bridge_query_shape_slot_v1_t, expected_mode));
-  PRINT_VALUE(offsetof(type_bridge_query_shape_slot_v1_t, expected_kind));
-  PRINT_VALUE(offsetof(type_bridge_query_shape_slot_v1_t, reserved0));
-  PRINT_VALUE(offsetof(type_bridge_query_shape_slot_v1_t, name));
-  PRINT_VALUE(offsetof(type_bridge_query_shape_slot_v1_t, reserved));
-  PRINT_VALUE(sizeof(type_bridge_query_descriptor_v1_t));
-  PRINT_VALUE(TYPE_BRIDGE_ALIGNOF(type_bridge_query_descriptor_v1_t));
-  PRINT_VALUE(offsetof(type_bridge_query_descriptor_v1_t, struct_size));
-  PRINT_VALUE(offsetof(type_bridge_query_descriptor_v1_t, version));
-  PRINT_VALUE(offsetof(type_bridge_query_descriptor_v1_t, shape_kind));
-  PRINT_VALUE(offsetof(type_bridge_query_descriptor_v1_t, reserved0));
-  PRINT_VALUE(offsetof(type_bridge_query_descriptor_v1_t, slots));
-  PRINT_VALUE(offsetof(type_bridge_query_descriptor_v1_t, slot_count));
-  PRINT_VALUE(offsetof(type_bridge_query_descriptor_v1_t, reserved));
-  PRINT_VALUE(sizeof(type_bridge_query_reducer_v1_t));
-  PRINT_VALUE(TYPE_BRIDGE_ALIGNOF(type_bridge_query_reducer_v1_t));
-  PRINT_VALUE(offsetof(type_bridge_query_reducer_v1_t, struct_size));
-  PRINT_VALUE(offsetof(type_bridge_query_reducer_v1_t, version));
-  PRINT_VALUE(offsetof(type_bridge_query_reducer_v1_t, kind));
-  PRINT_VALUE(offsetof(type_bridge_query_reducer_v1_t, reserved0));
-  PRINT_VALUE(offsetof(type_bridge_query_reducer_v1_t, input));
-  PRINT_VALUE(offsetof(type_bridge_query_reducer_v1_t, expected_field));
-  PRINT_VALUE(offsetof(type_bridge_query_reducer_v1_t, reserved));
-  PRINT_VALUE(sizeof(type_bridge_query_field_reference_v1_t));
-  PRINT_VALUE(TYPE_BRIDGE_ALIGNOF(type_bridge_query_field_reference_v1_t));
-  PRINT_VALUE(offsetof(type_bridge_query_field_reference_v1_t, struct_size));
-  PRINT_VALUE(offsetof(type_bridge_query_field_reference_v1_t, version));
-  PRINT_VALUE(offsetof(type_bridge_query_field_reference_v1_t, field));
-  PRINT_VALUE(offsetof(type_bridge_query_field_reference_v1_t, expected_field));
-  PRINT_VALUE(offsetof(type_bridge_query_field_reference_v1_t, reserved));
-  PRINT_VALUE(sizeof(type_bridge_query_terminal_descriptor_v1_t));
-  PRINT_VALUE(TYPE_BRIDGE_ALIGNOF(type_bridge_query_terminal_descriptor_v1_t));
-  PRINT_VALUE(offsetof(type_bridge_query_terminal_descriptor_v1_t, struct_size));
-  PRINT_VALUE(offsetof(type_bridge_query_terminal_descriptor_v1_t, version));
-  PRINT_VALUE(offsetof(type_bridge_query_terminal_descriptor_v1_t, kind));
-  PRINT_VALUE(offsetof(type_bridge_query_terminal_descriptor_v1_t, cardinality));
-  PRINT_VALUE(offsetof(type_bridge_query_terminal_descriptor_v1_t, root));
-  PRINT_VALUE(offsetof(type_bridge_query_terminal_descriptor_v1_t, expected_root_model));
-  PRINT_VALUE(offsetof(type_bridge_query_terminal_descriptor_v1_t, expected_root_mode));
-  PRINT_VALUE(offsetof(type_bridge_query_terminal_descriptor_v1_t, reserved1));
-  PRINT_VALUE(offsetof(type_bridge_query_terminal_descriptor_v1_t, orders));
-  PRINT_VALUE(offsetof(type_bridge_query_terminal_descriptor_v1_t, order_count));
-  PRINT_VALUE(offsetof(type_bridge_query_terminal_descriptor_v1_t, offset));
-  PRINT_VALUE(offsetof(type_bridge_query_terminal_descriptor_v1_t, limit));
-  PRINT_VALUE(offsetof(type_bridge_query_terminal_descriptor_v1_t, include_total));
-  PRINT_VALUE(offsetof(type_bridge_query_terminal_descriptor_v1_t, reserved0));
-  PRINT_VALUE(offsetof(type_bridge_query_terminal_descriptor_v1_t, group_binding));
-  PRINT_VALUE(offsetof(type_bridge_query_terminal_descriptor_v1_t, expected_group_model));
-  PRINT_VALUE(offsetof(type_bridge_query_terminal_descriptor_v1_t, expected_group_mode));
-  PRINT_VALUE(offsetof(type_bridge_query_terminal_descriptor_v1_t, reserved2));
-  PRINT_VALUE(offsetof(type_bridge_query_terminal_descriptor_v1_t, group_fields));
-  PRINT_VALUE(offsetof(type_bridge_query_terminal_descriptor_v1_t, group_field_count));
-  PRINT_VALUE(offsetof(type_bridge_query_terminal_descriptor_v1_t, reducers));
-  PRINT_VALUE(offsetof(type_bridge_query_terminal_descriptor_v1_t, reducer_count));
-  PRINT_VALUE(offsetof(type_bridge_query_terminal_descriptor_v1_t, reserved));
   PRINT_VALUE(sizeof(type_bridge_query_execution_limits_v1_t));
   PRINT_VALUE(TYPE_BRIDGE_ALIGNOF(type_bridge_query_execution_limits_v1_t));
   PRINT_VALUE(offsetof(type_bridge_query_execution_limits_v1_t, struct_size));
@@ -2197,26 +1890,8 @@ int main(void) {
   PRINT_VALUE(offsetof(type_bridge_query_execution_limits_v1_t, collection_members));
   PRINT_VALUE(offsetof(type_bridge_query_execution_limits_v1_t, role_players));
   PRINT_VALUE(offsetof(type_bridge_query_execution_limits_v1_t, statements));
-  PRINT_VALUE(offsetof(type_bridge_query_execution_limits_v1_t, reserved0));
+  PRINT_VALUE(offsetof(type_bridge_query_execution_limits_v1_t, collect_phase_timestamps));
   PRINT_VALUE(offsetof(type_bridge_query_execution_limits_v1_t, reserved));
-  PRINT_VALUE(sizeof(type_bridge_query_page_metadata_v1_t));
-  PRINT_VALUE(TYPE_BRIDGE_ALIGNOF(type_bridge_query_page_metadata_v1_t));
-  PRINT_VALUE(offsetof(type_bridge_query_page_metadata_v1_t, struct_size));
-  PRINT_VALUE(offsetof(type_bridge_query_page_metadata_v1_t, version));
-  PRINT_VALUE(offsetof(type_bridge_query_page_metadata_v1_t, offset));
-  PRINT_VALUE(offsetof(type_bridge_query_page_metadata_v1_t, limit));
-  PRINT_VALUE(offsetof(type_bridge_query_page_metadata_v1_t, has_total));
-  PRINT_VALUE(offsetof(type_bridge_query_page_metadata_v1_t, reserved0));
-  PRINT_VALUE(offsetof(type_bridge_query_page_metadata_v1_t, total));
-  PRINT_VALUE(offsetof(type_bridge_query_page_metadata_v1_t, reserved));
-  PRINT_VALUE(sizeof(type_bridge_query_reduced_value_metadata_v1_t));
-  PRINT_VALUE(TYPE_BRIDGE_ALIGNOF(type_bridge_query_reduced_value_metadata_v1_t));
-  PRINT_VALUE(offsetof(type_bridge_query_reduced_value_metadata_v1_t, struct_size));
-  PRINT_VALUE(offsetof(type_bridge_query_reduced_value_metadata_v1_t, version));
-  PRINT_VALUE(offsetof(type_bridge_query_reduced_value_metadata_v1_t, kind));
-  PRINT_VALUE(offsetof(type_bridge_query_reduced_value_metadata_v1_t, present));
-  PRINT_VALUE(offsetof(type_bridge_query_reduced_value_metadata_v1_t, reserved0));
-  PRINT_VALUE(offsetof(type_bridge_query_reduced_value_metadata_v1_t, reserved));
   return 0;
 }
 "#,
@@ -2372,9 +2047,10 @@ fn shared_library_exports_the_current_abi() {
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     let actual = expected_exported_symbols();
 
-    let expected = expected_exported_symbols();
+    // The runtime exports exactly the ABI.
     assert_eq!(
-        actual, expected,
+        actual,
+        expected_exported_symbols(),
         "shared-library exports must match the C ABI inventory"
     );
 }
@@ -2626,13 +2302,16 @@ fn clean_staged_cmake_consumer_finds_links_and_runs_generated_package() {
     assert!(
         fs::read_to_string(&installed_config)
             .expect("CMake metadata is UTF-8")
-            .contains("set(TypeBridge_C_ABI_VERSION \"1.7.0\")")
+            .contains(&format!(
+                "set(TypeBridge_C_ABI_VERSION \"{}\")",
+                abi_version()
+            ))
     );
     assert!(
         fs::read_to_string(&installed_pkg_config)
             .expect("pkg-config metadata is UTF-8")
             .lines()
-            .any(|line| line == "Version: 1.6.0")
+            .any(|line| line == format!("Version: {}", abi_version()))
     );
     for metadata in [&installed_config, &installed_pkg_config] {
         let contents = fs::read_to_string(metadata).expect("installed metadata is UTF-8");
@@ -2668,20 +2347,19 @@ find_package(TypeBridge 1.2.0 EXACT CONFIG REQUIRED)
         "the installed package incorrectly satisfied an incompatible ABI request"
     );
 
-    // ABI 1.7 serves every 1.6 request, exact pins included, and 1.7
-    // consumers can require the new minor.
+    // ABI 3.0 refuses every previous-major request, including the unreleased 2.0.
     for (request, accepted) in [
-        ("1.6.0 EXACT", true),
-        ("1.6", true),
-        ("1.7", true),
-        ("1.7.0 EXACT", true),
-        ("1.6...1.7", true),
-        ("1.5", false),
-        ("1.6.1 EXACT", false),
-        ("1.7.1 EXACT", false),
-        ("1.8", false),
+        ("1.6.0 EXACT", false),
+        ("1.11.0 EXACT", false),
+        ("1.6...1.11", false),
+        ("2.0.0 EXACT", false),
         ("2.0", false),
-        ("1.8...2.0", false),
+        ("2.0...2.1", false),
+        ("3.0.0 EXACT", true),
+        ("3.0", true),
+        ("3.0.1 EXACT", false),
+        ("3.1", false),
+        ("3.0...3.1", true),
     ] {
         let source = stage.path().join("version-request");
         let build = stage.path().join("version-request-build");
@@ -2724,14 +2402,17 @@ find_package(TypeBridge 1.2.0 EXACT CONFIG REQUIRED)
                 .success()
         };
         assert!(
-            pkg_config("type-bridge = 1.6.0"),
-            "legacy exact pins resolve"
+            pkg_config("type-bridge = 3.0.0"),
+            "current exact pins resolve"
         );
+        assert!(!pkg_config("type-bridge = 2.0.0"));
         assert!(
-            pkg_config("type-bridge-abi >= 1.7.0"),
-            "1.7 consumers resolve"
+            pkg_config("type-bridge-abi >= 1.8.0"),
+            "current consumers resolve"
         );
-        assert!(!pkg_config("type-bridge-abi >= 1.8.0"));
+        assert!(pkg_config("type-bridge-abi >= 1.9.0"));
+        assert!(pkg_config("type-bridge-abi >= 3.0.0"));
+        assert!(!pkg_config("type-bridge-abi >= 3.1.0"));
     }
 
     let output = Command::new("cmake")
@@ -2815,7 +2496,7 @@ find_package(TypeBridge 1.2.0 EXACT CONFIG REQUIRED)
         r#"cmake_minimum_required(VERSION 3.20)
 project(type_bridge_clean_consumer LANGUAGES C CXX)
 
-find_package(TypeBridge 1.6.0 EXACT CONFIG REQUIRED)
+find_package(TypeBridge 3.0.0 EXACT CONFIG REQUIRED)
 find_package(fixture 1.0.0 EXACT CONFIG REQUIRED)
 
 add_executable(type_bridge_clean_consumer main.c migration_smoke.c)
@@ -2872,15 +2553,15 @@ static_assert(std::is_standard_layout_v<type_bridge_execution_diagnostic_view_v1
 static_assert(std::is_standard_layout_v<type_bridge_execution_diagnostic_path_view_v1_t>);
 static_assert(std::is_standard_layout_v<type_bridge_execution_diagnostic_detail_view_v1_t>);
 static_assert(std::is_standard_layout_v<type_bridge_runtime_config_v1_t>);
-static_assert(std::is_standard_layout_v<type_bridge_database_config_v1_t>);
+static_assert(std::is_standard_layout_v<type_bridge_database_config_t>);
 
 void type_bridge_header_compatibility_probe() {
   auto abi_major = &type_bridge_c_abi_major;
   auto open = &fixture_schema_package_open;
   auto runtime_open = &type_bridge_runtime_open_v1;
-  auto database_open = &type_bridge_database_open_v1;
-  auto read_open = &type_bridge_read_transaction_open;
-  auto write_open = &type_bridge_write_transaction_open;
+  auto database_open = &type_bridge_database_open;
+  auto read_open = &type_bridge_database_read;
+  auto write_open = &type_bridge_database_write;
   auto generated_preflight = &type_bridge_generated_opaque_alias_preflight_v1;
   (void)abi_major;
   (void)open;
@@ -2905,7 +2586,7 @@ int main(void) {
   if (migration_smoke() != 0) return 20;
   type_bridge_byte_view_t view = {0};
   type_bridge_schema_package_t *package = NULL;
-  type_bridge_diagnostics_t *diagnostics = NULL;
+  type_bridge_execution_diagnostics_t *diagnostics = NULL;
   type_bridge_execution_diagnostics_t *execution_diagnostics = NULL;
   type_bridge_runtime_t *runtime = NULL;
   type_bridge_cancellation_t *cancellation = NULL;
@@ -3280,7 +2961,8 @@ fn clean_staged_pkg_config_consumer_supports_nested_library_directories() {
         );
     }
 
-    for (package, expected_version) in [("type-bridge", "1.6.0"), ("fixture", "1.0.0")] {
+    for (package, expected_version) in [("type-bridge", abi_version()), ("fixture", "1.0.0".into())]
+    {
         let output = Command::new("pkg-config")
             .args(["--modversion", package])
             .env("PKG_CONFIG_LIBDIR", &pkg_config_directory)
@@ -3325,7 +3007,7 @@ fn clean_staged_pkg_config_consumer_supports_nested_library_directories() {
 int main(void) {
   type_bridge_byte_view_t version = {0};
   type_bridge_schema_package_t *package = NULL;
-  type_bridge_diagnostics_t *diagnostics = NULL;
+  type_bridge_execution_diagnostics_t *diagnostics = NULL;
   if (type_bridge_runtime_version(&version) != TYPE_BRIDGE_STATUS_OK ||
       version.length != sizeof(TYPE_BRIDGE_EXPECTED_RUNTIME_VERSION) - 1u ||
       memcmp(version.data, TYPE_BRIDGE_EXPECTED_RUNTIME_VERSION,
@@ -3393,11 +3075,11 @@ fn generated_descriptor_opens_and_borrows_exact_emitted_bytes() {
     let bytes = emitted_fixture().bytes;
     let descriptor = bytes.descriptor();
     let mut package = ptr::null_mut();
-    let mut diagnostics = NonNull::<TypeBridgeDiagnostics>::dangling().as_ptr();
+    let mut diagnostics = NonNull::<TypeBridgeExecutionDiagnostics>::dangling().as_ptr();
 
     // SAFETY: the descriptor views and both writable output slots live for the call.
     assert_eq!(
-        unsafe { type_bridge_schema_package_open_v1(&descriptor, &mut package, &mut diagnostics) },
+        unsafe { type_bridge_schema_package_open(&descriptor, &mut package, &mut diagnostics) },
         TypeBridgeStatus::Ok,
     );
     assert!(!package.is_null());
@@ -3447,50 +3129,40 @@ fn generated_descriptor_opens_and_borrows_exact_emitted_bytes() {
 }
 
 #[test]
-fn abi_1_6_and_1_7_descriptors_open_in_flat_and_chunked_forms() {
+fn current_abi_descriptors_open_in_flat_and_chunked_forms() {
     let bytes = emitted_fixture().bytes;
-    for minor in [6, 7] {
-        let mut descriptor = bytes.descriptor();
-        descriptor.abi_minor = minor;
-        let mut package = ptr::null_mut();
-        let mut diagnostics = ptr::null_mut();
-        // SAFETY: descriptor backing bytes and distinct owner slots stay live.
-        assert_eq!(
-            unsafe {
-                type_bridge_schema_package_open_v1(&descriptor, &mut package, &mut diagnostics)
-            },
-            TypeBridgeStatus::Ok
-        );
-        assert!(!package.is_null());
-        assert!(diagnostics.is_null());
-        // SAFETY: return the unique live owner.
-        assert_eq!(
-            unsafe { type_bridge_schema_package_close(&mut package) },
-            TypeBridgeStatus::Ok
-        );
-        let chunks = bytes.chunked_parts(17);
-        let mut descriptor = chunks.descriptor();
-        descriptor.abi_minor = minor;
-        // SAFETY: chunk tables, backing bytes and owner slots stay live.
-        assert_eq!(
-            unsafe {
-                type_bridge_schema_package_open_chunked_v1(
-                    &descriptor,
-                    &mut package,
-                    &mut diagnostics,
-                )
-            },
-            TypeBridgeStatus::Ok
-        );
-        assert!(!package.is_null());
-        assert!(diagnostics.is_null());
-        // SAFETY: return the unique live owner.
-        assert_eq!(
-            unsafe { type_bridge_schema_package_close(&mut package) },
-            TypeBridgeStatus::Ok
-        );
-    }
-    for minor in [0, 5, 8, u32::MAX] {
+    let descriptor = bytes.descriptor();
+    let mut package = ptr::null_mut();
+    let mut diagnostics = ptr::null_mut();
+    // SAFETY: descriptor backing bytes and distinct owner slots stay live.
+    assert_eq!(
+        unsafe { type_bridge_schema_package_open(&descriptor, &mut package, &mut diagnostics) },
+        TypeBridgeStatus::Ok
+    );
+    assert!(!package.is_null());
+    assert!(diagnostics.is_null());
+    // SAFETY: return the unique live owner.
+    assert_eq!(
+        unsafe { type_bridge_schema_package_close(&mut package) },
+        TypeBridgeStatus::Ok
+    );
+    let chunks = bytes.chunked_parts(17);
+    let descriptor = chunks.descriptor();
+    // SAFETY: chunk tables, backing bytes and owner slots stay live.
+    assert_eq!(
+        unsafe {
+            type_bridge_schema_package_open_chunked(&descriptor, &mut package, &mut diagnostics)
+        },
+        TypeBridgeStatus::Ok
+    );
+    assert!(!package.is_null());
+    assert!(diagnostics.is_null());
+    // SAFETY: return the unique live owner.
+    assert_eq!(
+        unsafe { type_bridge_schema_package_close(&mut package) },
+        TypeBridgeStatus::Ok
+    );
+    for minor in [5, 6, 11, TYPE_BRIDGE_C_ABI_MINOR + 1, u32::MAX] {
         let mut descriptor = bytes.descriptor();
         descriptor.abi_minor = minor;
         assert_rejected(
@@ -3499,13 +3171,57 @@ fn abi_1_6_and_1_7_descriptors_open_in_flat_and_chunked_forms() {
             "c_schema_descriptor_abi_unsupported",
         );
     }
+    // The previous major and a newer minor are refused naming both ABIs.
+    let runtime = format!("{TYPE_BRIDGE_C_ABI_MAJOR}.{TYPE_BRIDGE_C_ABI_MINOR}");
+    for (major, minor) in [
+        (TYPE_BRIDGE_C_ABI_MAJOR - 1, 0),
+        (TYPE_BRIDGE_C_ABI_MAJOR, TYPE_BRIDGE_C_ABI_MINOR + 1),
+    ] {
+        let mut descriptor = bytes.descriptor();
+        descriptor.abi_major = major;
+        descriptor.abi_minor = minor;
+        let cause = abi_refusal_cause(&descriptor);
+        let found = format!("{major}.{minor}");
+        assert_eq!(cause["details"]["descriptor_abi"]["value"], found.as_str());
+        assert_eq!(cause["details"]["runtime_abi"]["value"], runtime.as_str());
+        assert_eq!(
+            cause["message"],
+            format!(
+                "C schema descriptor targets ABI {found}, but this runtime implements ABI \
+                 {runtime}; regenerate the schema package"
+            )
+        );
+    }
+}
+
+/// Open a flat descriptor the runtime must refuse for its ABI and return the
+/// one admission cause.
+fn abi_refusal_cause(descriptor: &TypeBridgeSchemaPackageDescriptorV1) -> serde_json::Value {
+    let mut package = ptr::null_mut();
+    let mut diagnostics = ptr::null_mut();
+    // SAFETY: the descriptor and both output slots remain live for the call.
+    assert_eq!(
+        unsafe { type_bridge_schema_package_open(descriptor, &mut package, &mut diagnostics) },
+        TypeBridgeStatus::Unsupported,
+    );
+    assert!(package.is_null());
+    // SAFETY: the failed open returned one live diagnostic handle.
+    let json = unsafe { admission_cause_text(diagnostics) };
+    // SAFETY: this slot uniquely owns the returned diagnostic handle.
+    unsafe { close_execution_diagnostics(&mut diagnostics) };
+    let mut causes: Vec<serde_json::Value> =
+        serde_json::from_str(&json).expect("the admission cause is JSON");
+    assert_eq!(causes.len(), 1, "{json}");
+    let cause = causes.remove(0);
+    assert_eq!(cause["code"], "c_schema_descriptor_abi_unsupported");
+    cause
 }
 
 #[cfg(unix)]
 #[test]
-fn abi_1_6_header_consumer_links_and_opens_its_package_on_1_7() {
+fn abi_1_6_header_consumer_rejects_old_package_before_io() {
     let Some(native_library) =
-        native_library_or_skip("abi_1_6_header_consumer_links_and_opens_its_package_on_1_7")
+        native_library_or_skip("abi_1_6_header_consumer_rejects_old_package_before_io")
     else {
         return;
     };
@@ -3521,18 +3237,14 @@ fn abi_1_6_header_consumer_links_and_opens_its_package_on_1_7() {
 _Static_assert(TYPE_BRIDGE_C_ABI_MINOR == 6u, "must use the frozen old header");
 type_bridge_status_t TYPE_BRIDGE_CALL fixture_schema_package_open(
     type_bridge_schema_package_t **out_package,
-    type_bridge_diagnostics_t **out_diagnostics);
+    type_bridge_execution_diagnostics_t **out_diagnostics);
 int main(void) {
   type_bridge_schema_package_t *package = NULL;
-  type_bridge_diagnostics_t *diagnostics = NULL;
-  type_bridge_write_transaction_t *transaction = NULL;
-  type_bridge_execution_diagnostics_t *execution = NULL;
-  if (type_bridge_c_abi_minor() != 7u) return 1;
-  if (fixture_schema_package_open(&package, &diagnostics) != TYPE_BRIDGE_STATUS_OK) return 2;
-  if (package == NULL || diagnostics != NULL) return 3;
-  if (type_bridge_write_transaction_rollback(&transaction, &execution) != TYPE_BRIDGE_STATUS_OK) return 4;
-  if (transaction != NULL || execution != NULL) return 5;
-  return type_bridge_schema_package_close(&package) == TYPE_BRIDGE_STATUS_OK ? 0 : 6;
+  type_bridge_execution_diagnostics_t *diagnostics = NULL;
+  if (type_bridge_c_abi_major() != 3u || type_bridge_c_abi_minor() != 0u) return 1;
+  if (fixture_schema_package_open(&package, &diagnostics) != TYPE_BRIDGE_STATUS_UNSUPPORTED) return 2;
+  if (package != NULL || diagnostics == NULL) return 3;
+  return type_bridge_execution_diagnostics_close(&diagnostics) == TYPE_BRIDGE_STATUS_OK ? 0 : 4;
 }
 "#).expect("old consumer is written");
     let old_include = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/abi-1.6");
@@ -3570,6 +3282,8 @@ int main(void) {
             String::from_utf8_lossy(&compile.stderr)
         );
         let run = Command::new(executable)
+            .env("LD_LIBRARY_PATH", native_directory)
+            .env("DYLD_LIBRARY_PATH", native_directory)
             .output()
             .expect("old consumer runs");
         assert!(
@@ -3582,10 +3296,10 @@ int main(void) {
     assert!(invocations > 0);
 }
 
-/// The package descriptor and open function a 2.2.6 (ABI 1.6) generator
-/// emits, cut from today's generated source with the descriptor minor set to
-/// 6. Today's models.h and the rest of models.c use ABI 1.7 declarations the
-/// frozen 1.6 header lacks, so the old consumer cannot include them.
+/// An ABI 1.6 descriptor using current authority and code resources, for the
+/// frozen-header linking test. This does not preserve a historic projection.
+/// Today's models.h and remaining model helpers require newer declarations,
+/// so the old-header consumer includes only the descriptor and package opener.
 #[cfg(unix)]
 fn abi_1_6_package_source(generated: &str) -> String {
     const DESCRIPTOR: &str = "static const type_bridge_schema_package_chunked_descriptor_v1_t\n";
@@ -3606,19 +3320,140 @@ fn abi_1_6_package_source(generated: &str) -> String {
         })
         .min()
         .expect("descriptor names its chunks");
-    let body = &generated[start..end];
-    let previous = body.replace("  1u,\n  7u,\n  0u,", "  1u,\n  6u,\n  0u,");
-    assert_ne!(
-        body, previous,
-        "fixture must carry a literal ABI descriptor"
-    );
+    let previous = with_descriptor_abi(&generated[start..end], 1, 6);
     format!(
         "#include <typebridge/type_bridge.h>\n\
+         type_bridge_status_t TYPE_BRIDGE_CALL type_bridge_schema_package_open_chunked(const type_bridge_schema_package_chunked_descriptor_v1_t *, type_bridge_schema_package_t **, type_bridge_execution_diagnostics_t **);\n\
          #define FIXTURE_HOSTED_OBJECT_BYTES_MIN 65535u\n\
          type_bridge_status_t TYPE_BRIDGE_CALL fixture_schema_package_open(\n\
              type_bridge_schema_package_t **out_package,\n\
-             type_bridge_diagnostics_t **out_diagnostics);\n\n{previous}"
+             type_bridge_execution_diagnostics_t **out_diagnostics);\n\n{previous}"
     )
+}
+
+/// Rewrite the one emitted descriptor's ABI fields to those another
+/// generator line emitted; nothing else in the package source differs.
+#[cfg(unix)]
+fn with_descriptor_abi(generated: &str, major: u32, minor: u32) -> String {
+    const SIZE: &str = "sizeof(type_bridge_schema_package_chunked_descriptor_v1_t),\n";
+    let current = format!("{SIZE}  {TYPE_BRIDGE_C_ABI_MAJOR}u,\n  {TYPE_BRIDGE_C_ABI_MINOR}u,\n");
+    assert_eq!(
+        generated.matches(&current).count(),
+        1,
+        "fixture must carry one literal ABI descriptor"
+    );
+    generated.replace(&current, &format!("{SIZE}  {major}u,\n  {minor}u,\n"))
+}
+
+/// A package the previous tree generated for the unreleased ABI 2.0 (its
+/// descriptor names 2.0) is refused before any I/O, and the admission cause
+/// names both the package's ABI and the runtime's.
+#[cfg(unix)]
+#[test]
+fn abi_2_0_package_is_refused_naming_both_versions() {
+    let Some(native_library) =
+        native_library_or_skip("abi_2_0_package_is_refused_naming_both_versions")
+    else {
+        return;
+    };
+    let fixture = emitted_fixture();
+    let stage = TempDirectory::new("abi_2_0_package");
+    write_package(&fixture.package, stage.path());
+    let generated_source = stage.path().join("src/models.c");
+    let generated = fs::read_to_string(&generated_source).expect("generated source exists");
+    fs::write(&generated_source, with_descriptor_abi(&generated, 2, 0))
+        .expect("ABI 2.0 package source is staged");
+    let consumer = stage.path().join("consumer.c");
+    fs::write(
+        &consumer,
+        r#"#include <stdio.h>
+#include <typebridge/type_bridge.h>
+#include <fixture/models.h>
+int main(void) {
+  type_bridge_schema_package_t *package = NULL;
+  type_bridge_execution_diagnostics_t *diagnostics = NULL;
+  type_bridge_execution_diagnostic_view_v1_t view = {0};
+  size_t index;
+  if (fixture_schema_package_open(&package, &diagnostics) != TYPE_BRIDGE_STATUS_UNSUPPORTED) return 1;
+  if (package != NULL || diagnostics == NULL) return 2;
+  if (type_bridge_execution_diagnostics_get_v1(diagnostics, 0u, &view) != TYPE_BRIDGE_STATUS_OK) return 3;
+  fwrite(view.code.data, 1u, view.code.length, stdout);
+  for (index = 0u; index < view.detail_count; ++index) {
+    type_bridge_execution_diagnostic_detail_view_v1_t detail = {0};
+    if (type_bridge_execution_diagnostics_detail_get_v1(diagnostics, 0u, index, &detail) != TYPE_BRIDGE_STATUS_OK) return 4;
+    if (detail.kind == TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_DETAIL_ADMISSION_CAUSE) {
+      putchar('\n');
+      fwrite(detail.primary.data, 1u, detail.primary.length, stdout);
+    }
+  }
+  return type_bridge_execution_diagnostics_close(&diagnostics) == TYPE_BRIDGE_STATUS_OK ? 0 : 5;
+}
+"#,
+    )
+    .expect("ABI 2.0 consumer is written");
+    let runtime_include = Path::new(env!("CARGO_MANIFEST_DIR")).join("include");
+    let native_directory = native_library.parent().expect("native directory exists");
+    let mut invocations = 0;
+    for compiler in ["gcc", "clang"] {
+        if !command_exists(compiler) {
+            continue;
+        }
+        invocations += 1;
+        let executable = stage.path().join(format!("abi-2-0-consumer-{compiler}"));
+        let compile = Command::new(compiler)
+            .args([
+                "-std=c17",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-pedantic-errors",
+            ])
+            .arg("-I")
+            .arg(&runtime_include)
+            .arg("-I")
+            .arg(stage.path().join("include"))
+            .arg(&generated_source)
+            .arg(&consumer)
+            .arg("-L")
+            .arg(native_directory)
+            .arg("-ltype_bridge_c")
+            .arg(format!("-Wl,-rpath,{}", native_directory.display()))
+            .arg("-o")
+            .arg(&executable)
+            .output()
+            .expect("ABI 2.0 consumer compiler runs");
+        assert!(
+            compile.status.success(),
+            "{}",
+            String::from_utf8_lossy(&compile.stderr)
+        );
+        let run = Command::new(executable)
+            .env("LD_LIBRARY_PATH", native_directory)
+            .env("DYLD_LIBRARY_PATH", native_directory)
+            .output()
+            .expect("ABI 2.0 consumer runs");
+        assert!(
+            run.status.success(),
+            "ABI 2.0 consumer: {:?}, {}",
+            run.status,
+            String::from_utf8_lossy(&run.stderr)
+        );
+        let stdout = String::from_utf8(run.stdout).expect("diagnostic output is UTF-8");
+        let (code, cause) = stdout
+            .split_once('\n')
+            .expect("the refusal carries its cause");
+        assert_eq!(code, "c_schema_descriptor_abi_unsupported");
+        let cause: serde_json::Value = serde_json::from_str(cause).expect("cause is JSON");
+        assert_eq!(cause[0]["code"], "c_schema_descriptor_abi_unsupported");
+        assert_eq!(
+            cause[0]["message"],
+            "C schema descriptor targets ABI 2.0, but this runtime implements ABI 3.0; \
+             regenerate the schema package"
+        );
+        assert_eq!(cause[0]["details"]["descriptor_abi"]["value"], "2.0");
+        assert_eq!(cause[0]["details"]["runtime_abi"]["value"], "3.0");
+    }
+    assert!(invocations > 0);
 }
 
 #[cfg(unix)]
@@ -3633,6 +3468,12 @@ fn standalone_c17_consumer_links_and_runs_the_generated_schema_package() {
     let stage = TempDirectory::new("schema_package_abi");
     write_package(&fixture.package, stage.path());
     let consumer = stage.path().join("consumer.c");
+    let token_unit = stage.path().join("token.c");
+    fs::write(
+        &token_unit,
+        "#include <fixture/models.h>\nconst type_bridge_projected_token_v1_t *const person_token = &fixture_person_model;\n",
+    )
+    .unwrap();
     fs::write(
         &consumer,
         r#"#include <stdint.h>
@@ -3664,12 +3505,18 @@ static int execution_code_is(
          memcmp(diagnostic.code.data, expected, expected_length) == 0;
 }
 
+extern const type_bridge_projected_token_v1_t *const person_token;
+
 int main(void) {
+  /* Tokens are header-local: each translation unit holds its own const
+   * copy, which an out-of-line accessor never reads, so an output into the
+   * caller's copy is the caller's const violation, not an aliased input. */
+  CHECK(person_token != &fixture_person_model);
   type_bridge_byte_view_t actual = {0};
   type_bridge_schema_package_t *package =
       (type_bridge_schema_package_t *)(uintptr_t)1u;
-  type_bridge_diagnostics_t *diagnostics =
-      (type_bridge_diagnostics_t *)(uintptr_t)1u;
+  type_bridge_execution_diagnostics_t *diagnostics =
+      (type_bridge_execution_diagnostics_t *)(uintptr_t)1u;
 
   CHECK(type_bridge_c_abi_major() == TYPE_BRIDGE_C_ABI_MAJOR);
   CHECK(type_bridge_c_abi_minor() == TYPE_BRIDGE_C_ABI_MINOR);
@@ -3683,13 +3530,13 @@ int main(void) {
   {
     type_bridge_execution_diagnostics_t *execution_diagnostics = NULL;
     fixture_identifier *identifier = NULL;
-    fixture_secondaryzhidentifier *secondary_identifier = NULL;
-    fixture_measurezhlong *measure_long = NULL;
-    fixture_measurezhdouble *measure_double = NULL;
+    fixture_secondary_identifier *secondary_identifier = NULL;
+    fixture_measure_long *measure_long = NULL;
+    fixture_measure_double *measure_double = NULL;
     fixture_enabled *enabled = NULL;
-    fixture_bornzhon *born_on = NULL;
-    fixture_observedzhat *observed_at = NULL;
-    fixture_zzonedzhat *zoned_at = NULL;
+    fixture_born_on *born_on = NULL;
+    fixture_observed_at *observed_at = NULL;
+    fixture_zoned_at *zoned_at = NULL;
     fixture_balance *balance = NULL;
     fixture_elapsed *elapsed = NULL;
     type_bridge_projected_create_t *person_create = NULL;
@@ -3714,7 +3561,7 @@ int main(void) {
     CHECK(type_bridge_execution_diagnostics_close(&execution_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
 
-    foreign_token = fixture_projected_model_token_6;
+    foreign_token = fixture_enabled_model;
     foreign_token.projection_digest[0] ^= 1u;
     CHECK(type_bridge_projected_value_string_open(
               package, &foreign_token, VIEW("foreign"), &generic_value,
@@ -3726,25 +3573,25 @@ int main(void) {
     CHECK(fixture_identifier_open(package, VIEW("ada"), &identifier,
                                   &execution_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_secondaryzhidentifier_open(
+    CHECK(fixture_secondary_identifier_open(
               package, VIEW("other"), &secondary_identifier,
               &execution_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_measurezhlong_open(package, INT64_MIN, &measure_long,
+    CHECK(fixture_measure_long_open(package, INT64_MIN, &measure_long,
                                      &execution_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_measurezhdouble_open(
+    CHECK(fixture_measure_double_open(
               package, UINT64_C(0x8000000000000000), &measure_double,
               &execution_diagnostics) == TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_enabled_open(package, 1u, &enabled,
                                &execution_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_bornzhon_open(package, VIEW("2026-08-11"), &born_on,
+    CHECK(fixture_born_on_open(package, VIEW("2026-08-11"), &born_on,
                                 &execution_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_observedzhat_open(
+    CHECK(fixture_observed_at_open(
               package, VIEW("2026-08-11T07:30:00.5"), &observed_at,
               &execution_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_zzonedzhat_open(
+    CHECK(fixture_zoned_at_open(
               package, VIEW("2026-08-11T07:30:00Z"), &zoned_at,
               &execution_diagnostics) == TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_balance_open(package, VIEW("12.5"), &balance,
@@ -3759,11 +3606,11 @@ int main(void) {
                                    &execution_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
     CHECK(same_view(actual, VIEW("ada")));
-    CHECK(fixture_measurezhlong_value(measure_long, &long_value,
+    CHECK(fixture_measure_long_value(measure_long, &long_value,
                                      &execution_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
     CHECK(long_value == INT64_MIN);
-    CHECK(fixture_measurezhdouble_value(measure_double, &double_bits,
+    CHECK(fixture_measure_double_value(measure_double, &double_bits,
                                        &execution_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
     CHECK(double_bits == UINT64_C(0x8000000000000000));
@@ -3771,12 +3618,12 @@ int main(void) {
                                 &execution_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
     CHECK(boolean_value == 1u);
-    CHECK(fixture_bornzhon_value(born_on, &actual,
+    CHECK(fixture_born_on_value(born_on, &actual,
                                 &execution_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_observedzhat_value(observed_at, &actual,
+    CHECK(fixture_observed_at_value(observed_at, &actual,
                                     &execution_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_zzonedzhat_value(zoned_at, &actual,
+    CHECK(fixture_zoned_at_value(zoned_at, &actual,
                                   &execution_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_balance_value(balance, &actual,
@@ -3803,17 +3650,6 @@ int main(void) {
     CHECK(fixture_identifier_value(
               identifier,
               (type_bridge_byte_view_t *)((uint8_t *)identifier + 1u),
-              &execution_diagnostics) == TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
-    CHECK(execution_diagnostics ==
-          (type_bridge_execution_diagnostics_t *)(uintptr_t)1u);
-    execution_diagnostics = NULL;
-
-    execution_diagnostics =
-        (type_bridge_execution_diagnostics_t *)(uintptr_t)1u;
-    CHECK(fixture_identifier_value(
-              identifier,
-              (type_bridge_byte_view_t *)(
-                  (uint8_t *)&fixture_projected_model_token_7 + 1u),
               &execution_diagnostics) == TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
     CHECK(execution_diagnostics ==
           (type_bridge_execution_diagnostics_t *)(uintptr_t)1u);
@@ -3851,57 +3687,58 @@ int main(void) {
           (const type_bridge_projected_value_t *)elapsed};
       const type_bridge_projected_field_input_v1_t person_fields[] = {
           {sizeof(type_bridge_projected_field_input_v1_t), 1u,
-           &fixture_projected_field_token_5, identifier_values, 1u,
+           &fixture_person_identifier_field, identifier_values, 1u,
            {0u, 0u, 0u, 0u}},
           {sizeof(type_bridge_projected_field_input_v1_t), 1u,
-           &fixture_projected_field_token_7, long_values, 1u,
+           &fixture_person_measure_long_field, long_values, 1u,
            {0u, 0u, 0u, 0u}},
           {sizeof(type_bridge_projected_field_input_v1_t), 1u,
-           &fixture_projected_field_token_6, double_values, 1u,
+           &fixture_person_measure_double_field, double_values, 1u,
            {0u, 0u, 0u, 0u}},
           {sizeof(type_bridge_projected_field_input_v1_t), 1u,
-           &fixture_projected_field_token_4, enabled_values, 1u,
+           &fixture_person_enabled_field, enabled_values, 1u,
            {0u, 0u, 0u, 0u}},
           {sizeof(type_bridge_projected_field_input_v1_t), 1u,
-           &fixture_projected_field_token_2, date_values, 1u,
+           &fixture_person_born_on_field, date_values, 1u,
            {0u, 0u, 0u, 0u}},
           {sizeof(type_bridge_projected_field_input_v1_t), 1u,
-           &fixture_projected_field_token_8, datetime_values, 1u,
+           &fixture_person_observed_at_field, datetime_values, 1u,
            {0u, 0u, 0u, 0u}},
           {sizeof(type_bridge_projected_field_input_v1_t), 1u,
-           &fixture_projected_field_token_9, datetime_tz_values, 1u,
+           &fixture_person_zoned_at_field, datetime_tz_values, 1u,
            {0u, 0u, 0u, 0u}},
           {sizeof(type_bridge_projected_field_input_v1_t), 1u,
-           &fixture_projected_field_token_1, decimal_values, 1u,
+           &fixture_person_balance_field, decimal_values, 1u,
            {0u, 0u, 0u, 0u}},
           {sizeof(type_bridge_projected_field_input_v1_t), 1u,
-           &fixture_projected_field_token_3, duration_values, 1u,
+           &fixture_person_elapsed_field, duration_values, 1u,
            {0u, 0u, 0u, 0u}}};
       const type_bridge_projected_create_descriptor_v1_t person_descriptor = {
           sizeof(type_bridge_projected_create_descriptor_v1_t), 1u,
-          &fixture_projected_model_token_0, person_fields,
+          &fixture_person_model, person_fields,
           sizeof(person_fields) / sizeof(person_fields[0]), NULL, 0u,
           {0u, 0u, 0u, 0u}};
       const type_bridge_projected_thing_descriptor_v1_t person_thing_descriptor = {
           sizeof(type_bridge_projected_thing_descriptor_v1_t), 1u,
-          &fixture_projected_model_token_0, VIEW("0xaaa"), person_fields,
+          &fixture_person_model, VIEW("0xaaa"), person_fields,
           sizeof(person_fields) / sizeof(person_fields[0]), NULL, 0u,
           {0u, 0u, 0u, 0u}};
       const type_bridge_projected_field_input_v1_t key = {
           sizeof(type_bridge_projected_field_input_v1_t), 1u,
-          &fixture_projected_field_token_5, identifier_values, 1u,
+          &fixture_person_identifier_field, identifier_values, 1u,
           {0u, 0u, 0u, 0u}};
+      /* The other translation unit's copy of the person token. */
       const type_bridge_projected_reference_descriptor_v1_t reference_descriptor = {
           sizeof(type_bridge_projected_reference_descriptor_v1_t), 1u,
-          &fixture_projected_model_token_0, VIEW("0xabc"), &key, 1u,
+          person_token, VIEW("0xabc"), &key, 1u,
           {0u, 0u, 0u, 0u}};
       const type_bridge_projected_field_input_v1_t invalid_key = {
           sizeof(type_bridge_projected_field_input_v1_t), 1u,
-          &fixture_projected_field_token_5, NULL, 0u,
+          &fixture_person_identifier_field, NULL, 0u,
           {0u, 0u, 0u, 0u}};
       const type_bridge_projected_reference_descriptor_v1_t invalid_reference = {
           sizeof(type_bridge_projected_reference_descriptor_v1_t), 1u,
-          &fixture_projected_model_token_0, {NULL, 0u}, &invalid_key, 1u,
+          &fixture_person_model, {NULL, 0u}, &invalid_key, 1u,
           {0u, 0u, 0u, 0u}};
 
       CHECK(type_bridge_projected_create_open_v1(
@@ -3913,6 +3750,25 @@ int main(void) {
       CHECK(type_bridge_projected_reference_open_v1(
                 package, &reference_descriptor, &person_reference,
                 &execution_diagnostics) == TYPE_BRIDGE_STATUS_OK);
+      {
+        /* Copies of one token compare equal through the ABI, wherever they
+         * live; another model's token does not. */
+        type_bridge_projected_token_v1_t *copy = malloc(sizeof(*copy));
+        CHECK(copy != NULL);
+        memcpy(copy, &fixture_person_model, sizeof(*copy));
+        CHECK(type_bridge_projected_reference_validate_model(
+                  person_reference, &fixture_person_model,
+                  &execution_diagnostics) == TYPE_BRIDGE_STATUS_OK);
+        CHECK(type_bridge_projected_reference_validate_model(
+                  person_reference, copy, &execution_diagnostics) ==
+              TYPE_BRIDGE_STATUS_OK);
+        free(copy);
+        CHECK(type_bridge_projected_reference_validate_model(
+                  person_reference, &fixture_membership_model,
+                  &execution_diagnostics) != TYPE_BRIDGE_STATUS_OK);
+        CHECK(type_bridge_execution_diagnostics_close(&execution_diagnostics) ==
+              TYPE_BRIDGE_STATUS_OK);
+      }
       CHECK(type_bridge_projected_reference_open_v1(
                 package, &invalid_reference, &extracted_reference,
                 &execution_diagnostics) == TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
@@ -3965,38 +3821,20 @@ int main(void) {
             TYPE_BRIDGE_STATUS_OK);
       CHECK(generated_create != NULL && execution_diagnostics == NULL);
 
-      execution_diagnostics =
-          (type_bridge_execution_diagnostics_t *)(uintptr_t)1u;
-      CHECK(fixture_person_database_insert(
-                NULL, generated_create, NULL,
-                (fixture_person **)((uint8_t *)generated_create + 1u),
-                &execution_diagnostics) ==
-            TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
-      CHECK(execution_diagnostics ==
-            (type_bridge_execution_diagnostics_t *)(uintptr_t)1u);
-      execution_diagnostics = NULL;
-
-      execution_diagnostics =
-          (type_bridge_execution_diagnostics_t *)(uintptr_t)1u;
-      CHECK(fixture_person_database_insert(
-                NULL, generated_create, NULL, NULL,
-                &execution_diagnostics) ==
-            TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
-      CHECK(execution_diagnostics == NULL);
       CHECK(fixture_person_create_close(&generated_create) ==
             TYPE_BRIDGE_STATUS_OK);
       CHECK(generated_create == NULL);
     }
 
     CHECK(fixture_identifier_close(&identifier) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_secondaryzhidentifier_close(&secondary_identifier) ==
+    CHECK(fixture_secondary_identifier_close(&secondary_identifier) ==
           TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_measurezhlong_close(&measure_long) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_measurezhdouble_close(&measure_double) == TYPE_BRIDGE_STATUS_OK);
+    CHECK(fixture_measure_long_close(&measure_long) == TYPE_BRIDGE_STATUS_OK);
+    CHECK(fixture_measure_double_close(&measure_double) == TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_enabled_close(&enabled) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_bornzhon_close(&born_on) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_observedzhat_close(&observed_at) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(fixture_zzonedzhat_close(&zoned_at) == TYPE_BRIDGE_STATUS_OK);
+    CHECK(fixture_born_on_close(&born_on) == TYPE_BRIDGE_STATUS_OK);
+    CHECK(fixture_observed_at_close(&observed_at) == TYPE_BRIDGE_STATUS_OK);
+    CHECK(fixture_zoned_at_close(&zoned_at) == TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_balance_close(&balance) == TYPE_BRIDGE_STATUS_OK);
     CHECK(fixture_elapsed_close(&elapsed) == TYPE_BRIDGE_STATUS_OK);
 
@@ -4005,15 +3843,15 @@ int main(void) {
           person_reference};
       const type_bridge_projected_role_input_v1_t role = {
           sizeof(type_bridge_projected_role_input_v1_t), 1u,
-          &fixture_projected_role_token_0, role_references, 1u,
+          &fixture_membership_member_role, role_references, 1u,
           {0u, 0u, 0u, 0u}};
       const type_bridge_projected_create_descriptor_v1_t membership_descriptor = {
           sizeof(type_bridge_projected_create_descriptor_v1_t), 1u,
-          &fixture_projected_model_token_1, NULL, 0u, &role, 1u,
+          &fixture_membership_model, NULL, 0u, &role, 1u,
           {0u, 0u, 0u, 0u}};
       const type_bridge_projected_thing_descriptor_v1_t thing_descriptor = {
           sizeof(type_bridge_projected_thing_descriptor_v1_t), 1u,
-          &fixture_projected_model_token_1, VIEW("0xdef"), NULL, 0u,
+          &fixture_membership_model, VIEW("0xdef"), NULL, 0u,
           &role, 1u, {0u, 0u, 0u, 0u}};
       CHECK(type_bridge_projected_create_open_v1(
                 package, &membership_descriptor, &membership_create,
@@ -4108,18 +3946,6 @@ int main(void) {
 
       execution_diagnostics =
           (type_bridge_execution_diagnostics_t *)(uintptr_t)1u;
-      CHECK(fixture_person_iid(
-                (const fixture_person *)person_thing,
-                (type_bridge_byte_view_t *)(
-                    (uint8_t *)&fixture_projected_model_token_0 + 1u),
-                &execution_diagnostics) ==
-            TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
-      CHECK(execution_diagnostics ==
-            (type_bridge_execution_diagnostics_t *)(uintptr_t)1u);
-      execution_diagnostics = NULL;
-
-      execution_diagnostics =
-          (type_bridge_execution_diagnostics_t *)(uintptr_t)1u;
       CHECK(fixture_person_iid((const fixture_person *)person_thing,
                                NULL, &execution_diagnostics) ==
             TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
@@ -4146,7 +3972,7 @@ int main(void) {
           TYPE_BRIDGE_STATUS_OK);
     CHECK(same_view(actual, VIEW("0xaaa")));
     CHECK(type_bridge_projected_reference_key(
-              extracted_reference, &fixture_projected_field_token_5,
+              extracted_reference, &fixture_person_identifier_field,
               &generic_value, &execution_diagnostics) == TYPE_BRIDGE_STATUS_OK);
     CHECK(type_bridge_projected_value_text(generic_value, &actual) ==
           TYPE_BRIDGE_STATUS_OK);
@@ -4157,15 +3983,15 @@ int main(void) {
           TYPE_BRIDGE_STATUS_OK);
 
     CHECK(type_bridge_projected_create_field_count(
-              person_create, &fixture_projected_field_token_5, &count,
+              person_create, &fixture_person_identifier_field, &count,
               &execution_diagnostics) == TYPE_BRIDGE_STATUS_OK);
     CHECK(count == 1u);
     CHECK(type_bridge_projected_create_role_count(
-              membership_create, &fixture_projected_role_token_0, &count,
+              membership_create, &fixture_membership_member_role, &count,
               &execution_diagnostics) == TYPE_BRIDGE_STATUS_OK);
     CHECK(count == 1u);
     CHECK(type_bridge_projected_thing_role_reference_at(
-              membership_thing, &fixture_projected_role_token_0, 0u,
+              membership_thing, &fixture_membership_member_role, 0u,
               &extracted_reference, &execution_diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
     CHECK(type_bridge_projected_reference_iid(extracted_reference, &actual) ==
@@ -4189,7 +4015,7 @@ int main(void) {
   CHECK(fixture_schema_package_open(&package, NULL) ==
         TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
   CHECK(package == NULL);
-  diagnostics = (type_bridge_diagnostics_t *)(uintptr_t)1u;
+  diagnostics = (type_bridge_execution_diagnostics_t *)(uintptr_t)1u;
   CHECK(fixture_schema_package_open(NULL, &diagnostics) ==
         TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
   CHECK(diagnostics == NULL);
@@ -4226,6 +4052,7 @@ int main(void) {
             .arg("-I")
             .arg(&generated_include)
             .arg(&generated_source)
+            .arg(&token_unit)
             .arg(&consumer)
             .arg("-L")
             .arg(native_directory)
@@ -4243,6 +4070,8 @@ int main(void) {
         );
 
         let output = Command::new(&executable)
+            .env("LD_LIBRARY_PATH", native_directory)
+            .env("DYLD_LIBRARY_PATH", native_directory)
             .output()
             .unwrap_or_else(|error| panic!("failed to run {}: {error}", executable.display()));
         assert!(
@@ -4307,7 +4136,7 @@ static int execution_code_is(
 int main(void) {
   type_bridge_schema_package_t *package = NULL;
   type_bridge_schema_package_t *foreign_package = NULL;
-  type_bridge_diagnostics_t *package_diagnostics = NULL;
+  type_bridge_execution_diagnostics_t *package_diagnostics = NULL;
   type_bridge_execution_diagnostics_t *diagnostics = NULL;
   relation_person_ref *person = NULL;
   relation_person_ref *person_copy = NULL;
@@ -4405,11 +4234,11 @@ int main(void) {
     const type_bridge_projected_role_input_v1_t role = {
         sizeof(type_bridge_projected_role_input_v1_t),
         TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION,
-        &MEMBERSHIP_ROLE_TOKEN, references, 1u, {0u, 0u, 0u, 0u}};
+        &relation_membership_member_role, references, 1u, {0u, 0u, 0u, 0u}};
     const type_bridge_projected_thing_descriptor_v1_t descriptor = {
         sizeof(type_bridge_projected_thing_descriptor_v1_t),
         TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION,
-        &MEMBERSHIP_MODEL_TOKEN, VIEW("0xf00"), NULL, 0u, &role, 1u,
+        &relation_membership_model, VIEW("0xf00"), NULL, 0u, &role, 1u,
         {0u, 0u, 0u, 0u}};
     CHECK(type_bridge_projected_thing_open_v1(
               package, &descriptor, &membership_thing, &diagnostics) ==
@@ -4500,8 +4329,20 @@ int main(void) {
   {
     const relation_container_item_player *players[] = {
         event_player, event_player};
+    relation_event_ref *overflow_events[3] = {NULL, NULL, NULL};
+    relation_container_item_player *overflow_players[3] = {NULL, NULL, NULL};
+    const type_bridge_byte_view_t overflow_iids[] = {
+        VIEW("0xde0"), VIEW("0xde1"), VIEW("0xde2")};
+    for (size_t index = 0u; index < 3u; ++index) {
+      CHECK(relation_event_ref_from_iid(
+                package, overflow_iids[index], &overflow_events[index],
+                &diagnostics) == TYPE_BRIDGE_STATUS_OK);
+      CHECK(relation_container_item_player_from_event(
+                overflow_events[index], &overflow_players[index],
+                &diagnostics) == TYPE_BRIDGE_STATUS_OK);
+    }
     const relation_container_item_player *too_many[] = {
-        event_player, event_player, event_player, event_player};
+        event_player, overflow_players[0], overflow_players[1], overflow_players[2]};
     relation_container_create_role_item_chunks_v1_t chunk = {0};
     relation_container_create_args_v1_t args = {0};
     chunk.struct_size = sizeof(chunk);
@@ -4515,6 +4356,10 @@ int main(void) {
               package, &args, &container_create, &diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
     CHECK(container_create != NULL && diagnostics == NULL);
+    CHECK(type_bridge_projected_create_role_count(
+              (const type_bridge_projected_create_t *)container_create,
+              &relation_container_item_role, &count, &diagnostics) == TYPE_BRIDGE_STATUS_OK);
+    CHECK(count == 1u && diagnostics == NULL);
     CHECK(relation_container_create_close(&container_create) ==
           TYPE_BRIDGE_STATUS_OK);
     chunk.values = too_many;
@@ -4526,6 +4371,12 @@ int main(void) {
     CHECK(execution_code_is(diagnostics, "role_cardinality_violation"));
     CHECK(type_bridge_execution_diagnostics_close(&diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
+    for (size_t index = 0u; index < 3u; ++index) {
+      CHECK(relation_container_item_player_close(&overflow_players[index]) ==
+            TYPE_BRIDGE_STATUS_OK);
+      CHECK(relation_event_ref_close(&overflow_events[index]) ==
+            TYPE_BRIDGE_STATUS_OK);
+    }
   }
   {
     const type_bridge_projected_reference_t *references[] = {
@@ -4534,11 +4385,11 @@ int main(void) {
     const type_bridge_projected_role_input_v1_t role = {
         sizeof(type_bridge_projected_role_input_v1_t),
         TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION,
-        &CONTAINER_ROLE_TOKEN, references, 2u, {0u, 0u, 0u, 0u}};
+        &relation_container_item_role, references, 2u, {0u, 0u, 0u, 0u}};
     const type_bridge_projected_thing_descriptor_v1_t descriptor = {
         sizeof(type_bridge_projected_thing_descriptor_v1_t),
         TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION,
-        &CONTAINER_MODEL_TOKEN, VIEW("0xf01"), NULL, 0u, &role, 1u,
+        &relation_container_model, VIEW("0xf01"), NULL, 0u, &role, 1u,
         {0u, 0u, 0u, 0u}};
     CHECK(type_bridge_projected_thing_open_v1(
               package, &descriptor, &container_thing, &diagnostics) ==
@@ -4579,35 +4430,7 @@ int main(void) {
   CHECK(package == NULL && foreign_package == NULL && diagnostics == NULL);
   return 0;
 }
-"#
-    .replace(
-        "MEMBERSHIP_MODEL_TOKEN",
-        &format!(
-            "relation_projected_model_token_{}",
-            relation.membership_model_ordinal
-        ),
-    )
-    .replace(
-        "MEMBERSHIP_ROLE_TOKEN",
-        &format!(
-            "relation_projected_role_token_{}",
-            relation.membership_role_ordinal
-        ),
-    )
-    .replace(
-        "CONTAINER_MODEL_TOKEN",
-        &format!(
-            "relation_projected_model_token_{}",
-            relation.container_model_ordinal
-        ),
-    )
-    .replace(
-        "CONTAINER_ROLE_TOKEN",
-        &format!(
-            "relation_projected_role_token_{}",
-            relation.container_role_ordinal
-        ),
-    );
+"#;
     fs::write(&consumer, source).expect("generated relation C consumer is written");
 
     let runtime_include = Path::new(env!("CARGO_MANIFEST_DIR")).join("include");
@@ -4653,6 +4476,8 @@ int main(void) {
             String::from_utf8_lossy(&output.stderr),
         );
         let output = Command::new(&executable)
+            .env("LD_LIBRARY_PATH", native_directory)
+            .env("DYLD_LIBRARY_PATH", native_directory)
             .output()
             .unwrap_or_else(|error| panic!("failed to run {}: {error}", executable.display()));
         assert!(
@@ -4737,10 +4562,40 @@ static int diagnostic_is(
          memcmp(diagnostic.code.data, expected_code, expected_length) == 0;
 }
 
+/* A refused snapshot: stored_value_constraint_violation (INTEGRITY) with
+ * detail_count details, one of them the TEXT rule naming the input rule. */
+static int stored_value_is(
+    const type_bridge_execution_diagnostics_t *diagnostics,
+    const char *rule, size_t detail_count) {
+  type_bridge_execution_diagnostic_view_v1_t diagnostic = {0};
+  size_t index;
+  int found = 0;
+  if (!diagnostic_is(diagnostics, TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_INTEGRITY,
+                     "stored_value_constraint_violation") ||
+      type_bridge_execution_diagnostics_get_v1(diagnostics, 0u, &diagnostic) !=
+          TYPE_BRIDGE_STATUS_OK ||
+      diagnostic.detail_count != detail_count) {
+    return 0;
+  }
+  for (index = 0u; index < detail_count; ++index) {
+    type_bridge_execution_diagnostic_detail_view_v1_t detail = {0};
+    if (type_bridge_execution_diagnostics_detail_get_v1(
+            diagnostics, 0u, index, &detail) != TYPE_BRIDGE_STATUS_OK) {
+      return 0;
+    }
+    if (detail.key.length == 4u && memcmp(detail.key.data, "rule", 4u) == 0) {
+      found = detail.kind == TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_DETAIL_TEXT &&
+              detail.primary.length == strlen(rule) &&
+              memcmp(detail.primary.data, rule, strlen(rule)) == 0;
+    }
+  }
+  return found;
+}
+
 int main(void) {
   type_bridge_schema_package_t *package = NULL;
   type_bridge_schema_package_t *foreign_package = NULL;
-  type_bridge_diagnostics_t *package_diagnostics = NULL;
+  type_bridge_execution_diagnostics_t *package_diagnostics = NULL;
   type_bridge_execution_diagnostics_t *diagnostics = NULL;
   orderedphase_aliases *first_alias = NULL;
   orderedphase_aliases *second_alias = NULL;
@@ -4748,13 +4603,13 @@ int main(void) {
   orderedphase_person_ref *first_person = NULL;
   orderedphase_person_ref *second_person = NULL;
   orderedphase_person_ref *hydrated_person = NULL;
-  orderedphase_plainzhactivity_participant_player *first_player = NULL;
-  orderedphase_plainzhactivity_participant_player *second_player = NULL;
-  orderedphase_plainzhactivity_participant_player *hydrated_player = NULL;
+  orderedphase_plain_activity_participant_player *first_player = NULL;
+  orderedphase_plain_activity_participant_player *second_player = NULL;
+  orderedphase_plain_activity_participant_player *hydrated_player = NULL;
   orderedphase_person_create *person_create = NULL;
   orderedphase_person_create *duplicate_person_create = NULL;
-  orderedphase_plainzhactivity_create *activity_create = NULL;
-  orderedphase_plainzhactivity_create *duplicate_activity_create = NULL;
+  orderedphase_plain_activity_create *activity_create = NULL;
+  orderedphase_plain_activity_create *duplicate_activity_create = NULL;
   type_bridge_projected_thing_t *person_thing = NULL;
   type_bridge_projected_thing_t *activity_thing = NULL;
   type_bridge_projected_thing_t *duplicate_thing = NULL;
@@ -4783,10 +4638,10 @@ int main(void) {
   CHECK(orderedphase_person_ref_from_iid(
             package, VIEW("0x02"), &second_person, &diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(orderedphase_plainzhactivity_participant_player_from_person(
+  CHECK(orderedphase_plain_activity_participant_player_from_person(
             first_person, &first_player, &diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(orderedphase_plainzhactivity_participant_player_from_person(
+  CHECK(orderedphase_plain_activity_participant_player_from_person(
             second_person, &second_player, &diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(diagnostics == NULL);
@@ -4816,19 +4671,19 @@ int main(void) {
   CHECK(person_create != NULL && diagnostics == NULL);
   CHECK(type_bridge_projected_create_field_count(
             (const type_bridge_projected_create_t *)person_create,
-            &LOCAL_PERSON_FIELD_TOKEN, &count, &diagnostics) ==
+            &orderedphase_person_aliases_field, &count, &diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(count == 2u);
   CHECK(type_bridge_projected_create_field_value_at(
             (const type_bridge_projected_create_t *)person_create,
-            &LOCAL_PERSON_FIELD_TOKEN, 0u, &generic_value, &diagnostics) ==
+            &orderedphase_person_aliases_field, 0u, &generic_value, &diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(projected_value_is(generic_value, VIEW("second")));
   CHECK(type_bridge_projected_value_close(&generic_value) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(type_bridge_projected_create_field_value_at(
             (const type_bridge_projected_create_t *)person_create,
-            &LOCAL_PERSON_FIELD_TOKEN, 1u, &generic_value, &diagnostics) ==
+            &orderedphase_person_aliases_field, 1u, &generic_value, &diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(projected_value_is(generic_value, VIEW("first")));
   CHECK(type_bridge_projected_value_close(&generic_value) ==
@@ -4865,15 +4720,15 @@ int main(void) {
         TYPE_BRIDGE_STATUS_OK);
 
   {
-    const orderedphase_plainzhactivity_participant_player *head_values[] = {
+    const orderedphase_plain_activity_participant_player *head_values[] = {
         second_player};
-    const orderedphase_plainzhactivity_participant_player *tail_values[] = {
+    const orderedphase_plain_activity_participant_player *tail_values[] = {
         first_player};
-    orderedphase_plainzhactivity_create_role_participant_chunks_v1_t tail =
+    orderedphase_plain_activity_create_role_participant_chunks_v1_t tail =
         {0};
-    orderedphase_plainzhactivity_create_role_participant_chunks_v1_t head =
+    orderedphase_plain_activity_create_role_participant_chunks_v1_t head =
         {0};
-    orderedphase_plainzhactivity_create_args_v1_t args = {0};
+    orderedphase_plain_activity_create_args_v1_t args = {0};
     tail.struct_size = sizeof(tail);
     tail.version = ORDEREDPHASE_CREATE_ARGS_VERSION;
     tail.values = tail_values;
@@ -4886,39 +4741,39 @@ int main(void) {
     args.struct_size = sizeof(args);
     args.version = ORDEREDPHASE_CREATE_ARGS_VERSION;
     args.role_participant_chunks = &head;
-    CHECK(orderedphase_plainzhactivity_create_open(
+    CHECK(orderedphase_plain_activity_create_open(
               package, &args, &activity_create, &diagnostics) ==
           TYPE_BRIDGE_STATUS_OK);
   }
   CHECK(activity_create != NULL && diagnostics == NULL);
   CHECK(type_bridge_projected_create_role_count(
             (const type_bridge_projected_create_t *)activity_create,
-            &LOCAL_ACTIVITY_ROLE_TOKEN, &count, &diagnostics) ==
+            &orderedphase_plain_activity_participant_role, &count, &diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(count == 2u);
   CHECK(type_bridge_projected_create_role_reference_at(
             (const type_bridge_projected_create_t *)activity_create,
-            &LOCAL_ACTIVITY_ROLE_TOKEN, 0u, &generic_reference,
+            &orderedphase_plain_activity_participant_role, 0u, &generic_reference,
             &diagnostics) == TYPE_BRIDGE_STATUS_OK);
   CHECK(projected_reference_is(generic_reference, VIEW("0x02")));
   CHECK(type_bridge_projected_reference_close(&generic_reference) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(type_bridge_projected_create_role_reference_at(
             (const type_bridge_projected_create_t *)activity_create,
-            &LOCAL_ACTIVITY_ROLE_TOKEN, 1u, &generic_reference,
+            &orderedphase_plain_activity_participant_role, 1u, &generic_reference,
             &diagnostics) == TYPE_BRIDGE_STATUS_OK);
   CHECK(projected_reference_is(generic_reference, VIEW("0x01")));
   CHECK(type_bridge_projected_reference_close(&generic_reference) ==
         TYPE_BRIDGE_STATUS_OK);
 
   {
-    const orderedphase_plainzhactivity_participant_player *duplicate_values[] = {
+    const orderedphase_plain_activity_participant_player *duplicate_values[] = {
         first_player};
-    orderedphase_plainzhactivity_create_role_participant_chunks_v1_t tail =
+    orderedphase_plain_activity_create_role_participant_chunks_v1_t tail =
         {0};
-    orderedphase_plainzhactivity_create_role_participant_chunks_v1_t head =
+    orderedphase_plain_activity_create_role_participant_chunks_v1_t head =
         {0};
-    orderedphase_plainzhactivity_create_args_v1_t args = {0};
+    orderedphase_plain_activity_create_args_v1_t args = {0};
     tail.struct_size = sizeof(tail);
     tail.version = ORDEREDPHASE_CREATE_ARGS_VERSION;
     tail.values = duplicate_values;
@@ -4932,8 +4787,8 @@ int main(void) {
     args.version = ORDEREDPHASE_CREATE_ARGS_VERSION;
     args.role_participant_chunks = &head;
     duplicate_activity_create =
-        (orderedphase_plainzhactivity_create *)(uintptr_t)1u;
-    CHECK(orderedphase_plainzhactivity_create_open(
+        (orderedphase_plain_activity_create *)(uintptr_t)1u;
+    CHECK(orderedphase_plain_activity_create_open(
               package, &args, &duplicate_activity_create, &diagnostics) ==
           TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
   }
@@ -4952,12 +4807,12 @@ int main(void) {
     type_bridge_projected_thing_descriptor_v1_t descriptor = {0};
     field.struct_size = sizeof(field);
     field.version = TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION;
-    field.field = &LOCAL_PERSON_FIELD_TOKEN;
+    field.field = &orderedphase_person_aliases_field;
     field.values = values;
     field.value_count = 2u;
     descriptor.struct_size = sizeof(descriptor);
     descriptor.version = TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION;
-    descriptor.model = &LOCAL_PERSON_MODEL_TOKEN;
+    descriptor.model = &orderedphase_person_model;
     descriptor.iid = VIEW("0x10");
     descriptor.fields = &field;
     descriptor.field_count = 1u;
@@ -4991,12 +4846,12 @@ int main(void) {
     type_bridge_projected_thing_descriptor_v1_t descriptor = {0};
     field.struct_size = sizeof(field);
     field.version = TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION;
-    field.field = &LOCAL_PERSON_FIELD_TOKEN;
+    field.field = &orderedphase_person_aliases_field;
     field.values = values;
     field.value_count = 2u;
     descriptor.struct_size = sizeof(descriptor);
     descriptor.version = TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION;
-    descriptor.model = &LOCAL_PERSON_MODEL_TOKEN;
+    descriptor.model = &orderedphase_person_model;
     descriptor.iid = VIEW("0x11");
     descriptor.fields = &field;
     descriptor.field_count = 1u;
@@ -5006,9 +4861,9 @@ int main(void) {
           TYPE_BRIDGE_STATUS_EXECUTION_FAILED);
   }
   CHECK(duplicate_thing == NULL);
-  CHECK(diagnostic_is(
-      diagnostics, TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_INTEGRITY,
-      "ordered_distinct_duplicate"));
+  /* A snapshot's duplicate is stored data: first_index, duplicate_index
+   * and the rule. */
+  CHECK(stored_value_is(diagnostics, "ordered_distinct_duplicate", 3u));
   CHECK(type_bridge_execution_diagnostics_close(&diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
 
@@ -5020,12 +4875,12 @@ int main(void) {
     type_bridge_projected_thing_descriptor_v1_t descriptor = {0};
     role.struct_size = sizeof(role);
     role.version = TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION;
-    role.role = &LOCAL_ACTIVITY_ROLE_TOKEN;
+    role.role = &orderedphase_plain_activity_participant_role;
     role.references = references;
     role.reference_count = 2u;
     descriptor.struct_size = sizeof(descriptor);
     descriptor.version = TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION;
-    descriptor.model = &LOCAL_ACTIVITY_MODEL_TOKEN;
+    descriptor.model = &orderedphase_plain_activity_model;
     descriptor.iid = VIEW("0x20");
     descriptor.roles = &role;
     descriptor.role_count = 1u;
@@ -5034,14 +4889,14 @@ int main(void) {
           TYPE_BRIDGE_STATUS_OK);
   }
   CHECK(activity_thing != NULL && diagnostics == NULL);
-  CHECK(orderedphase_plainzhactivity_participant_count(
-            (const orderedphase_plainzhactivity *)activity_thing, &count,
+  CHECK(orderedphase_plain_activity_participant_count(
+            (const orderedphase_plain_activity *)activity_thing, &count,
             &diagnostics) == TYPE_BRIDGE_STATUS_OK);
   CHECK(count == 2u);
-  CHECK(orderedphase_plainzhactivity_participant_at(
-            (const orderedphase_plainzhactivity *)activity_thing, 0u,
+  CHECK(orderedphase_plain_activity_participant_at(
+            (const orderedphase_plain_activity *)activity_thing, 0u,
             &hydrated_player, &diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(orderedphase_plainzhactivity_participant_player_as_person(
+  CHECK(orderedphase_plain_activity_participant_player_as_person(
             hydrated_player, &hydrated_person, &diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(projected_reference_is(
@@ -5049,12 +4904,12 @@ int main(void) {
       VIEW("0x02")));
   CHECK(orderedphase_person_ref_close(&hydrated_person) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(orderedphase_plainzhactivity_participant_player_close(
+  CHECK(orderedphase_plain_activity_participant_player_close(
             &hydrated_player) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(orderedphase_plainzhactivity_participant_at(
-            (const orderedphase_plainzhactivity *)activity_thing, 1u,
+  CHECK(orderedphase_plain_activity_participant_at(
+            (const orderedphase_plain_activity *)activity_thing, 1u,
             &hydrated_player, &diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(orderedphase_plainzhactivity_participant_player_as_person(
+  CHECK(orderedphase_plain_activity_participant_player_as_person(
             hydrated_player, &hydrated_person, &diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(projected_reference_is(
@@ -5062,7 +4917,7 @@ int main(void) {
       VIEW("0x01")));
   CHECK(orderedphase_person_ref_close(&hydrated_person) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(orderedphase_plainzhactivity_participant_player_close(
+  CHECK(orderedphase_plain_activity_participant_player_close(
             &hydrated_player) == TYPE_BRIDGE_STATUS_OK);
 
   {
@@ -5073,12 +4928,12 @@ int main(void) {
     type_bridge_projected_thing_descriptor_v1_t descriptor = {0};
     role.struct_size = sizeof(role);
     role.version = TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION;
-    role.role = &LOCAL_ACTIVITY_ROLE_TOKEN;
+    role.role = &orderedphase_plain_activity_participant_role;
     role.references = references;
     role.reference_count = 2u;
     descriptor.struct_size = sizeof(descriptor);
     descriptor.version = TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION;
-    descriptor.model = &LOCAL_ACTIVITY_MODEL_TOKEN;
+    descriptor.model = &orderedphase_plain_activity_model;
     descriptor.iid = VIEW("0x21");
     descriptor.roles = &role;
     descriptor.role_count = 1u;
@@ -5088,9 +4943,9 @@ int main(void) {
           TYPE_BRIDGE_STATUS_EXECUTION_FAILED);
   }
   CHECK(duplicate_thing == NULL);
-  CHECK(diagnostic_is(
-      diagnostics, TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_INTEGRITY,
-      "ordered_distinct_duplicate"));
+  /* A snapshot's duplicate is stored data: first_index, duplicate_index
+   * and the rule. */
+  CHECK(stored_value_is(diagnostics, "ordered_distinct_duplicate", 3u));
   CHECK(type_bridge_execution_diagnostics_close(&diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
 
@@ -5104,12 +4959,12 @@ int main(void) {
     type_bridge_projected_thing_descriptor_v1_t descriptor = {0};
     field.struct_size = sizeof(field);
     field.version = TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION;
-    field.field = &FOREIGN_PERSON_FIELD_TOKEN;
+    field.field = &orderedforeign_person_aliases_field;
     field.values = values;
     field.value_count = 1u;
     descriptor.struct_size = sizeof(descriptor);
     descriptor.version = TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION;
-    descriptor.model = &FOREIGN_PERSON_MODEL_TOKEN;
+    descriptor.model = &orderedforeign_person_model;
     descriptor.iid = VIEW("0x30");
     descriptor.fields = &field;
     descriptor.field_count = 1u;
@@ -5135,13 +4990,13 @@ int main(void) {
         TYPE_BRIDGE_STATUS_OK);
   CHECK(type_bridge_projected_thing_close(&person_thing) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(orderedphase_plainzhactivity_create_close(&activity_create) ==
+  CHECK(orderedphase_plain_activity_create_close(&activity_create) ==
         TYPE_BRIDGE_STATUS_OK);
   CHECK(orderedphase_person_create_close(&person_create) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(orderedphase_plainzhactivity_participant_player_close(
+  CHECK(orderedphase_plain_activity_participant_player_close(
             &second_player) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(orderedphase_plainzhactivity_participant_player_close(
+  CHECK(orderedphase_plain_activity_participant_player_close(
             &first_player) == TYPE_BRIDGE_STATUS_OK);
   CHECK(orderedphase_person_ref_close(&second_person) ==
         TYPE_BRIDGE_STATUS_OK);
@@ -5157,49 +5012,7 @@ int main(void) {
   CHECK(package == NULL && foreign_package == NULL && diagnostics == NULL);
   return 0;
 }
-"#
-    .replace(
-        "LOCAL_PERSON_MODEL_TOKEN",
-        &format!(
-            "orderedphase_projected_model_token_{}",
-            fixture.person_model_ordinal
-        ),
-    )
-    .replace(
-        "LOCAL_PERSON_FIELD_TOKEN",
-        &format!(
-            "orderedphase_projected_field_token_{}",
-            fixture.person_aliases_field_ordinal
-        ),
-    )
-    .replace(
-        "LOCAL_ACTIVITY_MODEL_TOKEN",
-        &format!(
-            "orderedphase_projected_model_token_{}",
-            fixture.plain_activity_model_ordinal
-        ),
-    )
-    .replace(
-        "LOCAL_ACTIVITY_ROLE_TOKEN",
-        &format!(
-            "orderedphase_projected_role_token_{}",
-            fixture.plain_activity_participant_role_ordinal
-        ),
-    )
-    .replace(
-        "FOREIGN_PERSON_MODEL_TOKEN",
-        &format!(
-            "orderedforeign_projected_model_token_{}",
-            fixture.person_model_ordinal
-        ),
-    )
-    .replace(
-        "FOREIGN_PERSON_FIELD_TOKEN",
-        &format!(
-            "orderedforeign_projected_field_token_{}",
-            fixture.person_aliases_field_ordinal
-        ),
-    );
+"#;
     fs::write(&consumer, source).expect("ordered Projected C17 consumer is written");
 
     let runtime_include = Path::new(env!("CARGO_MANIFEST_DIR")).join("include");
@@ -5245,6 +5058,8 @@ int main(void) {
             String::from_utf8_lossy(&output.stderr),
         );
         let output = Command::new(&executable)
+            .env("LD_LIBRARY_PATH", native_directory)
+            .env("DYLD_LIBRARY_PATH", native_directory)
             .output()
             .unwrap_or_else(|error| panic!("failed to run {}: {error}", executable.display()));
         assert!(
@@ -5288,7 +5103,7 @@ fn standalone_generated_consumer_is_clean_under_address_and_undefined_sanitizers
 int main(void) {
   type_bridge_byte_view_t view = {0};
   type_bridge_schema_package_t *package = NULL;
-  type_bridge_diagnostics_t *diagnostics = NULL;
+  type_bridge_execution_diagnostics_t *diagnostics = NULL;
   type_bridge_migration_cancellation_t *cancellation = NULL;
   uint8_t cancelled = 9u;
   if (fixture_schema_package_open(&package, &diagnostics) !=
@@ -5373,6 +5188,8 @@ int main(void) {
         String::from_utf8_lossy(&output.stderr),
     );
     let output = Command::new(&executable)
+        .env("LD_LIBRARY_PATH", native_directory)
+        .env("DYLD_LIBRARY_PATH", native_directory)
         .env(
             "ASAN_OPTIONS",
             "detect_leaks=1:halt_on_error=1:abort_on_error=1",
@@ -5448,18 +5265,19 @@ fn hostile_descriptors_fail_closed_with_initialized_outputs_and_diagnostics() {
     );
 
     let mut package = NonNull::<TypeBridgeSchemaPackage>::dangling().as_ptr();
-    let mut diagnostics = NonNull::<TypeBridgeDiagnostics>::dangling().as_ptr();
+    let mut diagnostics = NonNull::<TypeBridgeExecutionDiagnostics>::dangling().as_ptr();
     // SAFETY: both output slots are writable; a null descriptor is an intentional hostile input.
     assert_eq!(
-        unsafe { type_bridge_schema_package_open_v1(ptr::null(), &mut package, &mut diagnostics) },
+        unsafe { type_bridge_schema_package_open(ptr::null(), &mut package, &mut diagnostics) },
         TypeBridgeStatus::InvalidArgument,
     );
     assert!(package.is_null());
-    assert!(diagnostics.is_null());
+    assert!(!diagnostics.is_null());
+    unsafe { close_execution_diagnostics(&mut diagnostics) };
 }
 
 #[test]
-fn schema_package_open_v2_accepts_exact_flat_and_chunked_v1_descriptor_layouts() {
+fn schema_package_open_accepts_exact_flat_and_chunked_v1_descriptor_layouts() {
     let fixture = emitted_fixture();
 
     let flat = fixture.bytes.descriptor();
@@ -5467,7 +5285,7 @@ fn schema_package_open_v2_accepts_exact_flat_and_chunked_v1_descriptor_layouts()
     let mut diagnostics = ptr::dangling_mut();
     assert_eq!(
         // SAFETY: the descriptor backing bytes and both output slots remain live.
-        unsafe { type_bridge_schema_package_open_v2(&flat, &mut package, &mut diagnostics) },
+        unsafe { type_bridge_schema_package_open(&flat, &mut package, &mut diagnostics) },
         TypeBridgeStatus::Ok,
     );
     assert!(!package.is_null());
@@ -5490,7 +5308,7 @@ fn schema_package_open_v2_accepts_exact_flat_and_chunked_v1_descriptor_layouts()
     assert_eq!(
         // SAFETY: every chunk table/data range and both output slots remain live.
         unsafe {
-            type_bridge_schema_package_open_chunked_v2(&chunked, &mut package, &mut diagnostics)
+            type_bridge_schema_package_open_chunked(&chunked, &mut package, &mut diagnostics)
         },
         TypeBridgeStatus::Ok,
     );
@@ -5509,7 +5327,7 @@ fn schema_package_open_v2_accepts_exact_flat_and_chunked_v1_descriptor_layouts()
 }
 
 #[test]
-fn schema_package_open_v2_classifies_all_seven_nonempty_hostile_evidence_slots() {
+fn schema_package_open_classifies_all_seven_nonempty_hostile_evidence_slots() {
     let fixture = emitted_fixture().bytes;
     let mutations: [fn(&mut EmittedDescriptorBytes); 7] = [
         |bytes| bytes.authority = b"{".to_vec(),
@@ -5518,7 +5336,7 @@ fn schema_package_open_v2_classifies_all_seven_nonempty_hostile_evidence_slots()
         |bytes| bytes.semantic = b"{".to_vec(),
         |bytes| bytes.binding = b"{".to_vec(),
         |bytes| bytes.scope.extend_from_slice(b"-foreign"),
-        |bytes| bytes.profile = b"typedb-3.11.5/v1".to_vec(),
+        |bytes| bytes.profile = b"typedb-0.0.0/v1".to_vec(),
     ];
 
     for mutate in mutations {
@@ -5537,7 +5355,7 @@ fn schema_package_open_v2_classifies_all_seven_nonempty_hostile_evidence_slots()
 }
 
 #[test]
-fn schema_package_open_v2_retains_the_exact_missing_semantic_evidence_representative() {
+fn schema_package_open_retains_the_exact_missing_semantic_evidence_representative() {
     let fixture = emitted_fixture();
     let mut flat = fixture.bytes.descriptor();
     flat.semantic_fingerprint_json = TypeBridgeByteView {
@@ -5548,7 +5366,7 @@ fn schema_package_open_v2_retains_the_exact_missing_semantic_evidence_representa
     let mut diagnostics = ptr::dangling_mut();
     assert_eq!(
         // SAFETY: all nonempty descriptor views and both output slots remain live.
-        unsafe { type_bridge_schema_package_open_v2(&flat, &mut package, &mut diagnostics) },
+        unsafe { type_bridge_schema_package_open(&flat, &mut package, &mut diagnostics) },
         TypeBridgeStatus::ExecutionFailed,
     );
     assert!(package.is_null());
@@ -5573,7 +5391,7 @@ fn schema_package_open_v2_retains_the_exact_missing_semantic_evidence_representa
     assert_eq!(
         // SAFETY: every nonempty chunk graph and both output slots remain live.
         unsafe {
-            type_bridge_schema_package_open_chunked_v2(&chunked, &mut package, &mut diagnostics)
+            type_bridge_schema_package_open_chunked(&chunked, &mut package, &mut diagnostics)
         },
         TypeBridgeStatus::ExecutionFailed,
     );
@@ -5589,7 +5407,7 @@ fn schema_package_open_v2_retains_the_exact_missing_semantic_evidence_representa
 fn schema_package_admission_rejects_unsupported_abis() {
     let fixture = emitted_fixture();
     let parts = fixture.bytes.chunked_parts(23);
-    for minor in (0..6).chain([8, u32::MAX]) {
+    for minor in (1..=11).chain([u32::MAX]) {
         let mut flat = fixture.bytes.descriptor();
         flat.abi_minor = minor;
         assert_v2_flat_rejected(
@@ -5614,7 +5432,7 @@ fn schema_package_admission_rejects_unsupported_abis() {
 }
 
 #[test]
-fn schema_package_open_v2_preserves_narrow_structural_statuses() {
+fn schema_package_open_preserves_narrow_structural_statuses() {
     let fixture = emitted_fixture();
 
     let mut flat_layout = fixture.bytes.descriptor();
@@ -5622,7 +5440,7 @@ fn schema_package_open_v2_preserves_narrow_structural_statuses() {
     assert_v2_flat_rejected(
         &flat_layout,
         TypeBridgeStatus::InvalidArgument,
-        TypeBridgeExecutionDiagnosticCategory::InvalidInput,
+        TypeBridgeExecutionDiagnosticCategory::InvalidContract,
         "c_schema_descriptor_layout_mismatch",
         0,
         0,
@@ -5670,7 +5488,7 @@ fn schema_package_open_v2_preserves_narrow_structural_statuses() {
     assert_v2_chunked_rejected(
         &chunked_layout,
         TypeBridgeStatus::InvalidArgument,
-        TypeBridgeExecutionDiagnosticCategory::InvalidInput,
+        TypeBridgeExecutionDiagnosticCategory::InvalidContract,
         "c_schema_chunked_descriptor_layout_mismatch",
         0,
         0,
@@ -5700,7 +5518,7 @@ fn schema_package_open_v2_preserves_narrow_structural_statuses() {
 }
 
 #[test]
-fn schema_package_open_v2_rejects_aliases_before_writes_and_initializes_valid_outputs() {
+fn schema_package_open_rejects_aliases_before_writes_and_initializes_valid_outputs() {
     let fixture = emitted_fixture();
     let mut flat = fixture.bytes.descriptor();
     let flat_before = unsafe {
@@ -5715,7 +5533,7 @@ fn schema_package_open_v2_rejects_aliases_before_writes_and_initializes_valid_ou
     let mut diagnostics = NonNull::<TypeBridgeExecutionDiagnostics>::dangling().as_ptr();
     assert_eq!(
         // SAFETY: the hostile package output intentionally targets descriptor storage.
-        unsafe { type_bridge_schema_package_open_v2(&flat, descriptor_output, &mut diagnostics) },
+        unsafe { type_bridge_schema_package_open(&flat, descriptor_output, &mut diagnostics) },
         TypeBridgeStatus::InvalidArgument,
     );
     assert_eq!(diagnostics, NonNull::dangling().as_ptr());
@@ -5732,7 +5550,7 @@ fn schema_package_open_v2_rejects_aliases_before_writes_and_initializes_valid_ou
     let diagnostics_slot = package_slot.cast::<*mut TypeBridgeExecutionDiagnostics>();
     assert_eq!(
         // SAFETY: one writable pointer slot is intentionally supplied for both outputs.
-        unsafe { type_bridge_schema_package_open_v2(&flat, package_slot, diagnostics_slot) },
+        unsafe { type_bridge_schema_package_open(&flat, package_slot, diagnostics_slot) },
         TypeBridgeStatus::InvalidArgument,
     );
     assert_eq!(shared_slot, NonNull::dangling().as_ptr());
@@ -5752,7 +5570,7 @@ fn schema_package_open_v2_rejects_aliases_before_writes_and_initializes_valid_ou
     assert_eq!(
         // SAFETY: the hostile package output intentionally targets descriptor storage.
         unsafe {
-            type_bridge_schema_package_open_chunked_v2(&chunked, chunked_output, &mut diagnostics)
+            type_bridge_schema_package_open_chunked(&chunked, chunked_output, &mut diagnostics)
         },
         TypeBridgeStatus::InvalidArgument,
     );
@@ -5768,7 +5586,7 @@ fn schema_package_open_v2_rejects_aliases_before_writes_and_initializes_valid_ou
     let mut package = NonNull::<TypeBridgeSchemaPackage>::dangling().as_ptr();
     assert_eq!(
         // SAFETY: the package slot is writable and the diagnostics output is intentionally null.
-        unsafe { type_bridge_schema_package_open_v2(&flat, &mut package, ptr::null_mut()) },
+        unsafe { type_bridge_schema_package_open(&flat, &mut package, ptr::null_mut()) },
         TypeBridgeStatus::InvalidArgument,
     );
     assert!(package.is_null());
@@ -5776,7 +5594,7 @@ fn schema_package_open_v2_rejects_aliases_before_writes_and_initializes_valid_ou
     diagnostics = NonNull::<TypeBridgeExecutionDiagnostics>::dangling().as_ptr();
     assert_eq!(
         // SAFETY: the diagnostics slot is writable and the package output is intentionally null.
-        unsafe { type_bridge_schema_package_open_v2(&flat, ptr::null_mut(), &mut diagnostics) },
+        unsafe { type_bridge_schema_package_open(&flat, ptr::null_mut(), &mut diagnostics) },
         TypeBridgeStatus::InvalidArgument,
     );
     assert!(diagnostics.is_null());
@@ -5785,7 +5603,7 @@ fn schema_package_open_v2_rejects_aliases_before_writes_and_initializes_valid_ou
     diagnostics = NonNull::<TypeBridgeExecutionDiagnostics>::dangling().as_ptr();
     assert_eq!(
         // SAFETY: both writable outputs are valid and null is an intentional descriptor input.
-        unsafe { type_bridge_schema_package_open_v2(ptr::null(), &mut package, &mut diagnostics) },
+        unsafe { type_bridge_schema_package_open(ptr::null(), &mut package, &mut diagnostics) },
         TypeBridgeStatus::InvalidArgument,
     );
     assert!(package.is_null());
@@ -5815,7 +5633,7 @@ fn chunked_schema_package_open_reassembles_exact_bytes_and_rejects_aliases_read_
     assert_eq!(
         // SAFETY: every table/data range and both writable outputs remain live.
         unsafe {
-            type_bridge_schema_package_open_chunked_v1(&descriptor, &mut package, &mut diagnostics)
+            type_bridge_schema_package_open_chunked(&descriptor, &mut package, &mut diagnostics)
         },
         TypeBridgeStatus::Ok,
     );
@@ -5847,11 +5665,7 @@ fn chunked_schema_package_open_reassembles_exact_bytes_and_rejects_aliases_read_
     assert_eq!(
         // SAFETY: the hostile interior output is intentionally readable/writable storage.
         unsafe {
-            type_bridge_schema_package_open_chunked_v1(
-                &descriptor,
-                aliased_package,
-                &mut diagnostics,
-            )
+            type_bridge_schema_package_open_chunked(&descriptor, aliased_package, &mut diagnostics)
         },
         TypeBridgeStatus::InvalidArgument,
     );
@@ -5950,7 +5764,7 @@ fn chunked_schema_package_open_rejects_malformed_views_chunks_and_interior_alias
     assert_eq!(
         // SAFETY: the hostile table-interior output intentionally targets live table storage.
         unsafe {
-            type_bridge_schema_package_open_chunked_v1(&descriptor, table_output, &mut diagnostics)
+            type_bridge_schema_package_open_chunked(&descriptor, table_output, &mut diagnostics)
         },
         TypeBridgeStatus::InvalidArgument,
     );
@@ -5973,7 +5787,7 @@ fn chunked_schema_package_open_rejects_malformed_views_chunks_and_interior_alias
     assert_eq!(
         // SAFETY: the hostile data-interior output intentionally targets live chunk bytes.
         unsafe {
-            type_bridge_schema_package_open_chunked_v1(&descriptor, data_output, &mut diagnostics)
+            type_bridge_schema_package_open_chunked(&descriptor, data_output, &mut diagnostics)
         },
         TypeBridgeStatus::InvalidArgument,
     );
@@ -5985,15 +5799,11 @@ fn chunked_schema_package_open_rejects_malformed_views_chunks_and_interior_alias
         .as_mut_ptr()
         .cast::<*mut TypeBridgeSchemaPackage>();
     let diagnostics_output =
-        unsafe { output_bytes.as_mut_ptr().add(1) }.cast::<*mut TypeBridgeDiagnostics>();
+        unsafe { output_bytes.as_mut_ptr().add(1) }.cast::<*mut TypeBridgeExecutionDiagnostics>();
     assert_eq!(
         // SAFETY: both deliberately overlapping slots lie in writable sentinel storage.
         unsafe {
-            type_bridge_schema_package_open_chunked_v1(
-                &descriptor,
-                package_output,
-                diagnostics_output,
-            )
+            type_bridge_schema_package_open_chunked(&descriptor, package_output, diagnostics_output)
         },
         TypeBridgeStatus::InvalidArgument,
     );
@@ -6095,7 +5905,7 @@ fn chunked_schema_package_open_enforces_chunk_bytes_and_flat_table_hosted_object
     assert_eq!(
         // SAFETY: the +1 table descriptor remains readable; preflight is read-only.
         unsafe {
-            type_bridge_schema_package_open_chunked_v1(&over_table, &mut package, &mut diagnostics)
+            type_bridge_schema_package_open_chunked(&over_table, &mut package, &mut diagnostics)
         },
         TypeBridgeStatus::ResourceLimit,
     );
@@ -6115,26 +5925,35 @@ fn assert_rejected_chunked(
     expected_status: TypeBridgeStatus,
     expected_code: &str,
 ) {
+    let expected_status = if expected_status == TypeBridgeStatus::SchemaPackageRejected {
+        if expected_code.ends_with("layout_mismatch") {
+            TypeBridgeStatus::InvalidArgument
+        } else {
+            TypeBridgeStatus::ExecutionFailed
+        }
+    } else {
+        expected_status
+    };
     let mut package = ptr::dangling_mut();
     let mut diagnostics = ptr::dangling_mut();
     assert_eq!(
         // SAFETY: descriptor backing storage and both output slots remain live.
         unsafe {
-            type_bridge_schema_package_open_chunked_v1(descriptor, &mut package, &mut diagnostics)
+            type_bridge_schema_package_open_chunked(descriptor, &mut package, &mut diagnostics)
         },
         expected_status,
     );
     assert!(package.is_null());
     assert!(!diagnostics.is_null());
     // SAFETY: failure returned one owned diagnostic handle.
-    let json = unsafe { diagnostic_text(diagnostics) };
+    let json = unsafe { admission_cause_text(diagnostics) };
     assert!(
         json.contains(&format!("\"code\":\"{expected_code}\"")),
         "{json}"
     );
     // SAFETY: this slot uniquely owns the diagnostic handle.
     assert_eq!(
-        unsafe { type_bridge_diagnostics_close(&mut diagnostics) },
+        unsafe { type_bridge_execution_diagnostics_close(&mut diagnostics) },
         TypeBridgeStatus::Ok,
     );
 }
@@ -6156,7 +5975,7 @@ fn legacy_schema_open_rejects_descriptor_and_blob_interior_outputs_without_write
     assert_eq!(
         // SAFETY: hostile descriptor-interior output is intentionally writable storage.
         unsafe {
-            type_bridge_schema_package_open_v1(&descriptor, descriptor_output, &mut diagnostics)
+            type_bridge_schema_package_open(&descriptor, descriptor_output, &mut diagnostics)
         },
         TypeBridgeStatus::InvalidArgument,
     );
@@ -6178,7 +5997,7 @@ fn legacy_schema_open_rejects_descriptor_and_blob_interior_outputs_without_write
         .cast::<*mut TypeBridgeSchemaPackage>();
     assert_eq!(
         // SAFETY: hostile mutable backing bytes are deliberately selected as output storage.
-        unsafe { type_bridge_schema_package_open_v1(&descriptor, blob_output, &mut diagnostics) },
+        unsafe { type_bridge_schema_package_open(&descriptor, blob_output, &mut diagnostics) },
         TypeBridgeStatus::InvalidArgument,
     );
     assert_eq!(fixture.bytes.authority, authority_before);
@@ -6304,7 +6123,7 @@ fn independent_schema_package_handles_are_thread_safe_under_repeated_open_read_c
                     // both writable output slots for the complete call.
                     assert_eq!(
                         unsafe {
-                            type_bridge_schema_package_open_v1(
+                            type_bridge_schema_package_open(
                                 &descriptor,
                                 &mut package,
                                 &mut diagnostics,
@@ -6345,18 +6164,16 @@ fn partially_null_open_outputs_still_clear_the_writable_slot() {
     // SAFETY: the package slot is writable and the diagnostics slot is an
     // intentional null argument.
     assert_eq!(
-        unsafe { type_bridge_schema_package_open_v1(&descriptor, &mut package, ptr::null_mut()) },
+        unsafe { type_bridge_schema_package_open(&descriptor, &mut package, ptr::null_mut()) },
         TypeBridgeStatus::InvalidArgument,
     );
     assert!(package.is_null());
 
-    let mut diagnostics = NonNull::<TypeBridgeDiagnostics>::dangling().as_ptr();
+    let mut diagnostics = NonNull::<TypeBridgeExecutionDiagnostics>::dangling().as_ptr();
     // SAFETY: the diagnostics slot is writable and the package slot is an
     // intentional null argument.
     assert_eq!(
-        unsafe {
-            type_bridge_schema_package_open_v1(&descriptor, ptr::null_mut(), &mut diagnostics)
-        },
+        unsafe { type_bridge_schema_package_open(&descriptor, ptr::null_mut(), &mut diagnostics) },
         TypeBridgeStatus::InvalidArgument,
     );
     assert!(diagnostics.is_null());
@@ -6368,12 +6185,12 @@ fn aliased_open_output_slots_are_rejected_without_writes() {
     let descriptor = bytes.descriptor();
     let mut shared_slot = NonNull::<TypeBridgeSchemaPackage>::dangling().as_ptr();
     let package_slot = &mut shared_slot as *mut *mut TypeBridgeSchemaPackage;
-    let diagnostics_slot = package_slot.cast::<*mut TypeBridgeDiagnostics>();
+    let diagnostics_slot = package_slot.cast::<*mut TypeBridgeExecutionDiagnostics>();
 
     // SAFETY: the one writable pointer-sized slot is deliberately supplied for
     // both outputs to prove the ABI rejects ownership aliasing before opening.
     assert_eq!(
-        unsafe { type_bridge_schema_package_open_v1(&descriptor, package_slot, diagnostics_slot,) },
+        unsafe { type_bridge_schema_package_open(&descriptor, package_slot, diagnostics_slot,) },
         TypeBridgeStatus::InvalidArgument,
     );
     assert_eq!(
@@ -6385,9 +6202,15 @@ fn aliased_open_output_slots_are_rejected_without_writes() {
 #[test]
 fn abi_metadata_and_null_handle_paths_are_stable_and_initialize_views() {
     // SAFETY: these ABI metadata functions take no caller-owned inputs.
-    assert_eq!(unsafe { type_bridge_c_abi_major() }, 1);
+    assert_eq!(
+        unsafe { type_bridge_c_abi_major() },
+        TYPE_BRIDGE_C_ABI_MAJOR
+    );
     // SAFETY: these ABI metadata functions take no caller-owned inputs.
-    assert_eq!(unsafe { type_bridge_c_abi_minor() }, 7);
+    assert_eq!(
+        unsafe { type_bridge_c_abi_minor() },
+        TYPE_BRIDGE_C_ABI_MINOR
+    );
 
     let mut version = TypeBridgeByteView {
         data: ptr::null(),
@@ -6506,7 +6329,7 @@ impl Drop for IsolatedLiveDatabase<'_> {
 fn live_c17_consumer_exercises_profile_server_transaction_lifecycle() {
     let profile = sdk_profile_matrix::requested("queries");
     let native_library = native_library().unwrap_or_else(|| {
-        panic!("build the TypeBridge C shared library before running the exact C runtime live test")
+        panic!("set TYPE_BRIDGE_C_SHARED_LIBRARY to the built library before the exact C runtime live test")
     });
     let compiler = ["gcc", "clang"]
         .into_iter()
@@ -6586,12 +6409,17 @@ int main(void) {
       getenv("TYPE_BRIDGE_EXPECTED_SERVER_VERSION");
   const uint32_t http_port = required_http_port();
   type_bridge_schema_package_t *package = NULL;
-  type_bridge_diagnostics_t *package_diagnostics = NULL;
+  type_bridge_execution_diagnostics_t *package_diagnostics = NULL;
   type_bridge_execution_diagnostics_t *diagnostics = NULL;
   type_bridge_runtime_t *runtime = NULL;
   type_bridge_database_t *database = NULL;
-  type_bridge_read_transaction_t *read_transaction = NULL;
-  type_bridge_write_transaction_t *write_transaction = NULL;
+  type_bridge_staged_transaction_t *transaction = NULL;
+  type_bridge_plan_builder_t *plan = NULL;
+  type_bridge_staged_step_t *staged = NULL;
+  type_bridge_rows_result_t *rows = NULL;
+  fixture_person_handle_t people;
+  tb_step_t count_people;
+  int64_t count = 99;
   type_bridge_byte_view_t version = {NULL, 0u};
   type_bridge_runtime_config_v1_t runtime_config = {
       sizeof(type_bridge_runtime_config_v1_t),
@@ -6599,7 +6427,7 @@ int main(void) {
       TYPE_BRIDGE_RUNTIME_WORKER_THREADS_MIN,
       0u,
       {0u, 0u, 0u, 0u}};
-  type_bridge_database_config_v1_t database_config;
+  type_bridge_database_config_t database_config;
 
   CHECK(address != NULL && address[0] != '\0');
   CHECK(expected_server_version != NULL &&
@@ -6625,7 +6453,7 @@ int main(void) {
   CHECK(type_bridge_runtime_open_v1(
             &runtime_config, &runtime, &diagnostics) == TYPE_BRIDGE_STATUS_OK);
   CHECK(runtime != NULL && diagnostics == NULL);
-  CHECK(type_bridge_database_open_v1(
+  CHECK(type_bridge_database_open(
             runtime, package, &database_config, NULL, &database,
             &diagnostics) == TYPE_BRIDGE_STATUS_OK);
   CHECK(database != NULL && diagnostics == NULL);
@@ -6637,10 +6465,11 @@ int main(void) {
   CHECK(type_bridge_schema_package_close(&package) == TYPE_BRIDGE_STATUS_OK);
   CHECK(package == NULL);
 
-  CHECK(type_bridge_read_transaction_open(
-            database, NULL, &read_transaction, &diagnostics) ==
+  /* An open transaction keeps its database in use. */
+  CHECK(type_bridge_database_transaction(database, TYPE_BRIDGE_TRANSACTION_READ,
+                                         &transaction, &diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(read_transaction != NULL && diagnostics == NULL);
+  CHECK(transaction != NULL && diagnostics == NULL);
   {
     type_bridge_database_t *const original = database;
     CHECK(type_bridge_database_close(&database, &diagnostics) ==
@@ -6648,48 +6477,55 @@ int main(void) {
     CHECK(database == original && diagnostics != NULL);
     CHECK(close_execution_diagnostics(&diagnostics));
   }
-  CHECK(type_bridge_read_transaction_close(
-            &read_transaction, &diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(read_transaction == NULL && diagnostics == NULL);
+  type_bridge_staged_transaction_close(&transaction);
+  CHECK(transaction == NULL);
 
-  CHECK(type_bridge_write_transaction_open(
-            database, NULL, &write_transaction, &diagnostics) ==
+  /* An empty write commits, and another rolls back. */
+  CHECK(type_bridge_database_transaction(database, TYPE_BRIDGE_TRANSACTION_WRITE,
+                                         &transaction, &diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(write_transaction != NULL && diagnostics == NULL);
-  CHECK(type_bridge_write_transaction_commit(
-            &write_transaction, NULL, &diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(write_transaction == NULL && diagnostics == NULL);
-
-  CHECK(type_bridge_write_transaction_open(
-            database, NULL, &write_transaction, &diagnostics) ==
+  CHECK(type_bridge_staged_transaction_commit(transaction, &diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(type_bridge_write_transaction_rollback(
-            &write_transaction, &diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(write_transaction == NULL && diagnostics == NULL);
-
-  CHECK(type_bridge_write_transaction_open(
-            database, NULL, &write_transaction, &diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  {
-    type_bridge_write_transaction_t *const original = write_transaction;
-    uint64_t count = 99u;
-    CHECK(type_bridge_write_transaction_rollback_keep(
-              &write_transaction, &diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(write_transaction == original && diagnostics == NULL);
-    CHECK(type_bridge_write_transaction_entity_count(
-              write_transaction, &fixture_projected_model_token_0, NULL,
-              &count, &diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(count == 0u && diagnostics == NULL);
-    CHECK(type_bridge_write_transaction_commit(
-              &write_transaction, NULL, &diagnostics) == TYPE_BRIDGE_STATUS_OK);
-    CHECK(write_transaction == NULL && diagnostics == NULL);
-  }
-
-  CHECK(type_bridge_write_transaction_open(
-            database, NULL, &write_transaction, &diagnostics) ==
+  CHECK(diagnostics == NULL);
+  type_bridge_staged_transaction_close(&transaction);
+  CHECK(type_bridge_database_transaction(database, TYPE_BRIDGE_TRANSACTION_WRITE,
+                                         &transaction, &diagnostics) ==
         TYPE_BRIDGE_STATUS_OK);
-  CHECK(type_bridge_write_transaction_close(
-            &write_transaction, &diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(write_transaction == NULL && diagnostics == NULL);
+  CHECK(type_bridge_staged_transaction_rollback(transaction) ==
+        TYPE_BRIDGE_STATUS_OK);
+  type_bridge_staged_transaction_close(&transaction);
+
+  /* A rollback discards what was staged and keeps the transaction usable:
+   * the count staged after it commits and reads no person. */
+  CHECK(fixture_plan_open(NULL, &plan, &diagnostics) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_person_all(plan, &people) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(fixture_person_rows(plan, people, &count_people) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(type_bridge_database_transaction(database, TYPE_BRIDGE_TRANSACTION_WRITE,
+                                         &transaction, &diagnostics) ==
+        TYPE_BRIDGE_STATUS_OK);
+  CHECK(type_bridge_staged_transaction_stage_step(
+            transaction, plan, &count_people, 1, TYPE_BRIDGE_PLAN_STEP_COUNT,
+            &staged, &diagnostics) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(type_bridge_staged_transaction_rollback(transaction) ==
+        TYPE_BRIDGE_STATUS_OK);
+  CHECK(type_bridge_staged_step_rows(staged, &rows, &diagnostics) !=
+        TYPE_BRIDGE_STATUS_OK);
+  CHECK(rows == NULL && close_execution_diagnostics(&diagnostics));
+  type_bridge_staged_step_free(&staged);
+  CHECK(type_bridge_staged_transaction_stage_step(
+            transaction, plan, &count_people, 1, TYPE_BRIDGE_PLAN_STEP_COUNT,
+            &staged, &diagnostics) == TYPE_BRIDGE_STATUS_OK);
+  CHECK(type_bridge_staged_transaction_commit(transaction, &diagnostics) ==
+        TYPE_BRIDGE_STATUS_OK);
+  CHECK(type_bridge_staged_step_rows(staged, &rows, &diagnostics) ==
+        TYPE_BRIDGE_STATUS_OK);
+  CHECK(type_bridge_rows_result_integer_64(rows, 0, 0, &count, &diagnostics) ==
+        TYPE_BRIDGE_STATUS_OK);
+  CHECK(count == 0 && diagnostics == NULL);
+  type_bridge_rows_result_free(&rows);
+  type_bridge_staged_step_free(&staged);
+  type_bridge_staged_transaction_close(&transaction);
+  type_bridge_plan_builder_free(&plan);
 
   {
     type_bridge_runtime_t *const original = runtime;
@@ -6751,10 +6587,12 @@ int main(void) {
         .enable_all()
         .build()
         .expect("the live database administration runtime opens");
-    let options = type_bridge_orm::ConnectOptions {
-        http_port,
-        tls: false,
-        server_version: None,
+    let options = {
+        let mut options = type_bridge_orm::ConnectOptions::default();
+        options.http_port = http_port;
+        options.tls = false;
+        options.server_version = None;
+        options
     };
     let administrator = administration_runtime
         .block_on(type_bridge_orm::Database::connect_with_options(
@@ -6768,10 +6606,7 @@ int main(void) {
     let detected = administrator
         .server_version()
         .expect("the live administration connection has authoritative version evidence");
-    profile.require_server_version(Some(&format!(
-        "{}.{}.{}",
-        detected.major, detected.minor, detected.patch
-    )));
+    profile.require_server_version(Some(&detected.to_string()));
     assert!(
         !administration_runtime
             .block_on(administrator.database_exists())
@@ -6797,6 +6632,8 @@ int main(void) {
         .expect("the post-rollback count fixture schema is installed");
 
     let run = Command::new(&executable)
+        .env("LD_LIBRARY_PATH", native_directory)
+        .env("DYLD_LIBRARY_PATH", native_directory)
         .env("TYPEDB_ADDRESS", &address)
         .env("TYPEDB_HTTP_PORT", &http_port_text)
         .env("TYPE_BRIDGE_C_INTG_DATABASE", &database_name)
@@ -6822,452 +6659,6 @@ int main(void) {
     );
 }
 
-/// Live ABI 1.7 staging: a compiled C17 consumer decodes the contract
-/// `query-plan/v3` purchase and batch fixtures under the declared schema
-/// fixture, stages both on one deferred transaction, commits them in one
-/// provider transaction and reads the ROWS and MATCHED answers. A read
-/// transaction then counts the result, and a repeated purchase key is a
-/// typed failure that leaves the handle usable until close.
-///
-/// ```text
-/// TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER=1 \
-/// TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE=typedb-3.13.6/v1 \
-/// TYPEDB_ADDRESS=127.0.0.1:<grpc-port> TYPEDB_HTTP_PORT=<http-port> \
-/// TYPE_BRIDGE_C_INTG_DATABASE=type_bridge_c_staged_live_<unique> \
-/// cargo test --locked -p type-bridge-c --test schema_package_abi \
-///   live_c17_consumer_stages_and_commits_contract_v3_plans \
-///   -- --exact --ignored --nocapture
-/// ```
-#[cfg(unix)]
-#[test]
-#[ignore = "requires an isolated TypeDB 3.13 server and the C shared library"]
-fn live_c17_consumer_stages_and_commits_contract_v3_plans() {
-    let profile = sdk_profile_matrix::requested("queries");
-    let native_library = native_library().unwrap_or_else(|| {
-        panic!("build the TypeBridge C shared library before running the staged C live test")
-    });
-    let compiler = ["gcc", "clang"]
-        .into_iter()
-        .find(|candidate| command_exists(candidate))
-        .expect("GCC or Clang is required for the staged C live test");
-    let address = required_live_environment("TYPEDB_ADDRESS");
-    let database_name = required_live_environment("TYPE_BRIDGE_C_INTG_DATABASE");
-    let username = std::env::var("TYPEDB_USERNAME").unwrap_or_else(|_| "admin".to_owned());
-    let password = std::env::var("TYPEDB_PASSWORD").unwrap_or_else(|_| "password".to_owned());
-    let http_port_text = required_live_environment("TYPEDB_HTTP_PORT");
-    let http_port = http_port_text
-        .parse::<u16>()
-        .ok()
-        .filter(|port| *port != 0)
-        .expect("TYPEDB_HTTP_PORT must be an integer from 1 through 65535");
-    let plan_directory = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../tests/contracts/plan_v3")
-        .canonicalize()
-        .expect("the contract plan-v3 fixtures exist");
-
-    let fixture = emitted_fixture();
-    let stage = TempDirectory::new("schema_package_abi");
-    write_package(&fixture.package, stage.path());
-    let consumer = stage.path().join("staged-live.c");
-    fs::write(
-        &consumer,
-        r#"#include <errno.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-
-#include <typebridge/type_bridge.h>
-#include <fixture/models.h>
-
-#define CHECK(condition) do { if (!(condition)) { fprintf(stderr, "check failed at line %d\n", __LINE__); return __LINE__; } } while (0)
-
-typedef struct bytes {
-  uint8_t *data;
-  size_t length;
-} bytes_t;
-
-static type_bridge_byte_view_t view_of(const char *text) {
-  type_bridge_byte_view_t view;
-  view.data = (const uint8_t *)text;
-  view.length = strlen(text);
-  return view;
-}
-
-static uint32_t required_http_port(void) {
-  const char *text = getenv("TYPEDB_HTTP_PORT");
-  char *end = NULL;
-  unsigned long value;
-  if (text == NULL || text[0] == '\0') {
-    return 0u;
-  }
-  errno = 0;
-  value = strtoul(text, &end, 10);
-  if (errno != 0 || end == text || *end != '\0' || value == 0ul ||
-      value > 65535ul) {
-    return 0u;
-  }
-  return (uint32_t)value;
-}
-
-/* Exact fixture bytes: the plan files are canonical with no trailing newline. */
-static int read_fixture(const char *name, bytes_t *out) {
-  char path[4096];
-  FILE *file;
-  long size;
-  const char *directory = getenv("TYPE_BRIDGE_C_PLAN_DIR");
-  out->data = NULL;
-  out->length = 0u;
-  if (directory == NULL ||
-      snprintf(path, sizeof(path), "%s/%s", directory, name) >= (int)sizeof(path)) {
-    return 0;
-  }
-  file = fopen(path, "rb");
-  if (file == NULL) {
-    return 0;
-  }
-  if (fseek(file, 0, SEEK_END) != 0 || (size = ftell(file)) <= 0 ||
-      fseek(file, 0, SEEK_SET) != 0) {
-    fclose(file);
-    return 0;
-  }
-  out->data = (uint8_t *)malloc((size_t)size);
-  if (out->data == NULL ||
-      fread(out->data, 1u, (size_t)size, file) != (size_t)size) {
-    fclose(file);
-    return 0;
-  }
-  out->length = (size_t)size;
-  fclose(file);
-  return 1;
-}
-
-static int decode(const bytes_t *schema, const char *name,
-                  type_bridge_plan_t **plan) {
-  bytes_t source;
-  uint8_t *echo;
-  size_t length = 0u;
-  type_bridge_execution_diagnostics_t *diagnostics = NULL;
-  int same;
-  if (!read_fixture(name, &source)) {
-    return 0;
-  }
-  if (type_bridge_plan_v3_decode(schema->data, schema->length, source.data,
-                                 source.length, plan, &diagnostics) !=
-          TYPE_BRIDGE_STATUS_OK ||
-      *plan == NULL || diagnostics != NULL) {
-    free(source.data);
-    return 0;
-  }
-  /* The decoded plan reproduces the contract bytes exactly. */
-  echo = (uint8_t *)malloc(source.length);
-  same = echo != NULL &&
-         type_bridge_plan_v3_canonical_bytes(*plan, echo, source.length,
-                                             &length) == TYPE_BRIDGE_STATUS_OK &&
-         length == source.length && memcmp(echo, source.data, length) == 0;
-  free(echo);
-  free(source.data);
-  return same;
-}
-
-static int answer(const type_bridge_pending_t *pending,
-                  type_bridge_plan_answer_kind_t expected_kind,
-                  uint64_t expected_value) {
-  type_bridge_plan_answer_kind_t kind = TYPE_BRIDGE_PLAN_ANSWER_ROWS;
-  uint64_t value = 0u;
-  return type_bridge_pending_answer(pending, &kind, &value) ==
-             TYPE_BRIDGE_STATUS_OK &&
-         kind == expected_kind && value == expected_value;
-}
-
-int main(void) {
-  const char *address = getenv("TYPEDB_ADDRESS");
-  const char *database_name = getenv("TYPE_BRIDGE_C_INTG_DATABASE");
-  const char *username = getenv("TYPEDB_USERNAME");
-  const char *password = getenv("TYPEDB_PASSWORD");
-  const uint32_t http_port = required_http_port();
-  type_bridge_schema_package_t *package = NULL;
-  type_bridge_diagnostics_t *package_diagnostics = NULL;
-  type_bridge_execution_diagnostics_t *diagnostics = NULL;
-  type_bridge_runtime_t *runtime = NULL;
-  type_bridge_database_t *database = NULL;
-  type_bridge_staged_transaction_t *transaction = NULL;
-  type_bridge_plan_t *purchase = NULL;
-  type_bridge_plan_t *batch = NULL;
-  type_bridge_plan_t *count = NULL;
-  type_bridge_plan_t *exists = NULL;
-  type_bridge_plan_t *rows = NULL;
-  type_bridge_pending_t *purchased = NULL;
-  type_bridge_pending_t *inserted = NULL;
-  type_bridge_pending_t *counted = NULL;
-  type_bridge_pending_t *existing = NULL;
-  type_bridge_pending_t *listed = NULL;
-  type_bridge_pending_t *repeated = NULL;
-  bytes_t schema;
-  type_bridge_plan_answer_kind_t kind = TYPE_BRIDGE_PLAN_ANSWER_ROWS;
-  uint64_t value = 99u;
-  type_bridge_runtime_config_v1_t runtime_config = {
-      sizeof(type_bridge_runtime_config_v1_t),
-      TYPE_BRIDGE_RUNTIME_CONFIG_VERSION,
-      TYPE_BRIDGE_RUNTIME_WORKER_THREADS_MIN,
-      0u,
-      {0u, 0u, 0u, 0u}};
-  type_bridge_database_config_v1_t database_config;
-
-  CHECK(address != NULL && address[0] != '\0');
-  CHECK(database_name != NULL && database_name[0] != '\0');
-  CHECK(username != NULL && username[0] != '\0');
-  CHECK(password != NULL);
-  CHECK(http_port != 0u);
-  CHECK(read_fixture("schema.json", &schema));
-  CHECK(decode(&schema, "purchase.json", &purchase));
-  CHECK(decode(&schema, "batch.json", &batch));
-  CHECK(decode(&schema, "count.json", &count));
-  CHECK(decode(&schema, "exists.json", &exists));
-  CHECK(decode(&schema, "rows.json", &rows));
-
-  memset(&database_config, 0, sizeof(database_config));
-  database_config.struct_size = sizeof(database_config);
-  database_config.version = TYPE_BRIDGE_DATABASE_CONFIG_VERSION;
-  database_config.address = view_of(address);
-  database_config.database = view_of(database_name);
-  database_config.username = view_of(username);
-  database_config.password = view_of(password);
-  database_config.http_port = http_port;
-  database_config.tls_mode = TYPE_BRIDGE_TLS_DISABLED;
-
-  CHECK(fixture_schema_package_open(&package, &package_diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(type_bridge_runtime_open_v1(
-            &runtime_config, &runtime, &diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(type_bridge_database_open_v1(
-            runtime, package, &database_config, NULL, &database,
-            &diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(type_bridge_schema_package_close(&package) == TYPE_BRIDGE_STATUS_OK);
-
-  /* One write transaction: the purchase program and a two-row batch. */
-  CHECK(type_bridge_database_transaction(database, TYPE_BRIDGE_TRANSACTION_WRITE,
-                                         &transaction, &diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(transaction != NULL && diagnostics == NULL);
-  CHECK(type_bridge_staged_transaction_stage(transaction, purchase, &purchased,
-                                             &diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(type_bridge_staged_transaction_stage(transaction, batch, &inserted,
-                                             &diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(type_bridge_pending_answer(inserted, &kind, &value) ==
-        TYPE_BRIDGE_STATUS_IN_USE);
-  CHECK(value == 0u);
-  {
-    type_bridge_database_t *const original = database;
-    CHECK(type_bridge_database_close(&database, &diagnostics) ==
-          TYPE_BRIDGE_STATUS_IN_USE);
-    CHECK(database == original);
-    CHECK(type_bridge_execution_diagnostics_close(&diagnostics) ==
-          TYPE_BRIDGE_STATUS_OK);
-  }
-  CHECK(type_bridge_staged_transaction_commit(transaction, &diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(transaction != NULL && diagnostics == NULL);
-  CHECK(answer(purchased, TYPE_BRIDGE_PLAN_ANSWER_ROWS, 1u));
-  CHECK(answer(inserted, TYPE_BRIDGE_PLAN_ANSWER_MATCHED, 2u));
-  type_bridge_staged_transaction_close(&transaction);
-  CHECK(transaction == NULL);
-  printf("write commit: purchase rows=1 batch matched=2\n");
-
-  /* A read transaction observes the committed accounts. */
-  CHECK(type_bridge_database_transaction(database, TYPE_BRIDGE_TRANSACTION_READ,
-                                         &transaction, &diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(type_bridge_staged_transaction_stage(transaction, count, &counted,
-                                             &diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(type_bridge_staged_transaction_stage(transaction, exists, &existing,
-                                             &diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(type_bridge_staged_transaction_stage(transaction, rows, &listed,
-                                             &diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(type_bridge_staged_transaction_commit(transaction, &diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(transaction != NULL && diagnostics == NULL);
-  type_bridge_staged_transaction_close(&transaction);
-  CHECK(answer(counted, TYPE_BRIDGE_PLAN_ANSWER_COUNT, 3u));
-  CHECK(answer(existing, TYPE_BRIDGE_PLAN_ANSWER_EXISTS, 1u));
-  CHECK(answer(listed, TYPE_BRIDGE_PLAN_ANSWER_ROWS, 3u));
-  printf("read commit: count=3 exists=1 rows=3\n");
-
-  /* The same purchase key again fails and leaves the staged answer failed;
-   * the handle stays usable until close. */
-  CHECK(type_bridge_database_transaction(database, TYPE_BRIDGE_TRANSACTION_WRITE,
-                                         &transaction, &diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(type_bridge_staged_transaction_stage(transaction, purchase, &repeated,
-                                             &diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  {
-    const type_bridge_status_t status =
-        type_bridge_staged_transaction_commit(transaction, &diagnostics);
-    CHECK(status == TYPE_BRIDGE_STATUS_EXECUTION_FAILED);
-    CHECK(transaction != NULL && diagnostics != NULL);
-    CHECK(type_bridge_execution_diagnostics_close(&diagnostics) ==
-          TYPE_BRIDGE_STATUS_OK);
-  }
-  CHECK(type_bridge_pending_answer(repeated, &kind, &value) ==
-        TYPE_BRIDGE_STATUS_EXECUTION_FAILED);
-  CHECK(type_bridge_staged_transaction_rollback(transaction) ==
-        TYPE_BRIDGE_STATUS_OK);
-  type_bridge_staged_transaction_close(&transaction);
-  CHECK(transaction == NULL);
-  printf("repeated purchase: EXECUTION_FAILED, handle kept until close\n");
-
-  type_bridge_pending_free(&purchased);
-  type_bridge_pending_free(&inserted);
-  type_bridge_pending_free(&counted);
-  type_bridge_pending_free(&existing);
-  type_bridge_pending_free(&listed);
-  type_bridge_pending_free(&repeated);
-  type_bridge_pending_free(&repeated);
-  type_bridge_plan_free(&purchase);
-  type_bridge_plan_free(&batch);
-  type_bridge_plan_free(&count);
-  type_bridge_plan_free(&exists);
-  type_bridge_plan_free(&rows);
-  CHECK(purchased == NULL && repeated == NULL && purchase == NULL);
-  free(schema.data);
-  CHECK(type_bridge_database_close(&database, &diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(type_bridge_runtime_close(&runtime, &diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  return 0;
-}
-"#,
-    )
-    .expect("staged C live consumer source is written");
-
-    let runtime_include = Path::new(env!("CARGO_MANIFEST_DIR")).join("include");
-    let generated_include = stage.path().join("include");
-    let generated_source = stage.path().join("src/models.c");
-    let native_directory = native_library
-        .parent()
-        .expect("native library has a parent directory");
-    let executable = stage.path().join("staged-live");
-    let compile = Command::new(compiler)
-        .args([
-            "-std=c17",
-            "-Wall",
-            "-Wextra",
-            "-Werror",
-            "-pedantic-errors",
-        ])
-        .arg("-I")
-        .arg(&runtime_include)
-        .arg("-I")
-        .arg(&generated_include)
-        .arg(&generated_source)
-        .arg(&consumer)
-        .arg("-L")
-        .arg(native_directory)
-        .arg("-ltype_bridge_c")
-        .arg(format!("-Wl,-rpath,{}", native_directory.display()))
-        .arg("-o")
-        .arg(&executable)
-        .output()
-        .unwrap_or_else(|error| panic!("failed to launch {compiler}: {error}"));
-    assert!(
-        compile.status.success(),
-        "{compiler} failed to build the staged C live consumer:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&compile.stdout),
-        String::from_utf8_lossy(&compile.stderr),
-    );
-
-    let administration_runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(1)
-        .enable_all()
-        .build()
-        .expect("the live database administration runtime opens");
-    let options = type_bridge_orm::ConnectOptions {
-        http_port,
-        tls: false,
-        server_version: None,
-    };
-    let administrator = administration_runtime
-        .block_on(type_bridge_orm::Database::connect_with_options(
-            &address,
-            &database_name,
-            &username,
-            &password,
-            options,
-        ))
-        .unwrap_or_else(|_| panic!("the isolated TypeDB administration connection opens"));
-    let detected = administrator
-        .server_version()
-        .expect("the live administration connection has authoritative version evidence");
-    profile.require_server_version(Some(&format!(
-        "{}.{}.{}",
-        detected.major, detected.minor, detected.patch
-    )));
-    assert!(
-        !administration_runtime
-            .block_on(administrator.database_exists())
-            .unwrap_or_else(|_| panic!("the isolated live database absence check succeeds")),
-        "TYPE_BRIDGE_C_INTG_DATABASE must name an absent isolated database"
-    );
-    let mut isolated_database = IsolatedLiveDatabase {
-        runtime: &administration_runtime,
-        database: administrator,
-        cleanup_complete: false,
-    };
-    assert!(
-        isolated_database.create(),
-        "the isolated live database is created"
-    );
-    // The provider schema of the contract plan-v3 declared schema fixture,
-    // restricted to the types the staged plans touch.
-    administration_runtime
-        .block_on(isolated_database.database.execute_raw(
-            "define
-attribute id, value string;
-attribute item-id, value string;
-attribute stock, value integer;
-attribute price, value integer;
-attribute balance, value integer;
-attribute score, value integer;
-attribute purchase-id, value string;
-entity account, owns id @key, owns balance, owns score, plays purchase:buyer;
-entity item, owns item-id @key, owns stock, owns price, plays purchase:item;
-relation purchase, relates buyer, relates item, owns purchase-id @key;",
-            type_bridge_orm::TxType::Schema,
-        ))
-        .expect("the staged plan fixture schema is installed");
-    administration_runtime
-        .block_on(isolated_database.database.execute_raw(
-            "insert
-$item isa item, has item-id \"item-1\", has stock 5, has price 10;
-$buyer isa account, has id \"buyer-1\", has balance 100;",
-            type_bridge_orm::TxType::Write,
-        ))
-        .expect("the staged plan fixture data is seeded");
-
-    let run = Command::new(&executable)
-        .env("TYPEDB_ADDRESS", &address)
-        .env("TYPEDB_HTTP_PORT", &http_port_text)
-        .env("TYPE_BRIDGE_C_INTG_DATABASE", &database_name)
-        .env("TYPEDB_USERNAME", &username)
-        .env("TYPEDB_PASSWORD", &password)
-        .env("TYPE_BRIDGE_C_PLAN_DIR", &plan_directory)
-        .output()
-        .expect("the staged C live consumer launches");
-
-    assert!(
-        isolated_database.cleanup(),
-        "the isolated live database is deleted and its administration connection closes"
-    );
-    println!("{}", String::from_utf8_lossy(&run.stdout));
-    assert!(
-        run.status.success(),
-        "the staged C live consumer failed with {}:\nstdout:\n{}\nstderr:\n{}",
-        run.status,
-        String::from_utf8_lossy(&run.stdout),
-        String::from_utf8_lossy(&run.stderr),
-    );
-}
-
 /// The live provider schema of the purchase package, with keys so a
 /// repeated order is rejected and racing purchases conflict.
 #[cfg(unix)]
@@ -7285,11 +6676,11 @@ relation purchase, relates buyer, relates item, owns order-id @key;";
 #[cfg(unix)]
 const PURCHASE_RACE_ROUNDS: usize = 40;
 
-/// Live ABI 1.7 plan builder: a compiled C17 consumer builds the purchase
-/// with the builder against the generated purchase package, stages and
-/// commits it (MATCHED 1, then MATCHED 0 once the stock is gone), and races
-/// two purchases of one last item from two threads until the loser's commit
-/// reports a typed STC2 conflict with its lock kind.
+/// Live step purchase (`support/purchase_race.c`): a compiled C17 consumer
+/// writes the purchase with the generated steps, stages and commits it
+/// (count 1, then 0 once the stock is gone), and races two purchases of one
+/// last item from two threads until the loser's commit reports a typed STC2
+/// conflict with its lock kind.
 ///
 /// ```text
 /// TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER=1 \
@@ -7302,11 +6693,13 @@ const PURCHASE_RACE_ROUNDS: usize = 40;
 /// ```
 #[cfg(unix)]
 #[test]
-#[ignore = "requires an isolated TypeDB 3.13 server and the C shared library"]
+#[ignore = "requires an isolated TypeDB 3.16 server and the C shared library"]
 fn live_c17_consumer_builds_stages_and_races_the_purchase() {
     let profile = sdk_profile_matrix::requested("queries");
     let native_library = native_library().unwrap_or_else(|| {
-        panic!("build the TypeBridge C shared library before running the builder C live test")
+        panic!(
+            "set TYPE_BRIDGE_C_SHARED_LIBRARY to the built library before the builder C live test"
+        )
     });
     let compiler = ["gcc", "clang"]
         .into_iter()
@@ -7326,251 +6719,10 @@ fn live_c17_consumer_builds_stages_and_races_the_purchase() {
     let fixture = purchase_package::purchase_package();
     let stage = TempDirectory::new("schema_package_abi");
     write_package(&fixture.package, stage.path());
-    let consumer = stage.path().join("builder-live.c");
-    fs::write(
-        &consumer,
-        format!(
-            r#"#define _POSIX_C_SOURCE 200809L
-#include <errno.h>
-#include <pthread.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-
-#include <typebridge/type_bridge.h>
-#include <{prefix}/models.h>
-#include "purchase_builder.h"
-
-#define CHECK(condition) do {{ if (!(condition)) {{ fprintf(stderr, "check failed at line %d\n", __LINE__); return __LINE__; }} }} while (0)
-#define RACE_ROUNDS {rounds}
-
-static type_bridge_byte_view_t view_of(const char *text) {{
-  type_bridge_byte_view_t view;
-  view.data = (const uint8_t *)text;
-  view.length = strlen(text);
-  return view;
-}}
-
-static uint32_t required_http_port(void) {{
-  const char *text = getenv("TYPEDB_HTTP_PORT");
-  char *end = NULL;
-  unsigned long value;
-  if (text == NULL || text[0] == '\0') return 0u;
-  errno = 0;
-  value = strtoul(text, &end, 10);
-  if (errno != 0 || end == text || *end != '\0' || value == 0ul || value > 65535ul) return 0u;
-  return (uint32_t)value;
-}}
-
-static type_bridge_status_t open_database(type_bridge_runtime_t *runtime,
-                                          const type_bridge_schema_package_t *package,
-                                          type_bridge_database_t **database) {{
-  type_bridge_database_config_v1_t config;
-  type_bridge_execution_diagnostics_t *diagnostics = NULL;
-  type_bridge_status_t status;
-  memset(&config, 0, sizeof(config));
-  config.struct_size = sizeof(config);
-  config.version = TYPE_BRIDGE_DATABASE_CONFIG_VERSION;
-  config.address = view_of(getenv("TYPEDB_ADDRESS"));
-  config.database = view_of(getenv("TYPE_BRIDGE_C_INTG_DATABASE"));
-  config.username = view_of(getenv("TYPEDB_USERNAME"));
-  config.password = view_of(getenv("TYPEDB_PASSWORD"));
-  config.http_port = required_http_port();
-  config.tls_mode = TYPE_BRIDGE_TLS_DISABLED;
-  status = type_bridge_database_open_v1(runtime, package, &config, NULL, database, &diagnostics);
-  (void)type_bridge_execution_diagnostics_close(&diagnostics);
-  return status;
-}}
-
-/* Build, stage and commit one purchase; report the answer or the failure. */
-static type_bridge_status_t purchase_once(const type_bridge_database_t *database,
-                                          const type_bridge_schema_package_t *package,
-                                          const char *order, const char *item,
-                                          const char *account, uint64_t *matched,
-                                          type_bridge_execution_diagnostics_t **failure) {{
-  type_bridge_plan_t *plan = NULL;
-  type_bridge_staged_transaction_t *transaction = NULL;
-  type_bridge_pending_t *pending = NULL;
-  type_bridge_plan_answer_kind_t kind = TYPE_BRIDGE_PLAN_ANSWER_ROWS;
-  type_bridge_status_t status;
-  *matched = UINT64_MAX;
-  status = purchase_build(package, order, item, account, &plan, failure);
-  if (status == TYPE_BRIDGE_STATUS_OK)
-    status = type_bridge_database_transaction(database, TYPE_BRIDGE_TRANSACTION_WRITE,
-                                              &transaction, failure);
-  if (status == TYPE_BRIDGE_STATUS_OK)
-    status = type_bridge_staged_transaction_stage(transaction, plan, &pending, failure);
-  if (status == TYPE_BRIDGE_STATUS_OK)
-    status = type_bridge_staged_transaction_commit(transaction, failure);
-  if (status == TYPE_BRIDGE_STATUS_OK &&
-      (type_bridge_pending_answer(pending, &kind, matched) != TYPE_BRIDGE_STATUS_OK ||
-       kind != TYPE_BRIDGE_PLAN_ANSWER_MATCHED))
-    status = TYPE_BRIDGE_STATUS_PANIC;
-  type_bridge_staged_transaction_close(&transaction);
-  type_bridge_pending_free(&pending);
-  type_bridge_plan_free(&plan);
-  return status;
-}}
-
-typedef struct racer {{
-  const type_bridge_database_t *database;
-  const type_bridge_schema_package_t *package;
-  pthread_barrier_t *barrier;
-  char order[32];
-  char item[32];
-  char account[32];
-  type_bridge_plan_t *plan;
-  type_bridge_staged_transaction_t *transaction;
-  type_bridge_pending_t *pending;
-  type_bridge_execution_diagnostics_t *diagnostics;
-  type_bridge_status_t status;
-  uint64_t matched;
-}} racer_t;
-
-static void *race(void *argument) {{
-  racer_t *racer = (racer_t *)argument;
-  type_bridge_plan_answer_kind_t kind = TYPE_BRIDGE_PLAN_ANSWER_ROWS;
-  pthread_barrier_wait(racer->barrier);
-  racer->status = type_bridge_staged_transaction_commit(racer->transaction, &racer->diagnostics);
-  if (racer->status == TYPE_BRIDGE_STATUS_OK &&
-      type_bridge_pending_answer(racer->pending, &kind, &racer->matched) != TYPE_BRIDGE_STATUS_OK)
-    racer->status = TYPE_BRIDGE_STATUS_PANIC;
-  return NULL;
-}}
-
-static int prepare(racer_t *racer) {{
-  return purchase_build(racer->package, racer->order, racer->item, racer->account,
-                        &racer->plan, &racer->diagnostics) == TYPE_BRIDGE_STATUS_OK &&
-         type_bridge_database_transaction(racer->database, TYPE_BRIDGE_TRANSACTION_WRITE,
-                                          &racer->transaction, &racer->diagnostics) ==
-             TYPE_BRIDGE_STATUS_OK &&
-         type_bridge_staged_transaction_stage(racer->transaction, racer->plan, &racer->pending,
-                                              &racer->diagnostics) == TYPE_BRIDGE_STATUS_OK;
-}}
-
-static void release(racer_t *racer) {{
-  type_bridge_staged_transaction_close(&racer->transaction);
-  type_bridge_pending_free(&racer->pending);
-  type_bridge_plan_free(&racer->plan);
-  (void)type_bridge_execution_diagnostics_close(&racer->diagnostics);
-}}
-
-static const char *lock_name(uint32_t lock) {{
-  switch (lock) {{
-  case TYPE_BRIDGE_FAILURE_LOCK_EXCLUSIVE: return "exclusive";
-  case TYPE_BRIDGE_FAILURE_LOCK_REQUIRE_DELETED_KEY: return "require_deleted_key";
-  case TYPE_BRIDGE_FAILURE_LOCK_DELETING_REQUIRED_KEY: return "deleting_required_key";
-  case TYPE_BRIDGE_FAILURE_LOCK_UNKNOWN: return "unknown";
-  default: return "none";
-  }}
-}}
-
-int main(void) {{
-  type_bridge_schema_package_t *package = NULL;
-  type_bridge_diagnostics_t *package_diagnostics = NULL;
-  type_bridge_execution_diagnostics_t *diagnostics = NULL;
-  type_bridge_runtime_t *runtime = NULL;
-  type_bridge_database_t *first = NULL;
-  type_bridge_database_t *second = NULL;
-  type_bridge_runtime_config_v1_t runtime_config = {{
-      sizeof(type_bridge_runtime_config_v1_t), TYPE_BRIDGE_RUNTIME_CONFIG_VERSION,
-      2u, 0u, {{0u, 0u, 0u, 0u}}}};
-  uint64_t matched = 0u;
-  int round;
-
-  CHECK(required_http_port() != 0u);
-  CHECK({prefix}_schema_package_open(&package, &package_diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(type_bridge_runtime_open_v1(&runtime_config, &runtime, &diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(open_database(runtime, package, &first) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(open_database(runtime, package, &second) == TYPE_BRIDGE_STATUS_OK);
-
-  /* The builder's purchase buys the one stocked item, then finds none. */
-  CHECK(purchase_once(first, package, "O1", "I1", "A1", &matched, &diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(matched == 1u && diagnostics == NULL);
-  CHECK(purchase_once(first, package, "O2", "I1", "A1", &matched, &diagnostics) ==
-        TYPE_BRIDGE_STATUS_OK);
-  CHECK(matched == 0u && diagnostics == NULL);
-  printf("builder purchase: matched=1 then matched=0\n");
-
-  /* Two purchases of one last item race until a commit conflicts. */
-  for (round = 0; round < RACE_ROUNDS; ++round) {{
-    pthread_barrier_t barrier;
-    pthread_t threads[2];
-    racer_t racers[2];
-    int side, losers = 0, winners = 0;
-    memset(racers, 0, sizeof(racers));
-    CHECK(pthread_barrier_init(&barrier, NULL, 2u) == 0);
-    for (side = 0; side < 2; ++side) {{
-      racers[side].database = side == 0 ? first : second;
-      racers[side].package = package;
-      racers[side].barrier = &barrier;
-      snprintf(racers[side].order, sizeof(racers[side].order), "O%d%c", round, 'a' + side);
-      snprintf(racers[side].item, sizeof(racers[side].item), "R%d", round);
-      snprintf(racers[side].account, sizeof(racers[side].account), "B%d", round);
-      CHECK(prepare(&racers[side]));
-    }}
-    for (side = 0; side < 2; ++side)
-      CHECK(pthread_create(&threads[side], NULL, race, &racers[side]) == 0);
-    for (side = 0; side < 2; ++side) CHECK(pthread_join(threads[side], NULL) == 0);
-    pthread_barrier_destroy(&barrier);
-    for (side = 0; side < 2; ++side) {{
-      if (racers[side].status == TYPE_BRIDGE_STATUS_OK) {{
-        winners += racers[side].matched == 1u;
-      }} else {{
-        type_bridge_execution_failure_v1_t failure;
-        size_t count = 0u, index;
-        int typed = 0;
-        CHECK(racers[side].status == TYPE_BRIDGE_STATUS_EXECUTION_FAILED);
-        CHECK(racers[side].transaction != NULL); /* the loser keeps its handle */
-        CHECK(type_bridge_execution_diagnostics_count(racers[side].diagnostics, &count) ==
-              TYPE_BRIDGE_STATUS_OK);
-        for (index = 0u; index < count; ++index) {{
-          CHECK(type_bridge_execution_diagnostics_failure_get_v1(racers[side].diagnostics,
-                                                                 index, &failure) ==
-                TYPE_BRIDGE_STATUS_OK);
-          if (failure.outcome == TYPE_BRIDGE_FAILURE_OUTCOME_NONE) continue;
-          CHECK(failure.outcome == TYPE_BRIDGE_FAILURE_OUTCOME_REJECTED);
-          CHECK(failure.phase == TYPE_BRIDGE_FAILURE_PHASE_COMMIT);
-          CHECK(failure.reason == TYPE_BRIDGE_FAILURE_REASON_CONFLICT);
-          CHECK(failure.lock_kind != TYPE_BRIDGE_FAILURE_LOCK_NONE);
-          CHECK(failure.retry_safe == 1u);
-          CHECK(failure.code.length == 4u && memcmp(failure.code.data, "STC2", 4u) == 0);
-          printf("race round %d: STC2 conflict, lock=%s retry_safe=%u op_index=%s\n", round,
-                 lock_name(failure.lock_kind), (unsigned)failure.retry_safe,
-                 failure.has_op_index ? "set" : "none");
-          typed = 1;
-        }}
-        CHECK(typed);
-        ++losers;
-      }}
-    }}
-    for (side = 0; side < 2; ++side) release(&racers[side]);
-    CHECK(winners == 1);
-    if (losers == 1) break;
-  }}
-  CHECK(round < RACE_ROUNDS);
-
-  CHECK(type_bridge_schema_package_close(&package) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(type_bridge_database_close(&first, &diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(type_bridge_database_close(&second, &diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  CHECK(type_bridge_runtime_close(&runtime, &diagnostics) == TYPE_BRIDGE_STATUS_OK);
-  return 0;
-}}
-"#,
-            prefix = purchase_package::PREFIX,
-            rounds = PURCHASE_RACE_ROUNDS,
-        ),
-    )
-    .expect("builder C live consumer source is written");
-
-    let support = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support");
     let native_directory = native_library
         .parent()
         .expect("native library has a parent directory");
-    let executable = stage.path().join("builder-live");
+    let executable = stage.path().join("purchase-race");
     let compile = Command::new(compiler)
         .args([
             "-std=c17",
@@ -7584,11 +6736,8 @@ int main(void) {{
         .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("include"))
         .arg("-I")
         .arg(stage.path().join("include"))
-        .arg("-I")
-        .arg(&support)
         .arg(stage.path().join("src/models.c"))
-        .arg(support.join("purchase_builder.c"))
-        .arg(&consumer)
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/purchase_race.c"))
         .arg("-L")
         .arg(native_directory)
         .arg("-ltype_bridge_c")
@@ -7599,7 +6748,7 @@ int main(void) {{
         .unwrap_or_else(|error| panic!("failed to launch {compiler}: {error}"));
     assert!(
         compile.status.success(),
-        "{compiler} failed to build the builder C live consumer:\nstdout:\n{}\nstderr:\n{}",
+        "{compiler} failed to build the step purchase race:\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&compile.stdout),
         String::from_utf8_lossy(&compile.stderr),
     );
@@ -7609,10 +6758,12 @@ int main(void) {{
         .enable_all()
         .build()
         .expect("the live database administration runtime opens");
-    let options = type_bridge_orm::ConnectOptions {
-        http_port,
-        tls: false,
-        server_version: None,
+    let options = {
+        let mut options = type_bridge_orm::ConnectOptions::default();
+        options.http_port = http_port;
+        options.tls = false;
+        options.server_version = None;
+        options
     };
     let administrator = administration_runtime
         .block_on(type_bridge_orm::Database::connect_with_options(
@@ -7626,10 +6777,7 @@ int main(void) {{
     let detected = administrator
         .server_version()
         .expect("the live administration connection has authoritative version evidence");
-    profile.require_server_version(Some(&format!(
-        "{}.{}.{}",
-        detected.major, detected.minor, detected.patch
-    )));
+    profile.require_server_version(Some(&detected.to_string()));
     assert!(
         !administration_runtime
             .block_on(administrator.database_exists())
@@ -7669,13 +6817,14 @@ int main(void) {{
         .expect("the purchase data is seeded");
 
     let run = Command::new(&executable)
-        .env("TYPEDB_ADDRESS", &address)
-        .env("TYPEDB_HTTP_PORT", &http_port_text)
-        .env("TYPE_BRIDGE_C_INTG_DATABASE", &database_name)
-        .env("TYPEDB_USERNAME", &username)
-        .env("TYPEDB_PASSWORD", &password)
+        .arg(&address)
+        .arg(&http_port_text)
+        .arg(&database_name)
+        .arg(&username)
+        .arg(&password)
+        .arg(PURCHASE_RACE_ROUNDS.to_string())
         .output()
-        .expect("the builder C live consumer launches");
+        .expect("the step purchase race launches");
 
     assert!(
         isolated_database.cleanup(),
@@ -7684,9 +6833,13 @@ int main(void) {{
     println!("{}", String::from_utf8_lossy(&run.stdout));
     assert!(
         run.status.success(),
-        "the builder C live consumer failed with {}:\nstdout:\n{}\nstderr:\n{}",
+        "the step purchase race failed with {}:\nstdout:\n{}\nstderr:\n{}",
         run.status,
         String::from_utf8_lossy(&run.stdout),
         String::from_utf8_lossy(&run.stderr),
     );
 }
+
+#[cfg(unix)]
+#[path = "support/deadline_live.rs"]
+mod deadline_live;

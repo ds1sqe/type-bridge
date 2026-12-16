@@ -8,19 +8,19 @@
 //! | Symbol | Kind | Description |
 //! |--------|------|-------------|
 //! | `VersionError` | exception | Raised for window, band-mismatch, probe, and parse failures |
-//! | `min_supported_version` | function | Returns the floor as `"3.11.0"` |
-//! | `max_supported_line` | function | Returns the newest measured line as `"3.14"` |
+//! | `min_supported_version` | function | Returns the floor as `"3.16.0-rc0"` |
+//! | `max_supported_line` | function | Returns the newest measured line as `"3.16"` |
 //! | `band` | function | Protocol-band lookup; `None` for unmapped versions |
 //! | `check_supported` | function | Window + band gate (installed driver); raises `VersionError` on failure |
 //! | `check_server_supported` | function | Embedded-runtime gate (band-set membership); raises `VersionError` on failure |
-//! | `embedded_driver_version` | function | The band-8 typedb-driver version compiled into the Rust runtime (back-compat) |
+//! | `embedded_driver_version` | function | The retained typedb-driver version compiled into the Rust runtime |
 //! | `embedded_driver_versions` | function | All compiled-in driver versions as `{band: version}` dict |
 //! | `server_version` | function | HTTP probe → detected server version string |
 
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use pyo3::exceptions::{PyException, PyRuntimeError, PyValueError};
+use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use type_bridge_core_lib::version as core_version;
@@ -29,16 +29,17 @@ use type_bridge_core_lib::version as core_version;
 // Python exception
 // ---------------------------------------------------------------------------
 
-pyo3::create_exception!(
-    type_bridge_core,
-    VersionError,
-    PyException,
-    "Raised when a driver/server version pair is unsupported or undetectable."
-);
-
-/// Map a core [`core_version::VersionError`] to the Python `VersionError` exception.
-fn to_py_err(e: core_version::VersionError) -> PyErr {
-    VersionError::new_err(e.to_string())
+/// Map a core [`core_version::VersionError`] to the Python `VersionError`
+/// exception, keeping the gate's own text.
+pub(crate) fn to_py_err(e: core_version::VersionError) -> PyErr {
+    use type_bridge_contract::error_code::ErrorCode;
+    let code = match e {
+        core_version::VersionError::Probe(_) | core_version::VersionError::Parse(_) => {
+            ErrorCode::PROVIDER_OPERATION_FAILED
+        }
+        _ => ErrorCode::PROVIDER_VERSION_UNSUPPORTED,
+    };
+    crate::errors::version_error(code, &e.to_string())
 }
 
 /// Python-owned lifetime guard for one Rust-validated custom-root snapshot.
@@ -55,7 +56,7 @@ impl PyCustomRootCaSnapshot {
             .detach(move || {
                 core_version::RetainedCustomRootCa::load_configured_alias(&configured_path)
             })
-            .map_err(|error| PyValueError::new_err(error.to_string()))?;
+            .map_err(|error| crate::orm_runtime::py_secure_connect_error(error.into()))?;
         Ok(Self {
             material: Mutex::new(Some(material)),
         })
@@ -71,7 +72,7 @@ impl PyCustomRootCaSnapshot {
             .as_ref()
             .ok_or_else(|| PyRuntimeError::new_err("custom root CA snapshot has been closed"))?
             .with_driver_root_path(|path| path.to_path_buf())
-            .map_err(|error| PyValueError::new_err(error.to_string()))
+            .map_err(|error| crate::orm_runtime::py_secure_connect_error(error.into()))
     }
 
     fn cleanup(&self) -> PyResult<()> {
@@ -91,7 +92,7 @@ impl PyCustomRootCaSnapshot {
 // Window accessors
 // ---------------------------------------------------------------------------
 
-/// Return the minimum supported TypeDB version as a string (`"3.11.0"`).
+/// Return the minimum supported TypeDB version as a string (`"3.16.0-rc0"`).
 ///
 /// This value is the floor of the declared compatibility window.
 #[pyfunction]
@@ -99,7 +100,7 @@ pub fn min_supported_version() -> String {
     core_version::MIN_SUPPORTED.to_string()
 }
 
-/// Return the newest measured TypeDB line as `"major.minor"` (e.g. `"3.14"`).
+/// Return the newest measured TypeDB line as `"major.minor"` (e.g. `"3.16"`).
 ///
 /// Newer lines are admitted using this line's assumptions, not refused.
 #[pyfunction]
@@ -164,12 +165,10 @@ pub fn embedded_driver_version() -> &'static str {
 /// protocol band.
 ///
 /// Returns a Python `dict` mapping `int` band → `str` version for every band
-/// feature compiled into this build.  The default build embeds all supported
-/// bands and returns `{8: "3.11.5", 9: "3.12.1"}`.  A
-/// single-band build returns only the one entry for its compiled band — the
-/// dict is cfg-derived, never hardcoded (master-plan I6).
+/// feature compiled into this build. The default build returns `{10: "3.16.0-rc0"}`.
+/// The dict is derived from the compiled runtime features.
 ///
-/// Use [`embedded_driver_version`] when only the band-8 pin is needed (back-compat).
+/// Use [`embedded_driver_version`] for the retained driver's pin.
 #[pyfunction]
 pub fn embedded_driver_versions(py: Python<'_>) -> PyResult<Py<PyDict>> {
     let dict = PyDict::new(py);
@@ -187,14 +186,12 @@ pub fn embedded_driver_versions(py: Python<'_>) -> PyResult<Py<PyDict>> {
 ///
 /// Uses band-set intersection: the server is accepted when any band it
 /// accepts connections from is compiled into this build. For the default
-/// build (both retained bands embedded), any admitted server passes. Newer
+/// build (the retained band embedded), any admitted server passes. Newer
 /// lines reuse the newest measured assumptions and are not tested or supported
-/// by this TypeBridge release; the runtime warns once per connection. Confirmed
-/// 3.12 servers normally negotiate native band 9, with band 8 retained for
-/// discovery/fallback.
+/// by this TypeBridge release; the runtime warns once per connection.
 ///
 /// The embedded band set is derived from the cfg-gated
-/// `embedded_driver_versions()` — never a hardcoded `[8, 9]` literal
+/// `embedded_driver_versions()` — never a hardcoded band list
 /// (master-plan I6).
 ///
 /// # Errors
@@ -220,7 +217,7 @@ pub fn check_server_supported(server: &str) -> PyResult<()> {
 
 /// Query the TypeDB HTTP API for the server version.
 ///
-/// Returns the detected version as a string (e.g. `"3.12.1"`).
+/// Returns the detected version as a string (e.g. `"3.16.0"`).
 ///
 /// The `address` is a gRPC-style address (`"host:1729"` or bare `"host"`).
 /// `http_port` defaults to `8000`; `tls` defaults to `False`.
@@ -259,7 +256,7 @@ pub fn server_version(
         return result.map(|v| v.to_string()).map_err(|error| match error {
             core_version::VersionProbeError::Probe(error) => to_py_err(error),
             core_version::VersionProbeError::TlsConfiguration(error) => {
-                PyValueError::new_err(error.to_string())
+                crate::orm_runtime::py_secure_connect_error(error.into())
             }
         });
     }
@@ -274,7 +271,6 @@ pub fn server_version(
 
 /// Register version gate symbols on the `type_bridge_core` Python module.
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add("VersionError", m.py().get_type::<VersionError>())?;
     m.add_class::<PyCustomRootCaSnapshot>()?;
     m.add_function(wrap_pyfunction!(min_supported_version, m)?)?;
     m.add_function(wrap_pyfunction!(max_supported_line, m)?)?;

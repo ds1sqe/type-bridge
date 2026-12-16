@@ -1,15 +1,16 @@
-//! Immutable exact-model filters and bounded generated-manager terminals.
+//! Immutable projected-model filters and bounded generated-manager terminals.
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::sync::Arc;
 
-use type_bridge_contract::id::{TypeId, TypeKind};
+use type_bridge_contract::error_code::ErrorCode;
+use type_bridge_contract::id::{Iid, TypeId, TypeKind};
 use type_bridge_contract::projection::ProjectedTokenIdentity;
 use type_bridge_contract::schema::OwnsFactId;
 use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCode, SdkDiagnosticDetailValue, SdkDiagnosticMessage, SdkDiagnosticName,
-    SdkDiagnosticPathSegment, SdkExecutionDiagnostic, SdkProviderOperation,
-    SdkQueryDiagnosticPathKind,
+    SdkDiagnosticDetailValue, SdkDiagnosticMessage, SdkDiagnosticName, SdkDiagnosticPathSegment,
+    SdkExecutionDiagnostic, SdkProviderOperation, SdkQueryDiagnosticPathKind,
 };
 use type_bridge_contract::value::{CanonicalValue, ValueTypeTag};
 
@@ -25,12 +26,15 @@ use crate::projected_query::{
     ProjectedQueryOrigin, materialize_projected_manager_things_with_budget,
 };
 use crate::query_execution_limits::{
-    DEFAULT_PROXY_QUERY_ATTRIBUTE_VALUES, DEFAULT_PROXY_QUERY_BYTES, QueryExecutionDeadline,
-    QueryExecutionResourceLimits,
+    DEFAULT_DIRECT_QUERY_BYTES, DEFAULT_PROXY_QUERY_ATTRIBUTE_VALUES, DEFAULT_PROXY_QUERY_BYTES,
+    QueryExecutionDeadline, QueryExecutionResourceLimits,
 };
 use crate::runtime_projection::InstalledRuntimeProjection;
 use crate::session::backend::AnswerCancellation;
 use crate::session::{Database, TransactionContext};
+
+#[path = "projected_manager_mutation.rs"]
+mod mutation;
 
 const MAX_MANAGER_FILTER_PREDICATES: usize = crate::match_request::MAX_BOOLEAN_TERMS;
 
@@ -44,20 +48,20 @@ pub enum ProjectedManagerComparison {
     /// Canonical scalar less-than ordering.
     Lt,
     /// Canonical scalar less-than-or-equal ordering.
-    Lte,
+    Le,
     /// Canonical scalar greater-than ordering.
     Gt,
     /// Canonical scalar greater-than-or-equal ordering.
-    Gte,
+    Ge,
 }
 
 type_bridge_contract::enum_spellings!(ProjectedManagerComparison, "manager_comparison", canonical {
     "eq" => Eq,
     "ne" => Ne,
     "lt" => Lt,
-    "lte" => Lte,
+    "le" => Le,
     "gt" => Gt,
-    "gte" => Gte,
+    "ge" => Ge,
 });
 
 impl TryFrom<type_bridge_contract::projection::ManagerLookup> for ProjectedManagerComparison {
@@ -72,9 +76,9 @@ impl TryFrom<type_bridge_contract::projection::ManagerLookup> for ProjectedManag
             ManagerLookup::Eq => Ok(Self::Eq),
             ManagerLookup::Ne => Ok(Self::Ne),
             ManagerLookup::Lt => Ok(Self::Lt),
-            ManagerLookup::Lte => Ok(Self::Lte),
+            ManagerLookup::Lte => Ok(Self::Le),
             ManagerLookup::Gt => Ok(Self::Gt),
-            ManagerLookup::Gte => Ok(Self::Gte),
+            ManagerLookup::Gte => Ok(Self::Ge),
             other => Err(other),
         }
     }
@@ -86,9 +90,9 @@ impl ProjectedManagerComparison {
             Self::Eq => ComparisonOp::Equal,
             Self::Ne => ComparisonOp::NotEqual,
             Self::Lt => ComparisonOp::LessThan,
-            Self::Lte => ComparisonOp::LessThanOrEqual,
+            Self::Le => ComparisonOp::LessThanOrEqual,
             Self::Gt => ComparisonOp::GreaterThan,
-            Self::Gte => ComparisonOp::GreaterThanOrEqual,
+            Self::Ge => ComparisonOp::GreaterThanOrEqual,
         }
     }
 
@@ -125,14 +129,23 @@ impl ProjectedManagerFilterResourceMeasure {
     }
 }
 
+// Keep existing field predicates inline; boxing would add a default-path allocation.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug)]
-struct ProjectedManagerPredicate {
+enum ProjectedManagerPredicate {
+    Field(ProjectedManagerFieldPredicate),
+    Iid(Iid),
+    Iids(Arc<[Iid]>),
+}
+
+#[derive(Clone, Debug)]
+struct ProjectedManagerFieldPredicate {
     field: OwnsFactId,
     comparison: ProjectedManagerComparison,
     value: ProjectedAttributeValue,
 }
 
-/// One persistent, exact-model, generated-field filter.
+/// One persistent generated-field filter, exact for concrete models by default.
 ///
 /// Every transition returns a new value. Field-token provenance is nominally
 /// fenced by generated facades before they pass the resolved
@@ -143,16 +156,19 @@ pub struct ProjectedManagerFilter {
     brand: ProjectionBrand,
     model: TypeId,
     predicates: Arc<[ProjectedManagerPredicate]>,
+    matches_none: bool,
+    match_mode: MatchMode,
     measure: ProjectedManagerFilterResourceMeasure,
 }
 
 impl ProjectedManagerFilter {
-    /// Start an empty conjunction for one exact projected entity or relation.
+    /// Start an empty conjunction; abstract models read their concrete descendants.
     pub fn try_new(
         installed: &InstalledRuntimeProjection,
         model: TypeId,
     ) -> Result<Self, SdkExecutionDiagnostic> {
         require_manager_model(installed, &model)?;
+        let match_mode = manager_read_mode(installed, &model, MatchMode::Exact);
         Ok(Self {
             brand: ProjectionBrand::from_installed(installed),
             measure: ProjectedManagerFilterResourceMeasure {
@@ -162,7 +178,16 @@ impl ProjectedManagerFilter {
             },
             model,
             predicates: Arc::from([]),
+            matches_none: false,
+            match_mode,
         })
+    }
+
+    /// Include concrete descendants in read terminals. Mutations require exact scope.
+    #[must_use]
+    pub fn including_subtypes(mut self) -> Self {
+        self.match_mode = MatchMode::Subtypes;
+        self
     }
 
     /// Append one exact generated-field comparison without mutating this filter.
@@ -175,12 +200,12 @@ impl ProjectedManagerFilter {
     ) -> Result<Self, SdkExecutionDiagnostic> {
         self.validate_for(installed)?;
         let index = self.predicates.len();
-        if index >= MAX_MANAGER_FILTER_PREDICATES {
+        if self.measure.items >= MAX_MANAGER_FILTER_PREDICATES {
             return Err(resource_limit(
-                "manager_filter_predicate_limit",
+                ErrorCode::MANAGER_FILTER_PREDICATE_LIMIT,
                 "The manager filter exceeds the canonical predicate ceiling",
                 predicate_collection_path(&self.model),
-                u64::try_from(index.saturating_add(1)).unwrap_or(u64::MAX),
+                u64::try_from(self.measure.items.saturating_add(1)).unwrap_or(u64::MAX),
                 u64::try_from(MAX_MANAGER_FILTER_PREDICATES).unwrap_or(u64::MAX),
                 false,
             ));
@@ -191,8 +216,8 @@ impl ProjectedManagerFilter {
             | ProjectedTokenIdentity::Role { .. }
             | ProjectedTokenIdentity::Function(_)
             | _ => {
-                return Err(invalid_input(
-                    "manager_filter_requires_field_token",
+                return Err(diagnostic_at(
+                    ErrorCode::MANAGER_FILTER_REQUIRES_FIELD_TOKEN,
                     "A manager predicate requires one generated field token",
                     indexed_predicate_path(&self.model, index),
                 ));
@@ -200,8 +225,8 @@ impl ProjectedManagerFilter {
         };
         let path = indexed_field_path(&self.model, index, field_id);
         if owner != &self.model || field_id.owner() != owner {
-            return Err(integrity(
-                "field_owner_mismatch",
+            return Err(diagnostic_at(
+                ErrorCode::FIELD_OWNER_MISMATCH,
                 "The generated field token belongs to a different exact model owner",
                 path,
             ));
@@ -211,8 +236,8 @@ impl ProjectedManagerFilter {
             .projected_token_ordinal(field)
             .is_none()
         {
-            return Err(integrity(
-                "field_not_projected",
+            return Err(diagnostic_at(
+                ErrorCode::FIELD_NOT_PROJECTED,
                 "The generated field token is absent from the installed projection",
                 path,
             ));
@@ -223,8 +248,8 @@ impl ProjectedManagerFilter {
             .get(&self.model)
             .expect("the filter model was revalidated");
         let field_projection = model.query_tokens().fields().get(field_id).ok_or_else(|| {
-            integrity(
-                "field_not_projected",
+            diagnostic_at(
+                ErrorCode::FIELD_NOT_PROJECTED,
                 "The generated field token is absent from the selected exact model",
                 indexed_field_path(&self.model, index, field_id),
             )
@@ -245,15 +270,15 @@ impl ProjectedManagerFilter {
         )
         .map_err(|_| SdkExecutionDiagnostic::internal_failure())?;
         if value.attribute_type() != &expected_attribute {
-            return Err(invalid_input(
-                "wrong_scalar_domain",
-                "The projected filter literal belongs to a different field domain",
+            return Err(diagnostic_at(
+                ErrorCode::WRONG_SCALAR_DOMAIN,
+                "Manager filter literals require the field attribute and the same scalar value type, including numeric types; use the generic Plan builder or raw TypeQL for TypeDB cross-numeric-type semantics",
                 indexed_field_path(&self.model, index, field_id),
             ));
         }
         if !comparison.admits(value.value().value_type()) {
-            return Err(invalid_input(
-                "invalid_operator_for_type",
+            return Err(diagnostic_at(
+                ErrorCode::INVALID_OPERATOR_FOR_TYPE,
                 "The manager comparison operator is invalid for this scalar domain",
                 indexed_field_path(&self.model, index, field_id),
             ));
@@ -268,7 +293,7 @@ impl ProjectedManagerFilter {
             .and_then(|bytes| bytes.checked_add(value.resource_measure().bytes()))
             .ok_or_else(|| {
                 resource_limit(
-                    "manager_filter_byte_limit",
+                    type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT,
                     "The manager filter byte counter overflowed",
                     predicate_collection_path(&self.model),
                     u64::MAX,
@@ -278,7 +303,7 @@ impl ProjectedManagerFilter {
             })?;
         if u64::try_from(next_bytes).unwrap_or(u64::MAX) > DEFAULT_PROXY_QUERY_BYTES {
             return Err(resource_limit(
-                "manager_filter_byte_limit",
+                type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT,
                 "The manager filter exceeds the canonical byte ceiling",
                 predicate_collection_path(&self.model),
                 u64::try_from(next_bytes).unwrap_or(u64::MAX),
@@ -291,7 +316,7 @@ impl ProjectedManagerFilter {
             > DEFAULT_PROXY_QUERY_ATTRIBUTE_VALUES
         {
             return Err(resource_limit(
-                "manager_filter_attribute_value_limit",
+                ErrorCode::MANAGER_FILTER_ATTRIBUTE_VALUE_LIMIT,
                 "The manager filter exceeds the canonical literal ceiling",
                 predicate_collection_path(&self.model),
                 u64::try_from(next_attribute_values).unwrap_or(u64::MAX),
@@ -303,28 +328,154 @@ impl ProjectedManagerFilter {
         predicates
             .try_reserve_exact(index.saturating_add(1))
             .map_err(|_| {
-                resource_exhausted(
-                    "manager_filter_allocation_exhausted",
+                diagnostic_at(
+                    ErrorCode::MANAGER_FILTER_ALLOCATION_EXHAUSTED,
                     "The manager filter could not reserve bounded predicate storage",
                     predicate_collection_path(&self.model),
                 )
             })?;
         predicates.extend(self.predicates.iter().cloned());
-        predicates.push(ProjectedManagerPredicate {
-            field: field_id.clone(),
-            comparison,
-            value: value.clone(),
+        predicates.push(ProjectedManagerPredicate::Field(
+            ProjectedManagerFieldPredicate {
+                field: field_id.clone(),
+                comparison,
+                value: value.clone(),
+            },
+        ));
+        Ok(Self {
+            brand: self.brand.clone(),
+            model: self.model.clone(),
+            predicates: Arc::from(predicates),
+            matches_none: self.matches_none,
+            match_mode: self.match_mode,
+            measure: ProjectedManagerFilterResourceMeasure {
+                items: self.measure.items.saturating_add(1),
+                bytes: next_bytes,
+                attribute_values: next_attribute_values,
+            },
+        })
+    }
+
+    /// Append one IID while retaining the single-write plan form.
+    pub fn try_and_iid(
+        &self,
+        installed: &InstalledRuntimeProjection,
+        iid: &Iid,
+    ) -> Result<Self, SdkExecutionDiagnostic> {
+        self.try_and_iid_selection(installed, Cow::Borrowed(std::slice::from_ref(iid)), true)
+    }
+
+    /// Pure IID selection in authored order, for per-input lifecycle events.
+    #[doc(hidden)]
+    pub fn exact_iids(&self) -> Option<&[Iid]> {
+        match self.predicates.as_ref() {
+            [ProjectedManagerPredicate::Iid(iid)] => Some(std::slice::from_ref(iid)),
+            [ProjectedManagerPredicate::Iids(iids)] => Some(iids),
+            _ => None,
+        }
+    }
+
+    /// Whether the filter is exactly one authored IID list, including a singleton.
+    #[doc(hidden)]
+    pub fn is_iid_list(&self) -> bool {
+        matches!(
+            self.predicates.as_ref(),
+            [ProjectedManagerPredicate::Iids(_)]
+        )
+    }
+
+    /// Append a bounded IID set; an empty set proves that no thing matches.
+    /// Pure lists admit the batch input ceiling for ordinal deletes. Read and update
+    /// terminals retain the Boolean predicate ceiling when compiling an IID disjunction.
+    /// A singleton uses the same native IID predicate as an exact by-IID lookup.
+    pub fn try_and_iids(
+        &self,
+        installed: &InstalledRuntimeProjection,
+        iids: &[Iid],
+    ) -> Result<Self, SdkExecutionDiagnostic> {
+        self.try_and_iid_selection(installed, Cow::Borrowed(iids), false)
+    }
+
+    /// Retain a binding-owned list without cloning its validated identifier strings.
+    #[doc(hidden)]
+    pub fn try_and_owned_iids(
+        &self,
+        installed: &InstalledRuntimeProjection,
+        iids: Vec<Iid>,
+    ) -> Result<Self, SdkExecutionDiagnostic> {
+        self.try_and_iid_selection(installed, Cow::Owned(iids), false)
+    }
+
+    fn try_and_iid_selection(
+        &self,
+        installed: &InstalledRuntimeProjection,
+        iids: Cow<'_, [Iid]>,
+        single: bool,
+    ) -> Result<Self, SdkExecutionDiagnostic> {
+        self.validate_for(installed)?;
+        let next_items = self.measure.items.saturating_add(iids.len().max(1));
+        let pure_list = self.predicates.is_empty() && !single;
+        if pure_list {
+            crate::ProjectedBatch::validate_binding_row_count(iids.len())?;
+        } else if next_items > MAX_MANAGER_FILTER_PREDICATES {
+            return Err(self.boolean_predicate_limit(next_items));
+        }
+        let byte_ceiling = if pure_list {
+            DEFAULT_DIRECT_QUERY_BYTES
+        } else {
+            DEFAULT_PROXY_QUERY_BYTES
+        };
+        let bytes = iids.iter().fold(self.measure.bytes, |bytes, iid| {
+            bytes.saturating_add(iid.as_str().len())
+        });
+        if bytes as u64 > byte_ceiling {
+            return Err(resource_limit(
+                type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT,
+                "Request byte limit exceeded",
+                predicate_collection_path(&self.model),
+                bytes as u64,
+                byte_ceiling,
+                true,
+            ));
+        }
+        let mut predicates = Vec::new();
+        predicates
+            .try_reserve_exact(self.predicates.len() + 1)
+            .map_err(|_| {
+                diagnostic_at(
+                    ErrorCode::MANAGER_FILTER_ALLOCATION_EXHAUSTED,
+                    "The manager filter could not reserve bounded predicate storage",
+                    predicate_collection_path(&self.model),
+                )
+            })?;
+        predicates.extend(self.predicates.iter().cloned());
+        let matches_none = self.matches_none || iids.is_empty();
+        predicates.push(if single {
+            ProjectedManagerPredicate::Iid(iids[0].clone())
+        } else {
+            ProjectedManagerPredicate::Iids(match iids {
+                Cow::Borrowed(values) => Arc::from(values),
+                Cow::Owned(values) => Arc::from(values),
+            })
         });
         Ok(Self {
             brand: self.brand.clone(),
             model: self.model.clone(),
             predicates: Arc::from(predicates),
+            matches_none,
+            match_mode: self.match_mode,
             measure: ProjectedManagerFilterResourceMeasure {
-                items: index + 1,
-                bytes: next_bytes,
-                attribute_values: next_attribute_values,
+                items: next_items,
+                bytes,
+                attribute_values: self.measure.attribute_values,
             },
         })
+    }
+
+    /// Whether an authored empty IID set proves that no thing can match.
+    #[doc(hidden)]
+    pub const fn matches_none(&self) -> bool {
+        self.matches_none
     }
 
     /// Return the exact model selected by this filter.
@@ -359,6 +510,9 @@ impl ProjectedManagerFilter {
         self.brand.validate(installed, type_path(&self.model))?;
         require_manager_model(installed, &self.model)?;
         for (index, predicate) in self.predicates.iter().enumerate() {
+            let ProjectedManagerPredicate::Field(predicate) = predicate else {
+                continue;
+            };
             let identity = ProjectedTokenIdentity::Field {
                 owner: self.model.clone(),
                 field: predicate.field.clone(),
@@ -368,15 +522,15 @@ impl ProjectedManagerFilter {
                 .projected_token_ordinal(&identity)
                 .is_none()
             {
-                return Err(integrity(
-                    "field_not_projected",
+                return Err(diagnostic_at(
+                    ErrorCode::FIELD_NOT_PROJECTED,
                     "The manager filter contains a field absent from the installed projection",
                     indexed_field_path(&self.model, index, &predicate.field),
                 ));
             }
             if predicate.field.owner() != &self.model {
-                return Err(integrity(
-                    "field_owner_mismatch",
+                return Err(diagnostic_at(
+                    ErrorCode::FIELD_OWNER_MISMATCH,
                     "The manager filter contains a field owned by a different exact model",
                     indexed_field_path(&self.model, index, &predicate.field),
                 ));
@@ -386,8 +540,8 @@ impl ProjectedManagerFilter {
                 .comparison
                 .admits(predicate.value.value().value_type())
             {
-                return Err(invalid_input(
-                    "invalid_operator_for_type",
+                return Err(diagnostic_at(
+                    ErrorCode::INVALID_OPERATOR_FOR_TYPE,
                     "The manager comparison operator is invalid for this scalar domain",
                     indexed_field_path(&self.model, index, &predicate.field),
                 ));
@@ -402,7 +556,8 @@ impl ProjectedManagerFilter {
     }
 
     /// Reconstruct the strict manager subset from one canonically validated
-    /// exact single-model `CountBy` query.
+    /// exact single-model `CountBy` query. Abstract roots use their normalized
+    /// subtype-inclusive read scope.
     #[doc(hidden)]
     pub fn try_from_validated_exact_query(
         installed: &InstalledRuntimeProjection,
@@ -415,15 +570,15 @@ impl ProjectedManagerFilter {
         let MatchOperation::CountBy { root } = request.operation else {
             return Err(manager_query_shape_invalid());
         };
-        if root != binding.id
-            || binding.match_mode != MatchMode::Exact
-            || !request.plan.allowed_cross_joins.is_empty()
-        {
+        if root != binding.id || !request.plan.allowed_cross_joins.is_empty() {
             return Err(manager_query_shape_invalid());
         }
         let model = descriptor_type_id(&binding.descriptor, binding.thing_kind)
             .ok_or_else(manager_query_shape_invalid)?;
         let mut filter = Self::try_new(installed, model.clone())?;
+        if binding.match_mode != filter.match_mode {
+            return Err(manager_query_shape_invalid());
+        }
         if let Some(expression) = request.plan.predicate.as_ref() {
             append_validated_manager_expression(
                 installed,
@@ -441,6 +596,13 @@ impl ProjectedManagerFilter {
         &self,
         installed: &InstalledRuntimeProjection,
     ) -> Result<(), SdkExecutionDiagnostic> {
+        if self.predicates.iter().any(|predicate| match predicate {
+            ProjectedManagerPredicate::Iid(_) => true,
+            ProjectedManagerPredicate::Iids(iids) => iids.len() == 1,
+            _ => false,
+        }) {
+            return Ok(());
+        }
         let model = installed
             .projection()
             .models()
@@ -448,8 +610,8 @@ impl ProjectedManagerFilter {
             .expect("the filter model was validated");
         let keys = model.reference_read().key_fields();
         if keys.is_empty() {
-            return Err(invalid_input(
-                "manager_first_requires_identity",
+            return Err(diagnostic_at(
+                ErrorCode::MANAGER_FIRST_REQUIRES_IDENTITY,
                 "Manager first requires equality evidence for every reference-key field",
                 type_path(&self.model),
             ));
@@ -457,14 +619,17 @@ impl ProjectedManagerFilter {
         for key in keys {
             let mut selected: Option<(&CanonicalValue, usize)> = None;
             for (index, predicate) in self.predicates.iter().enumerate() {
+                let ProjectedManagerPredicate::Field(predicate) = predicate else {
+                    continue;
+                };
                 if &predicate.field != key || predicate.comparison != ProjectedManagerComparison::Eq
                 {
                     continue;
                 }
                 if let Some((value, _)) = selected {
                     if !manager_values_semantically_equal(value, predicate.value.value()) {
-                        return Err(invalid_input(
-                            "manager_first_requires_identity",
+                        return Err(diagnostic_at(
+                            ErrorCode::MANAGER_FIRST_REQUIRES_IDENTITY,
                             "Manager first has conflicting equality values for one reference key",
                             indexed_field_path(&self.model, index, key),
                         ));
@@ -474,8 +639,8 @@ impl ProjectedManagerFilter {
                 }
             }
             if selected.is_none() {
-                return Err(invalid_input(
-                    "manager_first_requires_identity",
+                return Err(diagnostic_at(
+                    ErrorCode::MANAGER_FIRST_REQUIRES_IDENTITY,
                     "Manager first is missing equality evidence for one reference key",
                     vec![
                         SdkDiagnosticPathSegment::Type(self.model.clone()),
@@ -483,6 +648,24 @@ impl ProjectedManagerFilter {
                     ],
                 ));
             }
+        }
+        Ok(())
+    }
+
+    fn boolean_predicate_limit(&self, items: usize) -> SdkExecutionDiagnostic {
+        resource_limit(
+            ErrorCode::MANAGER_FILTER_PREDICATE_LIMIT,
+            "The IID filter exceeds the canonical predicate ceiling",
+            predicate_collection_path(&self.model),
+            items as u64,
+            MAX_MANAGER_FILTER_PREDICATES as u64,
+            false,
+        )
+    }
+
+    fn require_boolean_predicates(&self) -> Result<(), SdkExecutionDiagnostic> {
+        if self.measure.items > MAX_MANAGER_FILTER_PREDICATES {
+            return Err(self.boolean_predicate_limit(self.measure.items));
         }
         Ok(())
     }
@@ -495,7 +678,7 @@ impl ProjectedManagerFilter {
         let items = u64::try_from(self.measure.items).unwrap_or(u64::MAX);
         if items > limits.items {
             return Err(resource_limit(
-                "manager_filter_predicate_limit",
+                ErrorCode::MANAGER_FILTER_PREDICATE_LIMIT,
                 "The manager filter exceeds the captured item ceiling",
                 predicate_collection_path(&self.model),
                 items,
@@ -506,7 +689,7 @@ impl ProjectedManagerFilter {
         let bytes = u64::try_from(self.measure.bytes).unwrap_or(u64::MAX);
         if bytes > limits.bytes {
             return Err(resource_limit(
-                "manager_filter_byte_limit",
+                type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT,
                 "The manager filter exceeds the captured byte ceiling",
                 predicate_collection_path(&self.model),
                 bytes,
@@ -517,7 +700,7 @@ impl ProjectedManagerFilter {
         let values = u64::try_from(self.measure.attribute_values).unwrap_or(u64::MAX);
         if values > limits.attribute_values {
             return Err(resource_limit(
-                "manager_filter_attribute_value_limit",
+                ErrorCode::MANAGER_FILTER_ATTRIBUTE_VALUE_LIMIT,
                 "The manager filter exceeds the captured attribute-value ceiling",
                 predicate_collection_path(&self.model),
                 values,
@@ -549,6 +732,24 @@ fn append_validated_manager_expression(
                     filter,
                 )?;
             }
+            Ok(())
+        }
+        MatchExpr::Or { expressions } => {
+            let iids = expressions
+                .iter()
+                .map(|expression| match expression {
+                    MatchExpr::BindingIid { binding, iid } if *binding == root => {
+                        Iid::new(iid.clone()).map_err(|_| manager_query_shape_invalid())
+                    }
+                    _ => Err(manager_query_shape_invalid()),
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            *filter = filter.try_and_iids(installed, &iids)?;
+            Ok(())
+        }
+        MatchExpr::BindingIid { binding, iid } if *binding == root => {
+            let iid = Iid::new(iid.clone()).map_err(|_| manager_query_shape_invalid())?;
+            *filter = filter.try_and_iid(installed, &iid)?;
             Ok(())
         }
         MatchExpr::FieldValue {
@@ -653,6 +854,34 @@ impl ProjectedManagerFilterInvocationControl {
     }
 }
 
+/// The generated-manager read terminal to inspect without provider IO.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ProjectedManagerReadTerminal {
+    /// Fetch every admitted match within the captured item ceiling.
+    All,
+    /// Fetch one identity-proven match, retaining the IID lookup fast path.
+    First,
+    /// Count distinct matching roots.
+    Count,
+    /// Test whether a matching root exists.
+    Exists,
+}
+
+struct CompatibilityRead {
+    mode: MatchMode,
+    terminal: crate::plan_builders::manager::ReadTerminal,
+    limit: Option<u64>,
+}
+
+enum PreparedFilterRead {
+    Iid(Iid),
+    Match {
+        registry: Arc<crate::_registry::DescriptorRegistry>,
+        request: Box<ValidatedMatchRequest>,
+    },
+}
+
 /// Binding-neutral executor for exact generated-manager filters.
 pub struct ProjectedManagerFilterExecutor<'projection> {
     installed: &'projection InstalledRuntimeProjection,
@@ -663,6 +892,575 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
     #[must_use]
     pub const fn new(installed: &'projection InstalledRuntimeProjection) -> Self {
         Self { installed }
+    }
+
+    fn prepare_filter_read(
+        &self,
+        target: crate::QueryTarget<'_>,
+        filter: &ProjectedManagerFilter,
+        terminal: ProjectedManagerReadTerminal,
+        control: ProjectedManagerFilterInvocationControl,
+    ) -> Result<
+        (
+            ProjectedManagerFilterInvocationControl,
+            Option<PreparedFilterRead>,
+        ),
+        crate::QueryTargetError,
+    > {
+        let lowered = match terminal {
+            ProjectedManagerReadTerminal::All => {
+                ManagerTerminal::all(&control, target.manager_item_limit())
+            }
+            ProjectedManagerReadTerminal::First => ManagerTerminal::first(),
+            ProjectedManagerReadTerminal::Count => ManagerTerminal::Count,
+            ProjectedManagerReadTerminal::Exists => ManagerTerminal::Exists,
+        };
+        let control = control.constrained_by(target.answer_limits());
+        self.preflight(
+            filter,
+            &control,
+            terminal == ProjectedManagerReadTerminal::First,
+        )?;
+        target.require_manager_read_target()?;
+        filter.require_boolean_predicates()?;
+        if filter.matches_none {
+            return Ok((control, None));
+        }
+        if terminal == ProjectedManagerReadTerminal::First
+            && let [ProjectedManagerPredicate::Iid(iid)] = filter.predicates.as_ref()
+        {
+            return Ok((control, Some(PreparedFilterRead::Iid(iid.clone()))));
+        }
+        let (registry, request) = self.build_request(filter, lowered)?;
+        Ok((
+            control,
+            Some(PreparedFilterRead::Match {
+                registry,
+                request: Box::new(request),
+            }),
+        ))
+    }
+
+    /// Inspect the complete terminal program using already captured target policy.
+    /// Does not open a transaction or fetch proxy capabilities.
+    pub fn explain_on_target(
+        &self,
+        target: crate::QueryTarget<'_>,
+        filter: &ProjectedManagerFilter,
+        terminal: ProjectedManagerReadTerminal,
+        control: ProjectedManagerFilterInvocationControl,
+    ) -> Result<crate::execution_program::ExecutionProgramExplanation, crate::QueryTargetError>
+    {
+        use crate::execution_program::ExecutionProgramExplanation;
+        let (control, prepared) = self.prepare_filter_read(target, filter, terminal, control)?;
+        let limits = target.captured_manager_query_limits();
+        let diagnostic = |error| {
+            crate::QueryTargetError::Direct(crate::plan_builders::manager::diagnostic(error))
+        };
+        let (registry, request) = match prepared {
+            None => {
+                return ExecutionProgramExplanation::from_steps(vec![])
+                    .map(|program| limits.annotate(program))
+                    .map_err(diagnostic);
+            }
+            Some(PreparedFilterRead::Iid(iid)) => {
+                let control = self.prepare_compatibility_input(target, filter.model(), control)?;
+                let expressions = [crate::_dynamic::DynamicExpr::Iid {
+                    iid: iid.as_str().to_owned(),
+                }];
+                let (registry, mut program) = self.prepare_compatibility_program(
+                    filter.model(),
+                    &expressions,
+                    CompatibilityRead {
+                        mode: filter.match_mode,
+                        terminal: crate::plan_builders::manager::ReadTerminal::Fetch,
+                        limit: None,
+                    },
+                    limits.as_ref(),
+                )?;
+                program.prepare_hydration(
+                    &registry,
+                    limits.supports_hydration,
+                    control.limits.bytes,
+                )?;
+                let explanation = program
+                    .execution_program()
+                    .explain_for(target.captured_compatibility_read_plan_inspector()?)
+                    .map(|program| limits.annotate(program))
+                    .map_err(diagnostic)?;
+                return target.explain_manager_read_statements(
+                    &program,
+                    control.limits,
+                    explanation,
+                );
+            }
+            Some(PreparedFilterRead::Match { registry, request }) => (registry, *request),
+        };
+        target.explain_manager_match(&registry, &request, control.limits)
+    }
+
+    /// Inspect keyword-based manager terminals, retaining their existing read builder.
+    /// Mode and expressions also cover subtype associations and IID lookup reads.
+    pub fn explain_compatibility_on_target(
+        &self,
+        target: crate::QueryTarget<'_>,
+        model: &TypeId,
+        expressions: &[crate::_dynamic::DynamicExpr],
+        mode: MatchMode,
+        terminal: ProjectedManagerReadTerminal,
+        control: ProjectedManagerFilterInvocationControl,
+    ) -> Result<crate::execution_program::ExecutionProgramExplanation, crate::QueryTargetError>
+    {
+        let control = self.prepare_compatibility_input(target, model, control)?;
+        let limits = target.captured_manager_query_limits();
+        let (kind, limit) = match terminal {
+            ProjectedManagerReadTerminal::All => {
+                (crate::plan_builders::manager::ReadTerminal::Fetch, None)
+            }
+            ProjectedManagerReadTerminal::First => {
+                (crate::plan_builders::manager::ReadTerminal::Fetch, Some(1))
+            }
+            ProjectedManagerReadTerminal::Count => {
+                (crate::plan_builders::manager::ReadTerminal::Count, None)
+            }
+            ProjectedManagerReadTerminal::Exists => {
+                (crate::plan_builders::manager::ReadTerminal::Exists, None)
+            }
+        };
+        let (registry, mut program) = self.prepare_compatibility_program(
+            model,
+            expressions,
+            CompatibilityRead {
+                mode,
+                terminal: kind,
+                limit,
+            },
+            limits.as_ref(),
+        )?;
+        program.prepare_hydration(&registry, limits.supports_hydration, control.limits.bytes)?;
+        let explanation = program
+            .execution_program()
+            .explain_for(target.captured_compatibility_read_plan_inspector()?)
+            .map(|program| limits.annotate(program))
+            .map_err(|error| {
+                crate::QueryTargetError::Direct(crate::plan_builders::manager::diagnostic(error))
+            })?;
+        target.explain_manager_read_statements(&program, control.limits, explanation)
+    }
+
+    /// Preserve keyword-filter selection while using the native plan and hydration owners.
+    #[doc(hidden)]
+    pub async fn compatibility_all_on_target(
+        &self,
+        target: crate::QueryTarget<'_>,
+        model: &TypeId,
+        expressions: &[crate::_dynamic::DynamicExpr],
+        control: ProjectedManagerFilterInvocationControl,
+    ) -> Result<Vec<Arc<ProjectedThing>>, crate::QueryTargetError> {
+        self.compatibility_fetch_on_target(
+            target,
+            model,
+            expressions,
+            MatchMode::Exact,
+            None,
+            control,
+        )
+        .await
+    }
+
+    /// Return the released arbitrary first match without an identity-only precondition.
+    #[doc(hidden)]
+    pub async fn compatibility_first_on_target(
+        &self,
+        target: crate::QueryTarget<'_>,
+        model: &TypeId,
+        expressions: &[crate::_dynamic::DynamicExpr],
+        control: ProjectedManagerFilterInvocationControl,
+    ) -> Result<Option<Arc<ProjectedThing>>, crate::QueryTargetError> {
+        let values = self
+            .compatibility_fetch_on_target(
+                target,
+                model,
+                expressions,
+                MatchMode::Exact,
+                Some(1),
+                control,
+            )
+            .await?;
+        Ok(values.into_iter().next())
+    }
+
+    /// Read a generated subtype association through the common native materializer.
+    #[doc(hidden)]
+    pub async fn all_including_subtypes_on_target(
+        &self,
+        target: crate::QueryTarget<'_>,
+        model: &TypeId,
+        control: ProjectedManagerFilterInvocationControl,
+    ) -> Result<Vec<Arc<ProjectedThing>>, crate::QueryTargetError> {
+        self.compatibility_fetch_on_target(target, model, &[], MatchMode::Subtypes, None, control)
+            .await
+    }
+
+    /// Read one IID across a generated subtype association, retaining its concrete model.
+    #[doc(hidden)]
+    pub async fn get_by_iid_including_subtypes_on_target(
+        &self,
+        target: crate::QueryTarget<'_>,
+        model: &TypeId,
+        iid: &str,
+        control: ProjectedManagerFilterInvocationControl,
+    ) -> Result<Option<Arc<ProjectedThing>>, crate::QueryTargetError> {
+        crate::projected_crud::validate_iid(model, iid)?;
+        let expressions = [crate::_dynamic::DynamicExpr::Iid {
+            iid: iid.to_owned(),
+        }];
+        let mut values = self
+            .compatibility_fetch_on_target(
+                target,
+                model,
+                &expressions,
+                MatchMode::Subtypes,
+                None,
+                control,
+            )
+            .await?;
+        if values.len() > 1 {
+            return Err(stored_value_at(
+                ErrorCode::MANAGER_IID_CARDINALITY_INVALID,
+                "A manager IID lookup returned multiple roots",
+                type_path(model),
+            )
+            .into());
+        }
+        if let Some(value) = values.last() {
+            crate::projected_crud::validate_returned_iid(value.iid(), iid, model)?;
+        }
+        Ok(values.pop())
+    }
+
+    /// Count a generated subtype association using the common scalar answer owner.
+    #[doc(hidden)]
+    pub async fn count_including_subtypes_on_target(
+        &self,
+        target: crate::QueryTarget<'_>,
+        model: &TypeId,
+        control: ProjectedManagerFilterInvocationControl,
+    ) -> Result<u64, crate::QueryTargetError> {
+        let (_, answer) = self
+            .compatibility_scalar_on_target(
+                target,
+                model,
+                &[],
+                crate::plan_builders::manager::ReadTerminal::Count,
+                MatchMode::Subtypes,
+                control,
+            )
+            .await?;
+        Self::compatibility_count_answer(model, answer)
+    }
+
+    /// Count exact keyword-filter matches through the common plan target.
+    #[doc(hidden)]
+    pub async fn compatibility_count_on_target(
+        &self,
+        target: crate::QueryTarget<'_>,
+        model: &TypeId,
+        expressions: &[crate::_dynamic::DynamicExpr],
+        control: ProjectedManagerFilterInvocationControl,
+    ) -> Result<u64, crate::QueryTargetError> {
+        let (_, answer) = self
+            .compatibility_scalar_on_target(
+                target,
+                model,
+                expressions,
+                crate::plan_builders::manager::ReadTerminal::Count,
+                MatchMode::Exact,
+                control,
+            )
+            .await?;
+        Self::compatibility_count_answer(model, answer)
+    }
+
+    fn compatibility_count_answer(
+        model: &TypeId,
+        answer: crate::query_plan_exec::PlanAnswer,
+    ) -> Result<u64, crate::QueryTargetError> {
+        match answer {
+            crate::query_plan_exec::PlanAnswer::Count(count) => Ok(count),
+            _ => Err(stored_value_at(
+                ErrorCode::PROVIDER_COUNT_CARDINALITY_INVALID,
+                "The provider count query did not return one nonnegative integer",
+                type_path(model),
+            )
+            .into()),
+        }
+    }
+
+    /// Test exact keyword-filter existence through the common plan target.
+    #[doc(hidden)]
+    pub async fn compatibility_exists_on_target(
+        &self,
+        target: crate::QueryTarget<'_>,
+        model: &TypeId,
+        expressions: &[crate::_dynamic::DynamicExpr],
+        control: ProjectedManagerFilterInvocationControl,
+    ) -> Result<bool, crate::QueryTargetError> {
+        let (_, answer) = self
+            .compatibility_scalar_on_target(
+                target,
+                model,
+                expressions,
+                crate::plan_builders::manager::ReadTerminal::Exists,
+                MatchMode::Exact,
+                control,
+            )
+            .await?;
+        match answer {
+            crate::query_plan_exec::PlanAnswer::Exists(value) => Ok(value),
+            _ => Err(SdkExecutionDiagnostic::internal_failure().into()),
+        }
+    }
+
+    fn prepare_compatibility_input(
+        &self,
+        target: crate::QueryTarget<'_>,
+        model: &TypeId,
+        control: ProjectedManagerFilterInvocationControl,
+    ) -> Result<ProjectedManagerFilterInvocationControl, crate::QueryTargetError> {
+        let control = control.constrained_by(target.answer_limits());
+        self.compatibility_preflight(model, &control)?;
+        Ok(control)
+    }
+
+    fn prepare_compatibility_program(
+        &self,
+        model: &TypeId,
+        expressions: &[crate::_dynamic::DynamicExpr],
+        read: CompatibilityRead,
+        limits: Option<&Arc<type_bridge_contract::limits::QueryLimits>>,
+    ) -> Result<
+        (
+            Arc<crate::_registry::DescriptorRegistry>,
+            crate::plan_builders::manager::ManagerRead,
+        ),
+        crate::QueryTargetError,
+    > {
+        let CompatibilityRead {
+            mode,
+            terminal,
+            limit,
+        } = read;
+        let prepared = if matches!(terminal, crate::plan_builders::manager::ReadTerminal::Fetch) {
+            self.build_compatibility_fetch(model, expressions, mode, limit, limits)?
+        } else {
+            self.build_compatibility_scalar(model, expressions, terminal, mode, limits)?
+        };
+        Ok(prepared)
+    }
+
+    fn compatibility_preflight(
+        &self,
+        model: &TypeId,
+        control: &ProjectedManagerFilterInvocationControl,
+    ) -> Result<(), SdkExecutionDiagnostic> {
+        require_manager_model(self.installed, model)?;
+        let bytes = type_id_bytes(model) as u64;
+        if bytes > control.limits.bytes {
+            return Err(resource_limit(
+                type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT,
+                "The manager filter exceeds the captured byte ceiling",
+                predicate_collection_path(model),
+                bytes,
+                control.limits.bytes,
+                true,
+            ));
+        }
+        control.checkpoint(model)
+    }
+
+    fn build_compatibility_scalar(
+        &self,
+        model: &TypeId,
+        expressions: &[crate::_dynamic::DynamicExpr],
+        terminal: crate::plan_builders::manager::ReadTerminal,
+        mode: MatchMode,
+        limits: Option<&Arc<type_bridge_contract::limits::QueryLimits>>,
+    ) -> Result<
+        (
+            Arc<crate::_registry::DescriptorRegistry>,
+            crate::plan_builders::manager::ManagerRead,
+        ),
+        crate::QueryTargetError,
+    > {
+        let mode = manager_read_mode(self.installed, model, mode);
+        let registry = self
+            .installed
+            .manager_registry()
+            .map_err(crate::QueryTargetError::Direct)?;
+        let plans = crate::plan_builders::manager::ManagerPlans::new(Arc::clone(&registry))
+            .with_query_limits(limits);
+        let program = plans.read(
+            model.label().as_str(),
+            mode == MatchMode::Exact,
+            expressions,
+            &[],
+            None,
+            None,
+            &[],
+            terminal,
+        )?;
+        Ok((registry, program))
+    }
+
+    async fn compatibility_scalar_on_target(
+        &self,
+        target: crate::QueryTarget<'_>,
+        model: &TypeId,
+        expressions: &[crate::_dynamic::DynamicExpr],
+        terminal: crate::plan_builders::manager::ReadTerminal,
+        mode: MatchMode,
+        control: ProjectedManagerFilterInvocationControl,
+    ) -> Result<
+        (
+            crate::plan_builders::manager::ManagerRead,
+            crate::query_plan_exec::PlanAnswer,
+        ),
+        crate::QueryTargetError,
+    > {
+        let control = self.prepare_compatibility_input(target, model, control)?;
+
+        let limits = target
+            .manager_query_limits(control.deadline, &control.cancellation)
+            .await?;
+        let (_, program) = self.prepare_compatibility_program(
+            model,
+            expressions,
+            CompatibilityRead {
+                mode,
+                terminal,
+                limit: None,
+            },
+            limits.as_ref(),
+        )?;
+        let mut answers = target
+            .execute_manager_read(
+                &program,
+                control.limits,
+                &control.cancellation,
+                control.deadline,
+            )
+            .await?;
+        if answers.len() != 1 {
+            return Err(SdkExecutionDiagnostic::internal_failure().into());
+        }
+        Ok((program, answers.pop().expect("one scalar plan answer")))
+    }
+
+    fn build_compatibility_fetch(
+        &self,
+        model: &TypeId,
+        expressions: &[crate::_dynamic::DynamicExpr],
+        mode: MatchMode,
+        limit: Option<u64>,
+        limits: Option<&Arc<type_bridge_contract::limits::QueryLimits>>,
+    ) -> Result<
+        (
+            Arc<crate::_registry::DescriptorRegistry>,
+            crate::plan_builders::manager::ManagerRead,
+        ),
+        crate::QueryTargetError,
+    > {
+        let mode = manager_read_mode(self.installed, model, mode);
+        let registry = self
+            .installed
+            .manager_registry()
+            .map_err(crate::QueryTargetError::Direct)?;
+        let plans = crate::plan_builders::manager::ManagerPlans::new(Arc::clone(&registry))
+            .with_query_limits(limits);
+        let program = plans.read(
+            model.label().as_str(),
+            mode == MatchMode::Exact,
+            expressions,
+            &[],
+            limit,
+            None,
+            &[],
+            crate::plan_builders::manager::ReadTerminal::Fetch,
+        )?;
+        Ok((registry, program))
+    }
+
+    async fn compatibility_fetch_on_target(
+        &self,
+        target: crate::QueryTarget<'_>,
+        model: &TypeId,
+        expressions: &[crate::_dynamic::DynamicExpr],
+        mode: MatchMode,
+        limit: Option<u64>,
+        control: ProjectedManagerFilterInvocationControl,
+    ) -> Result<Vec<Arc<ProjectedThing>>, crate::QueryTargetError> {
+        let control = self.prepare_compatibility_input(target, model, control)?;
+
+        let mode = manager_read_mode(self.installed, model, mode);
+        let limits = target
+            .manager_query_limits(control.deadline, &control.cancellation)
+            .await?;
+        let (registry, mut program) = self.prepare_compatibility_program(
+            model,
+            expressions,
+            CompatibilityRead {
+                mode,
+                terminal: crate::plan_builders::manager::ReadTerminal::Fetch,
+                limit,
+            },
+            limits.as_ref(),
+        )?;
+        program.prepare_hydration(
+            &registry,
+            target.captured_manager_query_limits().supports_hydration,
+            control.limits.bytes,
+        )?;
+        let answers = target
+            .execute_manager_read(
+                &program,
+                control.limits,
+                &control.cancellation,
+                control.deadline,
+            )
+            .await?;
+        let crate::plan_builders::manager::ManagerRead::Fetch(stack) = program else {
+            return Err(SdkExecutionDiagnostic::internal_failure().into());
+        };
+        let proof = stack
+            .resolve(&registry, &answers, stack.execution_limits(control.limits))
+            .map_err(|error| reply_error(lower_match_error(&error)))?;
+        let roots = collect_manager_roots(proof.request(), proof.result()).map_err(reply_error)?;
+        match mode {
+            MatchMode::Exact => materialize_projected_manager_things_with_budget(
+                self.installed,
+                &registry,
+                ProjectedQueryOrigin::for_manager_target(&target)?,
+                model,
+                &roots,
+                control.limits.projected(),
+                &control.cancellation,
+                Some(control.deadline),
+            ),
+            MatchMode::Subtypes => {
+                crate::projected_query::materialize_projected_manager_subtypes_with_budget(
+                    self.installed,
+                    &registry,
+                    ProjectedQueryOrigin::for_manager_target(&target)?,
+                    model,
+                    &roots,
+                    control.limits.projected(),
+                    &control.cancellation,
+                    Some(control.deadline),
+                )
+            }
+        }
+        .map_err(reply_error)
     }
 
     /// Return all distinct exact-model matches in an owned read transaction.
@@ -689,27 +1487,44 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
         filter: &ProjectedManagerFilter,
         control: ProjectedManagerFilterInvocationControl,
     ) -> Result<Vec<Arc<ProjectedThing>>, SdkExecutionDiagnostic> {
-        let control = control.constrained_by(database.answer_limits());
-        self.preflight(filter, &control, false)?;
-        let (registry, request) = self.build_request(filter, ManagerTerminal::all(&control))?;
-        let result = database
-            .execute_match_with_limits(
-                &registry,
-                &request,
-                control
-                    .limits
-                    .direct_with_deadline(control.cancellation.clone(), control.deadline),
-            )
+        self.all_on_target(crate::QueryTarget::Database(database), filter, control)
             .await
-            .map_err(|error| lower_execution_error(error, SdkProviderOperation::Read))?;
-        let roots = manager_roots(&request, &result)?;
+            .map_err(|error| lower_target_error(error, None))
+    }
+
+    /// Run this terminal on the connection's direct, borrowed or proxy target.
+    #[doc(hidden)]
+    pub async fn all_on_target(
+        &self,
+        target: crate::QueryTarget<'_>,
+        filter: &ProjectedManagerFilter,
+        control: ProjectedManagerFilterInvocationControl,
+    ) -> Result<Vec<Arc<ProjectedThing>>, crate::QueryTargetError> {
+        let (control, prepared) =
+            self.prepare_filter_read(target, filter, ProjectedManagerReadTerminal::All, control)?;
+        let (registry, request) = match prepared {
+            None => return Ok(Vec::new()),
+            Some(PreparedFilterRead::Match { registry, request }) => (registry, *request),
+            Some(PreparedFilterRead::Iid(_)) => unreachable!("IID fast path belongs to first"),
+        };
+        let (request, result) = target
+            .execute_manager_match(
+                &registry,
+                request,
+                control.limits,
+                &control.cancellation,
+                control.deadline,
+            )
+            .await?;
+        let roots = manager_roots(&registry, &request, &result).map_err(reply_error)?;
         self.materialize_roots(
             &registry,
-            ProjectedQueryOrigin::for_database(database),
+            ProjectedQueryOrigin::for_manager_target(&target).map_err(reply_error)?,
             filter,
             &roots,
             &control,
         )
+        .map_err(reply_error)
     }
 
     /// Return all matches without consuming one caller-owned read transaction.
@@ -736,27 +1551,13 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
         filter: &ProjectedManagerFilter,
         control: ProjectedManagerFilterInvocationControl,
     ) -> Result<Vec<Arc<ProjectedThing>>, SdkExecutionDiagnostic> {
-        let control = control.constrained_by(transaction.answer_limits());
-        self.preflight(filter, &control, false)?;
-        let (registry, request) = self.build_request(filter, ManagerTerminal::all(&control))?;
-        let result = transaction
-            .execute_match_with_limits(
-                &registry,
-                &request,
-                control
-                    .limits
-                    .direct_with_deadline(control.cancellation.clone(), control.deadline),
-            )
-            .await
-            .map_err(|error| lower_execution_error(error, SdkProviderOperation::Read))?;
-        let roots = manager_roots(&request, &result)?;
-        self.materialize_roots(
-            &registry,
-            ProjectedQueryOrigin::for_transaction(transaction)?,
+        self.all_on_target(
+            crate::QueryTarget::Transaction(transaction),
             filter,
-            &roots,
-            &control,
+            control,
         )
+        .await
+        .map_err(|error| lower_target_error(error, None))
     }
 
     /// Return the optional identity-proven first match in an owned read transaction.
@@ -783,27 +1584,72 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
         filter: &ProjectedManagerFilter,
         control: ProjectedManagerFilterInvocationControl,
     ) -> Result<Option<Arc<ProjectedThing>>, SdkExecutionDiagnostic> {
-        let control = control.constrained_by(database.answer_limits());
-        self.preflight(filter, &control, true)?;
-        let (registry, request) = self.build_request(filter, ManagerTerminal::first())?;
-        let result = database
-            .execute_match_with_limits(
+        self.first_on_target(crate::QueryTarget::Database(database), filter, control)
+            .await
+            .map_err(|error| lower_target_error(error, Some(filter.model())))
+    }
+
+    /// Run this terminal on the connection's direct, borrowed or proxy target.
+    #[doc(hidden)]
+    pub async fn first_on_target(
+        &self,
+        target: crate::QueryTarget<'_>,
+        filter: &ProjectedManagerFilter,
+        control: ProjectedManagerFilterInvocationControl,
+    ) -> Result<Option<Arc<ProjectedThing>>, crate::QueryTargetError> {
+        let (control, prepared) =
+            self.prepare_filter_read(target, filter, ProjectedManagerReadTerminal::First, control)?;
+        let (registry, request) = match prepared {
+            None => return Ok(None),
+            Some(PreparedFilterRead::Iid(iid)) => {
+                let expressions = [crate::_dynamic::DynamicExpr::Iid {
+                    iid: iid.as_str().to_owned(),
+                }];
+                let mut values = self
+                    .compatibility_fetch_on_target(
+                        target,
+                        filter.model(),
+                        &expressions,
+                        filter.match_mode,
+                        None,
+                        control,
+                    )
+                    .await?;
+                if values.len() > 1 {
+                    return Err(stored_value_at(
+                        ErrorCode::MANAGER_IID_CARDINALITY_INVALID,
+                        "A manager IID lookup returned multiple roots",
+                        type_path(filter.model()),
+                    )
+                    .into());
+                }
+                return Ok(values.pop());
+            }
+            Some(PreparedFilterRead::Match { registry, request }) => (registry, *request),
+        };
+        let (request, result) = target
+            .execute_manager_match(
                 &registry,
-                &request,
-                control
-                    .limits
-                    .direct_with_deadline(control.cancellation.clone(), control.deadline),
+                request,
+                control.limits,
+                &control.cancellation,
+                control.deadline,
             )
             .await
-            .map_err(|error| lower_manager_first(error, filter.model()))?;
-        let roots = manager_roots(&request, &result)?;
-        let mut projected = self.materialize_roots(
-            &registry,
-            ProjectedQueryOrigin::for_database(database),
-            filter,
-            &roots,
-            &control,
-        )?;
+            .map_err(|error| match error {
+                crate::QueryTargetError::Callback(_) => error,
+                error => reply_error(lower_target_error(error, Some(filter.model()))),
+            })?;
+        let roots = manager_roots(&registry, &request, &result).map_err(reply_error)?;
+        let mut projected = self
+            .materialize_roots(
+                &registry,
+                ProjectedQueryOrigin::for_manager_target(&target).map_err(reply_error)?,
+                filter,
+                &roots,
+                &control,
+            )
+            .map_err(reply_error)?;
         Ok(projected.pop())
     }
 
@@ -831,28 +1677,13 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
         filter: &ProjectedManagerFilter,
         control: ProjectedManagerFilterInvocationControl,
     ) -> Result<Option<Arc<ProjectedThing>>, SdkExecutionDiagnostic> {
-        let control = control.constrained_by(transaction.answer_limits());
-        self.preflight(filter, &control, true)?;
-        let (registry, request) = self.build_request(filter, ManagerTerminal::first())?;
-        let result = transaction
-            .execute_match_with_limits(
-                &registry,
-                &request,
-                control
-                    .limits
-                    .direct_with_deadline(control.cancellation.clone(), control.deadline),
-            )
-            .await
-            .map_err(|error| lower_manager_first(error, filter.model()))?;
-        let roots = manager_roots(&request, &result)?;
-        let mut projected = self.materialize_roots(
-            &registry,
-            ProjectedQueryOrigin::for_transaction(transaction)?,
+        self.first_on_target(
+            crate::QueryTarget::Transaction(transaction),
             filter,
-            &roots,
-            &control,
-        )?;
-        Ok(projected.pop())
+            control,
+        )
+        .await
+        .map_err(|error| lower_target_error(error, Some(filter.model())))
     }
 
     /// Count all distinct exact-model matches in an owned read transaction.
@@ -879,24 +1710,40 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
         filter: &ProjectedManagerFilter,
         control: ProjectedManagerFilterInvocationControl,
     ) -> Result<u64, SdkExecutionDiagnostic> {
-        let control = control.constrained_by(database.answer_limits());
-        self.preflight(filter, &control, false)?;
-        let (registry, request) = self.build_request(filter, ManagerTerminal::Count)?;
-        let result = database
-            .execute_match_with_limits(
-                &registry,
-                &request,
-                control
-                    .limits
-                    .direct_with_deadline(control.cancellation.clone(), control.deadline),
-            )
+        self.count_on_target(crate::QueryTarget::Database(database), filter, control)
             .await
-            .map_err(|error| lower_execution_error(error, SdkProviderOperation::Read))?;
-        let canonical = result
-            .for_request(&request)
-            .map_err(|error| lower_match_error(&error))?;
+            .map_err(|error| lower_target_error(error, None))
+    }
+
+    /// Run this terminal on the connection's direct, borrowed or proxy target.
+    #[doc(hidden)]
+    pub async fn count_on_target(
+        &self,
+        target: crate::QueryTarget<'_>,
+        filter: &ProjectedManagerFilter,
+        control: ProjectedManagerFilterInvocationControl,
+    ) -> Result<u64, crate::QueryTargetError> {
+        let (control, prepared) =
+            self.prepare_filter_read(target, filter, ProjectedManagerReadTerminal::Count, control)?;
+        let (registry, request) = match prepared {
+            None => return Ok(0),
+            Some(PreparedFilterRead::Match { registry, request }) => (registry, *request),
+            Some(PreparedFilterRead::Iid(_)) => unreachable!("IID fast path belongs to first"),
+        };
+        let (request, result) = target
+            .execute_manager_match(
+                &registry,
+                request,
+                control.limits,
+                &control.cancellation,
+                control.deadline,
+            )
+            .await?;
+        let canonical = result.for_request(&request).map_err(|error| {
+            crate::QueryTargetError::Reply(crate::RemoteModelQueryError::Match(error))
+        })?;
         let crate::match_request::MatchResult::Count { value, .. } = canonical else {
-            return Err(SdkExecutionDiagnostic::internal_failure());
+            return Err(reply_error(SdkExecutionDiagnostic::internal_failure()));
         };
         Ok(*value)
     }
@@ -925,26 +1772,13 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
         filter: &ProjectedManagerFilter,
         control: ProjectedManagerFilterInvocationControl,
     ) -> Result<u64, SdkExecutionDiagnostic> {
-        let control = control.constrained_by(transaction.answer_limits());
-        self.preflight(filter, &control, false)?;
-        let (registry, request) = self.build_request(filter, ManagerTerminal::Count)?;
-        let result = transaction
-            .execute_match_with_limits(
-                &registry,
-                &request,
-                control
-                    .limits
-                    .direct_with_deadline(control.cancellation.clone(), control.deadline),
-            )
-            .await
-            .map_err(|error| lower_execution_error(error, SdkProviderOperation::Read))?;
-        let canonical = result
-            .for_request(&request)
-            .map_err(|error| lower_match_error(&error))?;
-        let crate::match_request::MatchResult::Count { value, .. } = canonical else {
-            return Err(SdkExecutionDiagnostic::internal_failure());
-        };
-        Ok(*value)
+        self.count_on_target(
+            crate::QueryTarget::Transaction(transaction),
+            filter,
+            control,
+        )
+        .await
+        .map_err(|error| lower_target_error(error, None))
     }
 
     /// Test whether any exact-model match exists in an owned read transaction.
@@ -971,24 +1805,44 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
         filter: &ProjectedManagerFilter,
         control: ProjectedManagerFilterInvocationControl,
     ) -> Result<bool, SdkExecutionDiagnostic> {
-        let control = control.constrained_by(database.answer_limits());
-        self.preflight(filter, &control, false)?;
-        let (registry, request) = self.build_request(filter, ManagerTerminal::Exists)?;
-        let result = database
-            .execute_match_with_limits(
-                &registry,
-                &request,
-                control
-                    .limits
-                    .direct_with_deadline(control.cancellation.clone(), control.deadline),
-            )
+        self.exists_on_target(crate::QueryTarget::Database(database), filter, control)
             .await
-            .map_err(|error| lower_execution_error(error, SdkProviderOperation::Read))?;
-        let canonical = result
-            .for_request(&request)
-            .map_err(|error| lower_match_error(&error))?;
+            .map_err(|error| lower_target_error(error, None))
+    }
+
+    /// Run this terminal on the connection's direct, borrowed or proxy target.
+    #[doc(hidden)]
+    pub async fn exists_on_target(
+        &self,
+        target: crate::QueryTarget<'_>,
+        filter: &ProjectedManagerFilter,
+        control: ProjectedManagerFilterInvocationControl,
+    ) -> Result<bool, crate::QueryTargetError> {
+        let (control, prepared) = self.prepare_filter_read(
+            target,
+            filter,
+            ProjectedManagerReadTerminal::Exists,
+            control,
+        )?;
+        let (registry, request) = match prepared {
+            None => return Ok(false),
+            Some(PreparedFilterRead::Match { registry, request }) => (registry, *request),
+            Some(PreparedFilterRead::Iid(_)) => unreachable!("IID fast path belongs to first"),
+        };
+        let (request, result) = target
+            .execute_manager_match(
+                &registry,
+                request,
+                control.limits,
+                &control.cancellation,
+                control.deadline,
+            )
+            .await?;
+        let canonical = result.for_request(&request).map_err(|error| {
+            crate::QueryTargetError::Reply(crate::RemoteModelQueryError::Match(error))
+        })?;
         let crate::match_request::MatchResult::Exists { value, .. } = canonical else {
-            return Err(SdkExecutionDiagnostic::internal_failure());
+            return Err(reply_error(SdkExecutionDiagnostic::internal_failure()));
         };
         Ok(*value)
     }
@@ -1017,26 +1871,13 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
         filter: &ProjectedManagerFilter,
         control: ProjectedManagerFilterInvocationControl,
     ) -> Result<bool, SdkExecutionDiagnostic> {
-        let control = control.constrained_by(transaction.answer_limits());
-        self.preflight(filter, &control, false)?;
-        let (registry, request) = self.build_request(filter, ManagerTerminal::Exists)?;
-        let result = transaction
-            .execute_match_with_limits(
-                &registry,
-                &request,
-                control
-                    .limits
-                    .direct_with_deadline(control.cancellation.clone(), control.deadline),
-            )
-            .await
-            .map_err(|error| lower_execution_error(error, SdkProviderOperation::Read))?;
-        let canonical = result
-            .for_request(&request)
-            .map_err(|error| lower_match_error(&error))?;
-        let crate::match_request::MatchResult::Exists { value, .. } = canonical else {
-            return Err(SdkExecutionDiagnostic::internal_failure());
-        };
-        Ok(*value)
+        self.exists_on_target(
+            crate::QueryTarget::Transaction(transaction),
+            filter,
+            control,
+        )
+        .await
+        .map_err(|error| lower_target_error(error, None))
     }
 
     fn preflight(
@@ -1048,7 +1889,7 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
         control.checkpoint(filter.model())?;
         filter.validate_for(self.installed)?;
         filter.check_terminal_resources(control.limits)?;
-        if first {
+        if first && !filter.matches_none {
             filter.require_first_identity(self.installed)?;
         }
         control.checkpoint(filter.model())
@@ -1065,15 +1906,16 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
         ),
         SdkExecutionDiagnostic,
     > {
-        let registry = Arc::new(
-            self.installed
-                .match_registry()
-                .map_err(|error| lower_execution_error(error, SdkProviderOperation::Read))?,
-        );
-        let session = SessionHandle::new(Arc::clone(&registry));
-        let root = session
-            .exact(filter.model.label().as_str())
+        let registry = self
+            .installed
+            .shared_match_registry()
             .map_err(|error| lower_execution_error(error, SdkProviderOperation::Read))?;
+        let session = SessionHandle::new(Arc::clone(&registry));
+        let root = match filter.match_mode {
+            MatchMode::Exact => session.exact(filter.model.label().as_str()),
+            MatchMode::Subtypes => session.subtypes(filter.model.label().as_str()),
+        }
+        .map_err(|error| lower_execution_error(error, SdkProviderOperation::Read))?;
         let shape = session
             .positional([root.one()])
             .map_err(|error| lower_execution_error(error, SdkProviderOperation::Read))?;
@@ -1107,16 +1949,30 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
         roots: &[&HydratedThing],
         control: &ProjectedManagerFilterInvocationControl,
     ) -> Result<Vec<Arc<ProjectedThing>>, SdkExecutionDiagnostic> {
-        materialize_projected_manager_things_with_budget(
-            self.installed,
-            registry,
-            origin,
-            filter.model(),
-            roots,
-            control.limits.projected(),
-            &control.cancellation,
-            Some(control.deadline),
-        )
+        match filter.match_mode {
+            MatchMode::Exact => materialize_projected_manager_things_with_budget(
+                self.installed,
+                registry,
+                origin,
+                filter.model(),
+                roots,
+                control.limits.projected(),
+                &control.cancellation,
+                Some(control.deadline),
+            ),
+            MatchMode::Subtypes => {
+                crate::projected_query::materialize_projected_manager_subtypes_with_budget(
+                    self.installed,
+                    registry,
+                    origin,
+                    filter.model(),
+                    roots,
+                    control.limits.projected(),
+                    &control.cancellation,
+                    Some(control.deadline),
+                )
+            }
+        }
     }
 
     fn build_predicates(
@@ -1134,13 +1990,32 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
         predicates
             .try_reserve_exact(filter.predicates.len())
             .map_err(|_| {
-                resource_exhausted(
-                    "manager_filter_allocation_exhausted",
+                diagnostic_at(
+                    ErrorCode::MANAGER_FILTER_ALLOCATION_EXHAUSTED,
                     "The manager terminal could not reserve bounded predicate storage",
                     predicate_collection_path(filter.model()),
                 )
             })?;
         for predicate in filter.predicates.iter() {
+            let predicate = match predicate {
+                ProjectedManagerPredicate::Iid(iid) => {
+                    predicates.push(root.iid(iid.as_str()).map_err(|error| {
+                        lower_execution_error(error, SdkProviderOperation::Read)
+                    })?);
+                    continue;
+                }
+                ProjectedManagerPredicate::Iids(iids) => {
+                    let predicate = if let [iid] = iids.as_ref() {
+                        root.iid(iid.as_str())
+                    } else {
+                        root.iid_in(iids.iter().map(Iid::as_str))
+                    }
+                    .map_err(|error| lower_execution_error(error, SdkProviderOperation::Read))?;
+                    predicates.push(predicate);
+                    continue;
+                }
+                ProjectedManagerPredicate::Field(predicate) => predicate,
+            };
             let projected = model
                 .query_tokens()
                 .fields()
@@ -1172,9 +2047,11 @@ enum ManagerTerminal {
 
 impl ManagerTerminal {
     /// Every match the terminal's item ceiling can hold.
-    fn all(control: &ProjectedManagerFilterInvocationControl) -> Self {
+    fn all(control: &ProjectedManagerFilterInvocationControl, caller_items: Option<u64>) -> Self {
         Self::Rows {
-            limit: control.limits.items,
+            limit: caller_items.map_or(control.limits.items, |items| {
+                items.min(control.limits.items)
+            }),
         }
     }
 
@@ -1187,7 +2064,7 @@ impl ManagerTerminal {
 }
 
 /// Borrow the root of every row of a manager `Rows` result, in result order.
-fn manager_roots<'result>(
+fn collect_manager_roots<'result>(
     request: &ValidatedMatchRequest,
     result: &'result ValidatedMatchResult,
 ) -> Result<Vec<&'result HydratedThing>, SdkExecutionDiagnostic> {
@@ -1207,20 +2084,59 @@ fn manager_roots<'result>(
         };
         roots.push(root);
     }
+    Ok(roots)
+}
+
+fn manager_roots<'result>(
+    registry: &crate::_registry::DescriptorRegistry,
+    request: &ValidatedMatchRequest,
+    result: &'result ValidatedMatchResult,
+) -> Result<Vec<&'result HydratedThing>, SdkExecutionDiagnostic> {
+    let roots = collect_manager_roots(request, result)?;
     let [binding] = request.request().plan.bindings.as_slice() else {
         return Err(SdkExecutionDiagnostic::internal_failure());
     };
-    validate_manager_roots(request, binding.id, &roots)
+    validate_manager_roots(registry, request, binding.id, &roots)
         .map_err(|error| lower_execution_error(error.into(), SdkProviderOperation::Read))?;
     Ok(roots)
+}
+
+fn reply_error(error: SdkExecutionDiagnostic) -> crate::QueryTargetError {
+    crate::QueryTargetError::Reply(crate::RemoteModelQueryError::Execution(error))
+}
+
+fn lower_target_error(
+    error: crate::QueryTargetError,
+    first: Option<&TypeId>,
+) -> SdkExecutionDiagnostic {
+    use crate::{QueryTargetError, RemoteModelQueryError};
+    match error {
+        QueryTargetError::Commit(error) => error.diagnostic(),
+        QueryTargetError::Direct(error) => match first {
+            Some(model) => lower_manager_first(error, model),
+            None => lower_execution_error(error, SdkProviderOperation::Read),
+        },
+        QueryTargetError::Prepare(error) | QueryTargetError::Reply(error) => match error {
+            RemoteModelQueryError::Diagnostic(error) => {
+                crate::execution_diagnostic::lower_remote_query_diagnostic(error)
+            }
+            RemoteModelQueryError::Match(error) => match first {
+                Some(model) => lower_manager_first(crate::OrmError::Match(error), model),
+                None => lower_match_error(&error),
+            },
+            RemoteModelQueryError::Execution(error) => error,
+        },
+        QueryTargetError::Interrupted(error) => error,
+        error @ QueryTargetError::Callback(_) => error.into_diagnostic(SdkProviderOperation::Read),
+    }
 }
 
 fn lower_manager_first(error: crate::OrmError, model: &TypeId) -> SdkExecutionDiagnostic {
     if let crate::OrmError::Match(match_error) = &error
         && match_error.code().as_str() == "row_window_exceeded"
     {
-        return integrity(
-            "manager_first_identity_not_unique",
+        return stored_value_at(
+            ErrorCode::MANAGER_FIRST_IDENTITY_NOT_UNIQUE,
             "Identity-proven manager first matched multiple exact-model IIDs",
             vec![
                 SdkDiagnosticPathSegment::Type(model.clone()),
@@ -1236,20 +2152,37 @@ fn lower_manager_first(error: crate::OrmError, model: &TypeId) -> SdkExecutionDi
     lower_execution_error(error, SdkProviderOperation::Read)
 }
 
+fn manager_read_mode(
+    installed: &InstalledRuntimeProjection,
+    model: &TypeId,
+    mode: MatchMode,
+) -> MatchMode {
+    if installed
+        .projection()
+        .models()
+        .get(model)
+        .is_some_and(|model| model.declaration().is_abstract())
+    {
+        MatchMode::Subtypes
+    } else {
+        mode
+    }
+}
+
 fn require_manager_model(
     installed: &InstalledRuntimeProjection,
     model: &TypeId,
 ) -> Result<(), SdkExecutionDiagnostic> {
     if !matches!(model.kind(), TypeKind::Entity | TypeKind::Relation) {
-        return Err(invalid_input(
-            "wrong_model_kind",
+        return Err(diagnostic_at(
+            ErrorCode::WRONG_MODEL_KIND,
             "Generated managers require an entity or relation model",
             type_path(model),
         ));
     }
     if !installed.projection().models().contains_key(model) {
-        return Err(invalid_input(
-            "model_not_projected",
+        return Err(diagnostic_at(
+            ErrorCode::MODEL_NOT_PROJECTED,
             "The manager model is absent from the installed runtime projection",
             type_path(model),
         ));
@@ -1262,9 +2195,9 @@ fn comparison_from_match(operator: ComparisonOp) -> Option<ProjectedManagerCompa
         ComparisonOp::Equal => Some(ProjectedManagerComparison::Eq),
         ComparisonOp::NotEqual => Some(ProjectedManagerComparison::Ne),
         ComparisonOp::LessThan => Some(ProjectedManagerComparison::Lt),
-        ComparisonOp::LessThanOrEqual => Some(ProjectedManagerComparison::Lte),
+        ComparisonOp::LessThanOrEqual => Some(ProjectedManagerComparison::Le),
         ComparisonOp::GreaterThan => Some(ProjectedManagerComparison::Gt),
-        ComparisonOp::GreaterThanOrEqual => Some(ProjectedManagerComparison::Gte),
+        ComparisonOp::GreaterThanOrEqual => Some(ProjectedManagerComparison::Ge),
         ComparisonOp::Contains
         | ComparisonOp::StartsWith
         | ComparisonOp::EndsWith
@@ -1333,8 +2266,8 @@ fn indexed_field_path(
 }
 
 fn manager_query_shape_invalid() -> SdkExecutionDiagnostic {
-    invalid_input(
-        "manager_filter_query_shape_invalid",
+    diagnostic_at(
+        ErrorCode::MANAGER_FILTER_QUERY_SHAPE_INVALID,
         "Only one exact selected model and an authored conjunction of field literals can become a manager filter",
         vec![SdkDiagnosticPathSegment::Query(
             SdkQueryDiagnosticPathKind::Plan,
@@ -1342,48 +2275,45 @@ fn manager_query_shape_invalid() -> SdkExecutionDiagnostic {
     )
 }
 
-fn invalid_input(
-    code: &'static str,
+fn diagnostic_at(
+    code: ErrorCode,
     message: &'static str,
     path: Vec<SdkDiagnosticPathSegment>,
 ) -> SdkExecutionDiagnostic {
     at_path(
-        SdkExecutionDiagnostic::invalid_input(sdk_code(code), sdk_message(message)),
+        SdkExecutionDiagnostic::new(code, sdk_message(message)),
         path,
     )
 }
 
-fn integrity(
-    code: &'static str,
+fn stored_value_at(
+    code: ErrorCode,
     message: &'static str,
     path: Vec<SdkDiagnosticPathSegment>,
 ) -> SdkExecutionDiagnostic {
     at_path(
-        SdkExecutionDiagnostic::integrity(sdk_code(code), sdk_message(message)),
-        path,
-    )
-}
-
-fn resource_exhausted(
-    code: &'static str,
-    message: &'static str,
-    path: Vec<SdkDiagnosticPathSegment>,
-) -> SdkExecutionDiagnostic {
-    at_path(
-        SdkExecutionDiagnostic::resource_limit(sdk_code(code), sdk_message(message)),
+        SdkExecutionDiagnostic::new(code, sdk_message(message)).stored_value(),
         path,
     )
 }
 
 fn resource_limit(
-    code: &'static str,
+    code: ErrorCode,
     message: &'static str,
     path: Vec<SdkDiagnosticPathSegment>,
     actual: u64,
     maximum: u64,
     bytes: bool,
 ) -> SdkExecutionDiagnostic {
-    let diagnostic = resource_exhausted(code, message, path);
+    let diagnostic = diagnostic_at(code, message, path);
+    if type_bridge_contract::execution_limits::message(diagnostic.code().as_str()).is_some() {
+        return type_bridge_contract::execution_limits::with_measurement(
+            diagnostic,
+            type_bridge_contract::execution_limits::scope::FILTER_INPUT,
+            actual,
+            maximum,
+        );
+    }
     let (actual_name, maximum_name, actual, maximum) = if bytes {
         (
             "actual_bytes",
@@ -1416,10 +2346,6 @@ fn at_path(
         };
     }
     diagnostic
-}
-
-fn sdk_code(value: &'static str) -> SdkDiagnosticCode {
-    SdkDiagnosticCode::new(value).expect("static manager-filter code is canonical")
 }
 
 fn sdk_message(value: &'static str) -> SdkDiagnosticMessage {
@@ -1479,17 +2405,334 @@ mod invocation_control_tests {
             AnswerCancellation::default(),
         );
         let ceiling = QueryExecutionResourceLimits {
-            timeout_milliseconds: 0,
+            timeout_milliseconds: crate::QueryTimeout::from_milliseconds(1),
             items: 3,
             ..QueryExecutionResourceLimits::default()
         };
         let model = TypeId::new(TypeKind::Entity, "person").unwrap();
 
         assert!(control.checkpoint(&model).is_ok());
+        let original_deadline = control.deadline.instant();
         let control = control.constrained_by(Some(ceiling));
         assert_eq!(control.limits, requested.constrained_by(ceiling));
-        // The ceiling's zero timeout must bind the absolute deadline the
-        // binding captured with its wider request.
-        assert!(control.checkpoint(&model).is_err());
+        assert!(control.deadline.instant() < original_deadline);
+    }
+}
+
+#[cfg(test)]
+mod target_tests {
+    use super::*;
+    use crate::plan_authority::QueryAuthority;
+    use type_bridge_contract::capability::CapabilityId;
+    use type_bridge_contract::fingerprint::SemanticProfileId;
+    use type_bridge_contract::limits::QueryLimits;
+    use type_bridge_contract::projection::{BindingTarget, ProjectionConfig, ProjectionHandler};
+    use type_bridge_contract::query_remote::{
+        CAP_QUERY_REMOTE_ANSWER_DIMENSIONS, CAP_QUERY_REMOTE_STAGED, StagedRequest,
+    };
+    use type_bridge_contract::query_remote::{
+        RemoteCapabilities, RemoteExecutorBinding, RemoteSigningPublicKey,
+    };
+    use type_bridge_contract::schema::DocumentId;
+
+    #[test]
+    fn equal_policy_filter_terminals_share_direct_and_proxy_plan_bytes() {
+        let documents = type_bridge_schema::SchemaDocumentSet::parse([(
+            DocumentId::new("filter-target.yaml").unwrap(),
+            "format: typebridge.schema/v2\nattributes:\n  filter-key: { value: string }\nentities:\n  filter-person:\n    owns:\n      filter-key: { key: true }\n",
+        )]).unwrap();
+        let declared = type_bridge_schema::normalize_documents(&documents).unwrap();
+        let profile = SemanticProfileId::new("typedb-3.13.6/v1").unwrap();
+        let resolved = type_bridge_schema::resolve(&declared, &profile).unwrap();
+        let installed = InstalledRuntimeProjection::try_new(
+            type_bridge_schema::project(
+                &resolved,
+                BindingTarget::Rust,
+                &ProjectionConfig::rust(),
+                &[ProjectionHandler::rust_v1()],
+                &[],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let context = type_bridge_schema::ManagedDeltaContext::new(
+            type_bridge_contract::managed_scope::ManagedScopeId::new("filter-target").unwrap(),
+            profile.clone(),
+            type_bridge_schema::schema_authority_capability_vocabulary(),
+        );
+        let verified = type_bridge_schema::build_schema_authority(
+            &declared,
+            declared.required_capabilities(),
+            &context,
+        )
+        .unwrap();
+        let installed = installed.with_schema_authority(&verified);
+        let authority = Arc::new(
+            QueryAuthority::from_declared_bytes(
+                &type_bridge_contract::schema::encode_declared_schema(&declared).unwrap(),
+                "filter-target",
+                profile.as_str(),
+            )
+            .unwrap()
+            .with_limits(QueryLimits::PLAN),
+        );
+        let cached = authority.adapter_authority();
+        assert!(Arc::ptr_eq(&cached, &authority.adapter_authority()));
+        assert!(Arc::ptr_eq(
+            &cached,
+            &authority
+                .rebound_with_limits(QueryLimits::PLAN)
+                .adapter_authority()
+        ));
+        let mut caps = type_bridge_contract::query_plan::query_plan_capability_vocabulary();
+        for capability in [CAP_QUERY_REMOTE_STAGED, CAP_QUERY_REMOTE_ANSWER_DIMENSIONS] {
+            caps.insert(CapabilityId::new(capability).unwrap());
+        }
+        let advertisement = RemoteCapabilities::new(
+            caps,
+            RemoteExecutorBinding::new("filter-target-executor", "epoch-filter-target").unwrap(),
+            RemoteSigningPublicKey::from_bytes([7; 32]),
+        )
+        .with_query_limits(QueryLimits::PLAN)
+        .unwrap();
+        let policy = QueryExecutionResourceLimits {
+            items: 100,
+            ..QueryExecutionResourceLimits::default()
+        };
+        let proxy = crate::ProxyQueryConnection::with_exchange(
+            advertisement.encode().unwrap(),
+            Arc::clone(&authority),
+            policy,
+        )
+        .unwrap();
+        let model = TypeId::new(TypeKind::Entity, "filter-person").unwrap();
+        let field = OwnsFactId::new(
+            model.clone(),
+            type_bridge_contract::id::AttributeId::new("filter-key").unwrap(),
+        )
+        .unwrap();
+        let value = ProjectedAttributeValue::try_new(
+            &installed,
+            TypeId::new(TypeKind::Attribute, "filter-key").unwrap(),
+            CanonicalValue::String(
+                type_bridge_contract::value::CanonicalString::new("alice").unwrap(),
+            ),
+        )
+        .unwrap();
+        let filter = ProjectedManagerFilter::try_new(&installed, model.clone())
+            .unwrap()
+            .try_and(
+                &installed,
+                &ProjectedTokenIdentity::Field {
+                    owner: model,
+                    field,
+                },
+                ProjectedManagerComparison::Eq,
+                &value,
+            )
+            .unwrap();
+        let executor = ProjectedManagerFilterExecutor::new(&installed);
+        let control =
+            ProjectedManagerFilterInvocationControl::capture(policy, AnswerCancellation::default());
+        let empty = ProjectedManagerFilter::try_new(&installed, filter.model().clone()).unwrap();
+        let iid = Iid::new("0xAbCd").unwrap();
+        let iid_filter = empty
+            .try_and_iids(&installed, std::slice::from_ref(&iid))
+            .unwrap();
+        let iid_set_filter = empty
+            .try_and_iids(&installed, &[iid.clone(), Iid::new("0x1234").unwrap()])
+            .unwrap();
+        assert!(empty.is_empty());
+        assert!(iid_filter.require_first_identity(&installed).is_ok());
+        assert_eq!(
+            iid_set_filter
+                .require_first_identity(&installed)
+                .unwrap_err()
+                .code()
+                .as_str(),
+            "manager_first_requires_identity"
+        );
+        let no_matches = empty.try_and_iids(&installed, &[]).unwrap();
+        // This proxy has no transport exchange: inspecting any terminal must
+        // succeed from captured policy without contacting the server.
+        for terminal in [
+            ProjectedManagerReadTerminal::All,
+            ProjectedManagerReadTerminal::First,
+            ProjectedManagerReadTerminal::Count,
+            ProjectedManagerReadTerminal::Exists,
+        ] {
+            assert!(
+                executor
+                    .explain_on_target(
+                        crate::QueryTarget::Proxy(&proxy),
+                        &no_matches,
+                        terminal,
+                        ProjectedManagerFilterInvocationControl::capture(
+                            policy,
+                            Default::default()
+                        ),
+                    )
+                    .unwrap()
+                    .steps
+                    .is_empty()
+            );
+        }
+        let refusal = executor
+            .explain_on_target(
+                crate::QueryTarget::Proxy(&proxy),
+                &iid_set_filter,
+                ProjectedManagerReadTerminal::First,
+                ProjectedManagerFilterInvocationControl::capture(policy, Default::default()),
+            )
+            .unwrap_err()
+            .into_diagnostic(SdkProviderOperation::Read);
+        assert_eq!(refusal.code().as_str(), "manager_first_requires_identity");
+        assert!(no_matches.matches_none());
+        assert_eq!(no_matches.resource_measure().items(), 1);
+        assert!(!empty.matches_none());
+        let mut bounded_empty = empty.clone();
+        for _ in 0..MAX_MANAGER_FILTER_PREDICATES {
+            bounded_empty = bounded_empty.try_and_iids(&installed, &[]).unwrap();
+        }
+        assert_eq!(
+            bounded_empty
+                .try_and_iids(&installed, &[])
+                .unwrap_err()
+                .code()
+                .as_str(),
+            "manager_filter_predicate_limit"
+        );
+        assert_eq!(
+            empty
+                .try_and_iids(&installed, &vec![iid; MAX_MANAGER_FILTER_PREDICATES + 1])
+                .unwrap()
+                .require_boolean_predicates()
+                .unwrap_err()
+                .code()
+                .as_str(),
+            "manager_filter_predicate_limit"
+        );
+        assert_eq!(iid_set_filter.resource_measure().items(), 2);
+        let mixed = filter
+            .try_and_iids(&installed, &[Iid::new("0xabc").unwrap()])
+            .unwrap();
+        assert_eq!(mixed.resource_measure().items(), 2);
+        assert_eq!(mixed.resource_measure().attribute_values(), 1);
+        assert_eq!(
+            mixed.resource_measure().bytes(),
+            filter.resource_measure().bytes() + 5
+        );
+        assert!(
+            mixed
+                .check_terminal_resources(QueryExecutionResourceLimits { items: 1, ..policy })
+                .is_err()
+        );
+        for filter in [&filter, &iid_filter, &iid_set_filter, &mixed] {
+            let (_, count) = executor
+                .build_request(filter, ManagerTerminal::Count)
+                .unwrap();
+            let restored =
+                ProjectedManagerFilter::try_from_validated_exact_query(&installed, &count).unwrap();
+            let (_, rebuilt) = executor
+                .build_request(&restored, ManagerTerminal::Count)
+                .unwrap();
+            assert_eq!(count.request(), rebuilt.request());
+            for scoped in [filter.clone(), filter.clone().including_subtypes()] {
+                for terminal in [
+                    ManagerTerminal::all(&control, None),
+                    ManagerTerminal::first(),
+                    ManagerTerminal::Count,
+                    ManagerTerminal::Exists,
+                ] {
+                    let (registry, request) = executor.build_request(&scoped, terminal).unwrap();
+                    assert_eq!(
+                        request.request().plan.bindings[0].match_mode,
+                        scoped.match_mode
+                    );
+                    let direct = crate::match_request::plan_adapter::adapt_match_request(
+                        &registry, &request,
+                    )
+                    .unwrap();
+                    let pending = proxy
+                        .prepare(
+                            &registry,
+                            request,
+                            policy,
+                            &control.cancellation,
+                            control.deadline,
+                        )
+                        .unwrap();
+                    let staged =
+                        StagedRequest::decode(pending.request_bytes(), &declared, &advertisement)
+                            .unwrap();
+                    assert_eq!(staged.plans().len(), 1);
+                    assert_eq!(direct.plans.len(), 1);
+                    assert_eq!(
+                        staged.plans()[0].plan().canonical_bytes().unwrap(),
+                        direct.plans[0].canonical_bytes().unwrap()
+                    );
+                }
+            }
+        }
+        // A binding's implicit proxy execution default must not author a
+        // smaller manager window than the same direct caller policy.
+        for (caller_items, requested_items, expected_window) in [
+            (None, 100_000, 100_000),
+            (Some(100), 100_000, 100),
+            (Some(65_536), 100_000, 65_536),
+            (Some(100), 50, 50),
+        ] {
+            let requested = QueryExecutionResourceLimits {
+                items: requested_items,
+                ..Default::default()
+            };
+            let control = ProjectedManagerFilterInvocationControl::capture(
+                requested,
+                AnswerCancellation::default(),
+            );
+            let proxy = crate::ProxyQueryConnection::with_exchange(
+                advertisement.encode().unwrap(),
+                Arc::clone(&authority),
+                QueryExecutionResourceLimits {
+                    items: caller_items.unwrap_or(65_536),
+                    ..QueryExecutionResourceLimits::default_for(crate::AnswerTransport::Proxy)
+                },
+            )
+            .unwrap()
+            .with_caller_item_limit(caller_items);
+            let target = crate::QueryTarget::Proxy(&proxy);
+            let terminal = ManagerTerminal::all(&control, target.manager_item_limit());
+            assert!(
+                matches!(terminal, ManagerTerminal::Rows { limit } if limit == expected_window)
+            );
+            let execution = target.constrain(requested);
+            assert_eq!(
+                execution.items,
+                requested_items.min(caller_items.unwrap_or(65_536))
+            );
+            let (registry, direct_request) = executor
+                .build_request(&filter, ManagerTerminal::all(&control, caller_items))
+                .unwrap();
+            let direct =
+                crate::match_request::plan_adapter::adapt_match_request(&registry, &direct_request)
+                    .unwrap();
+            let (_, request) = executor.build_request(&filter, terminal).unwrap();
+            let pending = proxy
+                .prepare(
+                    &registry,
+                    request,
+                    execution,
+                    &control.cancellation,
+                    control.deadline,
+                )
+                .unwrap();
+            let staged =
+                StagedRequest::decode(pending.request_bytes(), &declared, &advertisement).unwrap();
+            assert_eq!(
+                staged.plans()[0].plan().canonical_bytes().unwrap(),
+                direct.plans[0].canonical_bytes().unwrap()
+            );
+            assert_eq!(staged.limits().max_items, execution.items);
+        }
     }
 }

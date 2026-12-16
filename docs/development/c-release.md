@@ -1,6 +1,6 @@
 # C release procedure
 
-The C release path selects product version **2.3.4**, native ABI **1.7.0**,
+The C release path selects product version **3.0.0**, native ABI **3.0.0**,
 and the `x86_64-unknown-linux-gnu` shared runtime built and consumed on
 Ubuntu 24.04. C17 and C++17 applications use the installed runtime through
 CMake or pkg-config. Public C support for this matrix was established with
@@ -14,19 +14,21 @@ verification on 2026-10-20. The 2.3.0 artifacts completed promotion and
 independent public verification on 2026-10-22, the 2.3.1 and 2.3.2
 artifacts on 2026-10-23, the 2.3.3 artifacts on 2026-10-27, and the 2.3.4
 artifacts on 2026-11-24.
+The 3.0.0 artifacts await release verification.
 
 The standalone CLI, native runtime and generated sdk example are
 separate archives. Application owners generate and distribute their own
 schema packages. Static libraries, macOS, Windows and other architectures
 are outside this release's selected C distribution matrix.
 
-Connected migration acceptance requires exactly TypeDB **3.12.3**. The
-canonical schema and query semantic profile remains `typedb-3.12.1/v1`;
-that profile identifier is not the connected server version requirement.
+Release acceptance runs on TypeDB `3.16.0-rc1`. TypeBridge 3.0 supports
+only the 3.16 line starting with `3.16.0-rc0` and refuses older servers
+at connect. The canonical schema and query semantic profile
+`typedb-3.13.6/v1` is independent of the server version.
 
 ## Source and artifact acceptance
 
-The committed policy in `.github/release/c-2.3.4.json` enumerates every CI
+The committed policy in `.github/release/c-3.0.0.json` enumerates every CI
 job and explicit step, including the permitted platform and failure-log
 skips. It also binds the CI workflow digest, exact Actions artifact names,
 public filename mapping and signing identity. After reviewing a CI change,
@@ -43,7 +45,7 @@ No source change is needed to restart verification.
 The five C distribution jobs build deterministic artifact archives, validate
 their dependency closure, notices, SBOMs and provenance, and exercise clean
 compiler-free installation plus compiled provider-free and live consumers.
-The live journey includes direct and caller-transport queries, custom-root
+The live journey includes queries on direct and proxy connections, custom-root
 TLS, migrations, serialization, cancellation, limits and cleanup.
 
 Dispatch `c-release.yml` with `mode=verify` and that run's `ci_run_id` on
@@ -57,15 +59,16 @@ The terminal FULL-C audit must accept all 44 C capabilities and every
 predecessor and current-SDK obligation.
 
 The successful attempt-one verification run produces
-`c-verified-release-2.3.4`. It contains the three accepted archives, a complete
+`c-verified-release-3.0.0`. It contains the three accepted archives, a complete
 evidence archive and a verification receipt binding their hashes to the
 source, CI run and policy. Public filenames are assigned by copying the
 accepted archive bytes; archive members and embedded artifact provenance
-remain unchanged. The artifact's nonpublishing disposition is preserved.
+remain unchanged. The recorded distribution channel is `signed-github-release`;
+audit and verification evidence retain `publication_authority: false`.
 
 ## Protected promotion
 
-Complete the ordinary 2.3.4 release preflight and immutable annotated tag
+Complete the ordinary 3.0.0 release preflight and immutable annotated tag
 procedure. `release.yml` owns Python, npm, Cargo, OCI and the ordinary GitHub
 draft. Preserve successful publisher outputs and independently verify their
 public bytes before final publication.
@@ -75,7 +78,7 @@ The completed 2.2.1 release used an incident-specific recovery after
 stopped at a stale OCI certificate check. Its original source, tag, and bytes
 were preserved. The retained `.github/release/recovery-2.2.1.json` policy and
 read-only verifier support inspection of that historical evidence.
-The 2.3.4 workflow builds new artifacts and has no historical-publication
+The 3.0.0 workflow builds new artifacts and has no historical-publication
 recovery input.
 
 The 2.2.1 OCI `publication-recovery/v1` attestations distinguish its original
@@ -83,7 +86,7 @@ build from recovery control revision and run. That release's metadata retains
 the recovery and SBOM links. New ordinary releases produce build-provenance
 attestations for their own accepted source and run.
 
-On the exact `v2.3.4` tag, dispatch `c-release.yml` with `mode=publish` and
+On the exact `v3.0.0` tag, dispatch `c-release.yml` with `mode=publish` and
 the successful same-source `verify_run_id`. This job uses the `release`
 environment and rechecks the verification run, every required step, the master
 CI run, accepted artifact digests, policy and annotated tag object. Promotion
@@ -94,14 +97,14 @@ verification receipt and separate promotion record. The six Sigstore bundles
 must verify with this exact certificate identity:
 
 ```text
-https://github.com/ds1sqe/type-bridge/.github/workflows/c-release.yml@refs/tags/v2.3.4
+https://github.com/ds1sqe/type-bridge/.github/workflows/c-release.yml@refs/tags/v3.0.0
 ```
 
 The issuer is `https://token.actions.githubusercontent.com`; the certificate's
 workflow SHA must equal the accepted source commit. The signed promotion
 record binds the tag object, source tree, original artifact set, CI and
 verification runs, public names and payload hashes. It is the separate release
-authorization record for the previously nonpublishing artifact bytes.
+authorization record for the verified, previously unpublished artifact bytes.
 
 Promotion adds twelve C assets to the existing GitHub draft and downloads
 them again for byte and signature verification. It cannot create a release,
@@ -264,6 +267,6 @@ The [2.3.4 release](https://github.com/ds1sqe/type-bridge/releases/tag/v2.3.4)
 retains the signed evidence, verification receipt, promotion record, and
 Sigstore bundles. The downloaded archives and records bind to the promotion
 record's digests, and the promotion run verified all six Sigstore bundles
-against the tag identity after upload. This release keeps C ABI 1.7.0; it
-stops exporting the live schema per request and builds each package's
-remote authority once per process.
+against the tag identity after upload. The release kept C ABI 1.7.0. It
+stopped exporting the live schema per request and began building each
+package's remote authority once per process.

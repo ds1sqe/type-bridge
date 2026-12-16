@@ -202,12 +202,14 @@ pub(crate) fn redacted_commit_failure(failure: &Failure, error: &impl ProviderEr
     }
     message
 }
-// Driver 3.14.0 (band 9) stringifies tonic transport errors into Other; only entire pinned
-// templates are trusted. Band 8 has no pinned templates, so its Other is always opaque.
-// Reviewed for 3.14.0: the driver changed only its concept-document and JSON
-// value rendering since 3.13.6; its transport stack (tonic, h2, rustls) is unchanged.
-#[cfg(feature = "band9")]
-const DRIVER_3_14_0_TRANSPORT_TEMPLATES: &[(&str, TransportKind)] = &[
+// The pinned driver stringifies tonic transport errors into Other; only entire pinned
+// templates are trusted.
+// The 3.16.0-rc0 driver keeps its transport stack
+// (tonic 0.12, h2, rustls); it drops `ServerIsNotInitialised` and reports a
+// server's gRPC `Unavailable` status as `ConnectionError::ServerUnavailable`
+// instead of `Error::Server`.
+#[cfg(feature = "band10")]
+const DRIVER_TRANSPORT_TEMPLATES: &[(&str, TransportKind)] = &[
     (
         "http2 error: transport error: http2 error: keep-alive timed out: operation timed out",
         TransportKind::Timeout,
@@ -226,12 +228,29 @@ const DRIVER_3_14_0_TRANSPORT_TEMPLATES: &[(&str, TransportKind)] = &[
     ),
 ];
 
-#[cfg(feature = "band9")]
+#[cfg(feature = "band10")]
 fn other_transport_kind(message: &str) -> TransportKind {
-    DRIVER_3_14_0_TRANSPORT_TEMPLATES
+    DRIVER_TRANSPORT_TEMPLATES
         .iter()
         .find_map(|(template, kind)| (*template == message).then_some(*kind))
         .unwrap_or(TransportKind::Other)
+}
+
+/// The server's refusal of the driver's network protocol, as the driver
+/// passes it on in `Error::Other`. Only the server's fixed sentence, which
+/// names driver and protocol versions and nothing of the caller's, is kept.
+#[cfg(feature = "band10")]
+pub(crate) fn protocol_refusal(error: &crate::driver_b10::Error) -> Option<String> {
+    const MAX_MESSAGE_BYTES: usize = 512;
+    let crate::driver_b10::Error::Other(message) = error else {
+        return None;
+    };
+    let message = message.split_whitespace().collect::<Vec<_>>().join(" ");
+    (message.len() <= MAX_MESSAGE_BYTES
+        && message.starts_with("Incompatible driver version. This '")
+        && message.contains(" implements protocol version ")
+        && message.contains(" network protocol version "))
+    .then_some(message)
 }
 
 pub(crate) trait ProviderError {
@@ -252,9 +271,8 @@ macro_rules! driver_error_adapter {
                     Error::Connection(error) => match error {
                         ConnectionError::RequestTimeout { .. } => TransportKind::Timeout,
                         ConnectionError::RPCMethodUnavailable { .. }
-                        | ConnectionError::ConnectionRefusedNetworking => {
-                            TransportKind::Unavailable
-                        }
+                        | ConnectionError::ConnectionRefusedNetworking
+                        | ConnectionError::ServerUnavailable { .. } => TransportKind::Unavailable,
                         ConnectionError::ServerConnectionFailed { details, .. } => {
                             // The driver stringifies child errors here; trust only complete value-free unit templates.
                             let templates = [
@@ -339,10 +357,8 @@ macro_rules! driver_error_adapter {
         }
     };
 }
-#[cfg(feature = "band8")]
-driver_error_adapter!(driver_b8, |_: &str| TransportKind::Other);
-#[cfg(feature = "band9")]
-driver_error_adapter!(driver_b9, other_transport_kind);
+#[cfg(feature = "band10")]
+driver_error_adapter!(driver_b10, other_transport_kind);
 
 /// Discard free text while retaining a structural code, fixed kind and owned operation.
 pub(crate) fn redact_provider_error(error: &impl ProviderError, operation: &'static str) -> String {
@@ -545,15 +561,14 @@ mod tests {
             }
         };
     }
-    driver_transport_tests!("band8", driver_b8);
-    driver_transport_tests!("band9", driver_b9);
+    driver_transport_tests!("band10", driver_b10);
 
-    #[cfg(feature = "band9")]
+    #[cfg(feature = "band10")]
     macro_rules! pinned_transport_test {
         ($name:ident, $index:expr) => {
             #[test]
             fn $name() {
-                let (template, kind) = DRIVER_3_14_0_TRANSPORT_TEMPLATES[$index];
+                let (template, kind) = DRIVER_TRANSPORT_TEMPLATES[$index];
                 assert_eq!(other_transport_kind(template), kind);
                 assert_eq!(
                     other_transport_kind(&format!("{template} SECRET_SENTINEL")),
@@ -566,40 +581,21 @@ mod tests {
             }
         };
     }
-    #[cfg(feature = "band9")]
+    #[cfg(feature = "band10")]
     pinned_transport_test!(pinned_driver_wrapped_h2_keepalive, 0);
-    #[cfg(feature = "band9")]
+    #[cfg(feature = "band10")]
     pinned_transport_test!(pinned_driver_h2_keepalive, 1);
-    #[cfg(feature = "band9")]
+    #[cfg(feature = "band10")]
     pinned_transport_test!(pinned_driver_tonic_h2_keepalive, 2);
 
-    #[cfg(feature = "band9")]
+    #[cfg(feature = "band10")]
     pinned_transport_test!(pinned_driver_unknown_certificate_issuer, 3);
-
-    #[cfg(feature = "band8")]
-    #[test]
-    fn band8_other_never_matches_band9_templates() {
-        use crate::driver_b8::Error;
-        for template in [
-            "http2 error: keep-alive timed out: operation timed out",
-            "invalid peer certificate: UnknownIssuer: transport error: invalid peer certificate: UnknownIssuer: invalid peer certificate: UnknownIssuer",
-        ] {
-            assert_eq!(
-                Error::Other(template.to_owned()).transport_kind(),
-                Some(TransportKind::Other)
-            );
-        }
-    }
 
     #[test]
     fn address_errors_use_fixed_guidance_without_the_address() {
         let messages = [
-            #[cfg(feature = "band8")]
-            crate::driver_b8::Addresses::try_from_address_str("SECRET_SENTINEL:not-a-port")
-                .map(|_| ())
-                .map_err(|error| redact_address_error(&error)),
-            #[cfg(feature = "band9")]
-            crate::driver_b9::Addresses::try_from_address_str("SECRET_SENTINEL:not-a-port")
+            #[cfg(feature = "band10")]
+            crate::driver_b10::Addresses::try_from_address_str("SECRET_SENTINEL:not-a-port")
                 .map(|_| ())
                 .map_err(|error| redact_address_error(&error)),
         ];
@@ -624,7 +620,9 @@ mod tests {
 
     #[test]
     fn transport_templates_require_review_on_driver_upgrade() {
-        assert!(include_str!("../Cargo.toml").contains("typedb-driver = { version = \"=3.14.0\""));
+        assert!(
+            include_str!("../Cargo.toml").contains("typedb-driver = { version = \"=3.16.0-rc0\"")
+        );
     }
 
     #[test]
@@ -773,6 +771,41 @@ mod tests {
             .code(),
             Some("CXN06")
         );
+    }
+}
+
+#[cfg(all(test, feature = "band10"))]
+mod protocol_refusal_tests {
+    use super::*;
+    use crate::driver_b10::Error;
+
+    /// What driver 3.16.0-rc0 passes on from a TypeDB 3.14.0 server.
+    const SERVER_3_14_REFUSAL: &str = "
+                    Incompatible driver version. This 'rust' driver version '3.16.0-rc0' implements protocol version 8.3,
+                    while the server supports network protocol version 8.2. Please use an older driver that is compatible with this server.
+                    ";
+
+    #[test]
+    fn the_servers_protocol_refusal_is_kept_whole() {
+        assert_eq!(
+            protocol_refusal(&Error::Other(SERVER_3_14_REFUSAL.to_owned())).as_deref(),
+            Some(
+                "Incompatible driver version. This 'rust' driver version '3.16.0-rc0' \
+                 implements protocol version 8.3, while the server supports network protocol \
+                 version 8.2. Please use an older driver that is compatible with this server."
+            )
+        );
+    }
+
+    #[test]
+    fn other_driver_text_is_not_a_protocol_refusal() {
+        for error in [
+            Error::Other("transport error: SECRET_SENTINEL".to_owned()),
+            Error::Other(format!("{SERVER_3_14_REFUSAL}{}", "x".repeat(600))),
+            Error::Other("Incompatible driver version. This 'rust' driver".to_owned()),
+        ] {
+            assert_eq!(protocol_refusal(&error), None, "{error:?}");
+        }
     }
 }
 

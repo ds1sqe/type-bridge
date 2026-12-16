@@ -52,13 +52,26 @@
     },
     "runtimeFacade": {
       "type": "object", "additionalProperties": false,
-      "required": ["catalog_entries", "catalog_fingerprint", "apply_order", "rollback_order", "backfill_steps"],
+      "required": ["catalog_entries", "catalog_fingerprint", "apply_order", "rollback_order", "backfill_steps", "merged_history"],
       "properties": {
         "catalog_entries": {"type": "integer", "minimum": 0},
         "catalog_fingerprint": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
         "apply_order": {"$ref": "#/$defs/migrationIdentities"},
         "rollback_order": {"$ref": "#/$defs/migrationIdentities"},
-        "backfill_steps": {"type": "integer", "minimum": 0}
+        "backfill_steps": {"type": "integer", "minimum": 0},
+        "merged_history": {"$ref": "#/$defs/mergedHistory"}
+      }
+    },
+    "mergedHistory": {
+      "type": "object", "additionalProperties": false,
+      "required": ["catalog_entries", "catalog_fingerprint", "fresh_order", "join_order", "join_status", "remaining"],
+      "properties": {
+        "catalog_entries": {"type": "integer", "minimum": 0},
+        "catalog_fingerprint": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "fresh_order": {"$ref": "#/$defs/migrationIdentities"},
+        "join_order": {"$ref": "#/$defs/migrationIdentities"},
+        "join_status": {"const": "applied"},
+        "remaining": {"type": "integer", "minimum": 0}
       }
     },
     "migrationIdentities": {

@@ -1,8 +1,9 @@
 import { Buffer } from "node:buffer";
+import { tableError } from "./errors.js";
 
 const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype) as object;
 function missingTypedArrayIntrinsic(name: string): never {
-  throw new Error(`Node runtime does not expose TypedArray.prototype.${name}`);
+  throw tableError("internal_failure", `Node runtime does not expose TypedArray.prototype.${name}`);
 }
 const typedArrayByteLength = Object.getOwnPropertyDescriptor(
   typedArrayPrototype,
@@ -37,7 +38,7 @@ export function ownedByteSnapshot(bytes: Uint8Array, maxBytes: number): Buffer {
     maxBytes < 0 ||
     maxBytes >= Number.MAX_SAFE_INTEGER
   ) {
-    throw new RangeError("maxBytes must be a non-negative safe byte ceiling");
+    throw tableError("internal_failure", "maxBytes must be a non-negative safe byte ceiling");
   }
   const byteLength = applyIntrinsic(typedArrayByteLength, bytes, []) as number;
   const byteOffset = applyIntrinsic(typedArrayByteOffset, bytes, []) as number;

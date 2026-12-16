@@ -7,9 +7,10 @@
 //! can hand the contained request to canonical validation.
 
 use serde::{Deserialize, Serialize};
+use type_bridge_contract::error_code::ErrorCode;
 
 use super::capability::CapabilitySet;
-use super::error::{MatchError, MatchErrorCategory, MatchErrorPathSegment};
+use super::error::{MatchError, MatchErrorPathSegment};
 use super::limits::MAX_DIAGNOSTIC_BYTES;
 use super::model::{MATCH_REQUEST_VERSION_V1, MatchRequest, MatchRequestVersion};
 
@@ -83,8 +84,7 @@ impl UnvalidatedMatchRequest {
         ensure_size(bytes.len())?;
         let wire: DiagnosticWire = serde_json::from_slice(bytes).map_err(|_| {
             MatchError::new(
-                MatchErrorCategory::InvalidPlan,
-                "malformed_diagnostic",
+                ErrorCode::MALFORMED_DIAGNOSTIC,
                 "match-request diagnostic is not valid diagnostic JSON",
             )
             .at(MatchErrorPathSegment::Request)
@@ -97,8 +97,7 @@ impl UnvalidatedMatchRequest {
         let derived = CapabilitySet::for_request(&wire.request);
         if wire.required_capabilities != derived {
             return Err(MatchError::new(
-                MatchErrorCategory::InvalidPlan,
-                "capability_set_mismatch",
+                ErrorCode::CAPABILITY_SET_MISMATCH,
                 "diagnostic capabilities do not match canonical request derivation",
             )
             .at(MatchErrorPathSegment::Request)
@@ -117,8 +116,7 @@ impl UnvalidatedMatchRequest {
         let canonical = diagnostic.encode_canonical()?;
         if canonical != bytes {
             return Err(MatchError::new(
-                MatchErrorCategory::InvalidPlan,
-                "non_canonical_diagnostic",
+                ErrorCode::NON_CANONICAL_DIAGNOSTIC,
                 "diagnostic bytes are valid JSON but not the canonical encoding",
             )
             .at(MatchErrorPathSegment::Request)
@@ -161,8 +159,7 @@ impl UnvalidatedMatchRequest {
         };
         let bytes = serde_json::to_vec(&wire).map_err(|_| {
             MatchError::new(
-                MatchErrorCategory::InvalidPlan,
-                "diagnostic_encode_failed",
+                ErrorCode::DIAGNOSTIC_ENCODE_FAILED,
                 "match-request diagnostic could not be encoded",
             )
             .at(MatchErrorPathSegment::Request)
@@ -177,8 +174,7 @@ fn ensure_diagnostic_version(version: MatchDiagnosticVersion) -> Result<(), Matc
         return Ok(());
     }
     Err(MatchError::new(
-        MatchErrorCategory::InvalidPlan,
-        "unsupported_diagnostic_version",
+        ErrorCode::UNSUPPORTED_DIAGNOSTIC_VERSION,
         "match-request diagnostic version is not supported",
     )
     .at(MatchErrorPathSegment::Request)
@@ -191,8 +187,7 @@ fn ensure_request_version(version: MatchRequestVersion) -> Result<(), MatchError
         return Ok(());
     }
     Err(MatchError::new(
-        MatchErrorCategory::InvalidPlan,
-        "unsupported_request_version",
+        ErrorCode::UNSUPPORTED_REQUEST_VERSION,
         "match request version is not supported by this diagnostic codec",
     )
     .at(MatchErrorPathSegment::Request)
@@ -205,8 +200,7 @@ fn ensure_size(actual: usize) -> Result<(), MatchError> {
         return Ok(());
     }
     Err(MatchError::new(
-        MatchErrorCategory::ResourceLimit,
-        "diagnostic_too_large",
+        ErrorCode::DIAGNOSTIC_TOO_LARGE,
         "match-request diagnostic exceeds the canonical byte ceiling",
     )
     .at(MatchErrorPathSegment::Request)
@@ -221,6 +215,7 @@ fn count_detail(value: usize) -> u64 {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
+    use type_bridge_contract::error_code::ErrorCategory;
 
     use super::*;
     use crate::match_request::capability::Capability;
@@ -299,7 +294,7 @@ mod tests {
         );
 
         let error = UnvalidatedMatchRequest::from_canonical_bytes(changed.as_bytes()).unwrap_err();
-        assert_eq!(error.category(), MatchErrorCategory::InvalidPlan);
+        assert_eq!(error.category(), ErrorCategory::InvalidPlan);
         assert_eq!(code(&error), "unsupported_diagnostic_version");
     }
 
@@ -316,7 +311,7 @@ mod tests {
         );
 
         let error = UnvalidatedMatchRequest::from_canonical_bytes(changed.as_bytes()).unwrap_err();
-        assert_eq!(error.category(), MatchErrorCategory::InvalidPlan);
+        assert_eq!(error.category(), ErrorCategory::InvalidPlan);
         assert_eq!(code(&error), "unsupported_request_version");
     }
 
@@ -329,7 +324,7 @@ mod tests {
         bytes.push(b'\n');
 
         let error = UnvalidatedMatchRequest::from_canonical_bytes(&bytes).unwrap_err();
-        assert_eq!(error.category(), MatchErrorCategory::InvalidPlan);
+        assert_eq!(error.category(), ErrorCategory::InvalidPlan);
         assert_eq!(code(&error), "non_canonical_diagnostic");
     }
 
@@ -346,19 +341,19 @@ mod tests {
         );
 
         let error = UnvalidatedMatchRequest::from_canonical_bytes(changed.as_bytes()).unwrap_err();
-        assert_eq!(error.category(), MatchErrorCategory::InvalidPlan);
+        assert_eq!(error.category(), ErrorCategory::InvalidPlan);
         assert_eq!(code(&error), "capability_set_mismatch");
     }
 
     #[test]
     fn malformed_and_oversized_input_have_stable_errors() {
         let malformed = UnvalidatedMatchRequest::from_canonical_bytes(b"{").unwrap_err();
-        assert_eq!(malformed.category(), MatchErrorCategory::InvalidPlan);
+        assert_eq!(malformed.category(), ErrorCategory::InvalidPlan);
         assert_eq!(code(&malformed), "malformed_diagnostic");
 
         let oversized = vec![b' '; MAX_DIAGNOSTIC_BYTES + 1];
         let error = UnvalidatedMatchRequest::from_canonical_bytes(&oversized).unwrap_err();
-        assert_eq!(error.category(), MatchErrorCategory::ResourceLimit);
+        assert_eq!(error.category(), ErrorCategory::ResourceLimit);
         assert_eq!(code(&error), "diagnostic_too_large");
     }
 }

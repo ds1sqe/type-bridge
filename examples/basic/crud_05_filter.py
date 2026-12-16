@@ -1,17 +1,16 @@
-"""Filter one generated type with exact wrapper and lookup keys."""
+"""Filter people by age or a name prefix."""
 
-from app_models import Age, DisplayName, Person
+from contextlib import closing
 
-from type_bridge import Database
+from app_models import DirectConnectionPolicy, Person, connect
 
 
 def main() -> None:
-    db = Database(address="localhost:1729", database="typebridge-examples")
-    db.connect()
-    manager = Person.manager(db)
-    adults = manager.filter(age__gte=Age(18)).all()
-    named_a = manager.filter(display_name__startswith=DisplayName("A")).all()
-    print("adults:", len(adults), "names starting A:", len(named_a))
+    policy = DirectConnectionPolicy("localhost:1729", "typebridge-examples")
+    with closing(connect(policy)) as db:
+        adults = db.read(Person.where(Person.age >= 18))
+        named_a = db.read(Person.where(Person.display_name.starts_with("A")))
+        print("adults:", len(adults), "names starting A:", len(named_a))
 
 
 if __name__ == "__main__":

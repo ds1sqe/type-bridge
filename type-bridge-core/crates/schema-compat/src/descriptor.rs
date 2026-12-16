@@ -1,11 +1,10 @@
 //! Closed generated-descriptor compatibility input for direct schema facts.
-
-#![allow(deprecated)] // Frozen released-schema recovery remains available until 3.0.
 use std::collections::{BTreeMap, BTreeSet};
+use type_bridge_contract::error_code::ErrorCode;
 
 use serde::{Deserialize, Serialize};
 use type_bridge_contract::codec::{FormatVersion, from_canonical_json, to_canonical_json};
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::id::{AttributeId, Label, RoleId, TypeId, TypeKind};
 use type_bridge_contract::schema::{
     AnnotationFact, AnnotationFactId, AnnotationKindId, AnnotationSubjectId, CanonicalValueRange,
@@ -15,7 +14,6 @@ use type_bridge_contract::schema::{
     ValueFactId,
 };
 use type_bridge_contract::value::{CanonicalString, CanonicalValue, Cardinality, ValueTypeTag};
-use type_bridge_core_lib::_schema::TypeSchema;
 use type_bridge_schema::FactAssembler;
 
 use crate::released_syntax::ReleasedSyntax;
@@ -343,7 +341,7 @@ pub fn generated_descriptors_to_declared(
                 to_canonical_json(&descriptors).map_err(|diagnostic| one(diagnostic, None))?;
             if rebuilt != canonical_json {
                 return Err(error(
-                    "non_canonical_generated_descriptor",
+                    ErrorCode::NON_CANONICAL_GENERATED_DESCRIPTOR,
                     "generated descriptor input is not the canonical encoding of its format",
                     None,
                 ));
@@ -351,7 +349,7 @@ pub fn generated_descriptors_to_declared(
             descriptors.into_declared(document, canonical_json.len())
         }
         _ => Err(error(
-            "unsupported_generated_descriptor_format",
+            ErrorCode::UNSUPPORTED_GENERATED_DESCRIPTOR_FORMAT,
             "generated descriptor input uses an unsupported format",
             None,
         )),
@@ -363,7 +361,7 @@ pub fn typeql_to_generated_descriptors(
     document: DocumentId,
     source: &str,
 ) -> Result<String, SchemaDiagnostics> {
-    if type_bridge_core_lib::_parser::parse_typeql(source).is_ok_and(|schema| {
+    if type_bridge_core_lib::__internal::archive::parse_unresolved(source).is_ok_and(|schema| {
         schema.attributes.is_empty()
             && schema.entities.is_empty()
             && schema.relations.is_empty()
@@ -372,7 +370,7 @@ pub fn typeql_to_generated_descriptors(
     }) {
         return empty_generated_declared_descriptors_json().map_err(|_| {
             error(
-                "generated_descriptor_encoding_failed",
+                ErrorCode::GENERATED_DESCRIPTOR_ENCODING_FAILED,
                 "canonical empty generated-descriptor encoding failed",
                 None,
             )
@@ -725,7 +723,11 @@ fn is_released_annotation_projection_failure(annotation: &str, code: &str) -> bo
         | "invalid_typeql_datetime"
         | "invalid_typeql_datetime_tz"
         | "invalid_typeql_duration"
-        | "invalid_typeql_literal" => is_literal_collection,
+        | "invalid_typeql_literal"
+        | "unknown_named_timezone"
+        | "ambiguous_named_timezone_local_datetime"
+        | "nonexistent_named_timezone_local_datetime"
+        | "provider_datetime_tz_out_of_range" => is_literal_collection,
         "key_annotation_conflict" => annotation == "key",
         _ => false,
     }
@@ -1077,180 +1079,6 @@ pub fn generated_declared_descriptors_json(source: &str) -> Result<String, Strin
     typeql_to_generated_descriptors(document, source).map_err(|diagnostics| diagnostics.to_string())
 }
 
-/// Render models and attach the direct declaration snapshot from the same input.
-pub fn generate_package_with_declared_descriptors(
-    input: &str,
-    target: type_bridge_core_lib::_bindgen::TargetLanguage,
-    options: &type_bridge_core_lib::_bindgen::BindgenOptions,
-) -> Result<type_bridge_core_lib::_bindgen::GeneratedPackage, String> {
-    let descriptors = generated_declared_descriptors_json(input)
-        .map_err(|error| format!("Failed to render declared descriptor snapshot: {error}"))?;
-    let document = DocumentId::new("generated/schema.tql")
-        .expect("static generated schema document ID is valid");
-    let reference_projection = released_unresolved_ranges(&document, input)
-        .map_err(|error| format!("Failed to index released schema references: {error}"))?;
-    let ranges = reference_projection
-        .omitted_from_render
-        .into_iter()
-        .filter_map(|(start, end)| {
-            input.get(start..end).and_then(|spelling| {
-                let spelling = spelling.trim_start();
-                let rest = spelling.strip_prefix("relates")?;
-                rest.as_bytes()
-                    .first()
-                    .is_some_and(|byte| {
-                        !byte.is_ascii_alphanumeric() && !matches!(*byte, b'_' | b'-')
-                    })
-                    .then(|| released_render_capability_range(input, start, end))
-            })
-        })
-        .collect::<Vec<_>>();
-    let render_source = type_bridge_core_lib::_parser::blank_source_extents(input, &ranges);
-    let mut render_schema = TypeSchema::from_typeql(&render_source).map_err(|error| {
-        format!("Failed to parse released schema for model generation: {error}")
-    })?;
-    sanitize_released_render_schema(&mut render_schema);
-    let mut package = type_bridge_core_lib::_bindgen::BindgenPlan::from_schema(&render_schema)
-        .render(target, options);
-    attach_declared_descriptors(&mut package, descriptors, target)?;
-    Ok(package)
-}
-
-/// Extend a capability span left through its separator for a syntactically
-/// valid byte-preserving render projection. Comments between the comma and
-/// capability are part of the blanked render-only range; descriptor evidence
-/// continues to use the exact capability span.
-fn released_render_capability_range(
-    source: &str,
-    capability_start: usize,
-    capability_end: usize,
-) -> core::ops::Range<usize> {
-    use type_bridge_core_lib::_parser::{SourceRegionKind, scan_source_regions};
-
-    let separator = scan_source_regions(&source[..capability_start])
-        .into_iter()
-        .rev()
-        .filter(|(_, kind)| *kind == SourceRegionKind::Code)
-        .find_map(|(range, _)| {
-            source[range.clone()]
-                .char_indices()
-                .rev()
-                .find_map(|(offset, character)| {
-                    (!character.is_whitespace()).then_some((range.start + offset, character))
-                })
-        })
-        .and_then(|(offset, character)| (character == ',').then_some(offset));
-    separator.unwrap_or(capability_start)..capability_end
-}
-
-/// Remove open-world references that cannot be represented by a standalone
-/// generated package.
-///
-/// Released generation accepts partial schema exports. Their raw parsed form
-/// can therefore name a parent, owned attribute, relation role, or role
-/// specialization that is absent from this input. The canonical descriptor
-/// records those exact omissions; the binding projection must make the same
-/// conservative choice instead of emitting missing imports, phantom `plays`
-/// strings, undefined Rust fields, or `player_type = "unknown"` metadata.
-/// This adapter is intentionally private to the released generator lane.
-fn sanitize_released_render_schema(schema: &mut TypeSchema) {
-    let attribute_names = schema.attributes.keys().cloned().collect::<BTreeSet<_>>();
-    for attribute in schema.attributes.values_mut() {
-        if attribute
-            .parent
-            .as_ref()
-            .is_some_and(|parent| !attribute_names.contains(parent))
-        {
-            attribute.parent = None;
-        }
-    }
-
-    let entity_names = schema.entities.keys().cloned().collect::<BTreeSet<_>>();
-    for entity in schema.entities.values_mut() {
-        if entity
-            .parent
-            .as_ref()
-            .is_some_and(|parent| !entity_names.contains(parent))
-        {
-            entity.parent = None;
-        }
-        retain_known_ownerships(&attribute_names, &mut entity.owns, &mut entity.owns_order);
-    }
-
-    let relation_names = schema.relations.keys().cloned().collect::<BTreeSet<_>>();
-    for relation in schema.relations.values_mut() {
-        if relation
-            .parent
-            .as_ref()
-            .is_some_and(|parent| !relation_names.contains(parent))
-        {
-            relation.parent = None;
-        }
-        retain_known_ownerships(
-            &attribute_names,
-            &mut relation.owns,
-            &mut relation.owns_order,
-        );
-    }
-
-    // The byte-aligned source projection removed every invalid direct
-    // specialization before inheritance was resolved. Do not infer direct
-    // provenance from this resolved role vector: inherited specialized roles
-    // carry the same `overrides` field, and coincident local/parent names make
-    // such inference ambiguous. At this point the resolved relation role sets
-    // are authoritative for retaining plays edges.
-    let roles_by_relation = released_roles_by_relation(schema);
-    for entity in schema.entities.values_mut() {
-        entity
-            .plays
-            .retain(|played| released_role_exists(&roles_by_relation, &played.role_ref));
-    }
-    for relation in schema.relations.values_mut() {
-        relation
-            .plays
-            .retain(|played| released_role_exists(&roles_by_relation, &played.role_ref));
-    }
-}
-
-fn retain_known_ownerships(
-    attribute_names: &BTreeSet<String>,
-    owns: &mut Vec<type_bridge_core_lib::_schema::OwnedAttribute>,
-    owns_order: &mut Vec<String>,
-) {
-    owns.retain(|owned| attribute_names.contains(&owned.name));
-    owns_order.retain(|name| attribute_names.contains(name));
-}
-
-fn released_role_exists(
-    roles_by_relation: &BTreeMap<String, BTreeSet<String>>,
-    role_ref: &str,
-) -> bool {
-    let Some((relation, role)) = role_ref.split_once(':') else {
-        return false;
-    };
-    !role.contains(':')
-        && roles_by_relation
-            .get(relation)
-            .is_some_and(|roles| roles.contains(role))
-}
-
-fn released_roles_by_relation(schema: &TypeSchema) -> BTreeMap<String, BTreeSet<String>> {
-    schema
-        .relations
-        .iter()
-        .map(|(name, relation)| {
-            (
-                name.clone(),
-                relation
-                    .roles
-                    .iter()
-                    .map(|role| role.name.clone())
-                    .collect(),
-            )
-        })
-        .collect()
-}
-
 /// Render the canonical empty declared-descriptor snapshot: a closed
 /// world with zero declarations, as produced by a complete teardown.
 pub fn empty_generated_declared_descriptors_json() -> Result<String, String> {
@@ -1266,38 +1094,6 @@ pub fn empty_generated_declared_descriptors_json() -> Result<String, String> {
     };
     let bytes = to_canonical_json(&descriptors).map_err(|diagnostic| diagnostic.to_string())?;
     Ok(String::from_utf8(bytes).expect("canonical JSON is valid UTF-8"))
-}
-
-/// Attach an already-rendered declared-descriptor snapshot to a generated
-/// package exactly like the standard generation path: the snapshot file
-/// plus, for Python, the registry constant.
-pub fn attach_declared_descriptors(
-    package: &mut type_bridge_core_lib::_bindgen::GeneratedPackage,
-    descriptors: String,
-    target: type_bridge_core_lib::_bindgen::TargetLanguage,
-) -> Result<(), String> {
-    if target == type_bridge_core_lib::_bindgen::TargetLanguage::Python {
-        let registry = package
-            .files
-            .iter_mut()
-            .find(|file| file.path == "registry.py")
-            .ok_or_else(|| "Python bindgen package did not contain registry.py".to_string())?;
-        let literal = to_canonical_json(&descriptors)
-            .map_err(|error| format!("Failed to quote declared descriptor snapshot: {error}"))?;
-        let literal = String::from_utf8(literal).expect("canonical JSON is valid UTF-8");
-        registry.contents.push_str(&format!(
-            "\nGENERATED_DECLARED_DESCRIPTORS_JSON: str = {literal}\n\
-             __all__.append(\"GENERATED_DECLARED_DESCRIPTORS_JSON\")\n"
-        ));
-    }
-
-    package
-        .files
-        .push(type_bridge_core_lib::_bindgen::GeneratedFile {
-            path: GENERATED_DECLARED_DESCRIPTOR_PATH.to_string(),
-            contents: descriptors,
-        });
-    Ok(())
 }
 
 impl GeneratedDeclaredDescriptorSetV1 {
@@ -1326,7 +1122,7 @@ impl GeneratedDeclaredDescriptorSetV1 {
                     return Err(unsupported_fact(
                         declared,
                         fact,
-                        "unsupported_generated_descriptor_fact",
+                        ErrorCode::UNSUPPORTED_GENERATED_DESCRIPTOR_FACT,
                         "generated descriptor snapshots do not encode functions or structs",
                     ));
                 }
@@ -1383,7 +1179,7 @@ impl GeneratedDeclaredDescriptorSetV1 {
                         return Err(unsupported_fact(
                             declared,
                             &SchemaFact::Sub(fact.clone()),
-                            "unsupported_generated_descriptor_multiple_inheritance",
+                            ErrorCode::UNSUPPORTED_GENERATED_DESCRIPTOR_MULTIPLE_INHERITANCE,
                             "generated descriptor snapshots require one direct parent per type",
                         ));
                     }
@@ -1397,7 +1193,7 @@ impl GeneratedDeclaredDescriptorSetV1 {
                         return Err(unsupported_fact(
                             declared,
                             &SchemaFact::Owns(fact.clone()),
-                            "unsupported_generated_descriptor_collection_mode",
+                            ErrorCode::UNSUPPORTED_GENERATED_DESCRIPTOR_COLLECTION_MODE,
                             "generated descriptor v1 cannot encode ordered ownerships",
                         ));
                     }
@@ -1420,7 +1216,7 @@ impl GeneratedDeclaredDescriptorSetV1 {
                         return Err(unsupported_fact(
                             declared,
                             &SchemaFact::Relates(fact.clone()),
-                            "unsupported_generated_descriptor_collection_mode",
+                            ErrorCode::UNSUPPORTED_GENERATED_DESCRIPTOR_COLLECTION_MODE,
                             "generated descriptor v1 cannot encode ordered related roles",
                         ));
                     }
@@ -1478,21 +1274,21 @@ impl GeneratedDeclaredDescriptorSetV1 {
     ) -> Result<DeclaredSchema, SchemaDiagnostics> {
         if self.format != GENERATED_DECLARED_DESCRIPTOR_V1 {
             return Err(error(
-                "unsupported_generated_descriptor_format",
+                ErrorCode::UNSUPPORTED_GENERATED_DESCRIPTOR_FORMAT,
                 "generated descriptor input uses an unsupported format",
                 None,
             ));
         }
         if !matches!(self.snapshot_kind, SnapshotKind::Declared) {
             return Err(error(
-                "generated_descriptor_snapshot_not_declared",
+                ErrorCode::GENERATED_DESCRIPTOR_SNAPSHOT_NOT_DECLARED,
                 "effective or partial descriptor snapshots cannot recover direct facts",
                 None,
             ));
         }
         if !self.closed_world {
             return Err(error(
-                "generated_descriptor_snapshot_incomplete",
+                ErrorCode::GENERATED_DESCRIPTOR_SNAPSHOT_INCOMPLETE,
                 "generated descriptor input must cover its complete declared model set",
                 None,
             ));
@@ -1500,9 +1296,7 @@ impl GeneratedDeclaredDescriptorSetV1 {
         if let Some(construct) = self.unsupported_constructs.first() {
             return Err(SchemaDiagnostics::one(SchemaDiagnostic::new(
                 Diagnostic::new(
-                    DiagnosticCategory::UnsupportedCapability,
-                    DiagnosticCode::new("unsupported_generated_descriptor_construct")
-                        .expect("static generated-descriptor diagnostic code is valid"),
+                    ErrorCode::UNSUPPORTED_GENERATED_DESCRIPTOR_CONSTRUCT,
                     "generated descriptor input contains a construct outside the overlap grammar",
                 )
                 .with_detail("construct", construct.clone()),
@@ -1637,7 +1431,7 @@ impl GeneratedDeclaredDescriptorSetV2 {
     ) -> Result<DeclaredSchema, SchemaDiagnostics> {
         if self.format != GENERATED_DECLARED_DESCRIPTOR_V2 {
             return Err(error(
-                "unsupported_generated_descriptor_format",
+                ErrorCode::UNSUPPORTED_GENERATED_DESCRIPTOR_FORMAT,
                 "generated descriptor input uses an unsupported format",
                 None,
             ));
@@ -1671,7 +1465,7 @@ impl GeneratedDeclaredDescriptorSetV2 {
             .any(|(mode, distinct)| !mode.is_unordered() || *distinct)
         {
             return Err(error(
-                "non_canonical_generated_descriptor",
+                ErrorCode::NON_CANONICAL_GENERATED_DESCRIPTOR,
                 "generated descriptor v2 is reserved for ordered collection semantics",
                 None,
             ));
@@ -2137,7 +1931,7 @@ fn insert_plays(
     let source = source(document, source_len, &descriptor.source)?;
     let player = type_ids.get(&descriptor.player).cloned().ok_or_else(|| {
         error(
-            "unknown_generated_descriptor_player",
+            ErrorCode::UNKNOWN_GENERATED_DESCRIPTOR_PLAYER,
             "generated playing descriptor names an undeclared player",
             Some(source.clone()),
         )
@@ -2287,7 +2081,7 @@ fn required_type(
         .cloned()
         .ok_or_else(|| {
             error(
-                "unknown_generated_descriptor_type",
+                ErrorCode::UNKNOWN_GENERATED_DESCRIPTOR_TYPE,
                 "generated descriptor references an undeclared or wrong-kind type",
                 Some(source.clone()),
             )
@@ -2301,7 +2095,7 @@ fn source(
 ) -> Result<SourceSpan, SchemaDiagnostics> {
     if !matches!(descriptor.provenance, ProvenanceKind::Direct) {
         return Err(error(
-            "generated_descriptor_provenance_not_direct",
+            ErrorCode::GENERATED_DESCRIPTOR_PROVENANCE_NOT_DIRECT,
             "generated descriptor entries must retain direct declaration provenance",
             None,
         ));
@@ -2310,7 +2104,7 @@ fn source(
         && descriptor.byte_end > u64::try_from(source_len).unwrap_or(u64::MAX)
     {
         return Err(error(
-            "generated_descriptor_source_out_of_bounds",
+            ErrorCode::GENERATED_DESCRIPTOR_SOURCE_OUT_OF_BOUNDS,
             "generated descriptor provenance points outside its canonical document",
             None,
         ));
@@ -2339,7 +2133,7 @@ fn direct_source(
 ) -> Result<DescriptorSource, SchemaDiagnostics> {
     let source = declared.source(&fact.id()).ok_or_else(|| {
         error(
-            "generated_descriptor_missing_direct_source",
+            ErrorCode::GENERATED_DESCRIPTOR_MISSING_DIRECT_SOURCE,
             "every emitted generated descriptor fact must retain direct provenance",
             None,
         )
@@ -2529,7 +2323,7 @@ fn apply_annotation(
         Err(unsupported_fact(
             declared,
             &SchemaFact::Annotation(annotation.clone()),
-            "unsupported_generated_descriptor_annotation",
+            ErrorCode::UNSUPPORTED_GENERATED_DESCRIPTOR_ANNOTATION,
             "generated descriptor snapshots cannot encode this direct annotation subject or value",
         ))
     }
@@ -2560,16 +2354,11 @@ fn apply_doc_meta(
 fn unsupported_fact(
     declared: &DeclaredSchema,
     fact: &SchemaFact,
-    code: &'static str,
+    code: ErrorCode,
     message: &'static str,
 ) -> SchemaDiagnostics {
     one(
-        Diagnostic::new(
-            DiagnosticCategory::UnsupportedCapability,
-            DiagnosticCode::new(code)
-                .expect("static generated-descriptor diagnostic code is valid"),
-            message,
-        ),
+        Diagnostic::new(code, message),
         declared.source(&fact.id()).cloned(),
     )
 }
@@ -2578,20 +2367,8 @@ fn contract(diagnostic: Diagnostic, source: &SourceSpan) -> SchemaDiagnostics {
     one(diagnostic, Some(source.clone()))
 }
 
-fn error(
-    code: &'static str,
-    message: &'static str,
-    primary: Option<SourceSpan>,
-) -> SchemaDiagnostics {
-    one(
-        Diagnostic::new(
-            DiagnosticCategory::InvalidContract,
-            DiagnosticCode::new(code)
-                .expect("static generated-descriptor diagnostic code is valid"),
-            message,
-        ),
-        primary,
-    )
+fn error(code: ErrorCode, message: &'static str, primary: Option<SourceSpan>) -> SchemaDiagnostics {
+    one(Diagnostic::new(code, message), primary)
 }
 
 fn one(diagnostic: Diagnostic, primary: Option<SourceSpan>) -> SchemaDiagnostics {

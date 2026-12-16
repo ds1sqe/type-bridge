@@ -10,11 +10,12 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use type_bridge_contract::codec::to_canonical_json;
+use type_bridge_contract::error_code::ErrorCategory;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{FunctionId, TypeId};
 use type_bridge_contract::limits::QueryLimits;
-use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCategory, SdkDiagnosticPathSegment, SdkExecutionDiagnostic,
-};
+use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticPathSegment, SdkExecutionDiagnostic};
+use type_bridge_contract::value::ValueTypeTag;
 use type_bridge_orm::_registry::DescriptorRegistry;
 use type_bridge_orm::{
     AnswerCancellation, BindingHandle, ComparisonOp, DescriptorId, FieldHandle,
@@ -32,7 +33,7 @@ use type_bridge_orm::{
 
 #[cfg(test)]
 use crate::NodeDescriptorRegistry;
-use crate::{NodeRustDatabase, NodeRustTransactionContext};
+use crate::{NodeDatabase, NodeRustTransactionContext};
 
 pub(crate) fn napi_match_error(error: MatchError) -> napi::Error {
     napi_sdk_diagnostic(lower_match_error(&error))
@@ -43,10 +44,14 @@ pub(crate) fn napi_match_error(error: MatchError) -> napi::Error {
 pub(crate) fn napi_target_error(error: QueryTargetError) -> napi::Error {
     match error {
         QueryTargetError::Direct(error) => crate::napi_orm_error(error),
+        QueryTargetError::Commit(error) => napi_sdk_diagnostic(error.diagnostic()),
         QueryTargetError::Prepare(error) | QueryTargetError::Reply(error) => {
-            crate::query_v2_model_remote_runtime::remote_model_error(error)
+            crate::plan_model_remote_runtime::remote_model_error(error)
         }
         QueryTargetError::Interrupted(diagnostic) => napi_sdk_diagnostic(diagnostic),
+        error @ QueryTargetError::Callback(_) => napi_sdk_diagnostic(
+            error.into_diagnostic(type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Read),
+        ),
     }
 }
 
@@ -54,22 +59,22 @@ pub(crate) fn napi_target_error(error: QueryTargetError) -> napi::Error {
 /// JSON form.
 pub(crate) fn napi_sdk_diagnostic(diagnostic: SdkExecutionDiagnostic) -> napi::Error {
     let status = match diagnostic.category() {
-        SdkDiagnosticCategory::InvalidInput | SdkDiagnosticCategory::ResourceLimit => {
-            Status::InvalidArg
-        }
-        SdkDiagnosticCategory::Cancelled => Status::Cancelled,
-        _ => Status::GenericFailure,
+        ErrorCategory::InvalidInput
+        | ErrorCategory::InvalidPlan
+        | ErrorCategory::Cardinality
+        | ErrorCategory::InvalidContract
+        | ErrorCategory::ResourceLimit => Status::InvalidArg,
+        ErrorCategory::Cancelled => Status::Cancelled,
+        ErrorCategory::UnsupportedCapability
+        | ErrorCategory::StaleSchema
+        | ErrorCategory::ResultDecode
+        | ErrorCategory::Integrity
+        | ErrorCategory::Provider
+        | ErrorCategory::Transaction
+        | ErrorCategory::Internal => Status::GenericFailure,
     };
-    let reason = if let Some(failure) = diagnostic.failure() {
-        let mut host =
-            serde_json::to_value(diagnostic.host_json()).expect("canonical diagnostic encodes");
-        host["failure"] = failure.host_json();
-        serde_json::to_string(&host)
-    } else {
-        // Preserve the released host form, including its serialization order.
-        serde_json::to_string(&diagnostic.host_json())
-    }
-    .expect("the canonical SDK diagnostic form always encodes");
+    let reason =
+        serde_json::to_string(&diagnostic.error_json()).expect("the SDK error form always encodes");
     Error::new(status, reason)
 }
 
@@ -77,19 +82,14 @@ fn invalid_arg(message: impl Into<String>) -> napi::Error {
     Error::new(Status::InvalidArg, message.into())
 }
 
-fn result_decode_error(code: &'static str, _message: impl Into<String>) -> napi::Error {
-    use type_bridge_contract::sdk_diagnostic::{
-        SdkDiagnosticCode, SdkQueryDiagnosticCategory, SdkQueryDiagnosticPathKind,
-    };
+fn result_decode_error(code: ErrorCode, _message: impl Into<String>) -> napi::Error {
+    use type_bridge_contract::sdk_diagnostic::SdkQueryDiagnosticPathKind;
 
-    let diagnostic = SdkExecutionDiagnostic::query_failure(
-        SdkQueryDiagnosticCategory::ResultDecode,
-        SdkDiagnosticCode::new(code).expect("static result decode code is canonical"),
-    )
-    .try_at(SdkDiagnosticPathSegment::Query(
-        SdkQueryDiagnosticPathKind::Result,
-    ))
-    .unwrap_or_else(|_| SdkExecutionDiagnostic::internal_failure());
+    let diagnostic = SdkExecutionDiagnostic::from_code(code)
+        .try_at(SdkDiagnosticPathSegment::Query(
+            SdkQueryDiagnosticPathKind::Result,
+        ))
+        .unwrap_or_else(|_| SdkExecutionDiagnostic::internal_failure());
     napi_sdk_diagnostic(diagnostic)
 }
 
@@ -146,9 +146,10 @@ pub(crate) fn borrow_reduce_terms(
 pub(crate) fn bigint_u64(value: &BigInt, name: &str) -> Result<u64> {
     let (negative, value, lossless) = value.get_u64();
     if negative || !lossless {
-        return Err(invalid_arg(format!(
-            "{name} must be a non-negative bigint within the u64 range"
-        )));
+        return Err(crate::plan_runtime::coded_error(
+            ErrorCode::UNSIGNED_INTEGER_OUT_OF_RANGE,
+            format!("{name} must be a non-negative bigint within the u64 range"),
+        ));
     }
     Ok(value)
 }
@@ -170,8 +171,12 @@ fn u64_bigint(value: u64) -> BigInt {
 fn diagnostic(request: MatchRequest) -> Result<String> {
     let diagnostic = UnvalidatedMatchRequest::from_request(request).map_err(napi_match_error)?;
     let bytes = diagnostic.to_canonical_bytes().map_err(napi_match_error)?;
-    String::from_utf8(bytes)
-        .map_err(|_| Error::new(Status::GenericFailure, "diagnostic JSON was not UTF-8"))
+    String::from_utf8(bytes).map_err(|_| {
+        crate::plan_runtime::coded_error(
+            ErrorCode::INTERNAL_FAILURE,
+            "diagnostic JSON was not UTF-8",
+        )
+    })
 }
 
 pub(crate) fn order_handles(orders: &[Reference<NodeMatchOrderHandle>]) -> Vec<OrderHandle> {
@@ -199,8 +204,12 @@ pub(crate) fn revalidate_diagnostic(
         .map_err(napi_match_error)?;
     let canonical = unvalidated.to_canonical_bytes().map_err(napi_match_error)?;
     unvalidated.validate(registry).map_err(napi_match_error)?;
-    String::from_utf8(canonical)
-        .map_err(|_| Error::new(Status::GenericFailure, "diagnostic JSON was not UTF-8"))
+    String::from_utf8(canonical).map_err(|_| {
+        crate::plan_runtime::coded_error(
+            ErrorCode::INTERNAL_FAILURE,
+            "diagnostic JSON was not UTF-8",
+        )
+    })
 }
 
 /// Query limits one generated session validates, encodes, and executes
@@ -215,6 +224,10 @@ pub struct NodeQueryLimits {
 }
 
 impl NodeQueryLimits {
+    pub(crate) const fn from_inner(inner: QueryLimits) -> Self {
+        Self { inner }
+    }
+
     pub(crate) const fn inner(&self) -> QueryLimits {
         self.inner
     }
@@ -236,7 +249,9 @@ impl NodeQueryLimits {
         }
         QueryLimits::from_overrides(named)
             .map(|inner| Self { inner })
-            .map_err(|error| Error::new(Status::InvalidArg, error.to_string()))
+            .map_err(|error| {
+                crate::plan_runtime::coded_error(ErrorCode::QUERY_LIMITS_INVALID, error.to_string())
+            })
     }
 
     /// Return the stable names of every query limit.
@@ -299,18 +314,25 @@ impl NodeQueryExecutionResources {
         collection_members: Option<BigInt>,
         role_players: Option<BigInt>,
         statements: Option<BigInt>,
+        collect_phase_timestamps: Option<bool>,
     ) -> Result<Self> {
         let defaults = QueryExecutionResourceLimits::default();
         let dimension = |value: Option<BigInt>, default: u64, name: &str| {
             value.map_or(Ok(default), |value| bigint_u64(&value, name))
         };
-        let statements = dimension(statements, u64::from(defaults.statements), "statements")?;
+        let statements = statements
+            .map(|value| bigint_u64(&value, "statements"))
+            .transpose()?
+            .map(|value| u32::try_from(value).unwrap_or(u32::MAX));
         let inner = QueryExecutionResourceLimits {
-            timeout_milliseconds: dimension(
-                timeout_milliseconds,
-                defaults.timeout_milliseconds,
-                "timeoutMilliseconds",
-            )?,
+            collect_phase_timestamps: collect_phase_timestamps.unwrap_or(false),
+            timeout_milliseconds: match timeout_milliseconds {
+                None => defaults.timeout_milliseconds,
+                Some(value) => type_bridge_orm::QueryTimeout::from_milliseconds(bigint_u64(
+                    &value,
+                    "timeoutMilliseconds",
+                )?),
+            },
             items: dimension(items, defaults.items, "items")?,
             bytes: dimension(bytes, defaults.bytes, "bytes")?,
             graph_nodes: dimension(graph_nodes, defaults.graph_nodes, "graphNodes")?,
@@ -325,16 +347,21 @@ impl NodeQueryExecutionResources {
                 "collectionMembers",
             )?,
             role_players: dimension(role_players, defaults.role_players, "rolePlayers")?,
-            statements: u32::try_from(statements).unwrap_or(u32::MAX),
+            statements,
         }
         .validate()
         .map_err(|refusal| invalid_arg(refusal.to_string()))?;
         Ok(Self { inner })
     }
 
+    #[napi(getter, js_name = "collectPhaseTimestamps")]
+    pub fn collect_phase_timestamps(&self) -> bool {
+        self.inner.collect_phase_timestamps
+    }
+
     #[napi(getter, js_name = "timeoutMilliseconds")]
     pub fn timeout_milliseconds(&self) -> BigInt {
-        u64_bigint(self.inner.timeout_milliseconds)
+        u64_bigint(self.inner.timeout_milliseconds.milliseconds().unwrap_or(0))
     }
 
     #[napi(getter)]
@@ -368,8 +395,10 @@ impl NodeQueryExecutionResources {
     }
 
     #[napi(getter)]
-    pub fn statements(&self) -> BigInt {
-        u64_bigint(u64::from(self.inner.statements))
+    pub fn statements(&self) -> Option<BigInt> {
+        self.inner
+            .statements
+            .map(|value| u64_bigint(u64::from(value)))
     }
 }
 
@@ -474,21 +503,6 @@ impl NodeMatchSessionHandle {
         }
         Ok(())
     }
-}
-
-fn supports_projected_query_companion(installed: &InstalledRuntimeProjection) -> bool {
-    installed.projection().models().values().any(|model| {
-        model
-            .query_tokens()
-            .fields()
-            .values()
-            .any(|field| !field.multiplicity().collection_mode().is_unordered())
-            || model
-                .query_tokens()
-                .roles()
-                .values()
-                .any(|role| !role.multiplicity().collection_mode().is_unordered())
-    })
 }
 
 #[napi]
@@ -652,11 +666,7 @@ impl NodeMatchSessionHandle {
             .query(shape.inner.clone())
             .map(|inner| NodeMatchQueryHandle {
                 inner,
-                installed: self
-                    .installed
-                    .as_ref()
-                    .filter(|installed| supports_projected_query_companion(installed))
-                    .map(Arc::clone),
+                installed: self.installed.as_ref().map(Arc::clone),
                 output: Arc::clone(&shape.output),
                 lineage: Arc::new(()),
                 resources: self.resources,
@@ -919,11 +929,11 @@ impl NodeMatchFieldHandle {
     }
 
     #[napi]
-    pub fn order(&self, direction: String, missing: String) -> Result<NodeMatchOrderHandle> {
+    pub fn order(&self, direction: String) -> Result<NodeMatchOrderHandle> {
         Ok(NodeMatchOrderHandle {
             inner: self.inner.order(
                 parse_enum::<SortDirection>(&direction)?,
-                parse_enum::<MissingOrder>(&missing)?,
+                MissingOrder::Reject,
             ),
         })
     }
@@ -1079,6 +1089,11 @@ impl NodeMatchQueryHandle {
         &self.inner
     }
 
+    /// The resources this query's terminals run under, before a target's ceiling.
+    pub(crate) const fn resources(&self) -> QueryExecutionResourceLimits {
+        self.resources
+    }
+
     pub(crate) fn begin_invocation(&self) -> Result<(QueryExecutionDeadline, AnswerCancellation)> {
         self.ensure_open()?;
         let deadline = QueryExecutionDeadline::for_limits(self.resources);
@@ -1116,10 +1131,24 @@ impl NodeMatchQueryHandle {
         target.budget(self.resources, deadline)
     }
 
+    fn stage_transaction(
+        &self,
+        transaction: &crate::staged_transaction_runtime::NodeStagedTransaction,
+        validated: ValidatedMatchRequest,
+        deadline: QueryExecutionDeadline,
+        cancellation: AnswerCancellation,
+    ) -> Result<crate::staged_transaction_runtime::NodePendingPlanAnswer> {
+        transaction.stage_query(
+            validated,
+            self.inner.registry_arc(),
+            self.result_context(self.resources, deadline, cancellation),
+        )
+    }
+
     fn execute_owned(
         &self,
         env: &Env,
-        database: &NodeRustDatabase,
+        database: &NodeDatabase,
         validated: ValidatedMatchRequest,
         deadline: QueryExecutionDeadline,
         cancellation: AnswerCancellation,
@@ -1260,6 +1289,24 @@ impl NodeMatchQueryHandle {
             .map_err(crate::napi_orm_error)
     }
 
+    /// Refuse a `count(binding)` reducer that does not name the root
+    /// (`reduce_count_binding_mismatch`), before any I/O.
+    #[napi(js_name = "checkCountRoots")]
+    pub fn check_count_roots(
+        &self,
+        root: &NodeMatchBindingHandle,
+        counted: Vec<Reference<NodeMatchBindingHandle>>,
+    ) -> Result<()> {
+        self.ensure_open()?;
+        let counted = counted
+            .iter()
+            .map(|binding| &binding.inner)
+            .collect::<Vec<_>>();
+        self.inner
+            .check_count_roots(&root.inner, &counted)
+            .map_err(crate::napi_orm_error)
+    }
+
     /// Refuse group fields at `groupBy()` with the reduction terminal's
     /// diagnostic (`field_group_tuple_cap_exceeded` under `selected_slots`).
     #[napi(js_name = "checkGroupFields")]
@@ -1301,7 +1348,7 @@ impl NodeMatchQueryHandle {
     pub fn execute_fetch_rows_owned(
         &self,
         env: Env,
-        database: &NodeRustDatabase,
+        database: &NodeDatabase,
         orders: Vec<Reference<NodeMatchOrderHandle>>,
         offset: BigInt,
         limit: BigInt,
@@ -1361,7 +1408,7 @@ impl NodeMatchQueryHandle {
     pub fn execute_page_by_owned(
         &self,
         env: Env,
-        database: &NodeRustDatabase,
+        database: &NodeDatabase,
         root: &NodeMatchBindingHandle,
         orders: Vec<Reference<NodeMatchOrderHandle>>,
         offset: BigInt,
@@ -1425,7 +1472,7 @@ impl NodeMatchQueryHandle {
     pub fn execute_count_by_owned(
         &self,
         env: Env,
-        database: &NodeRustDatabase,
+        database: &NodeDatabase,
         root: &NodeMatchBindingHandle,
     ) -> Result<Object<'static>> {
         let (deadline, cancellation) = self.begin_invocation()?;
@@ -1461,7 +1508,7 @@ impl NodeMatchQueryHandle {
     pub fn execute_exists_by_owned(
         &self,
         env: Env,
-        database: &NodeRustDatabase,
+        database: &NodeDatabase,
         root: &NodeMatchBindingHandle,
     ) -> Result<Object<'static>> {
         let (deadline, cancellation) = self.begin_invocation()?;
@@ -1560,7 +1607,7 @@ impl NodeMatchQueryHandle {
     pub fn execute_reduce_by_owned(
         &self,
         env: Env,
-        database: &NodeRustDatabase,
+        database: &NodeDatabase,
         root: &NodeMatchBindingHandle,
         group: Option<&NodeMatchBindingHandle>,
         reducers: Vec<String>,
@@ -1624,7 +1671,7 @@ impl NodeMatchQueryHandle {
     pub fn execute_reduce_by_field_owned(
         &self,
         env: Env,
-        database: &NodeRustDatabase,
+        database: &NodeDatabase,
         root: &NodeMatchBindingHandle,
         group: &NodeMatchFieldHandle,
         reducers: Vec<String>,
@@ -1689,7 +1736,7 @@ impl NodeMatchQueryHandle {
     pub fn execute_reduce_by_fields_owned(
         &self,
         env: Env,
-        database: &NodeRustDatabase,
+        database: &NodeDatabase,
         root: &NodeMatchBindingHandle,
         groups: Vec<Reference<NodeMatchFieldHandle>>,
         reducers: Vec<String>,
@@ -1729,7 +1776,171 @@ impl NodeMatchQueryHandle {
             .map_err(crate::napi_orm_error)?;
         self.execute_borrowed(&env, transaction, validated, deadline, cancellation)
     }
+
+    #[napi(js_name = "stageFetchRows")]
+    pub fn stage_fetch_rows(
+        &self,
+        transaction: &crate::staged_transaction_runtime::NodeStagedTransaction,
+        orders: Vec<Reference<NodeMatchOrderHandle>>,
+        offset: BigInt,
+        limit: BigInt,
+        cardinality: String,
+    ) -> Result<crate::staged_transaction_runtime::NodePendingPlanAnswer> {
+        let (deadline, cancellation) = self.begin_invocation()?;
+        let validated = self
+            .inner
+            .validate_fetch_rows(
+                &order_handles(&orders),
+                Window {
+                    offset: bigint_u64(&offset, "offset")?,
+                    limit: bigint_u64(&limit, "limit")?,
+                },
+                parse_enum::<RowCardinality>(&cardinality)?,
+            )
+            .map_err(crate::napi_orm_error)?;
+        self.stage_transaction(transaction, validated, deadline, cancellation)
+    }
+
+    #[napi(js_name = "stagePageBy")]
+    pub fn stage_page_by(
+        &self,
+        transaction: &crate::staged_transaction_runtime::NodeStagedTransaction,
+        root: &NodeMatchBindingHandle,
+        orders: Vec<Reference<NodeMatchOrderHandle>>,
+        offset: BigInt,
+        limit: BigInt,
+        include_total: bool,
+    ) -> Result<crate::staged_transaction_runtime::NodePendingPlanAnswer> {
+        let (deadline, cancellation) = self.begin_invocation()?;
+        let validated = self
+            .inner
+            .validate_page_by(
+                &root.inner,
+                &order_handles(&orders),
+                Window {
+                    offset: bigint_u64(&offset, "offset")?,
+                    limit: bigint_u64(&limit, "limit")?,
+                },
+                include_total,
+            )
+            .map_err(crate::napi_orm_error)?;
+        self.stage_transaction(transaction, validated, deadline, cancellation)
+    }
+
+    #[napi(js_name = "stageCountBy")]
+    pub fn stage_count_by(
+        &self,
+        transaction: &crate::staged_transaction_runtime::NodeStagedTransaction,
+        root: &NodeMatchBindingHandle,
+    ) -> Result<crate::staged_transaction_runtime::NodePendingPlanAnswer> {
+        let (deadline, cancellation) = self.begin_invocation()?;
+        let validated = self
+            .inner
+            .validate_count_by(&root.inner)
+            .map_err(crate::napi_orm_error)?;
+        self.stage_transaction(transaction, validated, deadline, cancellation)
+    }
+
+    #[napi(js_name = "stageExistsBy")]
+    pub fn stage_exists_by(
+        &self,
+        transaction: &crate::staged_transaction_runtime::NodeStagedTransaction,
+        root: &NodeMatchBindingHandle,
+    ) -> Result<crate::staged_transaction_runtime::NodePendingPlanAnswer> {
+        let (deadline, cancellation) = self.begin_invocation()?;
+        let validated = self
+            .inner
+            .validate_exists_by(&root.inner)
+            .map_err(crate::napi_orm_error)?;
+        self.stage_transaction(transaction, validated, deadline, cancellation)
+    }
+
+    #[napi(js_name = "stageReduceBy")]
+    pub fn stage_reduce_by(
+        &self,
+        transaction: &crate::staged_transaction_runtime::NodeStagedTransaction,
+        root: &NodeMatchBindingHandle,
+        group: Option<&NodeMatchBindingHandle>,
+        reducers: Vec<String>,
+        inputs: Vec<Option<Reference<NodeMatchFieldHandle>>>,
+    ) -> Result<crate::staged_transaction_runtime::NodePendingPlanAnswer> {
+        let (deadline, cancellation) = self.begin_invocation()?;
+        let terms = reduce_terms(&reducers, &inputs)?;
+        let terms = borrow_reduce_terms(&terms);
+        let validated = self
+            .inner
+            .validate_reduce_by(&root.inner, group.map(|group| &group.inner), &terms)
+            .map_err(crate::napi_orm_error)?;
+        self.stage_transaction(transaction, validated, deadline, cancellation)
+    }
+
+    #[napi(js_name = "stageReduceByField")]
+    pub fn stage_reduce_by_field(
+        &self,
+        transaction: &crate::staged_transaction_runtime::NodeStagedTransaction,
+        root: &NodeMatchBindingHandle,
+        group: &NodeMatchFieldHandle,
+        reducers: Vec<String>,
+        inputs: Vec<Option<Reference<NodeMatchFieldHandle>>>,
+    ) -> Result<crate::staged_transaction_runtime::NodePendingPlanAnswer> {
+        let (deadline, cancellation) = self.begin_invocation()?;
+        let terms = reduce_terms(&reducers, &inputs)?;
+        let terms = borrow_reduce_terms(&terms);
+        let validated = self
+            .inner
+            .validate_reduce_by_field(&root.inner, &group.inner, &terms)
+            .map_err(crate::napi_orm_error)?;
+        self.stage_transaction(transaction, validated, deadline, cancellation)
+    }
+
+    #[napi(js_name = "stageReduceByFields")]
+    pub fn stage_reduce_by_fields(
+        &self,
+        transaction: &crate::staged_transaction_runtime::NodeStagedTransaction,
+        root: &NodeMatchBindingHandle,
+        groups: Vec<Reference<NodeMatchFieldHandle>>,
+        reducers: Vec<String>,
+        inputs: Vec<Option<Reference<NodeMatchFieldHandle>>>,
+    ) -> Result<crate::staged_transaction_runtime::NodePendingPlanAnswer> {
+        let (deadline, cancellation) = self.begin_invocation()?;
+        let groups = groups.iter().map(|group| &group.inner).collect::<Vec<_>>();
+        let terms = reduce_terms(&reducers, &inputs)?;
+        let terms = borrow_reduce_terms(&terms);
+        let validated = self
+            .inner
+            .validate_reduce_by_fields(&root.inner, &groups, &terms)
+            .map_err(crate::napi_orm_error)?;
+        self.stage_transaction(transaction, validated, deadline, cancellation)
+    }
 }
+
+#[allow(clippy::large_enum_variant)] // Keep immediate proofs in their existing allocation.
+enum MatchInvocation {
+    Owned {
+        request: ValidatedMatchRequest,
+        result: ValidatedMatchResult,
+    },
+    Shared {
+        request: Arc<ValidatedMatchRequest>,
+        result: Arc<ValidatedMatchResult>,
+    },
+}
+impl MatchInvocation {
+    fn request(&self) -> &ValidatedMatchRequest {
+        match self {
+            Self::Owned { request, .. } => request,
+            Self::Shared { request, .. } => request,
+        }
+    }
+    fn result(&self) -> &ValidatedMatchResult {
+        match self {
+            Self::Owned { result, .. } => result,
+            Self::Shared { result, .. } => result,
+        }
+    }
+}
+
+pub(crate) type NodeQueryProjectionCache = std::sync::OnceLock<Option<Arc<ProjectedQueryValue>>>;
 
 /// Opaque proof that Rust validated one FetchRows provider result.
 ///
@@ -1737,8 +1948,7 @@ impl NodeMatchQueryHandle {
 /// exact immutable query lineage that executed the request.
 #[napi]
 pub struct NodeValidatedMatchResultHandle {
-    inner: ValidatedMatchResult,
-    request: ValidatedMatchRequest,
+    invocation: MatchInvocation,
     registry: Arc<DescriptorRegistry>,
     projected: Option<Arc<ProjectedQueryValue>>,
     output: Arc<NodeOutputShape>,
@@ -1749,6 +1959,7 @@ pub struct NodeValidatedMatchResultHandle {
 
 /// Immutable materialization metadata retained while a remote reply is decoded.
 /// A direct target a Promise-returning terminal owns while it runs.
+#[allow(clippy::large_enum_variant)] // One per running call; boxing buys nothing.
 enum DirectTarget {
     Database(Arc<type_bridge_orm::Database>),
     Transaction(type_bridge_orm::TransactionContext),
@@ -1781,6 +1992,58 @@ pub(crate) struct NodeMatchResultContext {
 }
 
 impl NodeMatchResultContext {
+    pub(crate) fn execution_limits(&self) -> type_bridge_orm::MatchExecutionLimits {
+        type_bridge_orm::MatchExecutionLimits::from_policy(
+            self.resources,
+            self.cancellation.clone(),
+        )
+    }
+
+    pub(crate) fn attach_shared(
+        &self,
+        origin: ProjectedQueryOrigin,
+        request: Arc<ValidatedMatchRequest>,
+        result: Arc<ValidatedMatchResult>,
+        registry: Arc<DescriptorRegistry>,
+        cache: &NodeQueryProjectionCache,
+    ) -> Result<NodeValidatedMatchResultHandle> {
+        let deadline = QueryExecutionDeadline::for_limits(self.resources);
+        if cache.get().is_none() {
+            let projected = self
+                .installed
+                .as_ref()
+                .map(|installed| {
+                    origin
+                        .materialize_borrowed_with_budget(
+                            installed,
+                            &registry,
+                            &request,
+                            &result,
+                            self.resources.projected(),
+                            &self.cancellation,
+                            Some(deadline),
+                        )
+                        .map(|(value, _)| Arc::new(value))
+                })
+                .transpose()
+                .map_err(napi_sdk_diagnostic)?;
+            let _ = cache.set(projected);
+        }
+        let projected = cache
+            .get()
+            .expect("successful query materialization")
+            .clone();
+        Ok(NodeValidatedMatchResultHandle {
+            invocation: MatchInvocation::Shared { request, result },
+            registry,
+            projected,
+            output: Arc::clone(&self.output),
+            lineage: Arc::clone(&self.lineage),
+            deadline,
+            cancellation: self.cancellation.clone(),
+        })
+    }
+
     pub(crate) fn attach(
         self,
         request: ValidatedMatchRequest,
@@ -1847,8 +2110,7 @@ fn validated_result_handle(
         })
         .transpose()?;
     Ok(NodeValidatedMatchResultHandle {
-        inner: result,
-        request,
+        invocation: MatchInvocation::Owned { request, result },
         registry,
         projected,
         output,
@@ -1866,12 +2128,13 @@ impl NodeValidatedMatchResultHandle {
         if !Arc::ptr_eq(&self.lineage, &query.lineage) || !Arc::ptr_eq(&self.output, &query.output)
         {
             return Err(result_decode_error(
-                "result_query_mismatch",
+                ErrorCode::RESULT_QUERY_MISMATCH,
                 "validated result belongs to a different immutable query lineage",
             ));
         }
-        self.inner
-            .for_request(&self.request)
+        self.invocation
+            .result()
+            .for_request(self.invocation.request())
             .map_err(napi_match_error)
     }
 
@@ -1879,7 +2142,7 @@ impl NodeValidatedMatchResultHandle {
         match self.result(query)? {
             MatchResult::Rows { rows } => Ok(rows),
             _ => Err(result_decode_error(
-                "result_operation_mismatch",
+                ErrorCode::RESULT_OPERATION_MISMATCH,
                 "validated result is not a FetchRows result",
             )),
         }
@@ -1897,7 +2160,7 @@ impl NodeValidatedMatchResultHandle {
                 ..
             } => Ok((entries, *window, *total)),
             _ => Err(result_decode_error(
-                "result_operation_mismatch",
+                ErrorCode::RESULT_OPERATION_MISMATCH,
                 "validated result is not a PageBy result",
             )),
         }
@@ -1913,7 +2176,7 @@ impl NodeValidatedMatchResultHandle {
             .get(entry_index as usize)
             .ok_or_else(|| {
                 result_decode_error(
-                    "result_page_entry_out_of_bounds",
+                    ErrorCode::RESULT_PAGE_ENTRY_OUT_OF_BOUNDS,
                     "entry index is outside the validated page result",
                 )
             })
@@ -1931,7 +2194,7 @@ impl NodeValidatedMatchResultHandle {
             .copied()
             .ok_or_else(|| {
                 result_decode_error(
-                    "result_output_slot_out_of_bounds",
+                    ErrorCode::RESULT_OUTPUT_SLOT_OUT_OF_BOUNDS,
                     "slot index is outside the native output shape",
                 )
             })
@@ -1950,7 +2213,7 @@ impl NodeValidatedMatchResultHandle {
         };
         if actual != expected {
             return Err(result_decode_error(
-                "result_slot_kind_mismatch",
+                ErrorCode::RESULT_SLOT_KIND_MISMATCH,
                 "validated result slot kind differs from its native output selection",
             ));
         }
@@ -1964,7 +2227,7 @@ impl NodeValidatedMatchResultHandle {
     ) -> Result<&'a type_bridge_orm::MatchRow> {
         self.rows(query)?.get(row_index as usize).ok_or_else(|| {
             result_decode_error(
-                "result_row_out_of_bounds",
+                ErrorCode::RESULT_ROW_OUT_OF_BOUNDS,
                 "row index is outside the validated result",
             )
         })
@@ -1976,7 +2239,7 @@ impl NodeValidatedMatchResultHandle {
             | MatchResult::FieldReduction { rows, .. }
             | MatchResult::FieldTupleReduction { rows, .. } => Ok(rows),
             _ => Err(result_decode_error(
-                "result_operation_mismatch",
+                ErrorCode::RESULT_OPERATION_MISMATCH,
                 "validated result is not a ReduceBy result",
             )),
         }
@@ -1991,7 +2254,7 @@ impl NodeValidatedMatchResultHandle {
             .get(row_index as usize)
             .ok_or_else(|| {
                 result_decode_error(
-                    "result_reduction_row_out_of_bounds",
+                    ErrorCode::RESULT_REDUCTION_ROW_OUT_OF_BOUNDS,
                     "row index is outside the validated reduction result",
                 )
             })
@@ -2008,7 +2271,7 @@ impl NodeValidatedMatchResultHandle {
             .get(value_index as usize)
             .ok_or_else(|| {
                 result_decode_error(
-                    "result_reduction_value_out_of_bounds",
+                    ErrorCode::RESULT_REDUCTION_VALUE_OUT_OF_BOUNDS,
                     "value index is outside the validated reduction row",
                 )
             })
@@ -2102,7 +2365,7 @@ impl NodeValidatedMatchResultHandle {
 
 fn projected_companion_mismatch() -> napi::Error {
     result_decode_error(
-        "result_projected_companion_mismatch",
+        ErrorCode::RESULT_PROJECTED_COMPANION_MISMATCH,
         "projected companion differs from its validated result path",
     )
 }
@@ -2114,7 +2377,7 @@ impl NodeValidatedMatchResultHandle {
         self.result(query)?;
         u32::try_from(self.output.slots().len()).map_err(|_| {
             result_decode_error(
-                "result_slot_count_overflow",
+                ErrorCode::RESULT_SLOT_COUNT_OVERFLOW,
                 "validated output slot count cannot be represented by the Node binding",
             )
         })
@@ -2133,7 +2396,7 @@ impl NodeValidatedMatchResultHandle {
     pub fn row_count(&self, query: &NodeMatchQueryHandle) -> Result<u32> {
         u32::try_from(self.rows(query)?.len()).map_err(|_| {
             result_decode_error(
-                "result_row_count_overflow",
+                ErrorCode::RESULT_ROW_COUNT_OVERFLOW,
                 "validated row count cannot be represented by the Node binding",
             )
         })
@@ -2145,13 +2408,13 @@ impl NodeValidatedMatchResultHandle {
         let expected = self.output.slots().len();
         if slots.len() != expected {
             return Err(result_decode_error(
-                "result_slot_count_mismatch",
+                ErrorCode::RESULT_SLOT_COUNT_MISMATCH,
                 "validated row slot count differs from its native output shape",
             ));
         }
         u32::try_from(slots.len()).map_err(|_| {
             result_decode_error(
-                "result_slot_count_overflow",
+                ErrorCode::RESULT_SLOT_COUNT_OVERFLOW,
                 "validated slot count cannot be represented by the Node binding",
             )
         })
@@ -2176,7 +2439,7 @@ impl NodeValidatedMatchResultHandle {
             .get(slot_index as usize)
             .ok_or_else(|| {
                 result_decode_error(
-                    "result_slot_out_of_bounds",
+                    ErrorCode::RESULT_SLOT_OUT_OF_BOUNDS,
                     "slot index is outside the validated row",
                 )
             })?;
@@ -2187,7 +2450,7 @@ impl NodeValidatedMatchResultHandle {
                 inner: NodeValidatedThing::Selected(thing.clone()),
             }),
             SlotValue::Many(_) => Err(result_decode_error(
-                "collection_in_fetch_rows_result",
+                ErrorCode::COLLECTION_IN_FETCH_ROWS_RESULT,
                 "FetchRows materialization cannot consume a collected slot",
             )),
         }
@@ -2197,7 +2460,7 @@ impl NodeValidatedMatchResultHandle {
     pub fn page_entry_count(&self, query: &NodeMatchQueryHandle) -> Result<u32> {
         u32::try_from(self.page(query)?.0.len()).map_err(|_| {
             result_decode_error(
-                "result_page_entry_count_overflow",
+                ErrorCode::RESULT_PAGE_ENTRY_COUNT_OVERFLOW,
                 "validated page entry count cannot be represented by the Node binding",
             )
         })
@@ -2208,13 +2471,13 @@ impl NodeValidatedMatchResultHandle {
         let slots = self.page_entry(query, entry_index)?.slots();
         if slots.len() != self.output.slots().len() {
             return Err(result_decode_error(
-                "result_slot_count_mismatch",
+                ErrorCode::RESULT_SLOT_COUNT_MISMATCH,
                 "validated page row slot count differs from its native output shape",
             ));
         }
         u32::try_from(slots.len()).map_err(|_| {
             result_decode_error(
-                "result_slot_count_overflow",
+                ErrorCode::RESULT_SLOT_COUNT_OVERFLOW,
                 "validated page slot count cannot be represented by the Node binding",
             )
         })
@@ -2233,7 +2496,7 @@ impl NodeValidatedMatchResultHandle {
             .get(slot_index as usize)
             .ok_or_else(|| {
                 result_decode_error(
-                    "result_slot_out_of_bounds",
+                    ErrorCode::RESULT_SLOT_OUT_OF_BOUNDS,
                     "slot index is outside the validated page row",
                 )
             })?;
@@ -2244,7 +2507,7 @@ impl NodeValidatedMatchResultHandle {
         };
         u32::try_from(count).map_err(|_| {
             result_decode_error(
-                "result_slot_value_count_overflow",
+                ErrorCode::RESULT_SLOT_VALUE_COUNT_OVERFLOW,
                 "validated page slot value count cannot be represented by the Node binding",
             )
         })
@@ -2264,7 +2527,7 @@ impl NodeValidatedMatchResultHandle {
             .get(slot_index as usize)
             .ok_or_else(|| {
                 result_decode_error(
-                    "result_slot_out_of_bounds",
+                    ErrorCode::RESULT_SLOT_OUT_OF_BOUNDS,
                     "slot index is outside the validated page row",
                 )
             })?;
@@ -2273,13 +2536,13 @@ impl NodeValidatedMatchResultHandle {
             SlotValue::One(thing) if value_index == 0 => thing,
             SlotValue::One(_) => {
                 return Err(result_decode_error(
-                    "result_slot_value_out_of_bounds",
+                    ErrorCode::RESULT_SLOT_VALUE_OUT_OF_BOUNDS,
                     "singular page slot accepts only value index zero",
                 ));
             }
             SlotValue::Many(things) => things.get(value_index as usize).ok_or_else(|| {
                 result_decode_error(
-                    "result_slot_value_out_of_bounds",
+                    ErrorCode::RESULT_SLOT_VALUE_OUT_OF_BOUNDS,
                     "value index is outside the validated collected slot",
                 )
             })?,
@@ -2316,7 +2579,7 @@ impl NodeValidatedMatchResultHandle {
         match self.result(query)? {
             MatchResult::Count { value, .. } => Ok(u64_bigint(*value)),
             _ => Err(result_decode_error(
-                "result_operation_mismatch",
+                ErrorCode::RESULT_OPERATION_MISMATCH,
                 "validated result is not a CountBy result",
             )),
         }
@@ -2327,7 +2590,7 @@ impl NodeValidatedMatchResultHandle {
         match self.result(query)? {
             MatchResult::Exists { value, .. } => Ok(*value),
             _ => Err(result_decode_error(
-                "result_operation_mismatch",
+                ErrorCode::RESULT_OPERATION_MISMATCH,
                 "validated result is not an ExistsBy result",
             )),
         }
@@ -2337,7 +2600,7 @@ impl NodeValidatedMatchResultHandle {
     pub fn reduction_row_count(&self, query: &NodeMatchQueryHandle) -> Result<u32> {
         u32::try_from(self.reduction(query)?.len()).map_err(|_| {
             result_decode_error(
-                "result_reduction_row_count_overflow",
+                ErrorCode::RESULT_REDUCTION_ROW_COUNT_OVERFLOW,
                 "validated reduction row count cannot be represented by the Node binding",
             )
         })
@@ -2351,7 +2614,7 @@ impl NodeValidatedMatchResultHandle {
     ) -> Result<u32> {
         u32::try_from(self.reduction_row(query, row_index)?.values().len()).map_err(|_| {
             result_decode_error(
-                "result_reduction_value_count_overflow",
+                ErrorCode::RESULT_REDUCTION_VALUE_COUNT_OVERFLOW,
                 "validated reduction value count cannot be represented by the Node binding",
             )
         })
@@ -2381,7 +2644,7 @@ impl NodeValidatedMatchResultHandle {
         match self.reduced_value(query, row_index, value_index)? {
             ReducedValue::Count(value) => Ok(u64_bigint(*value)),
             _ => Err(result_decode_error(
-                "result_reduction_value_kind_mismatch",
+                ErrorCode::RESULT_REDUCTION_VALUE_KIND_MISMATCH,
                 "validated reduction value is not a count",
             )),
         }
@@ -2397,7 +2660,7 @@ impl NodeValidatedMatchResultHandle {
         match self.reduced_value(query, row_index, value_index)? {
             ReducedValue::Long(value) => Ok(value.map(BigInt::from)),
             _ => Err(result_decode_error(
-                "result_reduction_value_kind_mismatch",
+                ErrorCode::RESULT_REDUCTION_VALUE_KIND_MISMATCH,
                 "validated reduction value is not an integer-domain result",
             )),
         }
@@ -2413,7 +2676,7 @@ impl NodeValidatedMatchResultHandle {
         match self.reduced_value(query, row_index, value_index)? {
             ReducedValue::Double(value) => Ok(*value),
             _ => Err(result_decode_error(
-                "result_reduction_value_kind_mismatch",
+                ErrorCode::RESULT_REDUCTION_VALUE_KIND_MISMATCH,
                 "validated reduction value is not a double-domain result",
             )),
         }
@@ -2430,7 +2693,7 @@ impl NodeValidatedMatchResultHandle {
             .group()
             .ok_or_else(|| {
                 result_decode_error(
-                    "result_reduction_ungrouped",
+                    ErrorCode::RESULT_REDUCTION_UNGROUPED,
                     "ungrouped reduction row carries no group evidence",
                 )
             })?;
@@ -2451,29 +2714,16 @@ impl NodeValidatedMatchResultHandle {
             .field_group()
             .ok_or_else(|| {
                 result_decode_error(
-                    "result_reduction_not_field_grouped",
+                    ErrorCode::RESULT_REDUCTION_NOT_FIELD_GROUPED,
                     "reduction row carries no field group evidence",
                 )
             })?;
-        let (value_type, value) = match value {
-            type_bridge_orm::AttributeValue::String(value) => ("string", json!(value)),
-            type_bridge_orm::AttributeValue::Long(value) => ("long", json!(value.to_string())),
-            type_bridge_orm::AttributeValue::Double(value) => ("double", json!(value)),
-            type_bridge_orm::AttributeValue::Boolean(value) => ("boolean", json!(value)),
-            type_bridge_orm::AttributeValue::Date(value) => ("date", json!(value)),
-            type_bridge_orm::AttributeValue::DateTime(value) => ("datetime", json!(value)),
-            type_bridge_orm::AttributeValue::DateTimeTZ(value) => ("datetime_tz", json!(value)),
-            type_bridge_orm::AttributeValue::Decimal(value) => ("decimal", json!(value)),
-            type_bridge_orm::AttributeValue::Duration(value) => ("duration", json!(value)),
-        };
-        serde_json::to_string(&json!({ "valueType": value_type, "value": value })).map_err(
-            |error| {
-                result_decode_error(
-                    "result_reduction_group_encoding_failed",
-                    format!("field group value could not be encoded: {error}"),
-                )
-            },
-        )
+        serde_json::to_string(&group_value_json(value)).map_err(|error| {
+            result_decode_error(
+                ErrorCode::RESULT_REDUCTION_GROUP_ENCODING_FAILED,
+                format!("field group value could not be encoded: {error}"),
+            )
+        })
     }
 
     #[napi(js_name = "reductionGroupValuesJson")]
@@ -2487,38 +2737,44 @@ impl NodeValidatedMatchResultHandle {
             .field_groups()
             .ok_or_else(|| {
                 result_decode_error(
-                    "result_reduction_not_tuple_field_grouped",
+                    ErrorCode::RESULT_REDUCTION_NOT_TUPLE_FIELD_GROUPED,
                     "reduction row carries no tuple field group evidence",
                 )
             })?;
-        let encoded = values
-            .iter()
-            .map(|value| {
-                let (value_type, value) = match value {
-                    type_bridge_orm::AttributeValue::String(value) => ("string", json!(value)),
-                    type_bridge_orm::AttributeValue::Long(value) => {
-                        ("long", json!(value.to_string()))
-                    }
-                    type_bridge_orm::AttributeValue::Double(value) => ("double", json!(value)),
-                    type_bridge_orm::AttributeValue::Boolean(value) => ("boolean", json!(value)),
-                    type_bridge_orm::AttributeValue::Date(value) => ("date", json!(value)),
-                    type_bridge_orm::AttributeValue::DateTime(value) => ("datetime", json!(value)),
-                    type_bridge_orm::AttributeValue::DateTimeTZ(value) => {
-                        ("datetime_tz", json!(value))
-                    }
-                    type_bridge_orm::AttributeValue::Decimal(value) => ("decimal", json!(value)),
-                    type_bridge_orm::AttributeValue::Duration(value) => ("duration", json!(value)),
-                };
-                json!({ "valueType": value_type, "value": value })
-            })
-            .collect::<Vec<_>>();
+        let encoded = values.iter().map(group_value_json).collect::<Vec<_>>();
         serde_json::to_string(&encoded).map_err(|error| {
             result_decode_error(
-                "result_reduction_group_encoding_failed",
+                ErrorCode::RESULT_REDUCTION_GROUP_ENCODING_FAILED,
                 format!("tuple field group values could not be encoded: {error}"),
             )
         })
     }
+}
+
+/// A field group's value as the generated runtime's scalar wire, its value
+/// type spelled as the generated attribute model spells it.
+fn group_value_json(value: &type_bridge_orm::AttributeValue) -> Value {
+    use type_bridge_orm::AttributeValue;
+    let (value_type, value) = match value {
+        AttributeValue::String(value) => ("string".into(), json!(value)),
+        AttributeValue::Long(value) => ("long".into(), json!(value.to_string())),
+        AttributeValue::Double(value) => ("double".into(), json!(value)),
+        AttributeValue::Boolean(value) => ("boolean".into(), json!(value)),
+        AttributeValue::Date(value) => ("date".into(), json!(value)),
+        AttributeValue::DateTime(value) => ("datetime".into(), json!(value)),
+        AttributeValue::DateTimeTZ(value) => ("datetime_tz".into(), json!(value)),
+        AttributeValue::Decimal(value) => ("decimal".into(), json!(value)),
+        AttributeValue::Duration(value) => ("duration".into(), json!(value)),
+        AttributeValue::Vector(value) => (
+            // A stored vector has 1 to 65535 elements, so its length fits.
+            ValueTypeTag::Vector {
+                length: u16::try_from(value.len()).unwrap_or(u16::MAX),
+            }
+            .as_str(),
+            crate::vector_json(value),
+        ),
+    };
+    json!({ "valueType": value_type, "value": value })
 }
 
 #[derive(Debug)]
@@ -2655,7 +2911,7 @@ impl NodeValidatedThingHandle {
             .collect();
         serde_json::to_string(&values).map(Some).map_err(|error| {
             result_decode_error(
-                "attribute_materialization_failed",
+                ErrorCode::ATTRIBUTE_MATERIALIZATION_FAILED,
                 format!("validated attribute values could not be encoded: {error}"),
             )
         })
@@ -2685,7 +2941,7 @@ impl NodeValidatedThingHandle {
             .map_or(0, |role| role.players().len());
         u32::try_from(count).map_err(|_| {
             result_decode_error(
-                "role_player_count_overflow",
+                ErrorCode::ROLE_PLAYER_COUNT_OVERFLOW,
                 "validated role-player count cannot be represented by the Node binding",
             )
         })
@@ -2705,7 +2961,7 @@ impl NodeValidatedThingHandle {
             .and_then(|role| role.players().get(player_index as usize))
             .ok_or_else(|| {
                 result_decode_error(
-                    "role_player_out_of_bounds",
+                    ErrorCode::ROLE_PLAYER_OUT_OF_BOUNDS,
                     "role-player index is outside the validated relation result",
                 )
             })?;
@@ -2728,23 +2984,21 @@ mod tests {
 
     use super::*;
     use sha2::{Digest, Sha256};
-    use tokio::sync::Notify;
     use type_bridge_contract::fingerprint::SemanticProfileId;
     use type_bridge_contract::projection::{BindingTarget, ProjectionConfig};
-    use type_bridge_contract::query_plan::query_plan_v2_capability_vocabulary;
+    use type_bridge_contract::query_plan::query_plan_capability_vocabulary;
     use type_bridge_contract::query_remote::{RemoteCapabilities, RemoteExecutorBinding};
-    use type_bridge_contract::query_remote_v2::query_remote_v2_required_capabilities;
+
     use type_bridge_contract::schema::{DocumentId, encode_declared_schema};
     use type_bridge_orm::ProxyQueryConnection;
-    use type_bridge_orm::query_v2_prepared::QueryAuthority;
-    use type_bridge_orm::query_v2_remote::RemoteReplySigningKey;
+    use type_bridge_orm::plan_authority::QueryAuthority;
+    use type_bridge_orm::remote_signing::RemoteReplySigningKey;
     use type_bridge_orm::session::backend::{
         AnswerCancellation, BoundedAnswerLimits, BoundedAnswerReader, BoxFuture, DriverBackend,
         QueryResult, TransactionOps, TxType,
     };
     use type_bridge_orm::{
-        CapabilitySet, Database, MatchExecutionLimits, OrmError, ProjectedCreate,
-        ProjectedCrudExecutor,
+        CapabilitySet, Database, OrmError, ProjectedCreate, ProjectedCrudExecutor,
     };
     use type_bridge_schema::{SchemaDocumentSet, normalize_documents, project, resolve};
     use type_bridge_schema_codegen::TypeScriptEmitter;
@@ -2866,9 +3120,9 @@ plays:
         }
     }
 
+    /// A provider whose transaction never opens; it counts the attempts.
     struct BlockingOpenBackend {
         opens: Arc<AtomicUsize>,
-        opened: Arc<Notify>,
     }
 
     impl DriverBackend for BlockingOpenBackend {
@@ -2882,7 +3136,6 @@ plays:
             _tx_type: TxType,
         ) -> BoxFuture<'_, std::result::Result<Box<dyn TransactionOps>, OrmError>> {
             self.opens.fetch_add(1, Ordering::SeqCst);
-            self.opened.notify_one();
             Box::pin(std::future::pending())
         }
 
@@ -2951,14 +3204,16 @@ plays:
             "producer": {
                 "id": "node.native_direct_cancellation",
                 "sources": [
+                    source_identity(root, "type-bridge-core/crates/node/src/lib.rs"),
                     source_identity(
                         root,
                         "type-bridge-core/crates/node/src/match_runtime.rs",
                     ),
                     source_identity(
                         root,
-                        "type-bridge-core/crates/orm/src/match_request/selected_result_executor.rs",
+                        "type-bridge-core/crates/node/src/staged_transaction_runtime.rs",
                     ),
+                    source_identity(root, "type-bridge-core/crates/node/typescript/index.ts"),
                 ],
             },
             "results": [{
@@ -3043,13 +3298,17 @@ plays:
     }
 
     fn ordered_query_projection() -> Arc<InstalledRuntimeProjection> {
+        query_projection(ORDERED_QUERY_SCHEMA)
+    }
+
+    fn query_projection(schema: &str) -> Arc<InstalledRuntimeProjection> {
         let documents = SchemaDocumentSet::parse([(
             DocumentId::new("node-ordered-query.yaml").unwrap(),
-            ORDERED_QUERY_SCHEMA,
+            schema,
         )])
         .unwrap();
         let declared = normalize_documents(&documents).unwrap();
-        let profile = SemanticProfileId::new("typedb-3.12.1/v1").unwrap();
+        let profile = SemanticProfileId::new("typedb-3.13.6/v1").unwrap();
         let resolved = resolve(&declared, &profile).unwrap();
         let emitter = TypeScriptEmitter::new();
         let projection = project(
@@ -3078,6 +3337,29 @@ plays:
                 .unwrap()
                 .with_schema_authority(&authority),
         )
+    }
+
+    #[test]
+    fn unordered_generated_queries_retain_the_projected_materializer() {
+        let schema = ORDERED_QUERY_SCHEMA.replace("        ordered: true\n", "");
+        let installed = query_projection(&schema);
+        let registry = Arc::new(installed.match_registry().unwrap());
+        let session = NodeMatchSessionHandle::from_installed(
+            Arc::clone(&installed),
+            registry,
+            QueryExecutionResourceLimits::default(),
+            AnswerCancellation::default(),
+            QueryLimits::CANONICAL,
+        );
+        let person = session.inner.exact("person").unwrap();
+        let shape = NodeMatchShapeHandle {
+            inner: session.inner.positional([person.one()]).unwrap(),
+            output: Arc::new(NodeOutputShape::Positional {
+                slots: vec![NodeOutputSlotKind::One],
+            }),
+        };
+        let query = session.query(&shape).unwrap();
+        assert!(Arc::ptr_eq(query.installed.as_ref().unwrap(), &installed));
     }
 
     fn projected_query_database(
@@ -3139,23 +3421,9 @@ plays:
     }
 
     fn projected_query_responses(iid: &str) -> Vec<QueryResult> {
-        vec![
-            QueryResult::Rows(vec![serde_json::json!({
-                "bindings": [{"binding": 0, "concept_id": iid}],
-                "satisfied_role_edges": [],
-            })]),
-            QueryResult::Documents(vec![serde_json::json!({
-                "binding": 0,
-                "concept_id": iid,
-                "concrete_type": "person",
-                "kind": "entity",
-                "attributes": [
-                    {"field": "identifier", "value_type": "string", "values": ["ada"]},
-                    {"field": "tag", "value_type": "string", "values": ["engineer"]},
-                ],
-                "roles": [],
-            })]),
-        ]
+        vec![QueryResult::Documents(vec![
+            serde_json::json!({"_iid":iid,"_type":"person","attributes":{"identifier":"ada","tag":["engineer"]}}),
+        ])]
     }
 
     fn projected_membership_create(
@@ -3179,6 +3447,31 @@ plays:
     }
 
     #[test]
+    fn execution_timeline_detail_is_preserved() {
+        let timeline: type_bridge_contract::execution_timeline::ExecutionTimeline =
+            serde_json::from_value(serde_json::json!({
+                "anchor_unix_milliseconds": 1000,
+                "stamps": [
+                    {"phase": "fired", "offset_milliseconds": 0},
+                    {"phase": "failed", "offset_milliseconds": 5, "failing_phase": "fired"}
+                ]
+            }))
+            .unwrap();
+        let diagnostic = type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic::internal_failure()
+            .try_with_detail(
+                type_bridge_contract::sdk_diagnostic::SdkDiagnosticName::new("execution_timeline").unwrap(),
+                type_bridge_contract::sdk_diagnostic::SdkDiagnosticDetailValue::ExecutionTimeline(timeline.clone()),
+            ).unwrap();
+        let expected = serde_json::to_value(diagnostic.host_json()).unwrap();
+        let error = crate::napi_orm_error(OrmError::ExecutionDiagnostic(Box::new(diagnostic)));
+        let actual: serde_json::Value = serde_json::from_str(&error.reason).unwrap();
+        assert_eq!(
+            actual["details"]["execution_timeline"],
+            expected["details"]["execution_timeline"]
+        );
+    }
+
+    #[test]
     fn opaque_wrapper_types_are_send_and_sync() {
         assert_send_sync::<NodeMatchSessionHandle>();
         assert_send_sync::<NodeMatchBindingHandle>();
@@ -3191,6 +3484,75 @@ plays:
         assert_send_sync::<NodeMatchQueryHandle>();
         assert_send_sync::<NodeValidatedMatchResultHandle>();
         assert_send_sync::<NodeValidatedThingHandle>();
+    }
+
+    #[tokio::test]
+    async fn staged_query_projection_retries_after_cancellation() {
+        let (query, registry) = projected_query();
+        let (database, events) = projected_query_database(projected_query_responses("0xa1"));
+        let request = Arc::new(projected_rows_request(&query));
+        let mut transaction = database.transaction(Default::default());
+        let pending = transaction
+            .stage_shared_match_with_limits(&registry, Arc::clone(&request), Default::default())
+            .unwrap();
+        transaction.commit().await.unwrap();
+        let proof = pending.get().unwrap();
+        let mut context = query.result_context(
+            QueryExecutionResourceLimits {
+                timeout_milliseconds: type_bridge_orm::QueryTimeout::from_milliseconds(0),
+                ..Default::default()
+            },
+            QueryExecutionDeadline::expired(),
+            AnswerCancellation::default(),
+        );
+        context.cancellation.cancel();
+        let cache = NodeQueryProjectionCache::new();
+        let failure = context
+            .attach_shared(
+                ProjectedQueryOrigin::for_database(&database),
+                Arc::clone(&request),
+                Arc::clone(&proof),
+                Arc::clone(&registry),
+                &cache,
+            )
+            .err()
+            .unwrap();
+        assert!(failure.reason.contains("provider_cancelled"));
+        assert!(cache.get().is_none());
+        context.cancellation = AnswerCancellation::default();
+        let result = context
+            .attach_shared(
+                ProjectedQueryOrigin::for_database(&database),
+                Arc::clone(&request),
+                Arc::clone(&proof),
+                Arc::clone(&registry),
+                &cache,
+            )
+            .unwrap();
+        assert!(cache.get().is_some());
+        assert_eq!(
+            result
+                .slot_thing(&query, 0, 0)
+                .unwrap()
+                .projected
+                .unwrap()
+                .iid(),
+            "0xa1"
+        );
+        let again = context
+            .attach_shared(
+                ProjectedQueryOrigin::for_database(&database),
+                request,
+                proof,
+                registry,
+                &cache,
+            )
+            .unwrap();
+        assert!(Arc::ptr_eq(
+            result.projected.as_ref().unwrap(),
+            again.projected.as_ref().unwrap()
+        ));
+        assert_eq!(events.queries.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]
@@ -3325,7 +3687,7 @@ plays:
         assert_eq!(foreign_events.rollbacks.load(Ordering::SeqCst), 0);
 
         assert_eq!(events.opens.load(Ordering::SeqCst), 3);
-        assert_eq!(events.queries.load(Ordering::SeqCst), 6);
+        assert_eq!(events.queries.load(Ordering::SeqCst), 3);
         assert_eq!(events.commits.load(Ordering::SeqCst), 0);
         assert_eq!(events.rollbacks.load(Ordering::SeqCst), 0);
         transaction.close().await.unwrap();
@@ -3398,7 +3760,7 @@ plays:
         let error = match query
             .result_context(
                 QueryExecutionResourceLimits::default(),
-                QueryExecutionDeadline::from_timeout_milliseconds(0),
+                QueryExecutionDeadline::expired(),
                 AnswerCancellation::default(),
             )
             .attach(request, inner, registry)
@@ -3410,7 +3772,7 @@ plays:
         assert_eq!(payload["code"], "transaction_deadline_exceeded");
 
         assert_eq!(events.opens.load(Ordering::SeqCst), 3);
-        assert_eq!(events.queries.load(Ordering::SeqCst), 6);
+        assert_eq!(events.queries.load(Ordering::SeqCst), 3);
     }
 
     /// A proxy connection to the ordered-query schema whose ceiling is
@@ -3425,13 +3787,10 @@ plays:
         let authority = QueryAuthority::from_declared_bytes(
             &declared,
             "node-ordered-query",
-            "typedb-3.12.1/v1",
+            "typedb-3.13.6/v1",
         )
         .unwrap();
-        let mut capabilities = query_plan_v2_capability_vocabulary();
-        for capability in query_remote_v2_required_capabilities(true) {
-            capabilities.insert(capability);
-        }
+        let capabilities = query_plan_capability_vocabulary();
         let advertisement = RemoteCapabilities::new(
             capabilities,
             RemoteExecutorBinding::new("node-ceiling-test", "epoch-00000000001").unwrap(),
@@ -3452,7 +3811,7 @@ plays:
             ..QueryExecutionResourceLimits::default()
         };
         let ceiling = QueryExecutionResourceLimits {
-            timeout_milliseconds: 5_000,
+            timeout_milliseconds: type_bridge_orm::QueryTimeout::from_milliseconds(5_000),
             items: 0,
             ..QueryExecutionResourceLimits::default()
         };
@@ -3463,7 +3822,7 @@ plays:
             query.terminal_budget(&QueryTarget::Proxy(&connection), session_deadline);
         assert_eq!(resources, query.resources.constrained_by(ceiling));
         assert_eq!(resources.items, 0);
-        assert_eq!(resources.timeout_milliseconds, 5_000);
+        assert_eq!(resources.timeout_milliseconds.milliseconds(), Some(5_000));
         assert!(deadline.instant() < session_deadline.instant());
 
         // Hydration shares the constrained policy: the session's raised item
@@ -3491,6 +3850,103 @@ plays:
         assert_eq!(deadline.instant(), session_deadline.instant());
     }
 
+    /// The explain twin of a borrowed terminal refuses what its terminal
+    /// refuses on that transaction, with the same code.
+    async fn explained_and_executed_codes(
+        query: &NodeMatchQueryHandle,
+        registry: &Arc<DescriptorRegistry>,
+        context: &type_bridge_orm::TransactionContext,
+    ) -> (String, String) {
+        let runtime = Arc::new(ProviderRuntimeOwner::new().unwrap());
+        let target = crate::plan_model_remote_runtime::match_explain_borrowed(
+            &crate::NodeRustTransactionContext::from_borrowed(context.clone(), runtime),
+        );
+        let code = |error: napi::Error| {
+            serde_json::from_str::<Value>(&error.reason).unwrap()["code"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let explained = target
+            .explain(query, || Ok(projected_rows_request(query)))
+            .unwrap_err();
+        let executed = QueryTarget::Transaction(context)
+            .execute(
+                registry,
+                projected_rows_request(query),
+                query.resources,
+                &AnswerCancellation::default(),
+                QueryExecutionDeadline::for_limits(query.resources),
+            )
+            .await
+            .map(|_| ())
+            .unwrap_err();
+        (code(explained), code(napi_target_error(executed)))
+    }
+
+    #[tokio::test]
+    async fn borrowed_explain_refuses_a_write_transaction_like_its_terminal() {
+        let (query, registry) = projected_query();
+        let (database, _events) = projected_query_database(projected_query_responses("0xa1"));
+        let context = database
+            .transaction_context(type_bridge_orm::session::backend::TxType::Write)
+            .await
+            .unwrap();
+        let (explained, executed) = explained_and_executed_codes(&query, &registry, &context).await;
+        assert_eq!(explained, "borrowed_target_not_read_only");
+        assert_eq!(executed, explained);
+    }
+
+    #[tokio::test]
+    async fn borrowed_explain_refuses_a_closed_transaction_like_its_terminal() {
+        let (query, registry) = projected_query();
+        let (database, events) = projected_query_database(projected_query_responses("0xa1"));
+        let context = database
+            .transaction_context(type_bridge_orm::session::backend::TxType::Read)
+            .await
+            .unwrap();
+        context.close().await.unwrap();
+        let (explained, executed) = explained_and_executed_codes(&query, &registry, &context).await;
+        assert_eq!(explained, "provider_statement_failed");
+        assert_eq!(executed, explained);
+        assert_eq!(events.queries.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn explain_refuses_a_cancelled_session_on_entry_like_its_terminal() {
+        let (query, _registry) = projected_query();
+        let (database, events) = projected_query_database(projected_query_responses("0xa1"));
+        let context = database
+            .transaction_context(type_bridge_orm::session::backend::TxType::Read)
+            .await
+            .unwrap();
+        let runtime = Arc::new(ProviderRuntimeOwner::new().unwrap());
+        let target = crate::plan_model_remote_runtime::match_explain_borrowed(
+            &crate::NodeRustTransactionContext::from_borrowed(context, runtime),
+        );
+        target
+            .explain(&query, || Ok(projected_rows_request(&query)))
+            .unwrap();
+        query.cancellation.cancel();
+        let code = |error: napi::Error| {
+            serde_json::from_str::<Value>(&error.reason).unwrap()["code"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        // Every terminal starts with begin_invocation; its twin refuses the same
+        // way, before validating its arguments.
+        let executed = code(query.begin_invocation().map(|_| ()).unwrap_err());
+        let explained = code(
+            target
+                .explain(&query, || panic!("arguments are validated after entry"))
+                .unwrap_err(),
+        );
+        assert_eq!(explained, "provider_cancelled");
+        assert_eq!(executed, explained);
+        assert_eq!(events.queries.load(Ordering::SeqCst), 0);
+    }
+
     #[test]
     fn every_terminal_runs_through_the_shared_query_target() {
         let production = |source: &'static str| {
@@ -3506,9 +3962,9 @@ plays:
         assert!(direct.contains("proxy_connection_runtime::settle("));
         assert!(!direct.contains("execute_match_with_limits"));
         assert!(!direct.contains("direct_with_deadline"));
-        let remote = production(include_str!("query_v2_model_remote_runtime.rs"));
+        let remote = production(include_str!("plan_model_remote_runtime.rs"));
         assert!(remote.contains("ProxyQueryConnection::finish("));
-        assert!(!remote.contains("prepare_remote_model_query_v2_with_budget"));
+        assert!(!remote.contains("prepare_remote_model_query_with_budget"));
         assert!(!remote.contains("claim_reply_with_cancellation"));
         let proxy = production(include_str!("proxy_connection_runtime.rs"));
         assert!(proxy.contains("QueryTarget::Proxy(&connection)"));
@@ -3550,6 +4006,28 @@ plays:
     }
 
     #[test]
+    fn reviewed_codes_raise_their_category_status() {
+        for (code, status) in [
+            (ErrorCode::REACHABLE_DEPTH_LIMIT, Status::InvalidArg),
+            (
+                ErrorCode::QUERY_STAGE_HYDRATION_ANSWER,
+                Status::GenericFailure,
+            ),
+            (ErrorCode::UNKNOWN_CONCRETE_TYPE, Status::GenericFailure),
+            (
+                ErrorCode::SCHEMA_LOWERING_REQUIRES_ASSERTION,
+                Status::InvalidArg,
+            ),
+        ] {
+            assert_eq!(
+                napi_sdk_diagnostic(SdkExecutionDiagnostic::from_code(code)).status,
+                status,
+                "{code}"
+            );
+        }
+    }
+
+    #[test]
     fn match_errors_are_structured_without_display_parsing() {
         let registry = NodeDescriptorRegistry::new();
         let session = NodeMatchSessionHandle::new(&registry);
@@ -3564,7 +4042,7 @@ plays:
         assert_eq!(payload["code"], "unknown_descriptor");
         assert_eq!(
             payload["message"],
-            "The typed query plan does not satisfy the generated query contract"
+            type_bridge_contract::error_code::ErrorCode::UNKNOWN_DESCRIPTOR.message()
         );
         assert!(!error.reason.contains("missing"));
         assert!(payload["path"].is_array());
@@ -3588,20 +4066,24 @@ plays:
             wide(type_bridge_orm::DEFAULT_DIRECT_QUERY_COLLECTION_MEMBERS + 1),
             wide(type_bridge_orm::DEFAULT_DIRECT_QUERY_ROLE_PLAYERS + 1),
             wide(u64::from(type_bridge_orm::DEFAULT_DIRECT_QUERY_STATEMENTS)),
+            None,
         )
         .unwrap();
         let default = QueryExecutionResourceLimits::default();
         assert_eq!(
             resources.inner(),
             QueryExecutionResourceLimits {
-                timeout_milliseconds: default.timeout_milliseconds + 1,
+                collect_phase_timestamps: false,
+                timeout_milliseconds: type_bridge_orm::QueryTimeout::from_milliseconds(
+                    default.timeout_milliseconds.milliseconds().unwrap() + 1
+                ),
                 items: default.items + 1,
                 bytes: default.bytes + 1,
                 graph_nodes: default.graph_nodes + 1,
                 attribute_values: default.attribute_values + 1,
                 collection_members: default.collection_members + 1,
                 role_players: default.role_players + 1,
-                statements: default.statements,
+                statements: Some(type_bridge_orm::DEFAULT_DIRECT_QUERY_STATEMENTS),
             },
             "a raised dimension keeps what the caller asked for"
         );
@@ -3615,12 +4097,12 @@ plays:
                 None,
                 None,
                 wide(statements),
+                None,
             )
             .map(|_| ())
             .map_err(|error| error.reason.clone())
         };
-        let refused = with(type_bridge_orm::MAX_QUERY_TIMEOUT_MILLISECONDS + 1, 3).unwrap_err();
-        assert!(refused.contains("timeout_milliseconds"), "{refused}");
+        assert!(with(86_400_001, 3).is_ok());
         let refused = with(1, u64::from(type_bridge_orm::MAX_QUERY_STATEMENTS) + 1).unwrap_err();
         assert!(refused.contains("statements"), "{refused}");
 
@@ -3634,11 +4116,15 @@ plays:
             zero(),
             zero(),
             zero(),
+            None,
         )
         .unwrap();
         assert_eq!(
             resources.inner(),
-            QueryExecutionResourceLimits::tightened(0, 0, 0, 0, 0, 0, 0, 0)
+            QueryExecutionResourceLimits {
+                timeout_milliseconds: type_bridge_orm::QueryTimeout::NONE,
+                ..QueryExecutionResourceLimits::tightened(0, 0, 0, 0, 0, 0, 0, 0)
+            }
         );
     }
 
@@ -3696,6 +4182,32 @@ plays:
                 .reason
                 .contains("query_resource_closed")
         );
+    }
+
+    #[test]
+    fn orm_execution_diagnostic_keeps_commit_category_details_and_owned_message() {
+        use type_bridge_contract::sdk_diagnostic::SdkCommitFailureOutcome;
+        for outcome in [
+            SdkCommitFailureOutcome::DefinitelyAborted,
+            SdkCommitFailureOutcome::Unknown,
+        ] {
+            let diagnostic = type_bridge_orm::lower_classified_commit_error(
+                type_bridge_orm::ClassifiedCommitError::Driver {
+                    certainty: if outcome == SdkCommitFailureOutcome::DefinitelyAborted {
+                        type_bridge_orm::CommitFailureCertainty::DefinitelyAborted
+                    } else {
+                        type_bridge_orm::CommitFailureCertainty::Unknown
+                    },
+                    message: "SECRET_SENTINEL".into(),
+                },
+            );
+            let expected = serde_json::to_value(diagnostic.error_json()).unwrap();
+            let error = crate::napi_orm_error(OrmError::ExecutionDiagnostic(Box::new(diagnostic)));
+            let actual: Value = serde_json::from_str(&error.reason).unwrap();
+            assert_eq!(actual, expected);
+            assert_eq!(actual["category"], "transaction");
+            assert!(!error.reason.contains("SECRET_SENTINEL"));
+        }
     }
 
     #[test]
@@ -3811,14 +4323,7 @@ plays:
                 "comparison_operator.unknown",
                 name.compare_field("equals".into(), &name).err(),
             ),
-            (
-                "sort_direction.unknown",
-                name.order("desc".into(), "reject".into()).err(),
-            ),
-            (
-                "missing_order.unknown",
-                name.order("ascending".into(), "none".into()).err(),
-            ),
+            ("sort_direction.unknown", name.order("desc".into()).err()),
             (
                 "row_cardinality.unknown",
                 query
@@ -3879,7 +4384,7 @@ plays:
         let order = person
             .field("name".into())
             .unwrap()
-            .order("ascending".into(), "reject".into())
+            .order("ascending".into())
             .unwrap();
         let request = filtered
             .inner
@@ -3937,8 +4442,10 @@ plays:
         executor.push(type_bridge_orm::RecordingMatchResponse::EmptyRows);
         let inner = executor.execute(&validated).unwrap();
         let result = NodeValidatedMatchResultHandle {
-            inner,
-            request: validated,
+            invocation: MatchInvocation::Owned {
+                request: validated,
+                result: inner,
+            },
             registry: query.inner.registry_arc(),
             projected: None,
             output: Arc::clone(&query.output),
@@ -3973,7 +4480,7 @@ plays:
         let order = person
             .field("name".into())
             .unwrap()
-            .order("ascending".into(), "reject".into())
+            .order("ascending".into())
             .unwrap();
 
         let page_request = query
@@ -3993,8 +4500,10 @@ plays:
         page_executor.push(type_bridge_orm::RecordingMatchResponse::EmptyPage { total: Some(0) });
         let page_inner = page_executor.execute(&page_request).unwrap();
         let page = NodeValidatedMatchResultHandle {
-            inner: page_inner,
-            request: page_request,
+            invocation: MatchInvocation::Owned {
+                request: page_request,
+                result: page_inner,
+            },
             registry: query.inner.registry_arc(),
             projected: None,
             output: Arc::clone(&query.output),
@@ -4027,8 +4536,10 @@ plays:
         count_executor.push(type_bridge_orm::RecordingMatchResponse::Count(u64::MAX));
         let count_inner = count_executor.execute(&count_request).unwrap();
         let count = NodeValidatedMatchResultHandle {
-            inner: count_inner,
-            request: count_request,
+            invocation: MatchInvocation::Owned {
+                request: count_request,
+                result: count_inner,
+            },
             registry: query.inner.registry_arc(),
             projected: None,
             output: Arc::clone(&query.output),
@@ -4047,8 +4558,10 @@ plays:
         exists_executor.push(type_bridge_orm::RecordingMatchResponse::Exists(true));
         let exists_inner = exists_executor.execute(&exists_request).unwrap();
         let exists = NodeValidatedMatchResultHandle {
-            inner: exists_inner,
-            request: exists_request,
+            invocation: MatchInvocation::Owned {
+                request: exists_request,
+                result: exists_inner,
+            },
             registry: query.inner.registry_arc(),
             projected: None,
             output: Arc::clone(&query.output),
@@ -4065,8 +4578,10 @@ plays:
         token_executor.push(type_bridge_orm::RecordingMatchResponse::Count(1));
         let inner = token_executor.execute(&original_request).unwrap();
         let mismatched = NodeValidatedMatchResultHandle {
-            inner,
-            request: foreign_request,
+            invocation: MatchInvocation::Owned {
+                request: foreign_request,
+                result: inner,
+            },
             registry: query.inner.registry_arc(),
             projected: None,
             output: Arc::clone(&query.output),
@@ -4164,8 +4679,10 @@ plays:
         ]));
         let inner = executor.execute(&validated).unwrap();
         let result = NodeValidatedMatchResultHandle {
-            inner,
-            request: validated,
+            invocation: MatchInvocation::Owned {
+                request: validated,
+                result: inner,
+            },
             registry: query.inner.registry_arc(),
             projected: None,
             output: Arc::clone(&query.output),
@@ -4253,8 +4770,10 @@ plays:
         executor.push(type_bridge_orm::RecordingMatchResponse::EmptyGroupedReduction);
         let inner = executor.execute(&validated).unwrap();
         let result = NodeValidatedMatchResultHandle {
-            inner,
-            request: validated,
+            invocation: MatchInvocation::Owned {
+                request: validated,
+                result: inner,
+            },
             registry: query.inner.registry_arc(),
             projected: None,
             output: Arc::clone(&query.output),
@@ -4269,93 +4788,98 @@ plays:
         assert_eq!(payload["code"], "result_reduction_row_out_of_bounds");
     }
 
+    /// Read a COUNT of items as `database.withCancellation(token).read(...)`
+    /// does: the token goes to the staged transaction the read opens, and its
+    /// commit runs the read. Answers the refusal's category and code.
+    fn read_with_cancellation(
+        opens: &Arc<AtomicUsize>,
+        token: &NodeQueryCancellation,
+    ) -> (Value, Value) {
+        use type_bridge_contract::id::{TypeId, TypeKind};
+        use type_bridge_contract::query_steps::Thing;
+
+        use crate::purchase_plan::{PROFILE, SCOPE, keyed_source};
+        let documents = SchemaDocumentSet::parse([(
+            DocumentId::new("purchase.yaml").unwrap(),
+            keyed_source().as_str(),
+        )])
+        .unwrap();
+        let declared = encode_declared_schema(&normalize_documents(&documents).unwrap()).unwrap();
+        let authority = QueryAuthority::from_declared_bytes(&declared, SCOPE, PROFILE).unwrap();
+        let items = Thing::exact(TypeId::new(TypeKind::Entity, "item").unwrap());
+        let count = crate::step_runtime::NodeStepProgram::without_models(
+            type_bridge_orm::step_program::StepProgram::without_models(
+                &authority,
+                items.step().count().record().unwrap(),
+            )
+            .unwrap(),
+        );
+        let database = crate::NodeDatabase {
+            db: Arc::new(Database::with_backend(
+                Box::new(BlockingOpenBackend {
+                    opens: Arc::clone(opens),
+                }),
+                "test",
+            )),
+            runtime: Arc::new(ProviderRuntimeOwner::new().unwrap()),
+            managed_scope_id: None,
+        };
+        let transaction = database
+            .staged_transaction(Some("read".into()), None, None, Some(token))
+            .unwrap();
+        count.stage(&transaction).unwrap();
+        let refused = database
+            .runtime
+            .block_on(transaction.commit_work())
+            .unwrap_err();
+        let payload: Value = serde_json::from_str(&refused.reason).unwrap();
+        (payload["category"].clone(), payload["code"].clone())
+    }
+
     #[test]
     fn node_direct_cancellation_fragment_is_measured_from_owned_execution() {
-        let registry = registry().shared_registry();
-        let session = SessionHandle::new(Arc::clone(&registry));
-        let person = session.exact("person").unwrap();
-        let shape = session.positional([person.one()]).unwrap();
-        let validated = session
-            .query(shape)
-            .unwrap()
-            .validate_count_by(&person)
-            .unwrap();
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-
+        // Cancelled before the read: its commit refuses to open, and the
+        // provider is never asked for a transaction.
         let pre_dispatch_opens = Arc::new(AtomicUsize::new(0));
-        let pre_dispatch_database = Database::with_backend(
-            Box::new(BlockingOpenBackend {
-                opens: Arc::clone(&pre_dispatch_opens),
-                opened: Arc::new(Notify::new()),
-            }),
-            "test",
-        );
-        let pre_dispatch_cancellation = AnswerCancellation::default();
-        pre_dispatch_cancellation.cancel();
-        let pre_dispatch_error = runtime
-            .block_on(pre_dispatch_database.execute_match_with_limits(
-                &registry,
-                &validated,
-                MatchExecutionLimits::tightened(
-                    u64::MAX,
-                    u64::MAX,
-                    Duration::from_secs(30),
-                    pre_dispatch_cancellation,
-                ),
-            ))
-            .unwrap_err();
-        assert_eq!(pre_dispatch_opens.load(Ordering::SeqCst), 0);
-        let pre_dispatch_payload: Value =
-            serde_json::from_str(&crate::napi_orm_error(pre_dispatch_error).reason).unwrap();
+        let pre_dispatch = NodeQueryCancellation::new();
+        pre_dispatch.cancel();
+        let (pre_dispatch_category, pre_dispatch_code) =
+            read_with_cancellation(&pre_dispatch_opens, &pre_dispatch);
 
+        // Cancelled while the provider is opening the transaction, which
+        // never finishes on its own: the cancellation wakes the read.
         let in_flight_opens = Arc::new(AtomicUsize::new(0));
-        let in_flight_opened = Arc::new(Notify::new());
-        let in_flight_database = Database::with_backend(
-            Box::new(BlockingOpenBackend {
-                opens: Arc::clone(&in_flight_opens),
-                opened: Arc::clone(&in_flight_opened),
-            }),
-            "test",
-        );
-        let in_flight_cancellation = AnswerCancellation::default();
-        let in_flight_limits = MatchExecutionLimits::tightened(
-            u64::MAX,
-            u64::MAX,
-            Duration::from_secs(30),
-            in_flight_cancellation.clone(),
-        );
-        let in_flight_error = runtime.block_on(async {
-            let opened = in_flight_opened.notified();
-            tokio::pin!(opened);
-            let execution = in_flight_database.execute_match_with_limits(
-                &registry,
-                &validated,
-                in_flight_limits,
-            );
-            tokio::pin!(execution);
-            tokio::select! {
-                () = &mut opened => {}
-                result = &mut execution => panic!("blocked provider returned before cancellation: {result:?}"),
+        let in_flight = NodeQueryCancellation::new();
+        let canceller = std::thread::spawn({
+            let opens = Arc::clone(&in_flight_opens);
+            let token = in_flight.inner();
+            move || {
+                let start = Instant::now();
+                while opens.load(Ordering::SeqCst) == 0 {
+                    assert!(
+                        start.elapsed() < Duration::from_secs(10),
+                        "the read never opened"
+                    );
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                token.cancel();
             }
-            assert_eq!(in_flight_opens.load(Ordering::SeqCst), 1);
-            in_flight_cancellation.cancel();
-            tokio::time::timeout(Duration::from_secs(1), execution)
-                .await
-                .expect("cancellation did not wake the in-flight provider await")
-                .unwrap_err()
         });
-        let in_flight_payload: Value =
-            serde_json::from_str(&crate::napi_orm_error(in_flight_error).reason).unwrap();
+        let (in_flight_category, in_flight_code) =
+            read_with_cancellation(&in_flight_opens, &in_flight);
+        canceller.join().unwrap();
+
         let observation = json!({
             "in_flight": {
-                "category": in_flight_payload["sdk_category"],
-                "code": in_flight_payload["code"],
+                "category": in_flight_category,
+                "code": in_flight_code,
                 "partial_result": false,
-                "provider_await_woken": true,
+                "provider_await_woken": in_flight_opens.load(Ordering::SeqCst) == 1
+                    && in_flight_code == "provider_cancelled",
             },
             "pre_dispatch": {
-                "category": pre_dispatch_payload["sdk_category"],
-                "code": pre_dispatch_payload["code"],
+                "category": pre_dispatch_category,
+                "code": pre_dispatch_code,
                 "partial_result": false,
                 "provider_calls": pre_dispatch_opens.load(Ordering::SeqCst),
             },

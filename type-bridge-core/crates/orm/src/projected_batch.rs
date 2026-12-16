@@ -4,12 +4,13 @@ use std::cmp::Ordering;
 #[cfg(test)]
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{TypeId, TypeKind, is_canonical_thing_iid};
 use type_bridge_contract::limits::MAX_CANONICAL_COLLECTION_LEN;
 use type_bridge_contract::projection::ModelProjection;
 use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCode, SdkDiagnosticDetailValue, SdkDiagnosticMessage, SdkDiagnosticName,
-    SdkDiagnosticPathSegment, SdkExecutionDiagnostic,
+    SdkDiagnosticDetailValue, SdkDiagnosticMessage, SdkDiagnosticName, SdkDiagnosticPathSegment,
+    SdkExecutionDiagnostic,
 };
 use type_bridge_contract::value::CanonicalValue;
 
@@ -158,6 +159,7 @@ pub struct ProjectedBatch {
     rows: Vec<NormalizedProjectedBatchRow>,
     measure: ProjectedBatchResourceMeasure,
     resource_ceiling: QueryExecutionResourceLimits,
+    single_write: bool,
 }
 
 #[derive(Debug)]
@@ -196,7 +198,7 @@ impl ProjectedBatchBudgetState {
 
         let next_row_count = self.row_count.checked_add(1).ok_or_else(|| {
             saturated_limit_failure(limit_failure(
-                "batch_item_limit",
+                ErrorCode::BATCH_ITEM_LIMIT,
                 "items",
                 u64::MAX,
                 control.map_or(DEFAULT_DIRECT_QUERY_ITEMS, |control| control.limits.items),
@@ -224,11 +226,7 @@ impl ProjectedBatchBudgetState {
             control,
         )?;
         next_measure.items = item_count;
-        next_measure.statements = statement_forecast(
-            self.operation,
-            next_measure.role_players > 0,
-            next_row_count,
-        );
+        next_measure.statements = statement_forecast(next_row_count);
         check_control(control)?;
         validate_limits(next_measure, limits)?;
 
@@ -391,7 +389,7 @@ impl ProjectedBatchConstructionControl {
         rows: &mut Vec<ProjectedBatchRow>,
     ) -> Result<ProjectedBatch, SdkExecutionDiagnostic> {
         self.validate_finalization_input(installed, rows)?;
-        ProjectedBatch::try_finalize_internal(
+        ProjectedBatch::try_finalize_internal::<false>(
             installed,
             self.state.model.clone(),
             self.state.operation,
@@ -409,7 +407,7 @@ impl ProjectedBatchConstructionControl {
         probe: ProjectedBatchReservationProbe,
     ) -> Result<ProjectedBatch, SdkExecutionDiagnostic> {
         self.validate_finalization_input(installed, rows)?;
-        ProjectedBatch::try_finalize_internal(
+        ProjectedBatch::try_finalize_internal::<false>(
             installed,
             self.state.model.clone(),
             self.state.operation,
@@ -465,8 +463,8 @@ impl ProjectedBatch {
     #[must_use]
     pub fn binding_allocation_failure() -> SdkExecutionDiagnostic {
         append_path(
-            SdkExecutionDiagnostic::resource_limit(
-                sdk_code("projected_batch_allocation_exhausted"),
+            SdkExecutionDiagnostic::new(
+                ErrorCode::PROJECTED_BATCH_ALLOCATION_EXHAUSTED,
                 sdk_message("The projected batch binding could not reserve bounded row storage"),
             ),
             [SdkDiagnosticPathSegment::Argument(name("rows"))],
@@ -560,10 +558,50 @@ impl ProjectedBatch {
         control: Option<&ProjectedBatchInvocationControl>,
         probe: ProjectedBatchReservationProbe,
     ) -> Result<Self, SdkExecutionDiagnostic> {
-        Self::try_finalize_internal(installed, model, operation, &mut rows, control, probe)
+        Self::try_finalize_internal::<false>(installed, model, operation, &mut rows, control, probe)
     }
 
-    fn try_finalize_internal(
+    /// Validate an exact public single-delete invocation, preserving its plan form.
+    #[doc(hidden)]
+    pub fn try_single_delete(
+        installed: &InstalledRuntimeProjection,
+        model: TypeId,
+        iid: String,
+        control: &ProjectedBatchInvocationControl,
+    ) -> Result<Self, SdkExecutionDiagnostic> {
+        Self::try_single_write(
+            installed,
+            model,
+            ProjectedBatchOperation::Delete,
+            ProjectedBatchRow::Delete { iid },
+            control,
+        )
+    }
+
+    pub(crate) fn try_single_write(
+        installed: &InstalledRuntimeProjection,
+        model: TypeId,
+        operation: ProjectedBatchOperation,
+        row: ProjectedBatchRow,
+        control: &ProjectedBatchInvocationControl,
+    ) -> Result<Self, SdkExecutionDiagnostic> {
+        let mut rows = reserved(
+            1,
+            ProjectedBatchReservationSite::Rows,
+            ProjectedBatchReservationProbe::default(),
+        )?;
+        rows.push(row);
+        Self::try_finalize_internal::<true>(
+            installed,
+            model,
+            operation,
+            &mut rows,
+            Some(control),
+            ProjectedBatchReservationProbe::default(),
+        )
+    }
+
+    fn try_finalize_internal<const SINGLE_WRITE: bool>(
         installed: &InstalledRuntimeProjection,
         model: TypeId,
         operation: ProjectedBatchOperation,
@@ -584,6 +622,7 @@ impl ProjectedBatch {
                 rows: Vec::new(),
                 measure: ProjectedBatchResourceMeasure::default(),
                 resource_ceiling,
+                single_write: SINGLE_WRITE,
             });
         }
         check_control(control)?;
@@ -642,7 +681,11 @@ impl ProjectedBatch {
         check_control(control)?;
         reject_duplicate_keys(projected_model, rows, &mut key_rows)?;
         measure.items = item_count;
-        measure.statements = statement_forecast(operation, measure.role_players > 0, row_count);
+        measure.statements = if SINGLE_WRITE {
+            1
+        } else {
+            statement_forecast(row_count)
+        };
         check_control(control)?;
         validate_limits(measure, resource_ceiling)?;
 
@@ -662,7 +705,12 @@ impl ProjectedBatch {
             rows: normalized,
             measure,
             resource_ceiling,
+            single_write: SINGLE_WRITE,
         })
+    }
+
+    pub(crate) const fn is_single_write(&self) -> bool {
+        self.single_write
     }
 
     /// Return the exact projected model identity.
@@ -757,6 +805,34 @@ impl ProjectedBatchInvocationControl {
             #[cfg(test)]
             reference_checks_until_cancel: AtomicUsize::new(usize::MAX),
         }
+    }
+
+    pub(crate) fn from_parts(
+        limits: QueryExecutionResourceLimits,
+        deadline: QueryExecutionDeadline,
+        cancellation: AnswerCancellation,
+    ) -> Self {
+        Self {
+            limits,
+            deadline,
+            cancellation,
+            #[cfg(test)]
+            reference_checks_until_cancel: AtomicUsize::new(usize::MAX),
+        }
+    }
+
+    /// Transfer an invocation to another shared executor without restarting its
+    /// deadline or cloning its cancellation owner.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn into_parts(
+        self,
+    ) -> (
+        QueryExecutionResourceLimits,
+        QueryExecutionDeadline,
+        AnswerCancellation,
+    ) {
+        (self.limits, self.deadline, self.cancellation)
     }
 
     /// Return the absolute deadline captured at terminal entry.
@@ -855,6 +931,17 @@ impl<'batch> PreparedProjectedBatchInvocation<'batch> {
         Ok(prepared)
     }
 
+    // A canonical cut changes dispatch without restarting the captured control.
+    pub(crate) fn into_control(self) -> ProjectedBatchInvocationControl {
+        ProjectedBatchInvocationControl {
+            limits: self.limits,
+            deadline: self.deadline,
+            cancellation: self.cancellation,
+            #[cfg(test)]
+            reference_checks_until_cancel: AtomicUsize::new(usize::MAX),
+        }
+    }
+
     /// Return the immutable batch.
     #[must_use]
     pub const fn batch(&self) -> &'batch ProjectedBatch {
@@ -891,14 +978,98 @@ impl<'batch> PreparedProjectedBatchInvocation<'batch> {
     }
 }
 
+fn charge_create(
+    model: &ModelProjection,
+    measure: &mut ProjectedBatchResourceMeasure,
+    create: &ProjectedCreate,
+    ordinal: usize,
+    control: Option<&ProjectedBatchInvocationControl>,
+) -> Result<(), SdkExecutionDiagnostic> {
+    measure.bytes = add(
+        measure.bytes,
+        usize_u64(create.resource_measure().bytes(), "bytes", ordinal)?,
+        "bytes",
+        ordinal,
+    )?;
+    for field in model.create().fields() {
+        if let Some(control) = control {
+            control.check()?;
+        }
+        let values = &create.fields()[field.token()];
+        let count = usize_u64(values.len(), "attribute_values", ordinal)?;
+        measure.attribute_values =
+            add(measure.attribute_values, count, "attribute_values", ordinal)?;
+        measure.collection_members = add(
+            measure.collection_members,
+            count,
+            "collection_members",
+            ordinal,
+        )?;
+    }
+    for role_id in model.create().roles().keys() {
+        if let Some(control) = control {
+            control.check()?;
+        }
+        let references = &create.roles()[role_id];
+        let count = usize_u64(references.len(), "role_players", ordinal)?;
+        measure.graph_nodes = add(measure.graph_nodes, count, "graph_nodes", ordinal)?;
+        measure.role_players = add(measure.role_players, count, "role_players", ordinal)?;
+        measure.collection_members = add(
+            measure.collection_members,
+            count,
+            "collection_members",
+            ordinal,
+        )?;
+        for reference in references {
+            if let Some(control) = control {
+                control.check_reference()?;
+            }
+            let key_count = usize_u64(reference.keys().len(), "attribute_values", ordinal)?;
+            measure.attribute_values = add(
+                measure.attribute_values,
+                key_count,
+                "attribute_values",
+                ordinal,
+            )?;
+            measure.collection_members = add(
+                measure.collection_members,
+                key_count,
+                "collection_members",
+                ordinal,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_filtered_replacement(
+    installed: &InstalledRuntimeProjection,
+    model: &TypeId,
+    create: &ProjectedCreate,
+    control: &ProjectedBatchInvocationControl,
+) -> Result<(), SdkExecutionDiagnostic> {
+    control.check()?;
+    let projected = require_batch_model(installed, model, ProjectedBatchOperation::Update)?;
+    validate_create_input(installed, model, ProjectedBatchOperation::Update, 0, create)?;
+    let mut measure = ProjectedBatchResourceMeasure {
+        items: 1,
+        graph_nodes: 1,
+        statements: 1,
+        ..Default::default()
+    };
+    charge_create(projected, &mut measure, create, 0, Some(control))?;
+    validate_limits(measure, control.limits)?;
+    control.check()
+}
+
 fn require_batch_model<'a>(
     installed: &'a InstalledRuntimeProjection,
     type_id: &TypeId,
     operation: ProjectedBatchOperation,
 ) -> Result<&'a ModelProjection, SdkExecutionDiagnostic> {
     if !matches!(type_id.kind(), TypeKind::Entity | TypeKind::Relation) {
-        return Err(invalid(
-            "wrong_model_kind",
+        return Err(diagnostic_at(
+            ErrorCode::WRONG_MODEL_KIND,
             "Projected batches require an entity or relation model",
             type_path(type_id),
         ));
@@ -908,32 +1079,23 @@ fn require_batch_model<'a>(
         .models()
         .get(type_id)
         .ok_or_else(|| {
-            invalid(
-                "model_not_projected",
+            diagnostic_at(
+                ErrorCode::MODEL_NOT_PROJECTED,
                 "The batch model is absent from the installed runtime projection",
                 type_path(type_id),
             )
         })?;
     if model.declaration().is_abstract() || !model.declaration().is_constructible() {
-        return Err(invalid(
-            "model_not_constructible",
+        return Err(diagnostic_at(
+            ErrorCode::MODEL_NOT_CONSTRUCTIBLE,
             "Projected batches require a concrete constructible model",
             type_path(type_id),
         ));
     }
     if !matches!(operation, ProjectedBatchOperation::Delete) && !model.create().enabled() {
-        return Err(invalid(
-            "model_not_creatable",
+        return Err(diagnostic_at(
+            ErrorCode::MODEL_NOT_CREATABLE,
             "The projected batch operation requires an enabled create facet",
-            type_path(type_id),
-        ));
-    }
-    if matches!(operation, ProjectedBatchOperation::Put)
-        && model.reference_read().key_fields().is_empty()
-    {
-        return Err(invalid(
-            "put_requires_projected_key",
-            "Projected put requires an effective reference key",
             type_path(type_id),
         ));
     }
@@ -961,47 +1123,58 @@ fn validate_row(
         )
     );
     if !form_matches {
-        return Err(invalid(
-            "batch_row_operation_mismatch",
+        return Err(diagnostic_at(
+            ErrorCode::BATCH_ROW_OPERATION_MISMATCH,
             "The batch row form does not match its operation",
             row_path(ordinal),
         ));
     }
     if let Some(create) = row_create(row) {
-        create
-            .validate_for(installed)
-            .map_err(|error| prefix_row(error, ordinal))?;
-        if create.type_id() != model {
-            return Err(invalid(
-                "batch_row_model_mismatch",
-                "The batch row belongs to a different exact model",
-                {
-                    let mut path = row_path(ordinal);
-                    path.push(SdkDiagnosticPathSegment::Type(create.type_id().clone()));
-                    path
-                },
-            ));
-        }
-        if model.kind() == TypeKind::Relation
-            && !matches!(operation, ProjectedBatchOperation::Delete)
-            && create.roles().values().all(Vec::is_empty)
-        {
-            let mut path = row_path(ordinal);
-            path.push(SdkDiagnosticPathSegment::Type(model.clone()));
-            return Err(invalid(
-                "relation_requires_role_player",
-                "Projected relation writes require at least one final role player",
-                path,
-            ));
-        }
+        validate_create_input(installed, model, operation, ordinal, create)?;
     }
     if let Some(iid) = row_iid(row)
         && !is_canonical_thing_iid(iid)
     {
-        return Err(invalid(
-            "noncanonical_iid",
+        return Err(diagnostic_at(
+            ErrorCode::NONCANONICAL_IID,
             "The batch target IID is not canonical TypeDB identity text",
             iid_path(ordinal),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_create_input(
+    installed: &InstalledRuntimeProjection,
+    model: &TypeId,
+    operation: ProjectedBatchOperation,
+    ordinal: usize,
+    create: &ProjectedCreate,
+) -> Result<(), SdkExecutionDiagnostic> {
+    create
+        .validate_for(installed)
+        .map_err(|error| prefix_row(error, ordinal))?;
+    if create.type_id() != model {
+        return Err(diagnostic_at(
+            ErrorCode::BATCH_ROW_MODEL_MISMATCH,
+            "The batch row belongs to a different exact model",
+            {
+                let mut path = row_path(ordinal);
+                path.push(SdkDiagnosticPathSegment::Type(create.type_id().clone()));
+                path
+            },
+        ));
+    }
+    if model.kind() == TypeKind::Relation
+        && !matches!(operation, ProjectedBatchOperation::Delete)
+        && create.roles().values().all(Vec::is_empty)
+    {
+        let mut path = row_path(ordinal);
+        path.push(SdkDiagnosticPathSegment::Type(model.clone()));
+        return Err(diagnostic_at(
+            ErrorCode::RELATION_REQUIRES_ROLE_PLAYER,
+            "Projected relation writes require at least one final role player",
+            path,
         ));
     }
     Ok(())
@@ -1016,60 +1189,7 @@ fn charge_row(
 ) -> Result<(), SdkExecutionDiagnostic> {
     measure.graph_nodes = add(measure.graph_nodes, 1, "graph_nodes", ordinal)?;
     if let Some(create) = row_create(row) {
-        measure.bytes = add(
-            measure.bytes,
-            usize_u64(create.resource_measure().bytes(), "bytes", ordinal)?,
-            "bytes",
-            ordinal,
-        )?;
-        for field in model.create().fields() {
-            if let Some(control) = control {
-                control.check()?;
-            }
-            let values = &create.fields()[field.token()];
-            let count = usize_u64(values.len(), "attribute_values", ordinal)?;
-            measure.attribute_values =
-                add(measure.attribute_values, count, "attribute_values", ordinal)?;
-            measure.collection_members = add(
-                measure.collection_members,
-                count,
-                "collection_members",
-                ordinal,
-            )?;
-        }
-        for role_id in model.create().roles().keys() {
-            if let Some(control) = control {
-                control.check()?;
-            }
-            let references = &create.roles()[role_id];
-            let count = usize_u64(references.len(), "role_players", ordinal)?;
-            measure.graph_nodes = add(measure.graph_nodes, count, "graph_nodes", ordinal)?;
-            measure.role_players = add(measure.role_players, count, "role_players", ordinal)?;
-            measure.collection_members = add(
-                measure.collection_members,
-                count,
-                "collection_members",
-                ordinal,
-            )?;
-            for reference in references {
-                if let Some(control) = control {
-                    control.check_reference()?;
-                }
-                let key_count = usize_u64(reference.keys().len(), "attribute_values", ordinal)?;
-                measure.attribute_values = add(
-                    measure.attribute_values,
-                    key_count,
-                    "attribute_values",
-                    ordinal,
-                )?;
-                measure.collection_members = add(
-                    measure.collection_members,
-                    key_count,
-                    "collection_members",
-                    ordinal,
-                )?;
-            }
-        }
+        charge_create(model, measure, create, ordinal, control)?;
     }
     if let Some(iid) = row_iid(row) {
         measure.bytes = add(
@@ -1111,7 +1231,7 @@ fn reject_duplicate_targets(
     }
     duplicate.map_or(Ok(()), |(first, second)| {
         Err(conflict(
-            "duplicate_batch_target",
+            ErrorCode::DUPLICATE_BATCH_TARGET,
             "The same exact IID appears more than once in the batch",
             iid_path(second),
             first,
@@ -1155,7 +1275,7 @@ fn reject_duplicate_keys(
         let mut path = row_path(second);
         path.push(SdkDiagnosticPathSegment::Field(key_fields[0].clone()));
         Err(conflict(
-            "duplicate_batch_key",
+            ErrorCode::DUPLICATE_BATCH_KEY,
             "The same semantic effective key appears more than once in the batch",
             path,
             first,
@@ -1216,38 +1336,49 @@ fn validate_limits(
     measure: ProjectedBatchResourceMeasure,
     limits: QueryExecutionResourceLimits,
 ) -> Result<(), SdkExecutionDiagnostic> {
+    let limits = limits.for_adapter_statements(measure.statements as usize);
     for (name, code, actual, ceiling) in [
-        ("items", "batch_item_limit", measure.items, limits.items),
-        ("bytes", "batch_byte_limit", measure.bytes, limits.bytes),
+        (
+            "items",
+            ErrorCode::BATCH_ITEM_LIMIT,
+            measure.items,
+            limits.items,
+        ),
+        (
+            "bytes",
+            type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT,
+            measure.bytes,
+            limits.bytes,
+        ),
         (
             "graph_nodes",
-            "batch_graph_node_limit",
+            ErrorCode::BATCH_GRAPH_NODE_LIMIT,
             measure.graph_nodes,
             limits.graph_nodes,
         ),
         (
             "attribute_values",
-            "batch_attribute_value_limit",
+            ErrorCode::BATCH_ATTRIBUTE_VALUE_LIMIT,
             measure.attribute_values,
             limits.attribute_values,
         ),
         (
             "collection_members",
-            "batch_collection_member_limit",
+            ErrorCode::BATCH_COLLECTION_MEMBER_LIMIT,
             measure.collection_members,
             limits.collection_members,
         ),
         (
             "role_players",
-            "batch_role_player_limit",
+            ErrorCode::BATCH_ROLE_PLAYER_LIMIT,
             measure.role_players,
             limits.role_players,
         ),
         (
             "statements",
-            "batch_statement_limit",
+            type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT,
             u64::from(measure.statements),
-            u64::from(limits.statements),
+            u64::from(limits.statement_limit()),
         ),
     ] {
         if actual > ceiling {
@@ -1257,24 +1388,10 @@ fn validate_limits(
     Ok(())
 }
 
-fn statement_forecast(
-    operation: ProjectedBatchOperation,
-    requires_reference_resolution: bool,
-    rows: usize,
-) -> u32 {
-    if rows == 0 {
-        return 0;
-    }
-    match operation {
-        ProjectedBatchOperation::Delete => 1,
-        ProjectedBatchOperation::Put => 3,
-        ProjectedBatchOperation::Insert | ProjectedBatchOperation::Update
-            if requires_reference_resolution =>
-        {
-            3
-        }
-        ProjectedBatchOperation::Insert | ProjectedBatchOperation::Update => 2,
-    }
+/// Forecast statements: one per canonical row chunk. A keyless put may
+/// need more plans; the built program is charged before execution.
+fn statement_forecast(rows: usize) -> u32 {
+    u32::try_from(rows.div_ceil(type_bridge_contract::limits::MAX_INPUT_ROWS)).unwrap_or(u32::MAX)
 }
 
 fn reserved<T>(
@@ -1375,25 +1492,25 @@ fn type_path(type_id: &TypeId) -> Vec<SdkDiagnosticPathSegment> {
     vec![SdkDiagnosticPathSegment::Type(type_id.clone())]
 }
 
-fn invalid(
-    code: &'static str,
+fn diagnostic_at(
+    code: ErrorCode,
     message: &'static str,
     path: Vec<SdkDiagnosticPathSegment>,
 ) -> SdkExecutionDiagnostic {
     append_path(
-        SdkExecutionDiagnostic::invalid_input(sdk_code(code), sdk_message(message)),
+        SdkExecutionDiagnostic::new(code, sdk_message(message)),
         path,
     )
 }
 
 fn conflict(
-    code: &'static str,
+    code: ErrorCode,
     message: &'static str,
     path: Vec<SdkDiagnosticPathSegment>,
     first: usize,
 ) -> SdkExecutionDiagnostic {
     append_path(
-        SdkExecutionDiagnostic::invalid_input(sdk_code(code), sdk_message(message)),
+        SdkExecutionDiagnostic::new(code, sdk_message(message)),
         path,
     )
     .try_with_detail(
@@ -1406,7 +1523,7 @@ fn conflict(
 }
 
 pub(crate) fn limit_failure(
-    code: &'static str,
+    code: ErrorCode,
     dimension: &'static str,
     actual: u64,
     ceiling: u64,
@@ -1416,8 +1533,8 @@ pub(crate) fn limit_failure(
         SdkDiagnosticPathSegment::Argument(name(dimension)),
     ];
     let diagnostic = append_path(
-        SdkExecutionDiagnostic::resource_limit(
-            sdk_code(code),
+        SdkExecutionDiagnostic::new(
+            code,
             sdk_message("The projected batch exceeds a binding neutral execution limit"),
         ),
         path,
@@ -1431,6 +1548,14 @@ fn with_limit_details(
     actual: u64,
     ceiling: u64,
 ) -> SdkExecutionDiagnostic {
+    if type_bridge_contract::execution_limits::message(diagnostic.code().as_str()).is_some() {
+        return type_bridge_contract::execution_limits::with_measurement(
+            diagnostic,
+            type_bridge_contract::execution_limits::scope::BATCH_INPUT,
+            actual,
+            ceiling,
+        );
+    }
     if dimension == "bytes" {
         diagnostic
             .try_with_detail(
@@ -1456,7 +1581,7 @@ fn with_limit_details(
 }
 
 fn limit_failure_at_row(
-    code: &'static str,
+    code: ErrorCode,
     dimension: &'static str,
     actual: u64,
     ceiling: u64,
@@ -1464,8 +1589,8 @@ fn limit_failure_at_row(
 ) -> SdkExecutionDiagnostic {
     saturated_limit_failure(with_limit_details(
         append_path(
-            SdkExecutionDiagnostic::resource_limit(
-                sdk_code(code),
+            SdkExecutionDiagnostic::new(
+                code,
                 sdk_message("The projected batch exceeds a binding neutral execution limit"),
             ),
             row_path(ordinal),
@@ -1485,16 +1610,16 @@ fn saturated_limit_failure(diagnostic: SdkExecutionDiagnostic) -> SdkExecutionDi
         .expect("batch overflow detail is bounded")
 }
 
-fn limit_code(dimension: &'static str) -> &'static str {
+fn limit_code(dimension: &'static str) -> ErrorCode {
     match dimension {
-        "items" => "batch_item_limit",
-        "bytes" => "batch_byte_limit",
-        "graph_nodes" => "batch_graph_node_limit",
-        "attribute_values" => "batch_attribute_value_limit",
-        "collection_members" => "batch_collection_member_limit",
-        "role_players" => "batch_role_player_limit",
-        "statements" => "batch_statement_limit",
-        _ => "batch_resource_limit",
+        "items" => ErrorCode::BATCH_ITEM_LIMIT,
+        "bytes" => type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT,
+        "graph_nodes" => ErrorCode::BATCH_GRAPH_NODE_LIMIT,
+        "attribute_values" => ErrorCode::BATCH_ATTRIBUTE_VALUE_LIMIT,
+        "collection_members" => ErrorCode::BATCH_COLLECTION_MEMBER_LIMIT,
+        "role_players" => ErrorCode::BATCH_ROLE_PLAYER_LIMIT,
+        "statements" => type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT,
+        _ => ErrorCode::BATCH_RESOURCE_LIMIT,
     }
 }
 
@@ -1503,7 +1628,7 @@ fn validate_row_count(row_count: usize, item_ceiling: u64) -> Result<u64, SdkExe
         Ok(item_count) => item_count,
         Err(_) => {
             return Err(saturated_limit_failure(limit_failure(
-                "batch_item_limit",
+                ErrorCode::BATCH_ITEM_LIMIT,
                 "items",
                 u64::MAX,
                 item_ceiling,
@@ -1512,7 +1637,7 @@ fn validate_row_count(row_count: usize, item_ceiling: u64) -> Result<u64, SdkExe
     };
     if item_count > item_ceiling {
         return Err(limit_failure(
-            "batch_item_limit",
+            ErrorCode::BATCH_ITEM_LIMIT,
             "items",
             item_count,
             item_ceiling,
@@ -1536,8 +1661,8 @@ fn hard_ceiling(dimension: &'static str) -> u64 {
 
 fn allocation_failure(_site: ProjectedBatchReservationSite) -> SdkExecutionDiagnostic {
     append_path(
-        SdkExecutionDiagnostic::resource_limit(
-            sdk_code("projected_batch_allocation_exhausted"),
+        SdkExecutionDiagnostic::new(
+            ErrorCode::PROJECTED_BATCH_ALLOCATION_EXHAUSTED,
             sdk_message("The projected batch could not reserve bounded normalization storage"),
         ),
         [SdkDiagnosticPathSegment::Argument(name("rows"))],
@@ -1556,10 +1681,6 @@ fn append_path(
     diagnostic
 }
 
-fn sdk_code(value: &'static str) -> SdkDiagnosticCode {
-    SdkDiagnosticCode::new(value).expect("static batch code is canonical")
-}
-
 fn sdk_message(value: &'static str) -> SdkDiagnosticMessage {
     SdkDiagnosticMessage::new(value).expect("static batch message is valid")
 }
@@ -1571,6 +1692,7 @@ fn name(value: &'static str) -> SdkDiagnosticName {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use type_bridge_contract::error_code::ErrorCode;
     use type_bridge_contract::fingerprint::SemanticProfileId;
     use type_bridge_contract::id::{AttributeId, RoleId};
     use type_bridge_contract::projection::{BindingTarget, ProjectionConfig, ProjectionHandler};
@@ -1608,7 +1730,7 @@ plays:
         .unwrap();
         let resolved = resolve(
             &normalize_documents(&documents).unwrap(),
-            &SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+            &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
         )
         .unwrap();
         InstalledRuntimeProjection::try_new(
@@ -1719,29 +1841,10 @@ plays:
     }
 
     #[test]
-    fn statement_forecast_covers_every_operation_and_never_exceeds_hard_cap() {
-        for operation in [
-            ProjectedBatchOperation::Insert,
-            ProjectedBatchOperation::Put,
-            ProjectedBatchOperation::Update,
-            ProjectedBatchOperation::Delete,
-        ] {
-            for requires_references in [false, true] {
-                assert_eq!(statement_forecast(operation, requires_references, 0), 0);
-                let expected = match operation {
-                    ProjectedBatchOperation::Delete => 1,
-                    ProjectedBatchOperation::Put => 3,
-                    ProjectedBatchOperation::Insert | ProjectedBatchOperation::Update
-                        if requires_references =>
-                    {
-                        3
-                    }
-                    ProjectedBatchOperation::Insert | ProjectedBatchOperation::Update => 2,
-                };
-                let actual = statement_forecast(operation, requires_references, 1);
-                assert_eq!(actual, expected);
-                assert!(actual <= DEFAULT_DIRECT_QUERY_STATEMENTS);
-            }
+    fn statement_forecast_counts_only_canonical_row_chunks() {
+        let ceiling = type_bridge_contract::limits::MAX_INPUT_ROWS;
+        for (rows, expected) in [(0, 0), (1, 1), (ceiling, 1), (ceiling + 1, 2)] {
+            assert_eq!(statement_forecast(rows), expected);
         }
     }
 
@@ -1891,7 +1994,7 @@ plays:
         .unwrap_err();
         assert_eq!(authority.code().as_str(), "wrong_model_kind");
 
-        let expired = ProjectedBatchInvocationControl::capture(
+        let mut expired = ProjectedBatchInvocationControl::capture(
             QueryExecutionResourceLimits::tightened(
                 0,
                 u64::MAX,
@@ -1904,6 +2007,7 @@ plays:
             ),
             AnswerCancellation::default(),
         );
+        expired.deadline = QueryExecutionDeadline::expired();
         let error = ProjectedBatch::try_new_for_invocation_with_reservation_probe(
             &installed,
             keyed.clone(),
@@ -2185,7 +2289,7 @@ plays:
         let retained_storage = rows.as_ptr();
         let retained_capacity = rows.capacity();
         let accepted_measure = expired.resource_measure();
-        expired.control.deadline = QueryExecutionDeadline::from_timeout_milliseconds(0);
+        expired.control.deadline = QueryExecutionDeadline::expired();
         let captured_deadline = expired.control.deadline().instant();
         let error = expired.try_finalize(&installed, &mut rows).unwrap_err();
         assert_eq!(error.code().as_str(), "transaction_deadline_exceeded");
@@ -2201,7 +2305,7 @@ plays:
         let installed = installed();
         let keyed = TypeId::new(TypeKind::Entity, "keyed").unwrap();
         let limits = QueryExecutionResourceLimits::tightened(
-            17,
+            30_000,
             1,
             u64::MAX,
             u64::MAX,
@@ -2309,7 +2413,7 @@ plays:
         assert_eq!(error.details().len(), 3);
 
         let items = saturated_limit_failure(limit_failure(
-            "batch_item_limit",
+            ErrorCode::BATCH_ITEM_LIMIT,
             "items",
             u64::MAX,
             DEFAULT_DIRECT_QUERY_ITEMS,

@@ -61,6 +61,9 @@ fn reference(name: &str, list: bool) -> Result<TypeRefAny, TqlError> {
     })
 }
 fn named_type(name: &str) -> Result<NamedType, TqlError> {
+    if let Some(vector) = type_bridge_contract::value::ValueTypeTag::parse_vector(name) {
+        return Ok(super::builders::builtin_named_type(vector));
+    }
     Ok(if token::ValueType::NAMES.contains(&name) {
         NamedType::BuiltinValueType(type_::BuiltinValueType::new(
             None,
@@ -92,6 +95,18 @@ pub fn schema_doc(value: &str) -> Result<SchemaAnnotation, TqlError> {
 pub fn schema_meta(key: &str, value: &str) -> Result<SchemaAnnotation, TqlError> {
     Ok(SchemaAnnotation {
         inner: a::Annotation::Meta(a::Meta::new(None, quoted(key)?, quoted(value)?)),
+    })
+}
+pub fn schema_vector_index(
+    index: type_bridge_contract::schema::VectorIndex,
+) -> Result<SchemaAnnotation, TqlError> {
+    let spec = match index {
+        type_bridge_contract::schema::VectorIndex::HnswCosine => {
+            a::IndexSpec::Hnsw(token::HnswMetric::Cosine)
+        }
+    };
+    Ok(SchemaAnnotation {
+        inner: a::Annotation::Index(a::Index::new(None, vec![spec])),
     })
 }
 pub fn schema_subkey(name: &str) -> Result<SchemaAnnotation, TqlError> {
@@ -130,9 +145,7 @@ pub fn schema_regex_source(pattern: &str) -> Result<SchemaAnnotation, TqlError> 
     })
 }
 pub fn schema_regex(pattern: &str) -> Result<SchemaAnnotation, TqlError> {
-    Ok(SchemaAnnotation {
-        inner: a::Annotation::Regex(a::Regex::new(None, quoted(pattern)?)),
-    })
+    schema_regex_source(pattern)
 }
 pub fn schema_values(values: &[&str]) -> Result<SchemaAnnotation, TqlError> {
     if values.is_empty() {
@@ -479,41 +492,6 @@ pub fn render_schema_document(
     Ok(source)
 }
 
-pub fn schema_type_pattern(
-    variable: &str,
-    kind: &str,
-    target: &str,
-) -> Result<super::Pattern, TqlError> {
-    use typeql::{
-        pattern::Pattern as OfficialPattern,
-        statement::{
-            Statement,
-            type_::{
-                Constraint, ConstraintBase, LabelConstraint, Owns, Relates, Sub, SubKind, Type,
-            },
-        },
-    };
-    let base = match kind {
-        "sub!" => ConstraintBase::Sub(Sub::new(None, SubKind::Direct, type_ref(target)?)),
-        "label" => ConstraintBase::Label(LabelConstraint::Name(label(target)?)),
-        "owns" => ConstraintBase::Owns(Owns::new(None, TypeRefAny::Type(type_ref(target)?))),
-        "relates" => ConstraintBase::Relates(Relates::new(
-            None,
-            TypeRefAny::Type(type_ref(target)?),
-            None,
-        )),
-        _ => return Err(TqlError::InvalidSchemaShape),
-    };
-    Ok(super::Pattern {
-        inner: OfficialPattern::Statement(Statement::Type(Type::new(
-            None,
-            None,
-            type_ref(variable)?,
-            vec![Constraint::new(None, base, vec![])],
-        ))),
-    })
-}
-
 #[derive(Debug)]
 pub struct SchemaUndefinition {
     inner: typeql::schema::undefinable::Undefinable,
@@ -603,6 +581,7 @@ pub fn schema_undefine_annotation(
         "distinct" => u::AnnotationCategory::Distinct,
         "doc" => u::AnnotationCategory::Doc,
         "independent" => u::AnnotationCategory::Independent,
+        "index" => u::AnnotationCategory::Index,
         "key" => u::AnnotationCategory::Key,
         "meta" => {
             u::AnnotationCategory::Meta(quoted(key.ok_or(TqlError::InvalidSchemaShape)?)?, None)

@@ -141,6 +141,16 @@ pub enum Reason {
         code: Code,
     },
 }
+/// TypeDB root codes for names missing from the schema include an
+/// unknown type label (`INF2`) or role label
+/// (`INF3`), an undefined or unowned fetched attribute (`QUA7`, `QUA8`), an
+/// unresolved function (`REP4`), and a value of a type the attribute no
+/// longer declares (`DVL15`). `INF11` (no compatible types for a pair of
+/// variables) is left out: plan validation checks neither read-side
+/// ownership nor role-player compatibility, so a plan valid under an
+/// unchanged schema can raise it.
+const UNKNOWN_SCHEMA_CODES: &[&str] = &["INF2", "INF3", "QUA7", "QUA8", "REP4", "DVL15"];
+
 /// Provider outcome without values, transaction identities, or raw prose.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
@@ -163,6 +173,9 @@ pub enum Failure {
 }
 impl Failure {
     /// Whether repeating the whole transaction cannot duplicate this commit.
+    ///
+    /// Safe to retry does not mean likely to succeed: a deterministic rejection
+    /// (type inference, validation, or a constraint) fails again unchanged.
     #[must_use]
     pub const fn retry_safe(&self) -> bool {
         matches!(self, Self::Rejected { .. })
@@ -187,6 +200,23 @@ impl Failure {
                 Reason::Other { code } => code.as_str(),
             }),
         }
+    }
+    /// Whether the provider refused a query because its schema does not
+    /// define a type, role, attribute or function the query names, or a
+    /// value type it uses. Plans are validated against the caller's schema authority
+    /// before they reach the provider, so this means the provider's schema
+    /// changed out of band: refresh the authority (or the generated
+    /// package) and retry.
+    #[must_use]
+    pub fn names_unknown_schema(&self) -> bool {
+        matches!(
+            self,
+            Self::Rejected {
+                phase: Phase::Query,
+                reason: Reason::Other { code },
+                ..
+            } if UNKNOWN_SCHEMA_CODES.contains(&code.as_str())
+        )
     }
     /// Attach the executing staged item without parsing provider text.
     #[must_use]

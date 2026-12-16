@@ -1,8 +1,9 @@
 //! Public Rust client library for TypeBridge.
 //!
 //! Provides top-level [`Database`], [`ConnectionOptions`], [`SchemaPackage`],
-//! and owner-branded schema/model primitives. [`plan`] builds typed
-//! `query-plan/v3` programs and [`staged`] runs them in staged transactions.
+//! and owner-branded schema/model primitives. [`step`] builds plans as typed
+//! step values, and `db.read(plan)`, `db.write(plan)` and the typed
+//! transaction blocks fire them.
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
@@ -10,26 +11,35 @@
 extern crate self as type_bridge;
 
 pub mod __codegen;
-pub mod aggregate;
+#[doc(hidden)]
+pub mod __steps;
 mod canonical_codec;
 mod connection;
-#[allow(dead_code)]
-mod entity_codec;
-mod entity_manager;
+mod create;
+#[cfg(test)]
+mod data_plane_proof;
+/// Plan and IO tracing for an application without a subscriber of its own.
+pub mod debug {
+    /// When `RUST_LOG` is set, install a stderr subscriber that prints each
+    /// event as one JSON line. `RUST_LOG` is the whole filter: name the
+    /// `type_bridge` targets in it (`RUST_LOG=type_bridge=debug`) to see only
+    /// this library's events. An installed subscriber keeps ownership;
+    /// calling this again does nothing.
+    pub fn init() {
+        type_bridge_orm::debug::init();
+    }
+}
 pub mod error;
 /// Value-only provider failure vocabulary used by Error::failure.
+/// Diagnostic-only phase timestamps on one execution clock.
+pub use type_bridge_contract::execution_timeline::{
+    ExecutionPhase, ExecutionPhaseStamp, ExecutionTimeline,
+};
 pub use type_bridge_contract::failure;
-pub mod hooks;
 pub mod migration;
 pub mod model;
-pub mod plan;
-mod projected_batch;
 mod projected_codec;
-mod projected_filter;
-mod query;
-#[allow(dead_code)]
-mod relation_codec;
-mod relation_manager;
+pub mod raw;
 mod remote;
 pub mod schema;
 #[cfg(test)]
@@ -37,49 +47,36 @@ pub mod schema;
 #[allow(dead_code)]
 mod sdk_profile_matrix;
 pub mod session;
-pub mod staged;
-mod transaction;
+mod staged;
+pub mod step;
 pub mod value;
 
 pub use canonical_codec::{CanonicalCodecLimits, CanonicalCodecOptions};
 pub use connection::{Connection, ConnectionPolicy};
-pub use entity_manager::{EntityManager, EntitySubtypeManager};
+#[doc(hidden)]
+pub use create::__serialize_model;
+pub use create::{Create, IntoCreate};
 pub use error::{
-    Error, ErrorCategory, ErrorDetail, ErrorDiagnostic, ErrorPathSegment, ModelValidationPhase,
-    QueryDiagnosticCategory, QueryDiagnosticPathKind, Result,
+    CommitFailure, Error, ErrorCategory, ErrorCode, ErrorDetail, ErrorPathSegment,
+    QueryDiagnosticPathKind, Result,
 };
-pub use hooks::{
-    CrudOperation, HookContext, HookError, HookFuture, LifecycleHook, ModelKind, PreHookResult,
-};
+#[cfg(feature = "typedb")]
+pub use migration::MigrationTransaction;
 pub use migration::{
     MigrationApprovalBuilder, MigrationApprovalSet, MigrationCatalog, MigrationHistoryEntry,
     MigrationPlan, MigrationPreview, MigrationPreviewEntry,
 };
-pub use projected_filter::{
-    ProjectedEntityFilter, ProjectedRelationFilter, ReadEntityManager, ReadRelationManager,
-};
-pub use query::{
-    Binding, BoundField, BoundRole, Collected, Exact, FieldGroupedQuery, FunctionArgument,
-    FunctionCall, FunctionInput, FunctionScalarArgument, GroupedQuery, NamedSelection, Order,
-    OrderedOperand, Page, PageOptions, Predicate, Query, QueryOperand, QuerySession, RowsOptions,
-    Selectable, SelectedRowSpec, SelectedShape, SelectedSlot, SelectionMode, SingularSelectedShape,
-    Subtypes,
-};
-pub use relation_manager::{RelationManager, RelationSubtypeManager};
+pub use raw::RawTransaction;
 pub use remote::{ProxyConnectionPolicy, ProxyDatabase, ProxyExchange};
-#[allow(deprecated)]
-pub use remote::{
-    RemoteConnectionOptions, RemoteDatabase, RemoteQueryLimits, RemoteQueryTransport,
-};
-pub use schema::{Schema, SchemaPackage, Unbound};
+pub use schema::{PlanSchema, Schema, SchemaAuthority, SchemaPackage, Unbound};
+#[doc(hidden)]
+pub use serde as __serde;
 pub use session::{ConnectionOptions, Database, DatabaseCreateOutcome, DatabaseDeleteOutcome};
 #[cfg(feature = "typedb")]
 pub use session::{
     ManagedDatabaseDeleteOutcome, ManagedDatabaseDeletionPlan, ManagedDatabasePairState,
 };
-pub use transaction::{
-    ReadTransaction, TransactionEntityManager, TransactionRelationManager, WriteTransaction,
-};
+pub use type_bridge_contract::id::Iid;
 pub use type_bridge_contract::limits::{QueryLimits, QueryLimitsError};
 #[cfg(feature = "typedb")]
 pub use type_bridge_orm::DirectConnectionPolicy;
@@ -92,16 +89,10 @@ pub use type_bridge_orm::{
     DEFAULT_PROXY_QUERY_BYTES, DEFAULT_PROXY_QUERY_COLLECTION_MEMBERS,
     DEFAULT_PROXY_QUERY_GRAPH_NODES, DEFAULT_PROXY_QUERY_ITEMS, DEFAULT_PROXY_QUERY_ROLE_PLAYERS,
     DEFAULT_PROXY_QUERY_STATEMENTS, DEFAULT_PROXY_QUERY_TIMEOUT_MILLISECONDS, MAX_QUERY_STATEMENTS,
-    MAX_QUERY_TIMEOUT_MILLISECONDS, ProjectedManagerComparison, QueryExecutionDeadline,
-    QueryExecutionLimitOutOfRange, QueryExecutionLimitsError, QueryExecutionResourceLimits,
-};
-#[allow(deprecated)]
-pub use type_bridge_orm::{
-    DirectTls, MAX_QUERY_ATTRIBUTE_VALUES, MAX_QUERY_BYTES, MAX_QUERY_COLLECTION_MEMBERS,
-    MAX_QUERY_GRAPH_NODES, MAX_QUERY_ITEMS, MAX_QUERY_ROLE_PLAYERS,
+    QueryExecutionDeadline, QueryExecutionLimitOutOfRange, QueryExecutionLimitsError,
+    QueryExecutionResourceLimits, QueryTimeout,
 };
 pub use type_bridge_orm::{ProxyEndpoint, TlsPolicy};
-pub use type_bridge_orm_derive::SelectedRow;
 #[cfg(feature = "typedb")]
 pub use type_bridge_schema_migration::{
     MAX_MIGRATION_BACKFILL_OBSERVATIONS, MAX_MIGRATION_EXECUTION_GROUPS,

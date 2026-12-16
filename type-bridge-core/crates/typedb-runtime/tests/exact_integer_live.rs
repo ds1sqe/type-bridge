@@ -20,15 +20,17 @@ async fn integers_beyond_two_to_the_53_round_trip_exactly() {
         &address,
         &std::env::var("TYPEDB_USERNAME").unwrap_or_else(|_| "admin".into()),
         &std::env::var("TYPEDB_PASSWORD").unwrap_or_else(|_| "password".into()),
-        ConnectOptions {
-            http_port: std::env::var("TYPEDB_HTTP_PORT")
+        {
+            let mut options = ConnectOptions::default();
+            options.http_port = std::env::var("TYPEDB_HTTP_PORT")
                 .unwrap_or_else(|_| "8000".into())
                 .parse()
-                .expect("valid TypeDB HTTP port"),
-            tls: false,
-            server_version: std::env::var("TYPE_BRIDGE_TRANSACTION_LIVE_VERSION")
+                .expect("valid TypeDB HTTP port");
+            options.tls = false;
+            options.server_version = std::env::var("TYPE_BRIDGE_TRANSACTION_LIVE_VERSION")
                 .ok()
-                .map(|version| version.parse().unwrap()),
+                .map(|version| version.parse().unwrap());
+            options
         },
     )
     .await
@@ -37,7 +39,9 @@ async fn integers_beyond_two_to_the_53_round_trip_exactly() {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let database = format!("tb_exact_integer_{}_{nonce}", std::process::id());
+    let prefix = std::env::var("TYPE_BRIDGE_TRANSACTION_LIVE_PREFIX")
+        .unwrap_or_else(|_| "tb_exact_integer_".into());
+    let database = format!("{prefix}{}_{nonce}", std::process::id());
     runtime.create_database(&database).await.unwrap();
     let result = async {
         let mut schema = runtime.open_transaction(&database, TxType::Schema).await?;

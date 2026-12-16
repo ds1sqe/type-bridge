@@ -6,39 +6,65 @@ const packageJson = require("../package.json");
 const typeBridge = require("../");
 
 const retainedFunctions = [
-  "QueryV2Authority",
-  "QueryV2Error",
-  "RustDatabase",
-  "RustTransactionContext",
-  "TypedGroupByQuery",
-  "TypedQuery",
-  "TypedQueryError",
-  "boolean",
-  "date",
-  "datetime",
-  "datetimetz",
-  "decimal",
-  "double",
-  "duration",
+  "Iid",
+  "PlanAuthority",
+  "TypeBridgeError",
+  "CommitRejected",
+  "CommitConflict",
+  "CommitOutcomeUnknown",
+  "RawQueryError",
+  "Database",
+  "count",
+  "cross",
   "ensureDatabase",
-  "long",
-  "longFromNumberUnsafe",
-  "queryV2ExecuteLocal",
-  "queryV2PrepareRemote",
-  "queryV2RemoteCapabilities",
-  "string",
+  "max",
+  "mean",
+  "median",
+  "min",
+  "optional",
+  "plan",
+  "select",
+  "std",
+  "sum",
 ];
 for (const name of retainedFunctions) {
   assert.equal(typeof typeBridge[name], "function", `${name} must remain public`);
 }
 
-assert.deepEqual(typeBridge.long(9223372036854775807n), {
-  value_type: "long",
-  value: "9223372036854775807",
-});
-assert.throws(() => typeBridge.long(1), /bigint/);
+for (const name of ["double", "long", "longFromNumberUnsafe"]) {
+  assert.equal(Object.hasOwn(typeBridge, name), false, `${name} was renamed`);
+}
+// 3.0 plans are step values; the 2.x recording, staged transactions and
+// their literals are gone.
+for (const name of [
+  "Condition", "Expr", "Handle", "Matched", "Pending", "Plan", "PlanBuilder", "PlanCondition",
+  "PlanExpr", "PlanInput", "PlanRecording", "PlanTemplate", "PlanValue", "StagedTransaction",
+  "TransactionContext", "Value", "boolean", "date", "datetime", "datetimetz", "decimal",
+  "double64", "duration", "integer64", "integer64FromNumberUnsafe", "planFieldToken",
+  "planInsert", "planInsertMany", "planMatch", "string",
+]) {
+  assert.equal(Object.hasOwn(typeBridge, name), false, `${name} must be absent from the package root`);
+}
+for (const name of ["stagedTransaction", "transaction"]) {
+  assert.equal(Object.hasOwn(typeBridge.Database.prototype, name), false, `Database.${name} was removed`);
+}
 
 const removedAuthoringNames = [
+  "AggregateSpec",
+  "BooleanExpr",
+  "ComparisonExpr",
+  "NotExpr",
+  "QueryExpr",
+  "SortExpr",
+  "TypedGroupByQuery",
+  "TypedQuery",
+  "TypedQueryError",
+  "PlanError",
+  "agg",
+  "queryV2ExecuteLocal",
+  "queryV2PrepareRemote",
+  "queryV2RemoteCapabilities",
+
   "Attribute",
   "AttributeFlags",
   "Card",
@@ -77,7 +103,7 @@ for (const name of removedAuthoringNames) {
   );
 }
 
-const native = require("../dist/native.js").loadNative();
+const native = require("../dist/internal/native.js").loadNative();
 for (const name of [
   "NodeDescriptorRegistry",
   "NodeDynamicEntityManager",
@@ -112,8 +138,8 @@ for (const name of [
   "NodeRuntimeProjection",
   "connectRustDatabase",
   "ensureRustDatabase",
-  "queryV2Authority",
-  "queryV2RemoteModelContextWithResources",
+  "planAuthority",
+  "planRemoteModelContextWithResources",
 ]) {
   assert.equal(typeof native[name], "function", `${name} must remain native`);
 }
@@ -135,11 +161,11 @@ assert.throws(
   "match sessions must come from a verified runtime projection",
 );
 assert.equal(
-  Object.hasOwn(native.NodeRustDatabase.prototype, "entityManagerJson"),
+  Object.hasOwn(native.NodeDatabase.prototype, "entityManagerJson"),
   false,
 );
 assert.equal(
-  Object.hasOwn(native.NodeRustDatabase.prototype, "relationManagerJson"),
+  Object.hasOwn(native.NodeDatabase.prototype, "relationManagerJson"),
   false,
 );
 assert.equal(
@@ -152,35 +178,26 @@ assert.equal(
 );
 
 assert.equal(
-  Object.hasOwn(typeBridge.RustDatabase.prototype, "entityManager"),
+  Object.hasOwn(typeBridge.Database.prototype, "entityManager"),
   false,
-  "RustDatabase must not construct descriptor-driven entity managers",
+  "Database must not construct descriptor-driven entity managers",
 );
 assert.equal(
-  Object.hasOwn(typeBridge.RustDatabase.prototype, "relationManager"),
+  Object.hasOwn(typeBridge.Database.prototype, "relationManager"),
   false,
-  "RustDatabase must not construct descriptor-driven relation managers",
-);
-assert.equal(
-  Object.hasOwn(typeBridge.RustTransactionContext.prototype, "entityManager"),
-  false,
-  "RustTransactionContext must not construct descriptor-driven entity managers",
-);
-assert.equal(
-  Object.hasOwn(typeBridge.RustTransactionContext.prototype, "relationManager"),
-  false,
-  "RustTransactionContext must not construct descriptor-driven relation managers",
+  "Database must not construct descriptor-driven relation managers",
 );
 
 assert.equal(packageJson.main, "dist/public.js");
 assert.equal(packageJson.types, "dist/public.d.ts");
 assert.equal(packageJson.exports["."].default, "./dist/public.js");
 assert.equal(packageJson.exports["."].types, "./dist/public.d.ts");
-assert.deepEqual(packageJson.exports["./runtime-projection"], {
-  types: "./dist/runtime-projection.d.ts",
-  require: "./dist/runtime-projection.js",
-  default: "./dist/runtime-projection.js",
+assert.deepEqual(packageJson.exports["./internal"], {
+  types: "./dist/internal/index.d.ts",
+  require: "./dist/internal/index.js",
+  default: "./dist/internal/index.js",
 });
+assert.deepEqual(Object.keys(packageJson.exports).sort(), [".", "./internal"]);
 for (const forbiddenSubpath of [
   "./attribute",
   "./flags",
@@ -191,6 +208,9 @@ for (const forbiddenSubpath of [
   "./native",
   "./parser",
   "./typed",
+  "./query-v2",
+  "./runtime-projection",
+  "./steps",
 ]) {
   assert.equal(
     Object.hasOwn(packageJson.exports, forbiddenSubpath),
@@ -199,49 +219,38 @@ for (const forbiddenSubpath of [
   );
 }
 
-const queryV2 = require("@type-bridge/node/query-v2");
-assert.deepEqual(Object.keys(queryV2).sort(), [
-  "AuthoredQueryInvocation",
-  "AuthoredQueryPlan",
-  "QueryPlanBuilder",
-  "QueryV2Authority",
-]);
-assert.equal(queryV2.QueryV2Authority, typeBridge.QueryV2Authority);
-
-const runtimeProjection = require("@type-bridge/node/runtime-projection");
-assert.deepEqual(Object.keys(runtimeProjection).sort(), [
+// The connection policy lives at the package root.
+const runtimeProjection = typeBridge;
+for (const name of ["ProxyConnection", "QueryCancellation", "QueryExecutionResourceLimits", "QueryLimits"]) {
+  assert.equal(typeof runtimeProjection[name], "function", `${name} must be public`);
+}
+for (const name of ["explainer", "rows", "transaction"]) {
+  assert.equal(
+    Object.hasOwn(runtimeProjection.ProxyConnection.prototype, name),
+    false,
+    `ProxyConnection.${name} was removed`,
+  );
+}
+const internal = require("@type-bridge/node/internal");
+// The internal entry serves generated packages only: no query executors,
+// managers, sessions, plan recording or staged transactions.
+for (const name of ["direct", "remote", "staged", "manager", "matchSession", "executeRows"]) {
+  assert.equal(
+    Object.hasOwn(internal.InstalledRuntimeProjection.prototype, name),
+    false,
+    `InstalledRuntimeProjection.${name} was removed`,
+  );
+}
+assert.deepEqual(Object.keys(internal).sort(), [
   "InstalledRuntimeProjection",
-  "ProxyConnection",
-  "QueryCancellation",
-  "QueryExecutionResourceLimits",
-  "QueryLimits",
+  "bindStepPackage",
+  "defineModel",
   "installGeneratedSchemaAuthority",
   "installRuntimeProjection",
-  "projectedManagerNativeCall",
+  "nativeCall",
+  "stepFunction",
+  "tableError",
 ]);
-// Query execution enters through one connection-bound executor per kind.
-for (const name of ["direct", "remote"]) {
-  assert.equal(
-    typeof runtimeProjection.InstalledRuntimeProjection.prototype[name],
-    "function",
-    `InstalledRuntimeProjection.${name} must exist`,
-  );
-}
-for (const name of [
-  "executeCount",
-  "executeExists",
-  "executePage",
-  "executeReduce",
-  "executeReduceByField",
-  "executeReduceByFields",
-  "executeRows",
-]) {
-  assert.equal(
-    Object.hasOwn(runtimeProjection.InstalledRuntimeProjection.prototype, name),
-    false,
-    `InstalledRuntimeProjection.${name} must be absent; use direct(connection)`,
-  );
-}
 
 const packed = JSON.parse(execSync("npm pack --dry-run --json", { encoding: "utf8" }));
 const packInfo = Array.isArray(packed) ? packed[0] : Object.values(packed)[0];
@@ -250,10 +259,10 @@ const packedFiles = packInfo.files.map((file) => file.path);
 for (const required of [
   "dist/public.js",
   "dist/public.d.ts",
-  "dist/query-v2.js",
-  "dist/query-v2.d.ts",
   "dist/runtime-projection.js",
   "dist/runtime-projection.d.ts",
+  "dist/internal/index.js",
+  "dist/internal/index.d.ts",
   "THIRD_PARTY_NOTICES.md",
 ]) {
   assert.ok(packedFiles.includes(required), `tarball must include ${required}`);

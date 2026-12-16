@@ -2,135 +2,117 @@
 
 ## Server and driver compatibility
 
-TypeBridge supports the measured TypeDB lines 3.11.x–3.14.x, subject to the
-profile patch floors below. General version admission accepts any version
-at or above 3.11.0; only versions below that floor are refused by the general
-version gate. Each connection to a newer line emits one warning naming the
-server, newest measured line and fallback profile. Newer lines are
-"not tested or supported by this TypeBridge release". Admission does not
-guarantee compatibility.
+TypeBridge 3.0 supports only **TypeDB 3.16**, starting with `3.16.0-rc0`.
+Use `typedb/typedb:3.16.0-rc1` for the tested server. TypeBridge embeds
+one driver, `typedb-driver` 3.16.0-rc0, which speaks protocol 8.3 (band 10).
 
-The live release matrix uses 3.11.5, 3.12.3, 3.13.6 and 3.14.0; 3.14.0 remains
-the recommended server and 3.13.6 the V2 conformance baseline. Newer lines,
-including 3.15 and 4.x, reuse `typedb-3.13.6/v1`, protocol band 9 and the newest
-measured accepted-band set `[9, 8]`. These are assumptions, not new support
-claims. Generated Python, TypeScript/Node, Rust and C use the same Rust rule.
-Earlier releases' windows are listed in
-[TypeDB versions](../getting-started/installation.md#typedb-versions).
+The connection checks the server version before opening an application
+transaction. It refuses older servers with `provider_version_unsupported`.
+Pre-release versions follow SemVer ordering, so `3.16.0-alpha` falls below
+the floor and `3.16.0` is above it. Newer lines are **unsupported**.
+TypeBridge admits them with one `typedb_runtime_unmeasured_server` warning
+per connection and uses the same driver and frozen profile.
 
-Generated live acceptance executes the same application operation set on every
-verified tag. Its 3.11 fixture omits only plays-side `@doc` annotations, which
-are unavailable before 3.12; an offline source guard pins that as the complete
-difference from the 3.12 and 3.13 fixtures, which 3.14 shares.
+Generated Python, TypeScript/Node, Rust and C packages and migrations
+share this check. To move an existing database, follow the
+[3.0 upgrade guide](../guide/upgrade-3.0.md#move-to-typedb-316).
 
 | Dimension | Supported value |
 | --- | --- |
-| Supported TypeDB lines | Measured 3.11.x–3.14.x with profile patch floors |
-| General version admission | >=3.11.0; newer lines warn and are not tested or supported |
-| Verified tags | 3.11.5, 3.12.3, 3.13.6, 3.14.0 |
-| Recommended server | 3.14.0 |
-| Generated CRUD/query acceptance | 3.11.5, 3.12.3, 3.13.6 and 3.14.0 |
-| Connected V2 migration execution | Profile floors below; newest profile also admits newer lines |
-| Protocol providers | band 8 and band 9 |
-| V2 conformance baseline | 3.13.6 |
+| Supported TypeDB window | 3.16 (from `3.16.0-rc0`) |
+| Tested server | `3.16.0-rc1` |
+| Admitted, untested | newer than 3.16, with a warning |
+| Refused at connect | below 3.16.0-rc0 |
+| Semantic profile | `typedb-3.13.6/v1` (identifier, not a server requirement) |
+| Protocol providers | band 10 (protocol 8.3) |
 | CPython | 3.12–3.14 |
 | Node | 18+; primary lane 20 |
 | Public Rust SDK | Rust 1.88+ |
 
-Here, `+` admits later patches on the same minor line; it does not admit a new minor line.
+CI, the local harness and the live SDK performance pipelines use TypeDB
+`3.16.0-rc1`. The separate [released-version comparison](performance.md#released-versions)
+still configures TypeDB 3.14.0, which head refuses at connect. Released
+2.3.x packages cannot parse `3.16.0-rc0`, so the comparison has no common
+server and is skipped until the final performance pass.
 
-Versions below 3.11.0 fail before TypeBridge opens an application data
-transaction.
-
-General admission applies to application operations and query execution. `migration apply`, `migration verify`, `migration adopt`,
-`migration rollback --execute`, and `migration upgrade-profile` have a
-narrower authority contract. They run only on these pairs of workspace
-semantic profile and negotiated server:
-
-| Semantic profile | TypeDB server |
-| --- | --- |
-| `typedb-3.12.1/v1` | 3.12.3+ |
-| `typedb-3.13.6/v1` | 3.13.6+, 3.14.0+, and newer lines (unmeasured) |
-
-A profile name identifies frozen schema semantics, not the selected compatible
-server patch. TypeDB 3.14 changed no schema syntax, default or lowering, so it
-shares `typedb-3.13.6/v1`; generated packages on that profile connect to 3.13.6
-and 3.14.0 and later patches on those minor lines. That newest profile also
-admits newer lines with the warning above. Older profiles retain their own
-lines; a 3.12 package on 3.14 is a profile mismatch. Connected commands reject
-mismatched pairs before database creation or migration state work. Offline `schema check`, `schema generate`,
-`migration make`, and `migration plan` remain available for every supported
-semantic profile. To move an existing history from 3.12 to 3.13, see
+`migration apply`, `migration verify`, `migration rollback --execute`, and
+`migration upgrade-profile` run on the workspace semantic profile
+`typedb-3.13.6/v1`, the only selectable profile. A profile name identifies
+frozen schema semantics, not a server; every admitted server uses
+`typedb-3.13.6/v1`. The retired `typedb-3.12.1/v1` is no longer
+selectable or generated; migration histories recorded on it still replay once
+TypeBridge 2.3.x has bridged them, see
 [Move a history to a new TypeDB line](../guide/migrations.md#move-a-history-to-a-new-typedb-line).
 
 ### Protocol providers
 
-A TypeDB driver speaks one protocol band. Server acceptance is asymmetric:
+The native runtime uses band 10 on every admitted server. Applications
+use the same provider for all operations.
 
-| Provider | Driver | Accepted servers |
-| --- | --- | --- |
-| band 8 | namespaced `typedb-driver` 3.11.5 | 3.11, 3.12, 3.14 |
-| band 9 | official `typedb-driver` 3.14.0 | 3.12, 3.13, 3.14 |
+A vector value (`vector(N, "float32")`) crosses the runtime as its float32
+elements: a `given` input is `GivenValue::Vector`, and a row value or a fetch
+document holds a JSON array of the elements widened to f64, the same numbers
+TypeDB's own fetch prints (`0.9` stored as float32 reads back as
+`0.8999999761581421`).
 
-Band 8 does not serve TypeDB 3.13. The native runtime embeds the
-source-unmodified namespaced 3.11.5 provider and uses the official 3.14.0
-driver for band 9. Band 8 is the safe unknown-server discovery path; a
-confirmed 3.12, 3.13 or 3.14 server upgrades to band 9. No application-side provider
-selection is required.
+The engine builds and parses TypeQL with the `typeql` crate, pinned to
+`=3.16.0-rc0`: the first line of the support window that can spell every
+query and schema the library emits (the vector value type exists from typeql
+3.16). The driver does not depend on `typeql`, so the two pins move
+independently; `scripts/ci/validate_latest_typedb_driver_pin.py` enforces the
+`typeql` line.
 
 The Python `typedb-driver` extra is independent of generated ORM execution. It
-exists for direct driver calls and accepts `typedb-driver>=3.11,<3.15`. On
-CPython 3.14, where only band-9 drivers publish wheels, it accepts
-`>=3.12.3,<3.15`, so direct driver calls there need a 3.12, 3.13 or 3.14
-server; the
-embedded TypeBridge runtime admits newer servers using the measured drivers,
-with the warning above and without a compatibility guarantee.
+exists for direct driver calls and accepts `typedb-driver>=3.16.0rc0,<3.17` on all
+supported interpreters. The embedded TypeBridge runtime admits newer servers
+using the measured driver, with the warning above and without a compatibility
+guarantee.
 
 ### Version discovery
 
 By default, `Database.connect()` probes `GET /v1/version` on the TypeDB HTTP
-port (default `8000`) and then opens the matching native provider. Configure the
-HTTP port when it is remapped:
+port (default `8000`) and then opens the native driver. Configure the
+HTTP port when it is remapped. Here the environment supplies the address,
+database name and HTTP port for the running server:
 
 ```python
+from os import environ
 from type_bridge import Database
 
-db = Database(
-    address="localhost:1729",
-    database="application",
-    http_port=9000,
-)
-db.connect()
+address = environ["TYPEDB_ADDRESS"]
+database = environ["TYPEDB_DATABASE"]
+http_port = int(environ.get("TYPEDB_HTTP_PORT", "8000"))
+admin = Database(address=address, database=database, http_port=http_port)
+admin.connect()
+admin.close()
 ```
 
-If HTTP discovery is unavailable, the runtime discovers the version through
-band 8 and reconnects on band 9 for TypeDB 3.12, 3.13 or 3.14. A 3.13 connection
-fails if that upgrade fails; only servers accepting band 8 may retain it.
+If HTTP discovery is unavailable, the connection is refused before constructing
+the gRPC driver. Configure a reachable HTTP version endpoint or supply the
+exact server version through the existing declaration below.
 
 For gRPC-only deployments, supply an exact supported server version to skip
 discovery:
 
 ```python
-db = Database(
-    address="localhost:1729",
-    database="application",
-    server_version="3.11.5",
-)
-db.connect()
+admin = Database(address=address, database=database, server_version=environ["TYPEDB_VERSION"])
+admin.connect()
+admin.close()
 ```
 
-An explicit version skips HTTP discovery, validates the semantic version, and
-selects the matching provider. Raw band numbers, malformed versions, and
-unsupported versions are rejected before provider work.
+The runtime validates the declaration before opening the driver. It rejects
+raw band numbers, malformed versions and versions below the floor. If a
+declaration bypasses discovery but the server refuses the driver's protocol,
+the connection reports the server's protocol refusal.
 
 Node exposes the same options:
 
 ```ts
-import { RustDatabase } from "@type-bridge/node";
+import { Database } from "@type-bridge/node";
 
-const db = RustDatabase.connect("localhost:1729", "application", {
+const pinned = Database.connect("localhost:1729", "application", {
   httpPort: 9000,
-  serverVersion: "3.12.3",
+  serverVersion: "3.16.0-rc1",
 });
 ```
 
@@ -143,13 +125,14 @@ authority; use the low-level database facade only for administrative setup such
 as creating the database or installing schema.
 
 ```python
-import generated_application as app
+import app_models as app
 
-db = app.connect(app.DirectConnectionPolicy("localhost:1729", "application"))
+policy = app.DirectConnectionPolicy(address, database, http_port=http_port)
+direct = app.connect(policy)
 try:
-    people = app.Person.manager(db).all()
+    people = direct.read(app.Person.all())
 finally:
-    db.close()
+    direct.close()
 ```
 
 ```ts
@@ -157,13 +140,13 @@ import {
   connect,
   DirectConnectionPolicy,
   Person,
-} from "generated-application";
+} from "app-models";
 
 const db = connect(
   new DirectConnectionPolicy("localhost:1729", "application"),
 );
 try {
-  const people = Person.manager(db).all();
+  const people = await db.read(Person.all()); // Person[]
 } finally {
   db.close();
 }
@@ -176,19 +159,42 @@ credentials when rendered, reject policies from another generated package,
 and inherit their optional connection and answer limits across data
 operations. Repeated `close()` calls are safe.
 
-### Feature gates
+### Schema annotations and input rows
 
-The admission floor and profile constraints determine whether TypeBridge can
-attempt a connection; individual features may have a higher minimum.
+TypeDB 3.16 supports `@doc`, `@meta` and `given`. These features need no
+additional version check. A custom backend must still report its server
+version and support row transport to execute parameterized `given` queries.
 
-| Feature | Minimum server | Behavior on 3.11 |
-| --- | --- | --- |
-| `@doc` / `@meta` schema annotations | 3.12.0 | rejected with a versioned client diagnostic before migration/data work |
-| `given` rows | 3.12.0 | generated queries use validated bounded literal lowering |
+### Optional write blocks
 
-Feature gates live in the Rust version authority and are consumed by all
-bindings. A too-old server produces the same actionable TypeBridge diagnostic
-instead of a server-side syntax failure.
+TypeBridge guards a write with one `isset` for each optional input the
+item reads. This deletion runs only when both the owner and the old value
+are present.
+
+```typeql
+delete if { isset $owner; isset $old; } then { has $old of $owner; };
+```
+
+An item with no optional inputs runs in every row. Offline `lower` and
+`explain`, direct execution and proxy execution use the same spelling.
+Avoid raw `try` blocks in write stages. TypeDB 3.16.0-rc0 can crash when
+the first of two optional things is present and the second is absent.
+
+### Optional reads
+
+An earlier `try`, an empty `min` or an optional `given` column can leave a
+variable unset. TypeBridge uses the following forms on TypeDB 3.16.
+
+| Read | TypeQL |
+| --- | --- |
+| Match block reading optional variables | Start the block with `isset $a, $b;` |
+| Presence or absence of an input | `isset $in;` or `not { isset $in; };` |
+| Optional fetch entry | `"k": $x?` or `{ $x?.* }` |
+| IID or label of an optional role player | Compute `let $x_iid = iid($x);` in the `try` that binds the player and fetch `$x_iid?`. Use the same pattern for `label`. |
+
+For a binding from an earlier stage, the fetch entry uses
+`( match isset $x; let $v = iid($x); return first $v; )`. It returns null
+when `$x` is absent and avoids merging rows in a match before the fetch.
 
 ## Lifecycle
 
@@ -198,10 +204,9 @@ once explicit close begins, new operations fail and in-flight work is
 cancelled. Close is idempotent.
 
 Node synchronous native work occupies the JavaScript event-loop thread, so
-`RustDatabase.close()` cannot interrupt a synchronous call out of band.
-Cancellable Node V2 work uses Promise-returning execution plus a deadline. The
-explicit shutdown behavior tracks the upstream 3.12.1 lifecycle issue in #196
-and does not patch the packaged TypeDB driver.
+`Database.close()` cannot interrupt a synchronous call out of band.
+Cancellable Node work uses Promise-returning execution plus a deadline. TypeBridge uses the
+unmodified upstream driver for shutdown.
 
 ## TypeDB concepts preserved by generated projections
 
@@ -238,14 +243,8 @@ entities:
       age: {card: {min: 0, max: 1}}
 ```
 
-The generated Python projection is then data-only:
-
-```python
-from app_models import Age, Person, PersonId
-
-ada = Person(person_id=PersonId("ada"), age=Age(36))
-Person.manager(db).put(ada)
-```
+Applications can now [use generated model steps](../getting-started/quickstart.md#3-put-and-filter-one-type)
+against the migrated database.
 
 ## TypeQL lowering rules
 
@@ -266,22 +265,17 @@ Important invariants:
 - query variables, fields, and roles retain owner/session identity;
 - selected result shape is validated before hydration.
 
-Raw TypeQL remains available through separately retained query/execution
-facades, but it does not become model authority and cannot install a generated
-projection.
+Use `Database.execute_query` for raw TypeQL and staged plans for explicit
+transactions. Raw text does not become model authority and cannot install a
+generated projection.
 
 ## Transactions
 
-Generated managers accept either a database or an existing transaction:
+Python callers stage generated steps in `with db.write() as tx`. See
+[staging model writes](../guide/models.md#firing-python-steps).
 
-```python
-with db.transaction("write") as tx:
-    Person.manager(tx).put(ada)
-    Employment.manager(tx).insert(employment)
-```
-
-A database argument creates an operation-owned transaction. A transaction
-argument keeps the full sequence atomic. Python direct-driver transactions are
+A single step uses an operation-owned transaction. Staging groups several
+steps into an atomic sequence. Python direct-driver transactions are
 separate from TypeBridge's Rust-owned handles.
 
 ## TLS and credentials
@@ -294,13 +288,11 @@ Node, Rust, CLI, and server paths.
 
 ## Testing provider behavior
 
-The full suite manages an isolated 3.14.0 server by default; `--typedb` picks
-another supported line or runs each of them (see
+The full suite manages an isolated 3.16 server (see
 [Testing](testing.md#live-integration)):
 
 ```bash
 ./test.sh
-./test.sh --typedb all
 ```
 
 Use a retained existing server deliberately:
@@ -311,16 +303,16 @@ USE_DOCKER=false TYPEDB_HTTP_PORT=9000 ./test.sh --no-isolated
 
 Focused version/provider tests live in `crates/core`, `crates/typedb-runtime`,
 binding session tests, generated live acceptance, and the release identity
-validators. Positive live support covers only 3.11–3.14; older versions appear
-only as rejection evidence.
+validators. Positive live tests run on 3.16 only; older versions appear only
+as rejection evidence.
 
 ## Maintainer checklist
 
 When changing TypeDB integration:
 
-1. Update the Rust version/feature authority first.
+1. Update the Rust version authority first.
 2. Preserve fail-closed discovery before data work.
-3. Exercise both retained providers and every binding that advertises the path.
+3. Exercise the embedded driver and every binding that advertises the path.
 4. Regenerate native notices when dependencies change.
 5. Validate exact wheel, npm, Cargo, and container artifacts.
 6. Keep the public support table, workflow matrix, and runtime diagnostics

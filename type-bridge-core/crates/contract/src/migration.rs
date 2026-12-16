@@ -7,7 +7,7 @@ use sha2::{Digest as _, Sha256};
 
 use crate::capability::{CapabilityId, CapabilitySet};
 use crate::codec::to_canonical_json;
-use crate::diagnostic::{Diagnostic, DiagnosticCategory};
+use crate::diagnostic::Diagnostic;
 use crate::fingerprint::{
     CanonicalizationVersion, Fingerprint, FingerprintDigest, FingerprintDomain,
 };
@@ -20,6 +20,8 @@ use crate::schema_fingerprint::ManagedSemanticSchemaFingerprint;
 
 /// Exact canonical migration format discriminator.
 pub const MIGRATION_FORMAT_V1: &str = "typebridge.migration/v1";
+/// Exact discriminator of the join manifest format.
+pub const MIGRATION_FORMAT_V2: &str = "typebridge.migration/v2";
 // Pre-release wire ledger: migration/v1 gained assertion steps and the manifest
 // lowering-profile binding while legacy schema-only canonical bytes stay unchanged.
 /// Fingerprint domain for compound migration ledger keys.
@@ -54,9 +56,8 @@ fn validate_component(
     if value.len() <= MAX_MIGRATION_COMPONENT_BYTES && valid_first && valid_rest {
         Ok(value)
     } else {
-        Err(Diagnostic::stable(
-            DiagnosticCategory::InvalidContract,
-            "invalid_migration_identity_component",
+        Err(Diagnostic::new(
+            crate::error_code::ErrorCode::INVALID_MIGRATION_IDENTITY_COMPONENT,
             "migration identity component must be bounded portable lowercase ASCII",
         )
         .with_detail("component_kind", kind))
@@ -156,32 +157,45 @@ impl MigrationId {
     }
 }
 
-/// The closed canonical migration format admitted by this contract revision.
+/// The closed canonical migration formats admitted by this contract revision.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct MigrationFormat;
+pub enum MigrationFormat {
+    /// Every manifest except a join: ordinary migrations and both bridges.
+    V1,
+    /// A step-free join of two or more parents that reach one state.
+    ///
+    /// The version exists so readers that do not know the join's
+    /// applied-set rule refuse a history containing one.
+    V2,
+}
 
 impl MigrationFormat {
-    /// The initial canonical migration format.
-    pub const V1: Self = Self;
-
     /// Validate an exact migration format discriminator.
     pub fn new(value: &str) -> Result<Self, Diagnostic> {
-        if value == MIGRATION_FORMAT_V1 {
-            Ok(Self::V1)
-        } else {
-            Err(Diagnostic::stable(
-                DiagnosticCategory::InvalidContract,
-                "unsupported_migration_format",
+        match value {
+            MIGRATION_FORMAT_V1 => Ok(Self::V1),
+            MIGRATION_FORMAT_V2 => Ok(Self::V2),
+            _ => Err(Diagnostic::new(
+                crate::error_code::ErrorCode::UNSUPPORTED_MIGRATION_FORMAT,
                 "canonical migration format is not supported",
             )
             .with_detail("actual", value.to_owned())
-            .with_detail("supported", MIGRATION_FORMAT_V1))
+            .with_detail(
+                "supported",
+                vec![
+                    MIGRATION_FORMAT_V1.to_owned(),
+                    MIGRATION_FORMAT_V2.to_owned(),
+                ],
+            )),
         }
     }
 
     /// Return the exact wire discriminator.
     pub const fn as_str(self) -> &'static str {
-        MIGRATION_FORMAT_V1
+        match self {
+            Self::V1 => MIGRATION_FORMAT_V1,
+            Self::V2 => MIGRATION_FORMAT_V2,
+        }
     }
 }
 
@@ -302,6 +316,8 @@ pub enum MigrationStepKind {
     Assertion,
     /// One closed binding-neutral data backfill.
     Backfill,
+    /// One atomic plan, raw TypeQL, or registered user program.
+    Data,
 }
 
 /// Context-free claims derived exactly from one closed backfill plan.
@@ -393,9 +409,8 @@ impl SchemaDeltaStepContract {
                 inverse_operations,
             )?;
             if candidate != &expected {
-                return Err(Diagnostic::stable(
-                    DiagnosticCategory::InvalidContract,
-                    "schema_delta_step_inverse_mismatch",
+                return Err(Diagnostic::new(
+                    crate::error_code::ErrorCode::SCHEMA_DELTA_STEP_INVERSE_MISMATCH,
                     "schema step reverse delta is not the exact operation-wise inverse",
                 ));
             }
@@ -518,9 +533,8 @@ impl AssertionStepContract {
         if expected != AssertionExpectation::NoRows
             || plan.expectation() != AssertionExpectation::NoRows
         {
-            return Err(Diagnostic::stable(
-                DiagnosticCategory::InvalidContract,
-                "migration_assertion_step_expectation_mismatch",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::MIGRATION_ASSERTION_STEP_EXPECTATION_MISMATCH,
                 "persisted migration assertions support only the no-rows expectation",
             ));
         }
@@ -584,6 +598,8 @@ impl AssertionStepContract {
 /// Exact ordered migration step algebra. Trusted steps deliberately do not deserialize.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MigrationStep {
+    /// One atomic data program with an optional reverse.
+    Data(crate::migration_data::DataStep),
     /// One state-changing schema delta.
     SchemaDelta(Box<SchemaDeltaStep>),
     /// One state-preserving verifier-derived assertion.
@@ -630,6 +646,7 @@ impl MigrationStep {
     /// Return the closed step discriminator.
     pub const fn kind(&self) -> MigrationStepKind {
         match self {
+            Self::Data(_) => MigrationStepKind::Data,
             Self::SchemaDelta(_) => MigrationStepKind::SchemaDelta,
             Self::Assertion { .. } => MigrationStepKind::Assertion,
             Self::Backfill { .. } => MigrationStepKind::Backfill,
@@ -639,6 +656,7 @@ impl MigrationStep {
     /// Return the unique step-local identity.
     pub const fn id(&self) -> &MigrationStepId {
         match self {
+            Self::Data(step) => step.id(),
             Self::SchemaDelta(step) => step.contract().id(),
             Self::Assertion { contract, .. } => contract.id(),
             Self::Backfill { contract, .. } => contract.id(),
@@ -648,6 +666,7 @@ impl MigrationStep {
     /// Return constructor-derived required capabilities.
     pub const fn required_capabilities(&self) -> &CapabilitySet {
         match self {
+            Self::Data(step) => step.required_capabilities(),
             Self::SchemaDelta(step) => step.contract().required_capabilities(),
             Self::Assertion { contract, .. } => contract.required_capabilities(),
             Self::Backfill { contract, .. } => contract.required_capabilities(),
@@ -658,7 +677,7 @@ impl MigrationStep {
     pub fn as_schema_delta(&self) -> Option<&SchemaDeltaStep> {
         match self {
             Self::SchemaDelta(step) => Some(step),
-            Self::Assertion { .. } | Self::Backfill { .. } => None,
+            Self::Data(_) | Self::Assertion { .. } | Self::Backfill { .. } => None,
         }
     }
 
@@ -671,7 +690,7 @@ impl MigrationStep {
         AssertionExpectation,
     )> {
         match self {
-            Self::SchemaDelta(_) | Self::Backfill { .. } => None,
+            Self::Data(_) | Self::SchemaDelta(_) | Self::Backfill { .. } => None,
             Self::Assertion {
                 contract,
                 plan,
@@ -684,13 +703,26 @@ impl MigrationStep {
     pub fn as_backfill(&self) -> Option<(&BackfillStepContract, &AttributeBackfillPlan)> {
         match self {
             Self::Backfill { contract, plan } => Some((contract, plan)),
-            Self::SchemaDelta(_) | Self::Assertion { .. } => None,
+            Self::Data(_) | Self::SchemaDelta(_) | Self::Assertion { .. } => None,
+        }
+    }
+
+    /// Return an atomic data step.
+    pub const fn as_data(&self) -> Option<&crate::migration_data::DataStep> {
+        match self {
+            Self::Data(step) => Some(step),
+            _ => None,
         }
     }
 
     /// Rebuild all derived claims and reject an assembled mismatched step.
     pub fn validate(&self) -> Result<(), Diagnostic> {
         let rebuilt = match self {
+            Self::Data(step) => Self::Data(crate::migration_data::DataStep::new(
+                step.id().clone(),
+                step.forward().clone(),
+                step.reverse().cloned(),
+            )?),
             Self::SchemaDelta(step) => Self::SchemaDelta(Box::new(SchemaDeltaStep::new(
                 step.contract().id().clone(),
                 step.delta().clone(),
@@ -706,9 +738,8 @@ impl MigrationStep {
             }
         };
         if &rebuilt != self {
-            return Err(Diagnostic::stable(
-                DiagnosticCategory::Integrity,
-                "migration_step_contract_mismatch",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::MIGRATION_STEP_CONTRACT_MISMATCH,
                 "migration step claims differ from constructor-derived claims",
             ));
         }
@@ -748,6 +779,18 @@ impl Serialize for MigrationStep {
         S: Serializer,
     {
         match self {
+            Self::Data(step) => {
+                #[derive(Serialize)]
+                struct DataView<'a> {
+                    kind: MigrationStepKind,
+                    step: &'a crate::migration_data::DataStep,
+                }
+                DataView {
+                    kind: MigrationStepKind::Data,
+                    step,
+                }
+                .serialize(serializer)
+            }
             Self::SchemaDelta(step) => step.serialize(serializer),
             Self::Assertion {
                 contract,

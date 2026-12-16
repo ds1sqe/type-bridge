@@ -3,6 +3,7 @@ use std::fmt;
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Component, Path};
 use std::sync::Arc;
+use type_bridge_contract::error_code::ErrorCode;
 
 #[cfg(unix)]
 use cap_fs_ext::OpenOptionsSyncExt as _;
@@ -263,6 +264,21 @@ impl TypeBridgeWorkspace {
             SchemaDiscoveryLimits::default(),
         )?;
         let declared = normalize_documents(discovery.documents())?;
+        if config
+            .environments()
+            .values()
+            .any(|environment| environment.migrate())
+        {
+            for fact in declared.facts() {
+                if let type_bridge_contract::schema::SchemaFact::Struct(structure) = fact {
+                    return Err(SchemaDiagnostics::one(type_bridge_contract::schema::SchemaDiagnostic::new(
+                        Diagnostic::new(ErrorCode::UNSUPPORTED_STRUCT_MIGRATION,
+                            format!("struct {} cannot be deployed by canonical migrations in TypeBridge 3.0; remove it or disable migration environments", structure.id().label().as_str())),
+                        declared.source(&fact.id()).cloned(),
+                    )).into());
+                }
+            }
+        }
 
         let required_capabilities = declared
             .required_capabilities()

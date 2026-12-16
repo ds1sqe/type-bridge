@@ -2,6 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$ROOT_DIR/scripts/ci/test_build_target.sh"
 COMPOSE_FILE="$ROOT_DIR/docker-compose.yml"
 PROJECT="type-bridge-rust-projection-${$}"
 
@@ -27,8 +28,7 @@ compose=("$container_tool" compose -p "$PROJECT" -f "$COMPOSE_FILE")
 # The generated fixture profile selects the exact TypeDB server it admits.
 export TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE="${TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE:-typedb-3.13.6/v1}"
 case "$TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE" in
-    typedb-3.12.1/v1) typedb_version="3.12.3" ;;
-    typedb-3.13.6/v1) typedb_version="3.13.6" ;;
+    typedb-3.13.6/v1) typedb_version="3.16.0-rc1" ;;
     *)
         echo "Unsupported generated live semantic profile: $TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE" >&2
         exit 2
@@ -72,7 +72,7 @@ fi
 TYPEDB_ADDRESS="127.0.0.1:$typedb_port" \
 TYPEDB_HTTP_PORT="$typedb_http_port" \
 TYPE_BRIDGE_RUST_PROJECTION_INTG_DATABASE="type_bridge_rust_projection_live_${$}" \
-ACCEPTANCE_TARGET_DIR="$ROOT_DIR/type-bridge-core/target/tmp_projection_live_target" \
+ACCEPTANCE_TARGET_DIR="$(test_build_target tmp_projection_live_target)" \
 cargo test --manifest-path "$ROOT_DIR/type-bridge-core/Cargo.toml" \
     -p type-bridge-schema-codegen --test rust_projection_live \
     -- --ignored --nocapture

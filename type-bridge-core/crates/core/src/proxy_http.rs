@@ -1,5 +1,5 @@
-//! Blocking HTTP client for the standalone server's `/v2/capabilities` and
-//! `/v2/query` routes.
+//! Blocking HTTP client for the standalone server's `/v3/capabilities`,
+//! `/v3/staged`, `/v3/raw` and on-demand `/v3/authority` routes.
 //!
 //! The client follows no redirects and ignores ambient proxy variables, like
 //! the TypeDB version probe: a redirect or an intermediary could otherwise
@@ -11,8 +11,11 @@ use std::io::Read as _;
 use std::time::Duration;
 
 use crate::version::{
-    RetainedCustomRootCa, TlsConfigurationError, native_root_store, plaintext_agent, tls_agent,
+    RetainedCustomRootCa, TlsConfigurationError, native_root_store, plaintext_agent,
+    tls_agent_with_handshake_timeout,
 };
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
 const MAX_ENDPOINT_BYTES: usize = 4 * 1024;
 const MAX_HEADERS: usize = 32;
@@ -63,6 +66,11 @@ pub enum ProxyHttpError {
         /// The HTTP status code.
         status: u16,
     },
+    /// The capability advertisement exceeds its handshake byte bound.
+    AdvertisementTooLarge {
+        /// The bound in bytes.
+        limit: usize,
+    },
     /// The response body exceeds the caller's byte bound.
     ResponseTooLarge {
         /// The bound in bytes.
@@ -73,14 +81,25 @@ pub enum ProxyHttpError {
 impl ProxyHttpError {
     /// Return the stable machine-readable diagnostic code.
     #[must_use]
-    pub const fn code(&self) -> &'static str {
+    pub const fn code(&self) -> type_bridge_contract::error_code::ErrorCode {
         match self {
-            Self::InvalidEndpoint(_) => "proxy_endpoint_invalid",
-            Self::InvalidHeader(_) => "proxy_header_invalid",
+            Self::InvalidEndpoint(_) => {
+                type_bridge_contract::error_code::ErrorCode::PROXY_ENDPOINT_INVALID
+            }
+            Self::InvalidHeader(_) => {
+                type_bridge_contract::error_code::ErrorCode::PROXY_HEADER_INVALID
+            }
             Self::Tls(error) => error.code(),
-            Self::Transport(_) => "proxy_transport_failed",
-            Self::Status { .. } => "proxy_http_status",
-            Self::ResponseTooLarge { .. } => "proxy_response_too_large",
+            Self::Transport(_) => {
+                type_bridge_contract::error_code::ErrorCode::PROXY_TRANSPORT_FAILED
+            }
+            Self::Status { .. } => type_bridge_contract::error_code::ErrorCode::PROXY_HTTP_STATUS,
+            Self::AdvertisementTooLarge { .. } => {
+                type_bridge_contract::error_code::ErrorCode::PROXY_RESPONSE_TOO_LARGE
+            }
+            Self::ResponseTooLarge { .. } => {
+                type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT
+            }
         }
     }
 }
@@ -95,7 +114,7 @@ impl fmt::Display for ProxyHttpError {
             Self::Status { route, status } => {
                 write!(f, "proxy route {route} answered HTTP status {status}")
             }
-            Self::ResponseTooLarge { limit } => {
+            Self::AdvertisementTooLarge { limit } | Self::ResponseTooLarge { limit } => {
                 write!(f, "proxy response exceeds its {limit}-byte bound")
             }
         }
@@ -108,6 +127,15 @@ impl From<TlsConfigurationError> for ProxyHttpError {
     fn from(error: TlsConfigurationError) -> Self {
         Self::Tls(error)
     }
+}
+
+/// Exact HTTP status and body from the opt-in raw route.
+#[derive(Debug)]
+pub struct RawHttpResponse {
+    /// HTTP response status, including refusals and provider errors.
+    pub status: u16,
+    /// Unmodified response bytes.
+    pub body: Vec<u8>,
 }
 
 /// One validated proxy endpoint with its trust and request headers.
@@ -148,8 +176,12 @@ impl ProxyHttpClient {
         validate_headers(headers)?;
         let agent = match trust {
             ProxyTrust::Plaintext => plaintext_agent(),
-            ProxyTrust::NativeRoots => tls_agent(native_root_store()?)?,
-            ProxyTrust::CustomRoot(roots) => tls_agent(roots.root_store())?,
+            ProxyTrust::NativeRoots => {
+                tls_agent_with_handshake_timeout(native_root_store()?, Some(CONNECT_TIMEOUT))?
+            }
+            ProxyTrust::CustomRoot(roots) => {
+                tls_agent_with_handshake_timeout(roots.root_store(), Some(CONNECT_TIMEOUT))?
+            }
         };
         Ok(Self {
             agent,
@@ -158,55 +190,52 @@ impl ProxyHttpClient {
         })
     }
 
-    /// Fetch the exact capability advertisement bytes.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ProxyHttpError::Transport`], [`ProxyHttpError::Status`] for
-    /// a non-200 answer, or [`ProxyHttpError::ResponseTooLarge`].
-    pub fn capabilities(
-        &self,
-        timeout: Duration,
-        max_bytes: usize,
-    ) -> Result<Vec<u8>, ProxyHttpError> {
-        const ROUTE: &str = "/v2/capabilities";
-        let request = self.request("GET", ROUTE, timeout);
-        read_response(ROUTE, request.call(), max_bytes)
-    }
-
-    /// Send one canonical request to `/v2/query` and return the exact reply
-    /// bytes.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ProxyHttpError::Transport`], [`ProxyHttpError::Status`] for
-    /// a non-200 answer, or [`ProxyHttpError::ResponseTooLarge`].
-    pub fn exchange(
-        &self,
-        request: &[u8],
-        timeout: Duration,
-        max_bytes: usize,
-    ) -> Result<Vec<u8>, ProxyHttpError> {
-        const ROUTE: &str = "/v2/query";
-        let call = self
-            .request("POST", ROUTE, timeout)
-            .set("content-type", "application/json");
-        read_response(ROUTE, call.send_bytes(request), max_bytes)
-    }
-
     /// Fetch the exact staged (`/v3/capabilities`) advertisement bytes.
     ///
     /// # Errors
     ///
-    /// As [`Self::capabilities`].
+    /// Returns transport, non-200 status, or response-size errors.
     pub fn staged_capabilities(
         &self,
-        timeout: Duration,
+        timeout: Option<Duration>,
         max_bytes: usize,
     ) -> Result<Vec<u8>, ProxyHttpError> {
         const ROUTE: &str = "/v3/capabilities";
-        let request = self.request("GET", ROUTE, timeout);
+        let request = self.request(
+            "GET",
+            ROUTE,
+            Some(timeout.map_or(CONNECT_TIMEOUT, |timeout| timeout.min(CONNECT_TIMEOUT))),
+        );
         read_response(ROUTE, request.call(), max_bytes)
+    }
+
+    /// Fetch the executor's `/v3/authority/fingerprint` body.
+    ///
+    /// # Errors
+    ///
+    /// Returns transport, non-200 status, or response-size errors.
+    pub fn authority_fingerprint(
+        &self,
+        timeout: Option<Duration>,
+        max_bytes: usize,
+    ) -> Result<Vec<u8>, ProxyHttpError> {
+        const ROUTE: &str = "/v3/authority/fingerprint";
+        read_response(ROUTE, self.request("GET", ROUTE, timeout).call(), max_bytes)
+    }
+
+    /// Download the executor's exact canonical schema-authority bytes from
+    /// `/v3/authority`.
+    ///
+    /// # Errors
+    ///
+    /// Returns transport, non-200 status, or response-size errors.
+    pub fn schema_authority(
+        &self,
+        timeout: Option<Duration>,
+        max_bytes: usize,
+    ) -> Result<Vec<u8>, ProxyHttpError> {
+        const ROUTE: &str = "/v3/authority";
+        read_response(ROUTE, self.request("GET", ROUTE, timeout).call(), max_bytes)
     }
 
     /// Send one canonical staged request to `/v3/staged` and return the
@@ -214,11 +243,11 @@ impl ProxyHttpClient {
     ///
     /// # Errors
     ///
-    /// As [`Self::exchange`].
+    /// Returns transport, non-200 status, or response-size errors.
     pub fn exchange_staged(
         &self,
         request: &[u8],
-        timeout: Duration,
+        timeout: Option<Duration>,
         max_bytes: usize,
     ) -> Result<Vec<u8>, ProxyHttpError> {
         const ROUTE: &str = "/v3/staged";
@@ -228,11 +257,37 @@ impl ProxyHttpClient {
         read_response(ROUTE, call.send_bytes(request), max_bytes)
     }
 
-    fn request(&self, method: &str, route: &str, timeout: Duration) -> ureq::Request {
-        let mut request = self
-            .agent
-            .request(method, &format!("{}{route}", self.base))
-            .timeout(timeout);
+    /// Post unchecked TypeQL to `/v3/raw`, retaining error bodies and status.
+    /// No execution timeout or answer-byte ceiling is added by the client.
+    /// Endpoint trust, headers and redirect refusal are shared with staged calls.
+    ///
+    /// # Errors
+    /// Returns connection, TLS or body-read failures.
+    pub fn exchange_raw(&self, request: &[u8]) -> Result<RawHttpResponse, ProxyHttpError> {
+        let response = match self
+            .request("POST", "/v3/raw", None)
+            .set("content-type", "application/json")
+            .send_bytes(request)
+        {
+            Ok(response) | Err(ureq::Error::Status(_, response)) => response,
+            Err(ureq::Error::Transport(error)) => {
+                return Err(ProxyHttpError::Transport(error.to_string()));
+            }
+        };
+        let status = response.status();
+        let mut body = Vec::new();
+        response
+            .into_reader()
+            .read_to_end(&mut body)
+            .map_err(|error| ProxyHttpError::Transport(error.to_string()))?;
+        Ok(RawHttpResponse { status, body })
+    }
+
+    fn request(&self, method: &str, route: &str, timeout: Option<Duration>) -> ureq::Request {
+        let mut request = self.agent.request(method, &format!("{}{route}", self.base));
+        if let Some(timeout) = timeout {
+            request = request.timeout(timeout);
+        }
         for (name, value) in &self.headers {
             request = request.set(name, value);
         }
@@ -271,7 +326,11 @@ fn read_response(
         .read_to_end(&mut body)
         .map_err(|error| ProxyHttpError::Transport(error.to_string()))?;
     if body.len() > max_bytes {
-        return Err(ProxyHttpError::ResponseTooLarge { limit: max_bytes });
+        return Err(if route == "/v3/capabilities" {
+            ProxyHttpError::AdvertisementTooLarge { limit: max_bytes }
+        } else {
+            ProxyHttpError::ResponseTooLarge { limit: max_bytes }
+        });
     }
     Ok(body)
 }
@@ -390,7 +449,11 @@ mod tests {
         ];
         for (endpoint, trust) in cases {
             let error = ProxyHttpClient::new(endpoint, &trust, &[]).unwrap_err();
-            assert_eq!(error.code(), "proxy_endpoint_invalid", "{endpoint}");
+            assert_eq!(
+                error.code().as_str(),
+                "proxy_endpoint_invalid",
+                "{endpoint}"
+            );
         }
         let client =
             ProxyHttpClient::new("http://proxy:8080/base/", &ProxyTrust::Plaintext, &[]).unwrap();
@@ -407,7 +470,7 @@ mod tests {
         ] {
             let error = ProxyHttpClient::new("http://proxy:8080", &ProxyTrust::Plaintext, &headers)
                 .unwrap_err();
-            assert_eq!(error.code(), "proxy_header_invalid");
+            assert_eq!(error.code().as_str(), "proxy_header_invalid");
         }
         let client = ProxyHttpClient::new(
             "http://proxy:8080",
@@ -457,11 +520,11 @@ mod tests {
         )
         .unwrap();
         let reply = client
-            .exchange(b"{\"a\":1}", Duration::from_secs(5), 5)
+            .exchange_staged(b"{\"a\":1}", Some(Duration::from_secs(5)), 5)
             .unwrap();
         assert_eq!(reply, b"reply");
         let (head, body) = server.join().unwrap();
-        assert!(head.starts_with("POST /v2/query HTTP/1.1\r\n"), "{head}");
+        assert!(head.starts_with("POST /v3/staged HTTP/1.1\r\n"), "{head}");
         let head = head.to_ascii_lowercase();
         assert!(head.contains("authorization: bearer token\r\n"));
         assert!(head.contains("content-type: application/json\r\n"));
@@ -469,17 +532,40 @@ mod tests {
     }
 
     #[test]
+    fn raw_exchange_retains_success_refusal_and_redirect_without_rewriting() {
+        for (response, status, body) in [
+            (&b"HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nreply"[..], 200, &b"reply"[..]),
+            (&b"HTTP/1.1 403 Forbidden\r\ncontent-length: 24\r\n\r\n{\"error\":\"raw_disabled\"}"[..], 403, &b"{\"error\":\"raw_disabled\"}"[..]),
+            (&b"HTTP/1.1 302 Found\r\nlocation: http://elsewhere/\r\ncontent-length: 0\r\n\r\n"[..], 302, &b""[..]),
+        ] {
+            let (endpoint, server) = serve_once(response);
+            let client = ProxyHttpClient::new(
+                &endpoint, &ProxyTrust::Plaintext, &[header("Authorization", "Bearer raw")],
+            ).unwrap();
+            let reply = client.exchange_raw(b"{\"query\":\"define entity raw;\"}").unwrap();
+            assert_eq!(reply.status, status);
+            assert_eq!(reply.body, body);
+            let (head, request) = server.join().unwrap();
+            assert!(head.starts_with("POST /v3/raw HTTP/1.1\r\n"));
+            assert!(head.to_ascii_lowercase().contains("authorization: bearer raw\r\n"));
+            assert_eq!(request, b"{\"query\":\"define entity raw;\"}");
+        }
+    }
+
+    #[test]
     fn oversized_and_non_200_responses_are_refused() {
         let (endpoint, server) = serve_once(b"HTTP/1.1 200 OK\r\ncontent-length: 6\r\n\r\nreply!");
         let client = ProxyHttpClient::new(&endpoint, &ProxyTrust::Plaintext, &[]).unwrap();
-        let error = client.capabilities(Duration::from_secs(5), 5).unwrap_err();
-        assert_eq!(error.code(), "proxy_response_too_large");
+        let error = client
+            .staged_capabilities(Some(Duration::from_secs(5)), 5)
+            .unwrap_err();
+        assert_eq!(error.code().as_str(), "proxy_response_too_large");
         assert!(
             server
                 .join()
                 .unwrap()
                 .0
-                .starts_with("GET /v2/capabilities ")
+                .starts_with("GET /v3/capabilities ")
         );
 
         for response in [
@@ -490,10 +576,43 @@ mod tests {
             let (endpoint, server) = serve_once(response);
             let client = ProxyHttpClient::new(&endpoint, &ProxyTrust::Plaintext, &[]).unwrap();
             let error = client
-                .exchange(b"{}", Duration::from_secs(5), 64)
+                .exchange_staged(b"{}", Some(Duration::from_secs(5)), 64)
                 .unwrap_err();
-            assert_eq!(error.code(), "proxy_http_status");
+            assert_eq!(error.code().as_str(), "proxy_http_status");
             server.join().unwrap();
         }
+    }
+    #[test]
+    fn unbounded_execution_still_times_out_a_stalled_tls_handshake() {
+        let listener = (41690..41700)
+            .find_map(|port| TcpListener::bind(("127.0.0.1", port)).ok())
+            .unwrap();
+        let address = listener.local_addr().unwrap();
+        let (stop, stopped) = std::sync::mpsc::channel();
+        let peer = thread::spawn(move || {
+            let (_socket, _) = listener.accept().unwrap();
+            let _ = stopped.recv_timeout(Duration::from_secs(5));
+        });
+        let mut roots = rustls::RootCertStore::empty();
+        let pem = include_bytes!("../../../../tests/fixtures/tls/root-ca.pem");
+        for certificate in rustls_pemfile::certs(&mut &pem[..]) {
+            roots.add(certificate.unwrap()).unwrap();
+        }
+        let client = ProxyHttpClient {
+            agent: tls_agent_with_handshake_timeout(roots, Some(Duration::from_millis(50)))
+                .unwrap(),
+            base: format!("https://{address}"),
+            headers: Vec::new(),
+        };
+        let started = std::time::Instant::now();
+        let result = client.exchange_staged(b"{}", None, 1024);
+        let elapsed = started.elapsed();
+        stop.send(()).unwrap();
+        peer.join().unwrap();
+        assert!(matches!(result, Err(ProxyHttpError::Transport(_))));
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "stalled TLS took {elapsed:?}"
+        );
     }
 }

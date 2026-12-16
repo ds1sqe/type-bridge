@@ -1,4 +1,4 @@
-"""Fail-closed contract tests for Rust's exact-3.12.1 Projected live producer."""
+"""Fail-closed contract tests for Rust's exact Projected live producer."""
 
 from __future__ import annotations
 
@@ -36,8 +36,8 @@ def test_producer_is_expectation_independent_and_exactly_authority_bound() -> No
     # models profile matrix through the harness, never as producer literals.
     assert 'const PROFILE_ENV: &str = "TYPE_BRIDGE_PROJECTED_LIVE_PROFILE";' in text
     assert '"semantic_profile": profile.semantic_profile' in text
-    assert "typedb-3.12.1/v1" not in text
-    assert "3c8d072b60c575b4c0381c1ea44088a9c18e01ed52e90730311aadccb72cd0c8" not in text
+    assert "typedb-3.13.6/v1" not in text
+    assert "c12a59e1ac1ec08936b71338453108f553a26d007ece4d5efb765c223e0995e3" not in text
     for digest in comparator.SOURCE_SHA256.values():
         assert digest in text
     for environment in (
@@ -54,17 +54,18 @@ def test_live_data_uses_only_generated_crud_and_omits_ordered_persistence() -> N
     source = PRODUCER_PATH.read_text()
 
     assert "GeneratedDatabase<AppSchema>" in source
-    assert ".entities::<Person>()" in source
-    assert ".entities::<Robot>()" in source
-    assert ".relations::<Interaction>()" in source
-    assert ".relations::<PlainActivity>()" in source
-    assert ".relations::<Event>()" in source
-    assert ".relations::<Container>()" in source
+    assert "Person::insert()" in source
+    assert "Robot::insert()" in source
+    assert "Interaction::insert(" in source
+    assert "PlainActivity::insert(" in source
+    assert "Event::insert(" in source
+    assert "Container::insert()" in source
+    assert "__legacy" not in source
     assert source.count("execute_raw(") == 1
     assert "TxType::Schema" in source
     assert "type_bridge_orm::_" not in source
     assert "Aliases::new" not in source
-    assert "NetworkLinkCreate" not in source
+    assert "NetworkLink::new" not in source
     assert "aliases" not in source.casefold()
     assert "participant[]" not in source
 

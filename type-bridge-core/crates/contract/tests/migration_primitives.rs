@@ -6,8 +6,8 @@ use type_bridge_contract::managed_scope::{
     ManagedScopeBinding, ManagedScopeId, SemanticProfileBinding,
 };
 use type_bridge_contract::migration::{
-    CONDITIONAL_RESOLUTION_CAPABILITY, MIGRATION_FORMAT_V1, MigrationFormat, MigrationId,
-    MigrationManifestDigest, MigrationPlanFingerprint, MigrationStep, MigrationStepId,
+    CONDITIONAL_RESOLUTION_CAPABILITY, MIGRATION_FORMAT_V1, MIGRATION_FORMAT_V2, MigrationFormat,
+    MigrationId, MigrationManifestDigest, MigrationPlanFingerprint, MigrationStep, MigrationStepId,
     RecoveryPolicy, RetryPolicy, SchemaDeltaFingerprint, SchemaDeltaStep,
 };
 use type_bridge_contract::migration_assertion::{
@@ -142,7 +142,15 @@ fn identity_and_format_constructors_fail_closed() {
         br#""typebridge.migration/v1""#,
     );
     assert_eq!(
-        MigrationFormat::new("typebridge.migration/v2")
+        MigrationFormat::new(MIGRATION_FORMAT_V2).unwrap(),
+        MigrationFormat::V2
+    );
+    assert_eq!(
+        to_canonical_json(&MigrationFormat::V2).unwrap(),
+        br#""typebridge.migration/v2""#,
+    );
+    assert_eq!(
+        MigrationFormat::new("typebridge.migration/v3")
             .unwrap_err()
             .code()
             .as_str(),
@@ -167,18 +175,20 @@ fn external_manifest_digest_is_raw_full_sha256() {
 
 #[test]
 fn registry_owned_profile_bindings_are_exact_and_closed() {
-    let semantic = SemanticProfileBinding::typedb_3_12_1().unwrap();
-    assert_eq!(semantic.id().as_str(), "typedb-3.12.1/v1");
+    let semantic =
+        SemanticProfileBinding::resolve(SemanticProfileId::new("typedb-3.13.6/v1").unwrap())
+            .unwrap();
+    assert_eq!(semantic.id().as_str(), "typedb-3.13.6/v1");
     assert_eq!(
         semantic.fingerprint().as_fingerprint().domain().as_str(),
         "typebridge.schema.semantic-profile",
     );
 
     let lowering = SchemaLoweringProfileBinding::from_canonical_profile_bytes(
-        br#"{"id":"typedb-3.12.1-schema-lowering/v1","rules":[]}"#,
+        br#"{"id":"typedb-3.13.6-schema-lowering/v1","rules":[]}"#,
     )
     .unwrap();
-    assert_eq!(lowering.id().as_str(), "typedb-3.12.1-schema-lowering/v1",);
+    assert_eq!(lowering.id().as_str(), "typedb-3.13.6-schema-lowering/v1",);
     assert!(
         SchemaLoweringProfileBinding::from_canonical_profile_bytes(
             br#"{"id":"typedb-3.12.0-schema-lowering/v1","rules":[]}"#,
@@ -196,6 +206,7 @@ fn registry_owned_profile_bindings_are_exact_and_closed() {
 
 #[test]
 fn schema_lowering_profile_ids_are_a_closed_per_semantic_profile_set() {
+    // The retired 3.12.1 pair stays so recorded histories still replay.
     let pairs = [
         ("typedb-3.12.1/v1", "typedb-3.12.1-schema-lowering/v1"),
         ("typedb-3.13.6/v1", "typedb-3.13.6-schema-lowering/v1"),
@@ -216,18 +227,12 @@ fn schema_lowering_profile_ids_are_a_closed_per_semantic_profile_set() {
         "typedb-3.13.6-schema-lowering/v1"
     );
     for unknown in [
-        "typedb-3.11.5-schema-lowering/v1",
+        "typedb-0.0.0-schema-lowering/v1",
         "typedb-3.13.6-schema-lowering/v2",
     ] {
         assert!(SchemaLoweringProfileId::new(unknown).is_err());
         assert!(serde_json::from_str::<SchemaLoweringProfileId>(&format!("{unknown:?}")).is_err());
     }
-    // 3.11.5 keeps lowering through the 3.12.1 registry.
-    let legacy = SemanticProfileId::new("typedb-3.11.5/v1").unwrap();
-    assert_eq!(
-        SchemaLoweringProfileId::for_semantic_profile(&legacy),
-        Some(SchemaLoweringProfileId::typedb_3_12_1())
-    );
     let unknown = SemanticProfileId::new("typedb-9.9.9/v1").unwrap();
     assert!(SchemaLoweringProfileId::for_semantic_profile(&unknown).is_none());
 
@@ -391,18 +396,5 @@ fn assertion_step_derives_closed_contract_and_heterogeneous_plan_identity() {
     assert_ne!(
         MigrationPlanFingerprint::compute(&[assertion.clone(), schema.clone()]).unwrap(),
         MigrationPlanFingerprint::compute(&[schema, assertion]).unwrap(),
-    );
-}
-
-#[test]
-#[allow(deprecated)]
-fn deprecated_fingerprint_compute_scopes_to_the_3_12_1_profile() {
-    let profile = SchemaLoweringProfileId::new(
-        type_bridge_contract::schema_lowering::TYPEDB_3_12_1_SCHEMA_LOWERING_PROFILE_ID,
-    )
-    .unwrap();
-    assert_eq!(
-        SchemaLoweringProfileFingerprint::compute(b"profile"),
-        SchemaLoweringProfileFingerprint::compute_for_profile(&profile, b"profile")
     );
 }

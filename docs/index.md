@@ -9,14 +9,17 @@ once, project typed models for Python, TypeScript/Node, Rust, and C, then use th
 same Rust-owned query, migration, validation, and ORM semantics locally or
 through the TypeBridge server.
 
+TypeBridge 3.0 supports only [TypeDB 3.16](getting-started/installation.md#typedb-versions)
+from `3.16.0-rc0`. It refuses older servers at connect.
+
 <div class="grid cards" markdown>
 
 -   :fontawesome-brands-python:{ .lg .middle } **Python**
 
     ---
 
-    Generated value/model classes, concise managers, transactions, and
-    immutable direct or remote queries.
+    Generated Pydantic models and typed reads, writes and staged transactions
+    over direct or HTTP connections.
 
     [:octicons-arrow-right-24: Python quick start](getting-started/quickstart.md)
 
@@ -42,7 +45,7 @@ through the TypeBridge server.
 
     ---
 
-    Generated nominal models and ABI 1.7 shared runtime for C17/C++17
+    Generated nominal models and ABI 3.0 shared runtime for C17/C++17
     applications on Ubuntu 24.04 x86_64.
 
     [:octicons-arrow-right-24: C SDK](guide/c.md)
@@ -86,11 +89,11 @@ migration behavior aligned.
 - Building reads and writes? Use the [data workflows](guide/data.md).
 - Owning schema evolution? Follow [schema and migration workflows](guide/schema-workflows.md).
 - Evaluating languages and deployment shapes? [Compare the SDKs](guide/sdks.md).
-- Upgrading an application? Read [Upgrading to 2.3](guide/upgrade-2.3.md),
-  [Upgrading to 2.1](guide/upgrade-v2.md) for 2.0.x applications, and
-  the exact [deprecation inventory](guide/v2-deprecations.md).
+- Upgrading an application? Read [Upgrading to 3.0](guide/upgrade-3.0.md).
+  The [2.3](guide/upgrade-2.3.md) and [2.1](guide/upgrade-v2.md) guides describe
+  historical upgrades.
 - Contributing? Start with the [development guide](development/index.md).
 
 The exact retained provider window and upgrade policy are in the
 [server and driver matrix](development/typedb.md#server-and-driver-compatibility)
-and [compatibility inventory](guide/v2-deprecations.md).
+and [3.0 compatibility and removals](guide/upgrade-3.0.md).

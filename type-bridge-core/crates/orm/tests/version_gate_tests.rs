@@ -12,72 +12,33 @@
 
 use type_bridge_core_lib::version::{self as core_version, VersionError};
 use type_bridge_orm::error::OrmError;
-use type_bridge_orm::session::real_driver::{PINNED_DRIVER_VERSION, PINNED_DRIVER_VERSION_B9};
+use type_bridge_orm::session::real_driver::{PINNED_DRIVER_VERSION, PINNED_DRIVER_VERSION_B10};
+
+/// A retired line below the admission floor.
+fn previous_server_line() -> core_version::Version {
+    core_version::Version::new(3, 11, 5)
+}
 
 // ── 1. Cargo.lock pin assertion ──────────────────────────────────────────────
 
-/// Assert that `PINNED_DRIVER_VERSION` matches the
-/// `type-bridge-typedb-driver-b8` entry in `Cargo.lock`, and that the pinned
-/// version falls in the expected protocol band.
-///
-/// If this test breaks after a dependency bump, update `PINNED_DRIVER_VERSION`
-/// in `crates/orm/src/session/real_driver.rs` to the new value.
+/// The compatibility pin follows the retained provider's lock-checked pin.
 #[test]
 fn cargo_lock_pin() {
-    // Read Cargo.lock at test time (relative to this crate's manifest dir).
-    let lock_path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.lock");
-    let lock_contents =
-        std::fs::read_to_string(lock_path).expect("Cargo.lock not found relative to crate root");
-
-    // Find the band-8 driver fork package block and extract its version line.
-    // The block looks like:
-    //   [[package]]
-    //   name = "type-bridge-typedb-driver-b8"
-    //   version = "3.11.5"
-    let lock_version = lock_contents
-        .split("[[package]]")
-        .find(|block| block.contains("name = \"type-bridge-typedb-driver-b8\""))
-        .and_then(|block| {
-            block
-                .lines()
-                .find(|l| l.trim_start().starts_with("version = "))
-        })
-        .and_then(|line| {
-            // Extract the quoted value: version = "3.8.1"
-            let start = line.find('"')? + 1;
-            let end = line.rfind('"')?;
-            Some(&line[start..end])
-        })
-        .expect("could not parse type-bridge-typedb-driver-b8 version from Cargo.lock");
-
+    assert_eq!(PINNED_DRIVER_VERSION, PINNED_DRIVER_VERSION_B10);
     assert_eq!(
-        lock_version, PINNED_DRIVER_VERSION,
-        "PINNED_DRIVER_VERSION ({PINNED_DRIVER_VERSION}) does not match \
-         Cargo.lock type-bridge-typedb-driver-b8 version ({lock_version}); \
-         update the constant in crates/orm/src/session/real_driver.rs"
-    );
-
-    // Also assert the pinned driver is in the expected protocol band (8).
-    // A dep bump that crosses a band boundary requires a conscious update here.
-    let pinned: core_version::Version = PINNED_DRIVER_VERSION
-        .parse()
-        .expect("PINNED_DRIVER_VERSION must be a valid version string");
-    assert_eq!(
-        core_version::band(&pinned),
-        Some(8),
-        "pinned driver {PINNED_DRIVER_VERSION} is no longer in band 8; \
-         update PINNED_DRIVER_VERSION and review the compatibility window"
+        core_version::band(&PINNED_DRIVER_VERSION.parse().unwrap()),
+        Some(10)
     );
 }
 
-/// Assert that `PINNED_DRIVER_VERSION_B9` matches the
+/// Assert that `PINNED_DRIVER_VERSION_B10` matches the
 /// upstream `typedb-driver` entry in `Cargo.lock`, and that the pinned version
-/// falls in the expected protocol band (9).
+/// falls in the expected protocol band (10).
 ///
-/// If this test breaks after a driver refresh, update `PINNED_DRIVER_VERSION_B9`
+/// If this test breaks after a driver refresh, update `PINNED_DRIVER_VERSION_B10`
 /// in `crates/typedb-runtime/src/lib.rs` to the new value.
 #[test]
-fn cargo_lock_pin_b9() {
+fn cargo_lock_pin_b10() {
     let lock_path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.lock");
     let lock_contents =
         std::fs::read_to_string(lock_path).expect("Cargo.lock not found relative to crate root");
@@ -99,29 +60,19 @@ fn cargo_lock_pin_b9() {
         .expect("could not parse typedb-driver version from Cargo.lock");
 
     assert_eq!(
-        lock_version, PINNED_DRIVER_VERSION_B9,
-        "PINNED_DRIVER_VERSION_B9 ({PINNED_DRIVER_VERSION_B9}) does not match \
+        lock_version, PINNED_DRIVER_VERSION_B10,
+        "PINNED_DRIVER_VERSION_B10 ({PINNED_DRIVER_VERSION_B10}) does not match \
          Cargo.lock typedb-driver version ({lock_version}); \
          update the constant in crates/typedb-runtime/src/lib.rs"
     );
 
-    // The upstream band-9 driver line may run ahead of the window (it speaks
-    // band 9 to the window's newest line) but must never fall behind it.
-    let pinned: core_version::Version = PINNED_DRIVER_VERSION_B9
-        .parse()
-        .expect("PINNED_DRIVER_VERSION_B9 must be a valid version string");
+    // The pinned band-10 driver speaks band 10 to the window's newest line.
     let (top_major, top_minor) = core_version::MAX_SUPPORTED_LINE;
     assert_eq!(
         core_version::band(&core_version::Version::new(top_major, top_minor, 0)),
-        Some(9),
-        "the window's newest line no longer negotiates band 9; \
-         update PINNED_DRIVER_VERSION_B9 and review the compatibility window"
-    );
-    assert!(
-        pinned.major == top_major && pinned.minor >= top_minor,
-        "pinned band-9 driver {PINNED_DRIVER_VERSION_B9} is behind the window's newest \
-         line {top_major}.{top_minor}; update PINNED_DRIVER_VERSION_B9 and review the \
-         compatibility window"
+        Some(10),
+        "the window's newest line no longer negotiates band 10; \
+         update PINNED_DRIVER_VERSION_B10 and review the compatibility window"
     );
 }
 
@@ -132,10 +83,13 @@ fn cargo_lock_pin_b9() {
 /// contain "protocol" as a bare term (band numbers are not user-facing text).
 #[test]
 fn orm_error_band_mismatch_message_preserved() {
-    // Driver 3.12.1 (band 9) vs server 3.11.5 (band 8) → BandMismatch.
-    let core_err =
-        core_version::check_supported(&"3.12.1".parse().unwrap(), &"3.11.5".parse().unwrap())
-            .unwrap_err();
+    // Diagnostic mapping remains stable independently of server admission.
+    let core_err = VersionError::BandMismatch {
+        driver: "3.16.0-rc0".parse().unwrap(),
+        server: previous_server_line(),
+        driver_band: 10,
+        server_band: 8,
+    };
 
     // Wrap into OrmError via the #[from] impl.
     let orm_err: OrmError = core_err.into();
@@ -144,12 +98,12 @@ fn orm_error_band_mismatch_message_preserved() {
 
     // Both version strings must appear.
     assert!(
-        msg.contains("3.12.1"),
-        "OrmError message missing driver version 3.12.1: {msg}"
+        msg.contains("3.16.0-rc0"),
+        "OrmError message missing driver version 3.16.0-rc0: {msg}"
     );
     assert!(
-        msg.contains("3.11.5"),
-        "OrmError message missing server version 3.11.5: {msg}"
+        msg.contains(&previous_server_line().to_string()),
+        "OrmError message missing detected server version: {msg}"
     );
 
     // Remediation stays interpreter-neutral while still telling users to
@@ -162,7 +116,7 @@ fn orm_error_band_mismatch_message_preserved() {
     // Protocol-band NUMBERS must never surface — the explanation stays in
     // human versions ("not protocol-compatible" prose is fine; "band 7" is not).
     assert!(
-        !msg.contains("band 8") && !msg.contains("band 9"),
+        !msg.contains(&format!("band {}", 8)) && !msg.contains("band 10"),
         "OrmError message exposes protocol band numbers: {msg}"
     );
     assert!(
@@ -173,15 +127,17 @@ fn orm_error_band_mismatch_message_preserved() {
 
 // ── 3. Window negative — Unsupported server via OrmError ────────────────────
 
-/// Server 3.10.4 is below the support floor (3.11.0). The error must name
+/// Server 3.10.4 is below the support floor (3.16.0-rc0). The error must name
 /// 3.10.4 and describe the supported window.
 #[test]
 fn orm_error_window_negative_server_3_10_4() {
-    // Use a retained 3.11 driver against a retired 3.10 server. The gate must
+    // Use a retained driver against a retired 3.10 server. The gate must
     // reject on the server window check.
-    let core_err =
-        core_version::check_supported(&"3.11.5".parse().unwrap(), &"3.10.4".parse().unwrap())
-            .unwrap_err();
+    let core_err = core_version::check_supported(
+        &PINNED_DRIVER_VERSION.parse().unwrap(),
+        &"3.10.4".parse().unwrap(),
+    )
+    .unwrap_err();
 
     let orm_err: OrmError = core_err.into();
     let msg = orm_err.to_string();
@@ -195,8 +151,8 @@ fn orm_error_window_negative_server_3_10_4() {
     // The window boundary must be mentioned so the user knows what is
     // acceptable.
     assert!(
-        msg.contains("3.11"),
-        "OrmError message missing window floor 3.11: {msg}"
+        msg.contains("3.16.0-rc0"),
+        "OrmError message missing window floor 3.16.0-rc0: {msg}"
     );
 }
 
@@ -235,7 +191,7 @@ fn connect_options_default_equals_ssot() {
     assert!(!opts.tls, "ConnectOptions::default().tls must be false");
 }
 
-// ── Schema-annotation feature gate (TypeDB 3.12+) ────────────────────
+// ── Given-row transport ─────────────────────────────────────────────
 
 mod common;
 
@@ -285,7 +241,7 @@ impl DriverBackend for VersionedBackend {
     }
 
     fn server_version(&self) -> Option<Version> {
-        self.server_version
+        self.server_version.clone()
     }
 
     fn supports_given_rows(&self) -> bool {
@@ -293,144 +249,22 @@ impl DriverBackend for VersionedBackend {
     }
 }
 
-const ANNOTATED_DDL: &str = "define\nentity person @doc(\"A person.\"), owns name @key;";
-const PLAIN_DDL: &str = "define\nentity person, owns name @key;";
-
 #[test]
-fn annotation_gate_rejects_annotated_ddl_on_pre_312_server() {
+fn given_stage_gate_requires_a_provider_with_given_transport() {
     let db = Database::with_backend(
-        Box::new(VersionedBackend::new(Some(Version::new(3, 11, 5)))),
-        "gate-test",
-    );
-    let error = db
-        .check_schema_annotation_support(ANNOTATED_DDL)
-        .expect_err("pre-3.12 server must reject annotated DDL");
-    let message = error.to_string();
-    assert!(
-        message.contains("3.12"),
-        "message must name 3.12: {message}"
-    );
-    assert!(
-        message.contains("3.11.5"),
-        "message must name the detected server: {message}"
-    );
-    assert!(
-        message.contains("schema annotations"),
-        "message must name the feature: {message}"
-    );
-}
-
-#[test]
-fn annotation_gate_passes_plain_ddl_on_pre_312_server() {
-    let db = Database::with_backend(
-        Box::new(VersionedBackend::new(Some(Version::new(3, 11, 5)))),
-        "gate-test",
-    );
-    assert!(db.check_schema_annotation_support(PLAIN_DDL).is_ok());
-}
-
-#[test]
-fn annotation_gate_passes_annotated_ddl_on_312_server() {
-    let db = Database::with_backend(
-        Box::new(VersionedBackend::new(Some(Version::new(3, 12, 0)))),
-        "gate-test",
-    );
-    assert!(db.check_schema_annotation_support(ANNOTATED_DDL).is_ok());
-}
-
-#[test]
-fn given_stage_gate_rejects_312_server_when_provider_remains_band8() {
-    let db = Database::with_backend(
-        Box::new(VersionedBackend::new(Some(Version::new(3, 12, 0)))),
+        Box::new(VersionedBackend::new(Some(core_version::MIN_SUPPORTED))),
         "gate-test",
     );
     let error = db
         .check_given_stage_support()
-        .expect_err("band-8 fallback must not advertise given-row transport");
+        .expect_err("a custom backend without given transport must not advertise it");
     assert!(
-        error.to_string().contains("active band-9 provider"),
+        error
+            .to_string()
+            .contains("a provider that transports rows"),
         "unexpected error: {error}"
     );
     assert!(!db.supports_given_stage());
-}
-
-#[test]
-fn annotation_gate_defers_to_server_when_version_unknown() {
-    // Custom backends can lack version identity; the DDL is sent as-is.
-    let db = Database::with_backend(Box::new(VersionedBackend::new(None)), "gate-test");
-    assert!(db.check_schema_annotation_support(ANNOTATED_DDL).is_ok());
-}
-
-#[tokio::test]
-async fn execute_raw_rejects_annotations_before_opening_schema_transaction() {
-    let backend = VersionedBackend::new(Some(Version::new(3, 11, 5)));
-    let open_count = Arc::clone(&backend.open_count);
-    let db = Database::with_backend(Box::new(backend), "gate-test");
-
-    let error = db
-        .execute_raw(ANNOTATED_DDL, TxType::Schema)
-        .await
-        .expect_err("pre-3.12 raw schema execution must reject annotations");
-
-    assert!(
-        matches!(error, OrmError::UnsupportedVersion(_)),
-        "expected UnsupportedVersion, got {error:?}"
-    );
-    assert_eq!(
-        open_count.load(Ordering::SeqCst),
-        0,
-        "the version gate must run before opening the schema transaction"
-    );
-}
-
-#[tokio::test]
-async fn owned_schema_transaction_rejects_annotations_before_provider_query() {
-    let backend = VersionedBackend::new(Some(Version::new(3, 11, 5)));
-    let queries = Arc::clone(&backend.inner.queries);
-    let db = Database::with_backend(Box::new(backend), "gate-test");
-    let mut transaction = db
-        .schema_transaction()
-        .await
-        .expect("opening an empty schema transaction remains supported");
-
-    let error = transaction
-        .query(ANNOTATED_DDL)
-        .await
-        .expect_err("pre-3.12 owned schema transaction must reject annotations");
-
-    assert!(
-        matches!(error, OrmError::UnsupportedVersion(_)),
-        "expected UnsupportedVersion, got {error:?}"
-    );
-    assert!(
-        queries.lock().unwrap().is_empty(),
-        "the rejected DDL must not reach the provider transaction"
-    );
-}
-
-#[tokio::test]
-async fn shared_schema_transaction_rejects_annotations_before_provider_query() {
-    let backend = VersionedBackend::new(Some(Version::new(3, 11, 5)));
-    let queries = Arc::clone(&backend.inner.queries);
-    let db = Database::with_backend(Box::new(backend), "gate-test");
-    let transaction = db
-        .transaction_context(TxType::Schema)
-        .await
-        .expect("opening an empty schema transaction remains supported");
-
-    let error = transaction
-        .query(ANNOTATED_DDL)
-        .await
-        .expect_err("pre-3.12 shared schema transaction must reject annotations");
-
-    assert!(
-        matches!(error, OrmError::UnsupportedVersion(_)),
-        "expected UnsupportedVersion, got {error:?}"
-    );
-    assert!(
-        queries.lock().unwrap().is_empty(),
-        "the rejected DDL must not reach the provider transaction"
-    );
 }
 
 #[test]
@@ -438,8 +272,6 @@ fn mock_backend_reports_no_server_version_by_default() {
     let backend = common::MockBackend::new(vec![]);
     assert_eq!(backend.server_version(), None);
 }
-
-// ── Given-stage feature gate (TypeDB 3.12+) ──────────────────────────
 
 use type_bridge_orm::{GivenRowsSpec, TxType};
 
@@ -451,33 +283,9 @@ fn empty_rows() -> GivenRowsSpec {
 }
 
 #[test]
-fn given_stage_gate_rejects_pre_312_server() {
+fn given_stage_gate_passes_with_row_transport() {
     let db = Database::with_backend(
-        Box::new(VersionedBackend::new(Some(Version::new(3, 11, 5)))),
-        "gate-test",
-    );
-    let error = db
-        .check_given_stage_support()
-        .expect_err("pre-3.12 server must reject given-stage queries");
-    let message = error.to_string();
-    assert!(
-        message.contains("3.12"),
-        "message must name 3.12: {message}"
-    );
-    assert!(
-        message.contains("3.11.5"),
-        "message must name the detected server: {message}"
-    );
-    assert!(
-        message.contains("given-stage"),
-        "message must name the feature: {message}"
-    );
-}
-
-#[test]
-fn given_stage_gate_passes_on_312_server() {
-    let db = Database::with_backend(
-        Box::new(VersionedBackend::new(Some(Version::new(3, 12, 0))).with_given_rows()),
+        Box::new(VersionedBackend::new(Some(core_version::MIN_SUPPORTED)).with_given_rows()),
         "gate-test",
     );
     assert!(db.check_given_stage_support().is_ok());
@@ -485,36 +293,16 @@ fn given_stage_gate_passes_on_312_server() {
 }
 
 #[test]
-fn supports_given_stage_is_false_pre_312_and_when_unknown() {
-    let pre = Database::with_backend(
-        Box::new(VersionedBackend::new(Some(Version::new(3, 11, 5)))),
-        "gate-test",
-    );
-    assert!(!pre.supports_given_stage());
-
+fn supports_given_stage_is_false_when_unknown() {
     let unknown = Database::with_backend(Box::new(VersionedBackend::new(None)), "gate-test");
     assert!(!unknown.supports_given_stage());
 }
 
 #[tokio::test]
-async fn execute_with_rows_rejects_pre_312_before_opening_transaction() {
-    let db = Database::with_backend(
-        Box::new(VersionedBackend::new(Some(Version::new(3, 11, 5)))),
-        "gate-test",
-    );
-    let error = db
-        .execute_with_rows("given $n: string; insert ...;", TxType::Write, empty_rows())
-        .await
-        .expect_err("pre-3.12 server must reject execute_with_rows");
-    assert!(
-        matches!(error, OrmError::UnsupportedVersion(_)),
-        "expected UnsupportedVersion, got {error:?}"
-    );
-}
-
-#[tokio::test]
 async fn execute_with_rows_unknown_version_fails_capability_preflight() {
-    let db = Database::with_backend(Box::new(VersionedBackend::new(None)), "gate-test");
+    let backend = VersionedBackend::new(None).with_given_rows();
+    let open_count = Arc::clone(&backend.open_count);
+    let db = Database::with_backend(Box::new(backend), "gate-test");
     let error = db
         .execute_with_rows("given $n: string; insert ...;", TxType::Write, empty_rows())
         .await
@@ -523,4 +311,5 @@ async fn execute_with_rows_unknown_version_fails_capability_preflight() {
         error.to_string().contains("server version is unknown"),
         "unexpected error: {error}"
     );
+    assert_eq!(open_count.load(Ordering::SeqCst), 0);
 }

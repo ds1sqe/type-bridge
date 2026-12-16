@@ -1,388 +1,742 @@
 # Immutable generated queries
 
-Each generated package exports a query facade bound to that package's verified
-projection. It provides the same supported application outcomes in Python,
-TypeScript/Node, and Rust without routing generated models through handwritten
-model descriptors.
+Python applications compose model steps and fire them with `db.read` or `db.write`.
+The examples below also show how to build and execute TypeScript and Rust step plans.
 
-## Start a session
+See [Debugging plans](debugging.md) to inspect built plans and follow native
+execution and hydration through the host logger.
+
+TypeBridge 3.0 supports only TypeDB 3.16, starting with `3.16.0-rc0`.
+Older servers are unsupported and refused at connect.
+
+## Bind a model
+
+In Python, start with a model binding from the [quick-start schema](../getting-started/quickstart.md):
 
 ```python
-from app_models import Age, Employment, Person
+from app_models import Employment, Person, select
 
-session = Person.query(db)
-person = session.exact(Person)
-employment = session.exact(Employment)
+people = Person.where(Person.age >= 18)
+jobs = Employment.where(Employment.employee == people)
+rows = db.read(select(people, jobs))
 ```
 
-`Person.query(db)` and the package's `QuerySession(db)` constructor produce the
-same package-scoped session. The connection decides where terminals run: a
-direct `Database` or `TransactionContext`, or a proxy connection (see
-[Proxy connections](#proxy-connections)). Composition is synchronous; every
-terminal is a coroutine on every connection, so Python code awaits it.
-TypeScript is the same: `new QuerySession(connection)` takes a `RustDatabase`,
-a transaction, or a proxy connection, and every terminal returns a `Promise`.
+Use `await db.read(...)` on the generated asynchronous handle.
+In TypeScript, generated models are step values. A connection's `read`
+and `write` fire the plans built from them (see the
+[TypeScript guide](typescript.md#read)).
 
-Neither connection verifies the live TypeDB schema per query. Both trust the
-generated package's authority. If the schema differs, queries fail at TypeDB
-or return different types or values. After a schema migration, deploy the
-regenerated package, and restart or redeploy any proxy server.
+Abstract models have no direct instances. Use the SDK read form below to read
+concrete descendants. Concrete model managers and `exact(ConcreteModel)` retain
+exact matching.
 
-Use `exact(Model)` for exactly one schema type and `subtypes(Model)` for a
+| SDK | Reading an abstract type |
+| --- | --- |
+| Python | `db.read(Party.all())` returns concrete descendants. |
+| Node | `Party.all()` and `Party.where(...)` read concrete descendants. Use `Person.exact()` on a concrete model to exclude its subtypes. |
+| C | `<pkg>_party_all` selects concrete descendants. Read the variant through `<pkg>_party_at`. |
+| Rust | `Party::all()` reads the closed `PartyFamily`. Use `exact()` on a concrete parent to read its own model. |
+
+The session APIs and generic recordings require an explicit subtype binding for abstract
+types. Dynamic exact bindings report `query_plan_abstract_exact_read` before
+provider I/O. Generic plans report the same diagnostic at build time.
+
+In the session APIs, use `exact(Model)` for exactly one concrete schema type and `subtypes(Model)` for a
 polymorphic binding. Concrete result evidence determines the generated class
 used for hydration.
 
 ## Match fields and roles
 
-```python
-adult = person.field(Person.age).gte(Age(18))
-employee = employment.role(Employment.employee).connects(person)
+A binding exposes its model's fields and roles as members. Predicates take
+raw values of the field's value type. Python predicates and Rust session
+predicates also accept generated attribute wrappers. In TypeScript, pass
+`attribute.value` when comparing with an attribute from a loaded row.
 
-query = session.query(person, employment).where(adult, employee)
+
+```ts
+const person = Person.where(Person.age.ge(18n));
+const employment = Employment.where(Employment.employee.eq(person));
+const rows = await db.read(select(person, employment).sort(person.displayName).limit(100)); // [Person, Employment][]
 ```
+
+```rust
+use app_models::*;
+
+let person = Person::where_(Person::AGE.ge(18));
+let employment = Employment::where_(Employment::EMPLOYEE.eq(&person));
+let rows: Vec<(Person, Employment)> = db
+    .read(select((&person, &employment)).limit(100))
+    .await?;
+```
+
+Rust plans are typed step values ([Rust Client](rust.md#plans)): a
+binding accepts field-token and expression comparisons. Its fields
+(`person.age()`) come from the generated `PersonFields` trait. Building a
+plan is infallible; an invalid literal is reported by `explain` or when the
+plan is fired, before any provider call.
+
+In Python use `absent()` to test for a missing field. See [queries and predicates](queries.md).
+TypeScript fields expose `eq`, `ne`, `lt`, `le`, `gt` and `ge`.
+
+A field or role whose name collides with a binding method (`select`, `where`,
+`links`, `eq`, ...) is escaped, and generation reports the escaped name. A
+relation that owns `x` and relates `x` exposes the field as `x` and the role as
+`x_2` in every SDK.
 
 Bindings, field tokens, role tokens, predicates, selections, and queries are
 immutable and carry one projection identity. Cross-package composition fails
 before execution.
 
-## Low-level Query V2 plans
+### Scalar schema functions
 
-The generated facade is the usual application API. The separately retained
-`@type-bridge/node/query-v2` entry point authors a complete prepared plan when
-an application needs the low-level Query V2 vocabulary without model classes.
-Rust owns its identities, validation, canonical bytes, and capabilities.
+Pass a binding as a thing argument. A scalar argument can be a literal or
+another call, so calls can nest. Select the result in the function's
+declared scalar domain.
 
-The equivalent Node authoring uses the same operation names and order. Keep the
-low-level authority outside this builder function so the plan vocabulary cannot
-silently replace the generated package's authority:
+=== "Python"
 
-```typescript
-import {
-  QueryPlanBuilder,
-  type AuthoredQueryInvocation,
-  type QueryV2Authority,
-} from "@type-bridge/node/query-v2";
+    Use the package generated from the schema that declares `qualifying-score`.
 
-function authorInvocation(authority: QueryV2Authority): AuthoredQueryInvocation {
-  const builder = new QueryPlanBuilder(authority);
-  const person = builder.binding("person");
-  const name = builder.binding("name");
-  const wanted = builder.input("wanted_name", "string", false);
-  builder.match([
-    builder.isa(person, "entity", "smoke-person", true),
-    builder.has(person, name, "smoke-name"),
-    builder.value(
-      "equal",
-      builder.bindingOperand(name),
-      builder.inputOperand(wanted),
-    ),
-  ]);
-  return builder.finalizeRows([person, name]).rows([["Alice"]]);
-}
-```
+    ```python
+    from app_models import Person, functions, select
 
-Builder transitions perform no provider or network I/O. Finalization is
-terminal, and a rejected transition leaves the builder at its preceding valid
-state. Explicit construction of `QueryV2Authority` remains a low-level API for
-integrators that already own canonical declared-schema bytes and their trust
-policy. `schema export-declared` is retained only as a debug/compatibility tool;
-generated sessions do not call it, read its JSON, or use it as an authoring
-input.
+    person = Person.all()
+    score = functions.qualifying_score(person, 1)
+    rows = db.read(select(functions.qualifying_score(person, score)))
+    ```
 
-## Connectivity and explicit cross joins
+=== "TypeScript"
 
-Every selected binding must be connected by a predicate, match witness, or
-bounded reachability path. An intentional Cartesian product must be declared:
+    Import the function and its model from the package generated for the
+    scoring schema. The inner call supplies the outer call's integer
+    argument.
+
+    ```ts
+    import { Person as ScoredPerson, qualifyingScore } from "./generated_package/dist/index.js";
+
+    const candidate = ScoredPerson.all();
+    const score = qualifyingScore(candidate, 1n);
+    const scores: [bigint][] = await db.read(select(qualifyingScore(candidate, score)));
+    ```
+
+=== "Rust"
+
+    ```rust
+    let person = Person::all();
+    let score = qualifying_score(&person, 1);
+    let rows: Vec<(Option<i64>,)> =
+        db.read(select((qualifying_score(&person, score),))).await?;
+    ```
+
+### Comparison domains
+
+TypeScript step comparisons take a literal or expression of the field's value type.
+The same rule applies to Rust query sessions and canonical manager filters.
+Integer, double and decimal
+are distinct domains there, as are date, naive datetime and zoned datetime.
+Use raw TypeQL, or outside TypeScript the generic Plan builder, for cross-numeric-type comparisons;
+these pass the comparison to TypeDB unchanged and use TypeDB semantics, without
+a client-side predicate evidence comparison.
+
+Cross-type numeric comparison can lose precision. On TypeDB 3.16.0-rc0,
+integer `9007199254740993` compares equal to double
+`9007199254740992.0`. The server also reports decimal
+`-0.10000000000000001dec > -0.1` (double), a probable upstream ordering bug.
+Cross-type results can also depend on query shape: a hand-written attribute
+comparison and a statement with explicit typed attribute bindings can return
+different match sets. A generic Plan follows the result of its exact emitted
+TypeQL statement. TypeBridge keeps typed-query and manager evidence checks
+within one numeric domain rather than approximating that undocumented
+cross-type comparator.
+
+### Vectors
+
+A vector attribute (TypeDB 3.16, see [Attributes](attributes.md))
+is a Python field of floats, written, replaced and cleared like any other and
+read back as a tuple with the same float32 bits. TypeDB orders no vectors, so a
+vector field compares by `==` and `!=` only. Integers are taken as float32
+elements, as TypeDB takes them. A vector of another length is another value
+type: it is refused with `wrong_scalar_domain` at its field before anything
+is sent. The shop's story, run live on TypeDB 3.16:
 
 ```python
-left = session.exact(Person)
-right = session.exact(Person)
+from app_models import Item
+from type_bridge import TypeBridgeError
 
-rows = await (
-    session.query(left, right)
-    .allow_cross_join(left, right)
-    .rows(limit=10)
-)
+db.write(Item.insert(item_id="Coke", embedding=[0.9, 0.1, 0.0, 0.0]))
+db.write(Item.get("Coke").set(embedding=[0.0, 1.0, 0.0, 0.0]))
+(coke,) = db.read(Item.where(Item.embedding == [0.0, 1.0, 0.0, 0.0]))
+assert coke.embedding.value == (0.0, 1.0, 0.0, 0.0)
+try:
+    db.write(Item.get("Coke").set(embedding=[1.0, 0.0, 0.0]))
+except TypeBridgeError as refused:
+    assert refused.code == "wrong_scalar_domain"
+else:
+    raise AssertionError("a length-3 embedding is refused")
+db.write(Item.get("Coke").set(embedding=None))  # cleared
 ```
 
-This prevents a missing join predicate from silently becoming an expensive
-cross product.
+## Native plans
+
+In Python use `plan(...)` to compose dependent writes, `cross(...)` for a
+Cartesian product and `select(...)` for a typed tuple. The [model guide](models.md#composing-and-explaining-python-steps)
+shows collection, windows and reductions. The [Python upgrade guide](upgrade-3.0.md#python-generated-model-steps)
+pages a root binding before collecting its children.
+
+Generated Rust step plans use the same core validation and execution.
+
+TypeScript joins step values into one statement with `plan(...)`. Use
+`cross(left, right)` for an intentional Cartesian product. See
+[TypeScript plans](typescript.md#one-statement-plan) and the
+[3.0 upgrade guide](upgrade-3.0.md#native-plan-execution-replaces-v1v2).
 
 ## Bounded reachability
 
-```python
-source = session.exact(Person)
-target = session.exact(Person)
-
-path = session.reachable(
-    source,
-    target,
-    NetworkLink,
-    NetworkLink.origin,
-    NetworkLink.destination,
-    min_depth=1,
-    max_depth=3,
-)
-
-connected = await session.query(source, target).where(path).rows(limit=100)
-```
-
-The relation and both role tokens are generated evidence. Depth bounds are
-mandatory and validated before execution.
+Python's `reachable(left, right, Relation, Relation.from_role, Relation.to_role,
+minimum=1, maximum=3)` connects two model bindings through the declared
+roles of a relation. Use the condition in `where`. Each hop must admit the
+selected player types. A bounded traversal and a direct role join both
+declare how the selected models are connected. The condition negates
+(`~reachable(...)`) and joins one branch of `|` like any other, as TypeQL
+places the hop disjunction inside `not` or `or`.
 
 ## Selection shapes
 
-One binding produces one model; multiple bindings produce a tuple:
+Python `select(a, b)` returns rows of typed tuples. Up to eight columns retain
+their individual types. Use `collect(children)` for a list per parent or
+`optional(child)` for a child that may be absent. Page the parent binding
+before selecting its children.
 
-```python
-one_person = await session.query(person).one()
-pairs = await session.query(person, employment).where(employee).rows(limit=100)
-```
-
-Generated Python and TypeScript support positional selections through 16 slots.
-Named selections map into an immutable declared row shape. Collection preserves
-one root with zero or more related values:
-
-```python
-from dataclasses import dataclass
-
-
-@dataclass(frozen=True, slots=True)
-class EmploymentRow:
-    person: Person
-    employments: tuple[Employment, ...]
-
-
-page = await (
-    session.query_as(
-        EmploymentRow,
-        person=person,
-        employments=employment.collect().distinct(),
-    )
-    .where(employee)
-    .page_by(person, limit=25, include_total=True)
-)
-```
-
-Collections may have their own generated-field ordering. `page_by` keeps root
-pagination distinct from collection membership.
+TypeScript `select(a, b, ...)` answers one tuple per row.
 
 ## Terminals
 
-```python
-await query.one()
-await query.first(order_by=(person.field(Person.person_id).asc(),))
-await query.rows(limit=100, offset=0)
-await query.page_by(person, limit=25, include_total=True)
-await query.count_by(person)
-await query.exists_by(person)
+TypeScript windows a binding or a selection. To read a page and its total
+from the same transaction, stage both reads in the block below.
+
+```ts
+const people = Person.all().sort(Person.personId);
+await db.read(people.offset(0).limit(100)); // Person[]
+const [page, total] = await db.read((tx) => [tx.stage(people.limit(25)), tx.stage(people.count())]);
+await db.read(people.first()); // Person | null
 ```
 
-`one` requires exactly one result. `first` returns `None` when empty. Materialized
-rows and pages are bounded; unbounded implicit fetches are not part of the
-generated contract.
+In Rust, sort the selection before applying a bounded terminal:
+
+```rust
+let people = Person::all().sort(Person::PERSON_ID);
+db.read(people.clone().limit(100)).await?;
+db.read(people.clone().offset(100).limit(100)).await?;
+// A page and its total from one snapshot.
+let mut read = db.read_transaction().await?;
+let page = read.stage(people.limit(25))?;
+let total = read.stage(Person::all().count())?;
+read.commit().await?;
+```
+
+### Explain a terminal
+
+Rust session terminals expose an `explain` view. For TypeScript, call
+`explain()` on the plan you would pass to `read` or `write`. The Rust
+step example below explains a sorted, bounded plan.
+
+```ts
+people.limit(100).explain(); // TypeScript: every plan explains itself
+```
+
+```rust
+Person::all().sort(Person::PERSON_ID).limit(100).explain()?; // Rust
+```
+
+Grouped queries, managers and filters have the same view. See
+[Debugging plans](debugging.md#typed-queries-and-managers).
 
 ## Direct reductions and grouping
 
-```python
-from app_models import aggregate
+In Python, group or reduce a binding directly, as in `db.read(people.reduce(count()))`.
+Rust plans take `count()`, `sum(Person::SCORE)`, `min`, `max`, `mean`, `median`
+and `std` from `type_bridge::step` and group by one field.
+TypeScript exports `count`, `sum`, `min`, `max`, `mean`, `median` and `std`.
+Reduce a binding or a selection. Its `count()` takes no binding and
+`groupBy` takes one field.
 
-score = person.field(Person.score)
-count, total, mean = await session.query(person).aggregate(
-    person,
-    aggregate.count(),
-    aggregate.sum(score),
-    aggregate.mean(score),
-)
-
-grouped = await (
-    session.query(person, employment)
-    .where(employee)
-    .group_by(person, employment)
-    .aggregate(aggregate.count(), aggregate.max(score))
-)
+```ts
+const [population, totalAge] = await db.read(Person.all().reduce(count(), sum(Person.age))); // [bigint, bigint]
+const byAge = await db.read(Person.all().groupBy(Person.age).reduce(count())); // groups by age
 ```
 
-Reducer inputs are owner/scalar checked. Grouping returns exact generated group
-values plus typed reducer tuples.
+```rust
+let (people, total): (u64, i64) = db
+    .read(Person::all().reduce((count(), sum(Person::SCORE))))
+    .await?;
+let by_score: Vec<(i64, (u64,))> = db
+    .read(Person::all().group_by(Person::SCORE).reduce((count(),)))
+    .await?;
+```
 
 ## Proxy connections
 
-A proxy connection runs the same session against a TypeBridge server instead of
-TypeDB. Only the connection object changes; the query program is the same:
-
-```python
-from app_models import ExchangeConnection, Person, QueryExecutionResourceLimits, connect_proxy
-
-# The built-in HTTP route to the server's /v2/capabilities and /v2/query.
-session = Person.query(connect_proxy("https://typebridge.example"))
-
-# Or a host-owned transport that routes and authenticates itself.
-session = Person.query(
-    ExchangeConnection(advertisement_bytes, exchange),
-    resources=QueryExecutionResourceLimits(items=100, timeout_milliseconds=30_000),
-)
-person = session.exact(Person)
-rows = await session.query(person).rows(limit=50)
-```
-
-Both connections reconstruct Query V2 authority from private, verified package
-evidence; no authority file or low-level `QueryV2Authority` argument is
-involved. `connect_proxy` fetches the advertisement over the configured TLS
-connection, or takes a pinned `advertisement=`; `headers=` carries caller
-authentication. `ExchangeConnection(advertisement, exchange)` takes
-advertisement bytes and a coroutine that sends one request and returns its
-reply; the caller owns transport, credentials, and retry policy. Either takes
-`answer_limits=`, the ceiling every session on the connection runs under;
-without it a proxy connection uses the proxy defaults (65,536 items,
-32 MiB), lower than a direct connection's.
-
-TypeScript passes the same connections to the same `QuerySession`:
+Use the generated `connect_proxy(endpoint, headers=...)` in Python. The
+handle accepts the same read and write steps as a direct connection.
+TypeScript fires the same plans on a proxy connection's `read` and `write`.
 
 ```ts
-import {
-  ExchangeConnection,
-  Person,
-  QueryExecutionResourceLimits,
-  QuerySession,
-  connectProxy,
-} from "app-models";
+import { QueryExecutionResourceLimits, connectProxy } from "app-models";
 
-const session = new QuerySession(await connectProxy("https://typebridge.example"));
-
-const hosted = new QuerySession(new ExchangeConnection(advertisementBytes, exchange), {
-  resources: new QueryExecutionResourceLimits({ items: 100n, timeoutMilliseconds: 30_000n }),
+const proxy = await connectProxy("https://typebridge.example", {
+  headers: [["Authorization", `Bearer ${token}`]],
 });
-const person = hosted.exact(Person);
-const rows = await hosted.query(person).rows({ limit: 50n });
+const bounded = proxy.withLimits(new QueryExecutionResourceLimits({ items: 100n, timeoutMilliseconds: 30_000n }));
+const boundedRows = await bounded.read(Person.all().limit(50)); // Person[]
 ```
 
 `connectProxy` takes `advertisement`, `headers`, `tls`, and `answerLimits`
-options; `ExchangeConnection(advertisement, exchange, { answerLimits })` takes
-a function that sends one request and resolves to its reply. Composition
-remains local; one terminal performs one exchange and materializes through
-the same package projection as direct execution.
+options. Building a plan stays local; one `read` or `write` performs one
+exchange and materializes through the same package projection as direct
+execution.
 
 Rust opens either connection from one policy with `SCHEMA.connect(policy)`
-([Direct or proxy](rust.md#direct-or-proxy)); C runs each terminal on a proxy
-connection with the same arguments as on a database
-([Run a query on a database or a TypeBridge server](c.md#run-a-query-on-a-database-or-a-typebridge-server)).
+([Direct or proxy](rust.md#direct-or-proxy)); C fires each statement of
+steps on a proxy connection with the same arguments as on a database
+([Fire a statement](c.md#fire-a-statement)).
 
-Scripts without an event loop wrap a session in `type_bridge_core.blocking`,
-which runs each terminal to completion on a private event-loop thread:
+### Deletion snapshots
 
-```python
-from type_bridge_core import blocking
+In the manager APIs use `delete_returning` when you need the stored values of the things being
+deleted. Plain `delete` keeps its existing return value and execution path.
+The returning operation captures the matching things, then deletes them in the
+same transaction. A failure does not return a successful deletion snapshot.
+Deleting a relation captures its players without deleting those players.
 
-session = blocking(Person.query(db))
-person = session.exact(Person)
-rows = session.query(person).rows(limit=50)
+#### 1. Code
+
+Exact-type manager calls return a fresh model hydrated from the database,
+rather than the object passed by the application.
+
+For Python use `db.write(Person.where(Person.iid == iid).delete())`. Each returned
+snapshot carries the stored fields and IID.
+
+```typescript
+const deleted = await db.write(Person.get("ada").delete()); // Person[], each marked deleted
 ```
 
-Supported remote terminals are `one`, `first`, bounded `rows`, `page_by`,
-`count_by`, `exists_by`, and typed `aggregate`/`group_by`, including exact/subtype
-hydration, predicates, roles, reachability, explicit cross joins, selected
-shapes, all reducers, and binding/field/tuple-field grouping. Reduction replies
-echo the exact root, grouping, and reducer contract and are authenticated before
-materialization through the same projection as direct execution.
+In TypeScript, `Person.get("ada")` also matches a subtype with that key.
+A missing key gives an empty array.
 
-### Staged transactions and plans in Python
-
-A plan is one typed `query-plan/v3` pipeline: a match with comparisons and
-`let_` values, then updates, inserts, puts and deletes. `Plan.builder()`
-(`type_bridge.plan`) takes the generated model, field and role tokens and
-forwards every call to the shared Rust builder, so the bytes equal the same
-plan built in Rust, TypeScript or C. `where_` and `let_` carry a trailing
-underscore because `where` and `let` read as keywords; comparisons are
-`eq`, `ne`, `lt`, `le`, `gt` and `ge`, and `+ - * / %` and
-`PlanExpr.{pow,abs,ceil,floor,round,min,max,length}` build expressions.
-`bool`, `int`, `float`, `str`, `Decimal`, `date` and `datetime` literals are
-typed automatically; `literal("duration", "P1D")` types the rest.
-
-```python
-from type_bridge.plan import Matched, Plan
-
-from generated.python import Account, Item, Purchase, schema_authority
-
-
-def purchase(order: str, item_id: str, account_id: str) -> Plan:
-    plan = Plan.builder()
-    item = plan.exact(Item)
-    buyer = plan.exact(Account)
-    order_input = plan.input("order_id", "string")
-    item_input = plan.input("item_id", "string")
-    account_input = plan.input("account_id", "string")
-    stock = plan.field(item, Item.stock)
-    price = plan.field(item, Item.price)
-    balance = plan.field(buyer, Account.balance)
-    plan.where_(plan.field(item, Item.item_id).eq(item_input))
-    plan.where_(plan.field(buyer, Account.account_id).eq(account_input))
-    plan.where_(stock.gt(0)).where_(balance.ge(price))
-    plan.update(item, Item.stock, plan.let_("next_stock", stock - 1))
-    plan.update(buyer, Account.balance, plan.let_("next_balance", balance - price))
-    (
-        plan.insert(Purchase)
-        .field(Purchase.order_id, order_input)
-        .player(Purchase.buyer, buyer)
-        .player(Purchase.item, item)
-    )
-    plan.row([order_input.value(order), item_input.value(item_id), account_input.value(account_id)])
-    return plan.build(schema_authority())
-
-
-with db.staged_transaction() as tx:  # db: type_bridge.Database
-    bought = tx.stage(purchase("O1", "I1", "A1"))
-assert bought.result() in (Matched(1), Matched(0))
+```rust
+// A delete answers the models it deleted, in one statement.
+let deleted: Vec<Person> = database.write(Person::get("ada").delete()).await?;
+assert!(deleted.iter().all(Person::deleted));
 ```
 
-Calls never fail on content; `build` raises the first invalid call as a
-`QueryV2Error` with `.code` (for example `query_plan_builder_duplicate_name`).
-A handle from another builder raises `TypeError` at once. A generated
-package's `schema_authority()` is its embedded, verified authority.
+Batch snapshots preserve input order and omit missing things; their parallel
+input indexes retain each snapshot's original row. A missing single target
+returns `count: 0`, empty `items`, and absent `item`. A returned deleted root
+cannot be submitted for another mutation: it is refused with `thing_deleted`.
+A surviving relation player remains usable. Python and TypeScript expose
+`deleted`; generated Rust models and their subtype-family enums expose
+`deleted()`. A TypeScript `delete()` always answers the deleted models; its
+`count()` answers the number without reading them.
 
-`Database.staged_transaction(kind=None, *, commit_on_exit=True)` (and
-`RustDatabase.staged_transaction`) returns the core staged transaction:
-`stage(plan)`, `commit()`, `rollback()` and `close()`. Nothing opens before `commit()`; an omitted kind
-is inferred from the staged plans. `Pending.result()` answers `Rows(rows)`,
-`Count(count)`, `Exists(exists)` or `Matched(count)`, raises the commit's
-typed failure (`.code`, `.failure`), or raises `RuntimeError` before commit.
-A `with` block commits on a clean exit unless `commit_on_exit=False`,
-discards on an exception, and always closes.
-`Database.transaction()` keeps its released eager context.
+A manager bound to an existing transaction returns its snapshot without
+committing that transaction. The caller must still commit; receiving the
+snapshot does not prove that the deletion was committed. Staged-plan answers
+become available only after the staged transaction completes successfully.
 
-### Replacing `update_with`
+#### 2. Plan
 
-`update_with(func)` reads every match, runs `func` in Python and writes each
-instance back. It is deprecated since 2.3.0, warns with a
-`DeprecationWarning`, and is removed in 3.0. Compute the new value in the
-plan with `let_` instead, so the read and the write are one query:
+The core snapshot construct is a fetch immediately before the terminal delete.
+This abbreviated plan shows the operation and answer shape; bindings, authority,
+inputs and the exact match are omitted:
 
-```python
-from type_bridge.plan import Plan
+```json
+{
+  "pipeline": [
+    {"kind": "match", "patterns": ["exact type and requested identity"]},
+    {"kind": "fetch", "thing": 0, "roles": []},
+    {"kind": "delete", "items": [{"kind": "thing", "binding": 0}]}
+  ],
+  "operation": {"kind": "write", "returns": "rows"},
+  "output": {"kind": "rows", "columns": []}
+}
+```
 
-from generated.python import Account, schema_authority
+Such a plan requires `query.write.delete-snapshot`. A relation capture includes
+its declared roles; hydration combines player evidence into one snapshot per
+root. A subtype-inclusive plan retains each root's concrete `_type`. Manager
+calls above select their exact type; they do not implicitly delete subtypes.
 
-# Before: accounts.filter(tier=Tier("gold")).update_with(add_bonus)
-plan = Plan.builder()
-account = plan.exact(Account)
-tier = plan.input("tier", "string")
-balance = plan.field(account, Account.balance)
-plan.where_(plan.field(account, Account.tier).eq(tier))
-plan.update(account, Account.balance, plan.let_("next_balance", balance + 10))
-plan.row([tier.value("gold")])
+#### 3. TypeQL
 
-with db.staged_transaction() as tx:
-    updated = tx.stage(plan.build(schema_authority()))
+The batch entity path matches the requested IIDs in the statement. For three
+IIDs, its capture statement and then its deletion, sent on the same
+transaction:
+
+```typeql
+match $root0 isa! person; { $root0 iid 0x20; } or { $root0 iid 0x21; } or { $root0 iid 0x22; }; fetch { "_iid": iid($root0), "_type": ( match $root0 isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), "attributes": {  $root0.*}};
+```
+
+```typeql
+match $root0 isa! person; { $root0 iid 0x20; } or { $root0 iid 0x21; } or { $root0 iid 0x22; }; delete $root0;
+```
+
+#### 4. Result and cost
+
+The capture's `_type` selects the generated model; `_iid` supplies its identity,
+and `attributes` supplies its stored fields. The returned Python `Person` or
+Rust `Person` is marked deleted. For example, a stored age of 18 remains 18 in
+the snapshot even if the caller changed its local object's age to 99 without
+saving it. For a subtype-inclusive core plan, `_type: "report"` and
+`_type: "memo"` hydrate the corresponding concrete document types.
+
+Snapshot deletion reads and materializes the selected data before deleting
+it. Plain deletion avoids that work. To estimate the cost for your workload,
+compare the two operations on the same data, including commit and answer
+materialization. For a proxy, include the signed request and reply.
+
+### Generated plan authoring
+
+TypeScript joins generated model steps with `plan(...)` and reads the result
+when the plan fires. C uses a plan opened by the generated package. C handles
+belong to their plan. Rust composes generated
+steps with `plan((..))`. Comparisons and assignments forward to the shared
+Rust builder. Caller literals become
+typed `given` columns; see the
+[implicit input naming rule](../reference/query-plan.md#implicit-input-names).
+Building and inspecting a plan performs no database I/O. Staging defers its
+execution until commit. A result can be read only after commit succeeds.
+
+In a [statement authored as steps](../reference/query-plan.md#statements-as-steps),
+a field read by a `set`, `insert` or `put` value is bound in the match, as
+TypeQL's `has`: a thing that lacks the field is not a row, and no write
+runs for it. An answer-only scalar is read after the rows
+are fixed, so a missing value gives a null cell.
+
+#### Purchase: code
+
+The following examples select inserted `Purchase` models. The
+[conformance purchase program](https://github.com/ds1sqe/type-bridge/tree/master/examples/purchase)
+ends the same steps with `count()` to measure how many rows the purchase wrote.
+
+Steps run in order, and a condition first mentioned after a write does not
+gate that write ([Rows](../reference/query-plan.md#stages-run-in-order)), so
+each purchase names `buyer` first: its match checks the stock and the
+balance before any write.
+For the equivalent Python steps see [an atomic purchase](models.md#an-atomic-purchase).
+=== "TypeScript"
+
+    ```typescript
+    const item = Item.where(Item.itemId.eq("I1"), Item.stock.gt(0n)); // Binding of Item
+    const buyer = Account.where(Account.accountId.eq("A1"), Account.balance.ge(item.price)); // Binding of Account
+    const order = plan( // Rows<Purchase, "write">
+      buyer, // matched first: its checks gate every write after it
+      item.set({ stock: item.stock.sub(1n) }),
+      buyer.set({ balance: buyer.balance.sub(item.price) }),
+      Purchase.insert({ orderId: "O1", buyer, item }),
+    );
+    const orders = await db.write(order); // Purchase[]; orders[0]?.orderId?.value === "O1"
+    ```
+
+=== "Rust"
+
+    ```rust
+    let item = Item::get("I1").where_(Item::STOCK.gt(0)); // Binding<Item>
+    let buyer = Account::get("A1").where_(Account::BALANCE.ge(item.price()));
+    let order = plan(( // Rows<Purchase, Write, AppSchema>
+        buyer.clone(), // matched first: its checks gate every write after it
+        item.set(Item::STOCK, item.stock() - 1),
+        buyer.set(Account::BALANCE, buyer.balance() - item.price()),
+        Purchase::insert().order_id("O1").buyer(&buyer).item(&item),
+    ));
+    let mut tx = db.write_transaction().await?;
+    let staged = tx.stage(order)?; // Staged<Vec<Purchase>>
+    tx.commit().await?;
+    let orders = staged.result()?; // Vec<Purchase>; orders[0].order_id == Some("O1")
+    ```
+
+=== "C"
+
+    The [C purchase example](c.md#write-statements-as-steps) refines two
+    handles, updates both and inserts an order line. The three write steps
+    run in one transaction.
+
+#### Purchase: plan
+
+The first match checks stock and balance before the stock update. A second
+match reads the balance and price again for the charge. The insert links
+the buyer and item, then the fetch returns the new purchase with its players.
+All four SDKs use the same core fetch implementation and validate the answer
+before commit.
+
+```json
+{"operation":{"kind":"write","returns":"rows"},"pipeline":[{"kind":"match"},{"kind":"update"},{"kind":"match"},{"kind":"update"},{"kind":"insert"},{"kind":"fetch","thing":12}]}
+```
+
+#### Purchase: TypeQL
+
+`order.explain()` shows the statement and its input declarations. In column
+order the input row carries the decrement (`1`), account ID (`A1`), item ID
+(`I1`), stock threshold (`0`) and order ID (`O1`). See
+[Debugging plans](debugging.md) for printing the exact text in each language.
+
+With the conformance schema's unkeyed `item-id`, `explain()` reports
+`lint_set_values` at stage 3 because the balance update can see more than
+one price, while the Rust example's keyed `item-id` produces no such lint.
+
+```typeql
+given $stock: integer, $account_id: string, $item_id: string, $stock_2: integer, $order_id: string;
+match $account isa account;
+$item isa item;
+$account has account-id $account_account_id;
+$account has balance $account_balance;
+$item has item-id $item_item_id;
+$item has price $item_price;
+$item has stock $item_stock;
+$item has stock $item_stock_2;
+$account_account_id == $account_id;
+$item_item_id == $item_id;
+$item_stock_2 > $stock_2;
+$account_balance >= $item_price;
+let $item_stock_3 = ($item_stock - $stock);
+update $item has stock == $item_stock_3;
+match $account has balance $account_balance_2;
+$item has price $item_price_2;
+let $account_balance_3 = ($account_balance_2 - $item_price_2);
+update $account has balance == $account_balance_3;
+insert $purchase isa purchase, links (buyer: $account, item: $item), has order-id == $order_id;
+match
+try {
+  $purchase links (buyer: $PlanFetchRole0);
+  $PlanFetchRole0 isa! $PlanFetchRole0Type;
+  let $PlanFetchRole0Iid = iid($PlanFetchRole0);
+  let $PlanFetchRole0Label = label($PlanFetchRole0Type);
+};
+try {
+  $purchase links (item: $PlanFetchRole1);
+  $PlanFetchRole1 isa! $PlanFetchRole1Type;
+  let $PlanFetchRole1Iid = iid($PlanFetchRole1);
+  let $PlanFetchRole1Label = label($PlanFetchRole1Type);
+};
+fetch {
+  "_iid": iid($purchase),
+  "_type": ( match $purchase isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ),
+  "attributes": {  $purchase.*},
+  "_role_0_iid": $PlanFetchRole0Iid?,
+  "_role_0_type": $PlanFetchRole0Label?,
+  "_role_0_attributes": {  $PlanFetchRole0?.*},
+  "_role_1_iid": $PlanFetchRole1Iid?,
+  "_role_1_type": $PlanFetchRole1Label?,
+  "_role_1_attributes": {  $PlanFetchRole1?.*}
+};
+```
+
+#### Purchase: result
+
+A successful model selection returns generated `Purchase` models in Python,
+TypeScript, and Rust, with their existing attribute wrappers. C returns an
+owner with borrowed typed views. A failed stock/balance match returns an empty
+model sequence. A staged result retains the Core proof and its origin; it does
+not perform a second query while it is read.
+
+#### Delete snapshot: code
+
+=== "TypeScript"
+
+    ```typescript
+    const removed = Item.where(Item.itemId.eq("I1")).delete(); // Rows<Item, "write">
+    const snapshots = await db.write(removed); // Item[], marked deleted
+    ```
+
+=== "Rust"
+
+    ```rust
+    let staged = tx.stage(Item::get("I1").delete())?; // Staged<Vec<Item>>
+    tx.commit().await?;
+    let snapshots = staged.result()?; // Vec<Item>, marked deleted
+    ```
+
+=== "C"
+
+    ```c
+    tb_step_t removed;
+    CHECK(shop_item_delete(p, item, &removed));
+    CHECK(type_bridge_database_write(db, p, &removed, 1, TYPE_BRIDGE_PLAN_STEP_ROWS,
+                                     &rows, &diagnostics));
+    /* shop_item_at reads the deleted snapshot. */
+    ```
+
+#### Delete snapshot: plan
+
+```json
+{"operation":{"kind":"write","returns":"rows"},"pipeline":[{"kind":"match"},{"kind":"fetch","thing":0},{"kind":"delete","items":[{"binding":0,"kind":"thing"}]}]}
+```
+
+This abbreviated view omits authority and binding tables. Core captures the
+pre-delete model before executing the deletion.
+
+#### Delete snapshot: TypeQL
+
+
+```typeql
+given $item_item_id_2: string;
+match $item isa! item;
+$item has item-id $item_item_id;
+$item_item_id == $item_item_id_2;
+fetch { "_iid": iid($item), "_type": ( match $item isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), "attributes": {  $item.*}};
+
+given $item_item_id_2: string;
+match $item isa! item;
+$item has item-id $item_item_id;
+$item_item_id == $item_item_id_2;
+delete $item;
+```
+
+#### Delete snapshot: result
+
+The result is a sequence of generated `Item` snapshots, including the identifier,
+stock, and price as they stood before deletion. C exposes the same snapshot as a
+borrowed `shop_item_plan_view_t`. The deletion marker blocks later mutation
+through these snapshots. The owner remains readable after the recording and
+transaction are released.
+
+#### Bulk insert: code
+
+For Python, pass a list of exact generated entities as shown in [batch writes](crud.md#batches).
+The recording APIs below use the generated schema's `Values` type. Required fields are constructor
+arguments; optional fields may be omitted.
+
+=== "TypeScript"
+
+    Pass an array of plain objects containing the entity's field values.
+
+    ```typescript
+    const batch = [{ itemId: "I2", price: 3n }, { itemId: "I3", price: 5n }];
+    const items = await db.write(Item.insert(batch)); // Item[]
+    ```
+
+=== "Rust"
+
+    ```rust
+    let staged = tx.stage(Item::insert_many([Item::insert("I2").price(3)]))?;
+    tx.commit().await?;
+    let items: Vec<Item> = staged.result()?;
+    ```
+
+=== "C"
+
+    ```c
+    tb_writes_item_values_t items[] = {{.item_id = "I2", .has_item_id = true,
+                                       .price = 3, .has_price = true}};
+    tb_step_t inserted;
+    CHECK(tb_writes_item_insert_many(p, items, 1, &inserted));
+    CHECK(type_bridge_database_write(db, p, &inserted, 1, TYPE_BRIDGE_PLAN_STEP_ROWS,
+                                     &rows, &diagnostics));
+    ```
+
+#### Bulk insert: plan
+
+```json
+{"given_rows":[[{"kind":"string","value":"I2"},{"kind":"long","value":3}]],"operation":{"kind":"write","returns":"rows"},"pipeline":[{"kind":"insert"},{"kind":"fetch","thing":0}]}
+```
+
+This abbreviated view omits authority, ownership, and binding tables. One insert
+program consumes a typed given table. Core groups optional field presence,
+splits within captured limits, and correlates documents with authored rows
+before commit.
+
+#### Bulk insert: TypeQL
+
+
+```typeql
+given $item_item_id: string, $item_price: integer;
+insert $item isa item, has item-id == $item_item_id, has price == $item_price;
+fetch { "_iid": iid($item), "_type": ( match $item isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), "attributes": {  $item.*}};
+```
+
+#### Bulk insert: result
+
+The result is an ordered sequence of generated `Item` models, or borrowed C
+views. An empty input is an empty model result and performs no provider I/O.
+
+A Rust plan takes values directly. A function that builds it from its
+arguments is the template (`fn purchase(order: &str) -> Rows<..>`).
+
+In TypeScript, use a function that returns a plan as the template.
+
+C can fire the same steps again or add steps to the plan after firing.
+Returned rows outlive the plan. See [C plan lifetimes](c.md#read-rows).
+
+### Reading a thing back
+
+A relation read returns generated models with their role players.
+The conformance programs read purchase `R1` after inserting it and its
+two players in the same write.
+
+#### 1. Code
+
+The Rust statement filters only by order ID. The returned `Purchase`
+already carries its buyer and item.
+
+```rust
+let order = Purchase::where_(Purchase::ORDER_ID.eq("R1"));
+let rows: Vec<Purchase> = db.read(order).await?;
+```
+
+In C, the generated `tb_writes_purchase_rows` step selects the same model.
+The example's `order_keyed` helper filters on the order ID. After commit,
+the program reads the purchase and its players through the generated
+[rows view](c.md#read-rows).
+
+```c
+--8<-- "examples/purchase/c/program.c:read_back"
+```
+
+#### 2. Plan
+
+The programs stage one read. Its first plan selects the matching purchases.
+The second fetches the selected models by IID with their attributes and
+role players. The conformance schema allows either role to be empty, so
+the fetch keeps a purchase even when a player is absent.
+
+```json
+{"kind":"fetch","thing":0,"roles":[
+  {"role":{"declaring_relation":"purchase","label":"buyer"},"required":false},
+  {"role":{"declaring_relation":"purchase","label":"item"},"required":false}
+]}
+```
+
+#### 3. TypeQL
+
+The first plan matches `R1` using a typed input. The second uses the same
+optional role matches as the [purchase write](#purchase-typeql). For
+example, this fragment binds the buyer's identity and type when present.
+
+```typeql
+match
+  try {
+    $purchase links (buyer: $PlanFetchRole0);
+    $PlanFetchRole0 isa! $PlanFetchRole0Type;
+    let $PlanFetchRole0Iid = iid($PlanFetchRole0);
+    let $PlanFetchRole0Label = label($PlanFetchRole0Type);
+  };
+```
+
+#### 4. Result
+
+All four SDKs report one row (`["rows", 1]`) and check the same values
+from the purchase and its players after commit.
+
+```json
+{"type":"purchase","order_id":"R1","buyer":"A2","item":"I2"}
 ```
 
 ### Staged transactions over the proxy
 
-Writes cross the proxy as staged transactions. `transaction(kind)` on a proxy
-connection (Rust `ProxyDatabase::transaction(options)`, Python and TypeScript
-`ProxyConnection.transaction(kind)`) returns the core staged transaction: stage
-plans (Rust and TypeScript `stage` and Python `stage` of a built `Plan`;
-canonical `query-plan/v3` bytes also through Python `stage` and TypeScript
-`stagePlan`), then `commit()`. The commit sends the whole stack as one
+In Python stage writes inside `with db.write() as tx`; exiting the block
+commits them together. TypeScript `proxy.read` and `proxy.write` each run one
+transaction, taking either a plan or a block.
+Rust opens a proxy transaction with `read_transaction().await?` or `write_transaction().await?`, stages plans with
+`stage`, then commits. The commit sends the whole stack as one
 `typebridge.query-remote-request/v3` envelope to `POST /v3/staged`; the server
 runs it on one TypeDB transaction and returns a signed reply that the SDK
 verifies before resolving any answer. Answers and typed failures are the same
@@ -392,21 +746,21 @@ Each commit is one request under a fresh nonce, and the proxy keeps no
 replies. A dropped or unverifiable reply, and a cancelled commit, leave the
 outcome unknown (`commit_outcome_unknown`): the writes may have applied, and
 the caller reads the database to find out, as after a lost direct commit.
-Every other signed refusal keeps the server's code and applied nothing. Raw
-TypeQL and typed match reads are not staged over the proxy; they are refused
-at stage time.
+Every other signed refusal keeps the server's code and applied nothing.
+Typed reads compile to plans in the staged stack. Raw TypeQL is refused at
+stage time over the proxy.
 
 The SDK verifies staged replies only under the signer it already trusts: the
 `/v3/capabilities` advertisement must name the same executor and reply key as
 the connection's advertisement, or the transaction fails with
-`query_remote_v3_advertisement_mismatch`. It is fetched once per connection,
+`query_remote_advertisement_mismatch`. It is fetched once per connection,
 or pinned out of band (Rust `ProxyConnectionPolicy::staged_advertisement`,
-Python `staged_advertisement=`, TypeScript `stagedAdvertisement`).
+TypeScript `stagedAdvertisement`).
 
 The server admits a staged write only from a caller an interceptor vouches for
-(`on_v3_write_authority`), or from any caller when the operator sets
-`[v2] allow_unauthenticated_staged_writes`; otherwise the commit fails with the
-typed `staged_write_not_authorized` failure. The [staged remote envelope](../reference/query-plan-v3.md#staged-remote-envelope-v3)
+(`on_write_authority`), or from any caller when the operator sets
+`[staged] allow_unauthenticated_staged_writes`; otherwise the commit fails with the
+typed `staged_write_not_authorized` failure. The [staged remote envelope](../reference/query-plan.md#staged-remote-envelope)
 defines the wire format.
 
 ## Query limits
@@ -416,34 +770,30 @@ bindings, predicate nodes, and so on. They default to fixed ceilings. A
 session can lower them for an untrusted workload or raise them for a query the
 defaults refuse, such as a predicate with a literal over 16 MiB:
 
-```python
-from app_models import Person, QueryLimits
-
-session = Person.query(
-    db,
-    query_limits=QueryLimits(canonical_bytes=64 * 1024 * 1024),
-)
-```
-
+In Python derive a connection with `db.with_limits(QueryExecutionResourceLimits(items=100))`.
 ```ts
-import { QueryLimits, QuerySession } from "app-models";
+import { Database } from "@type-bridge/node";
+import { QueryLimits } from "app-models";
 
-const session = new QuerySession(database, {
+// TypeScript sets query limits on the connection.
+const limitedDb = Database.connect("localhost:1729", "app", {
   queryLimits: new QueryLimits({ canonical_bytes: 64n * 1024n * 1024n }),
 });
 ```
 
 ```rust
-use type_bridge::QueryLimits;
+use type_bridge::{DirectConnectionPolicy, QueryLimits};
 
-let session = db
-    .query()?
-    .with_query_limits(QueryLimits::from_overrides([("canonical_bytes", 64 << 20)])?)?;
+// Rust sets query limits on the connection policy.
+let policy = DirectConnectionPolicy::new("localhost:1729", "app", "admin", "password")
+    .query_limits(QueryLimits::from_overrides([("canonical_bytes", 64 << 20)])?)?;
 ```
 
 Proxy sessions take the same option, since a proxy connection is passed to
-the same session. C callers use
-`<prefix>_query_session_open_with_limits` with an array of named overrides.
+the same session. In TypeScript, pass `queryLimits` to `connectProxy` or the
+generated `DirectConnectionPolicy`. C callers pass named query-limit overrides when opening
+a database or proxy connection. See
+[Connections and limits](c.md#connections-and-limits).
 
 Limits are named identically in every language. The engine validates them, so
 an unknown name or an unsupported value fails when the limits are built.
@@ -456,14 +806,128 @@ the session's limits can help. The
 [typed-query contract](../development/typed-query-contract.md#query-limits)
 lists every limit with its default.
 
+Manager reads, including `get_by_iid`, split relation role projections that
+exceed the effective query budget. All fetch statements share one transaction,
+and the engine combines their evidence before returning a complete model.
+For one concrete relation type, a split read uses
+`2 + ceil(roles / per-fetch capacity)` statements: selection, mapping, then
+bounded fetches.
+In-budget reads retain one fetch. An explicit statement ceiling still applies;
+an unset ceiling accommodates the prepared fetch stack. Shapes that cannot fit
+even a single role within the limits are still refused.
+
+## Schema changes: fail, then catch
+
+Neither a direct connection nor a proxy verifies the live TypeDB schema per
+query. Both trust their schema authority: the generated package's, or the
+proxy server's authority file. Plans are validated against that authority
+before they leave the client, so a query that matches it runs without any
+schema read, export or comparison. A proxy validates each plan against its
+own authority and checks, in memory, the connected TypeDB's semantic profile;
+it does not compare authority fingerprints, so a package with the same
+schema but another managed scope or profile runs.
+
+If the schema is changed out of band, a query fails at TypeDB or returns
+different types or values. After a schema migration, deploy the regenerated
+package, and restart or redeploy any proxy server so that it serves the
+matching authority.
+
+The lowering also trusts the authority for two shortcuts that do not fail
+when it is wrong. An exact ownership omits `$v isa! A` when the authority
+declares no subtype of `A`, so an attribute subtype added out of band is
+also matched. A window ordered by a declared `@key` or card-1 `@unique`
+field of the selected binding omits the IID tie-break, so if the data holds
+duplicate values for that field (constraint not enforced or added out of
+band), rows that tie on it can come back in any order or page. Keep the
+schema and the authority in step through migrations.
+
+Do not add a pre-flight check: run the query and catch the failure. These
+codes mean the schema and the authority disagree:
+
+| Code | Raised when | Do |
+| --- | --- | --- |
+| `stale_schema` | TypeDB refused a statement naming a type, role, attribute or function its schema lacks, or a value of a type an attribute no longer declares (TypeDB codes `INF2`, `INF3`, `QUA7`, `QUA8`, `REP4`, `DVL15`, kept in the failure details) | Refresh the package or authority, then retry |
+| `query_plan_unknown_type`, `query_plan_undeclared_owns`, `query_plan_undeclared_plays`, `query_plan_undeclared_relates`, `query_plan_unknown_function`, `query_plan_abstract_insert`, `query_plan_abstract_exact_read` | A proxy's authority lacks or declares differently a type, ownership, role, function or abstractness the plan uses (a newer package against a proxy not yet restarted) | Restart the proxy with the migrated authority, or use its authority |
+| `provider_hydration_failed`, `runtime_projection_mismatch` | TypeDB answered, but the answer does not fit the package's models (for example a changed value type) | Refresh the package or authority |
+| `provider_operation_failed` | TypeDB refused the statement for another reason, or the provider was unreachable | Inspect the failure details before retrying |
+
+A proxy refuses such a plan while validating it against its own
+authority, before any transaction opens; everything the proxy's authority
+admits runs, and a schema that moved under the proxy fails at TypeDB as
+`stale_schema`. TypeDB's `INF11` (no compatible types) stays
+`provider_operation_failed`: it also fires for plans that are valid under an
+unchanged schema, so it does not prove the schema moved.
+
+`query_remote_semantic_profile_mismatch` means the proxy's TypeDB server
+version moved to another semantic profile; `query_remote_advertisement_mismatch`
+means the proxy restarted and the advertisement must be fetched again, not
+the schema.
+
+In Python, catch `TypeBridgeError` and inspect `error.code` before choosing a recovery action.
+
+### Authority on demand
+
+A proxy serves its authority to clients that ask: `GET /v3/authority/fingerprint`
+answers the 64-hex authority fingerprint embedded in the canonical
+schema-authority bytes (the `typebridge.fingerprint/v1` digest of the
+authority content), and `GET /v3/authority` the bytes themselves. A proxy
+that does not publish (`[staged].publish_authority = false`) answers
+`query_remote_authority_unpublished`, which every accessor raises. Ask "is my copy current?" by
+comparing fingerprints, and build a verified plan authority from downloaded
+bytes without a generated package. The entry verifies the bytes against the
+fingerprint and refuses others with `schema_authority_fingerprint_mismatch`
+(a malformed fingerprint is `schema_authority_fingerprint_invalid`). No
+query path calls these: queries never fetch or compare the authority.
+Bytes and a fingerprint fetched from the same proxy prove integrity only,
+not authenticity: pin the fingerprint out of band, or fetch over
+authenticated TLS.
+
+| SDK | Proxy fingerprint | Download | Plan authority from bytes | Package fingerprint |
+| --- | --- | --- | --- | --- |
+| TypeScript | `await proxy.authorityFingerprint()` | `await proxy.schemaAuthority()` | `PlanAuthority.fromSchemaAuthority(bytes, fingerprint)` | `authority.authorityFingerprint` |
+| Rust | `proxy.authority_fingerprint().await?` | `proxy.schema_authority().await?` | `SchemaAuthority::from_bytes(&bytes, &fingerprint)?` | `package.authority_fingerprint()?` |
+| C | `type_bridge_proxy_connection_authority_fingerprint` | `type_bridge_proxy_connection_schema_authority` | `type_bridge_schema_authority_open` (C decodes no plan bytes) | `type_bridge_schema_package_authority_fingerprint` |
+
+TypeScript uses the downloaded authority to compare fingerprints. Rust step
+plans use the authority of their generated package. Fingerprint checks are
+opt-in for clients. The proxy does not
+compare fingerprints.
+
+A plan built under the downloaded authority has the same canonical bytes,
+managed semantics and answers as the same plan built under the generated
+package that embeds those bytes.
+
 ## Safety contract
 
 - Schema and projection fingerprints are verified at package installation.
 - Only exact registered generated classes and tokens are accepted.
 - Queries are immutable and package-scoped.
-- Disconnected selections fail unless cross joins are explicit.
 - Result evidence is revalidated before hydration.
 - Remote limits and capability advertisements fail closed.
+- No query reads the live schema or compares authority fingerprints; a
+  changed schema fails at TypeDB or at the proxy's plan validation.
 
 The normative cross-language behavior is maintained in the
 [unified typed-query contract](../development/typed-query-contract.md).
+
+
+Rust stages plans in typed transactions (`db.read_transaction()`,
+`db.write_transaction()`): `stage(plan)` returns `Staged<T>`, and after
+`tx.commit().await?`, `staged.result()?` is the plan's answer, the same type
+`db.read(plan)` gives. Reads see earlier staged writes and publish only after
+a successful commit, directly and over the proxy. See
+[Rust Client](rust.md#transactions).
+
+For Python use `with db.read() as tx` and `tx.stage(binding.count())`; read
+the pending result after exit.
+
+TypeScript stages reads in a block: `db.read` (or `proxy.read`) runs every
+staged plan in one read transaction and resolves to their results, with
+their exact generated model and scalar types.
+
+```typescript
+const [firstTen, headCount] = await db.read((tx) => [
+  tx.stage(Person.all().limit(10)),
+  tx.stage(Person.all().count()),
+]); // [Person[], bigint]
+```

@@ -2,9 +2,8 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
-import { QueryV2Authority, RustDatabase } from "./common/index.js";
-import type { PlanAnswer, StagedTransaction } from "../../typescript/index.js";
 import { createRequire } from "node:module";
+import { Database, PlanAuthority, purchase, purchasePackage } from "./common/index.js";
 
 // Load the built package like the shared helpers do, so classes are shared.
 const packageRoot = process.env["TYPE_BRIDGE_NODE_PACKAGE_ROOT"] ?? process.cwd();
@@ -13,11 +12,11 @@ const { ProxyConnection } = requirePackage(
   path.join(packageRoot, "dist/runtime-projection.js"),
 ) as typeof import("../../typescript/runtime-projection.js");
 const { loadNative } = requirePackage(
-  path.join(packageRoot, "dist/native.js"),
-) as typeof import("../../typescript/native.js");
+  path.join(packageRoot, "dist/internal/native.js"),
+) as typeof import("../../typescript/internal/native.js");
 
 // The live fixture is `sdk_staged_fixture_serves_until_stopped` in
-// crates/server/tests/v3_staged_integration_tests.rs; it writes
+// crates/server/tests/staged_integration_tests.rs; it writes
 // `fixture.json` into TB_STAGED_FIXTURE_DIR.
 interface Fixture {
   readonly direct_database: string;
@@ -44,75 +43,49 @@ function bytes(hex: string): Uint8Array {
   return Buffer.from(hex, "hex");
 }
 
-async function proxyTransaction(
-  live: Fixture,
-  role: "purchase" | "lost_reply" | "refused",
-  headers: [string, string][] = [],
-): Promise<StagedTransaction> {
-  const proxy = live.proxies[role];
-  const authority = new QueryV2Authority(bytes(live.declared_hex), proxy.scope, live.profile);
-  const connection = await ProxyConnection.connect(authority, proxy.endpoint, { headers });
-  return connection.transaction();
+/** The fixture proxy `role`, connected through its own generated package. */
+async function proxy(live: Fixture, role: "purchase" | "lost_reply" | "refused", headers: [string, string][] = []) {
+  const pkg = await purchasePackage(live.proxies[role].scope, live.profile);
+  return { pkg, connection: await pkg.connectProxy(live.proxies[role].endpoint, { headers }) };
 }
 
-function stagePurchaseProgram(live: Fixture, tx: StagedTransaction): (() => PlanAnswer)[] {
-  const declared = bytes(live.declared_hex);
-  return (["purchase", "count", "exists"] as const).map((name) => {
-    const pending = tx.stagePlan(bytes(live.plans_hex[name]), declared);
-    return () => pending.get();
-  });
+/** The purchase and the stock it leaves, in one write transaction. */
+function purchaseProgram(pkg: any) {
+  const stocked = pkg.Item.all().where(pkg.Item.stock.isPresent());
+  return (tx: any) => [tx.stage(purchase(pkg, "O1")), tx.stage(stocked.count()), tx.stage(stocked.exists())];
 }
 
-async function failure(commit: Promise<void>): Promise<{ code: string; message: string }> {
-  try {
-    await commit;
-  } catch (error) {
-    return error as { code: string; message: string };
-  }
-  assert.fail("commit unexpectedly succeeded");
-}
-
-async function failureCode(commit: Promise<void>): Promise<string> {
-  return (await failure(commit)).code;
-}
-
-test("a staged purchase over the proxy answers exactly as direct", { skip }, async () => {
+test("a purchase over the proxy answers exactly as direct", { skip }, async () => {
   const live = fixture();
-  const db = RustDatabase.connect(process.env["TYPEDB_ADDRESS"] ?? "localhost:1730", live.direct_database, {
+  const { pkg, connection } = await proxy(live, "purchase");
+  const db = Database.connect(process.env["TYPEDB_ADDRESS"] ?? "localhost:1730", live.direct_database, {
     httpPort: Number(process.env["TYPEDB_HTTP_PORT"] ?? "8000"),
   });
-  const direct = db.stagedTransaction();
-  const directAnswers = stagePurchaseProgram(live, direct);
-  await direct.commit();
-  const remote = await proxyTransaction(live, "purchase");
-  const remoteAnswers = stagePurchaseProgram(live, remote);
-  assert.throws(() => remoteAnswers[0]?.(), /not committed/i);
-  await remote.commit();
-  assert.deepEqual(remoteAnswers.map((get) => get()), directAnswers.map((get) => get()));
-  assert.deepEqual(remoteAnswers[0]?.(), { kind: "matched", value: 1 });
-  db.close();
+  try {
+    const direct = await db.write(purchaseProgram(pkg));
+    const remote = await connection.write(purchaseProgram(pkg));
+    const shape = ([bought, stock, stocked]: any[]) => [bought.map((order: any) => order.orderId.value), stock, stocked];
+    assert.deepEqual(shape(remote), shape(direct));
+    assert.deepEqual(shape(remote), [["O1"], 1n, true]);
+  } finally {
+    db.close();
+  }
 });
 
 test("a lost reply is unknown and the database tells", { skip }, async () => {
   const live = fixture();
-  const tx = await proxyTransaction(live, "lost_reply", [["x-tb-drop-reply", "1"]]);
-  stagePurchaseProgram(live, tx);
-  assert.equal(await failureCode(tx.commit()), "commit_outcome_unknown");
+  const lost = await proxy(live, "lost_reply", [["x-tb-drop-reply", "1"]]);
+  await assert.rejects(lost.connection.write(purchase(lost.pkg, "O1")), { code: "commit_outcome_unknown" });
   // The purchase is conditional on stock, so running it again is safe: it
-  // matches nothing because the lost commit applied.
-  const again = await proxyTransaction(live, "lost_reply");
-  const [purchase] = stagePurchaseProgram(live, again);
-  await again.commit();
-  assert.deepEqual(purchase?.(), { kind: "matched", value: 0 });
+  // buys nothing because the lost commit applied.
+  const again = await lost.pkg.connectProxy(live.proxies.lost_reply.endpoint);
+  assert.deepEqual(await again.write(purchase(lost.pkg, "O1")), []);
 });
 
-test("an unauthenticated staged write is refused with the typed failure", { skip }, async () => {
+test("an unauthenticated write is refused with the typed failure", { skip }, async () => {
   const live = fixture();
-  const tx = await proxyTransaction(live, "refused");
-  const [purchase] = stagePurchaseProgram(live, tx);
-  const refused = await failure(tx.commit());
-  assert.equal(refused.code, "staged_write_not_authorized");
-  assert.throws(() => purchase?.());
+  const { pkg, connection } = await proxy(live, "refused");
+  await assert.rejects(connection.write(purchase(pkg, "O1")), { code: "staged_write_not_authorized" });
 });
 
 test("the native staged transaction takes Uint8Array bytes and refuses shared storage", { skip }, () => {
@@ -134,8 +107,24 @@ test("the native staged transaction takes Uint8Array bytes and refuses shared st
   shared.set(plan);
   assert.throws(
     () => tx.stagePlan(shared, new Uint8Array(declared)),
-    /query_v2_shared_buffer_unsupported/,
+    /query_shared_buffer_unsupported/,
   );
   tx.close();
   db.close();
+});
+
+test("the schema authority is fetched only on demand and verifies without a package", { skip }, async () => {
+  const live = fixture();
+  const { pkg, connection } = await proxy(live, "purchase");
+  const fingerprint = await connection.authorityFingerprint();
+  assert.match(fingerprint, /^[0-9a-f]{64}$/);
+  const downloaded = PlanAuthority.fromSchemaAuthority(await connection.schemaAuthority(), fingerprint);
+  assert.equal(downloaded.authorityFingerprint, fingerprint);
+  assert.equal(new PlanAuthority(bytes(live.declared_hex), live.proxies.purchase.scope, live.profile).authorityFingerprint, undefined);
+
+  // The same statement answers alike over the package's connection and one
+  // under the downloaded authority.
+  const stock = pkg.Item.all().where(pkg.Item.stock.isPresent()).count();
+  const unpackaged = await ProxyConnection.connect(downloaded, live.proxies.purchase.endpoint);
+  assert.equal(await unpackaged.read(stock), await connection.read(stock));
 });

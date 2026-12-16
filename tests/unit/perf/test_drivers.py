@@ -9,6 +9,10 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
 
 from perf.drivers import workspace
 from perf.drivers.python import pipelines as python_driver
@@ -19,6 +23,29 @@ RUST_DRIVER = ROOT / "type-bridge-core/crates/perf/src/bin/pipelines.rs"
 PURCHASE_PLAN = ROOT / "type-bridge-core/crates/rust/tests/support/purchase_plan.rs"
 NODE_DRIVER = ROOT / "perf/drivers/node/pipelines.cjs"
 C_DRIVER = ROOT / "perf/drivers/c/pipelines.c"
+
+
+def test_drop_deletes_the_pair_through_the_generated_package(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # A bare connection refuses to delete a database with a journal; the
+    # generated package's connection deletes both.
+    db = Mock()
+    models = SimpleNamespace(DirectConnectionPolicy=lambda *policy: policy, connect=Mock())
+    models.connect.return_value = db
+    loaded: list[Path] = []
+    monkeypatch.setattr(workspace, "load_module", lambda path: loaded.append(path) or models)
+
+    workspace.Workspace(tmp_path, Path("cli"), "localhost:1729", 8000).drop(
+        "purchase", "admin", "password"
+    )
+
+    assert loaded == [tmp_path / "generated/perf_models"]
+    models.connect.assert_called_once_with(
+        ("localhost:1729", "purchase", "admin", "password", 8000)
+    )
+    db.delete_database.assert_called_once_with()
+    db.close.assert_called_once_with()
 
 
 def _rust_pipelines() -> dict[str, str]:
@@ -33,7 +60,8 @@ def test_the_workspace_schema_is_the_rust_purchase_source() -> None:
     rust = re.search(r'pub const SOURCE: &str = "(.*?)";\n', source, re.S)
     assert rust is not None
     shipped = (workspace.SCHEMA / "fragments/purchase.yaml").read_text(encoding="utf-8")
-    assert shipped == rust.group(1)
+    expected = rust.group(1).replace("item-id: {}", "item-id: { key: true }")
+    assert shipped == expected.replace("account-id: {}", "account-id: { key: true }")
     assert f'pub const SCOPE: &str = "{workspace.SCOPE}";' in source
     assert f'pub const PROFILE: &str = "{workspace.PROFILE}";' in source
 

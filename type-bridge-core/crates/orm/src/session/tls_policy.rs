@@ -3,9 +3,8 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCode, SdkDiagnosticMessage, SdkExecutionDiagnostic,
-};
+use type_bridge_contract::error_code::ErrorCode;
+use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticMessage, SdkExecutionDiagnostic};
 
 #[derive(Clone)]
 pub(crate) enum TlsPolicyKind {
@@ -13,10 +12,6 @@ pub(crate) enum TlsPolicyKind {
     NativeRoots,
     CustomRoot(PathBuf),
 }
-
-/// The 2.2 name of [`TlsPolicy`].
-#[deprecated(since = "2.3.0", note = "use TlsPolicy; removed in 3.0")]
-pub type DirectTls = TlsPolicy;
 
 /// Closed TLS policy for one generated-package direct or proxy connection.
 ///
@@ -50,9 +45,10 @@ impl TlsPolicy {
     pub fn custom_root(path: impl AsRef<Path>) -> Result<Self, SdkExecutionDiagnostic> {
         let path = path.as_ref();
         if path.as_os_str().is_empty() {
-            return Err(invalid_input(
-                "direct_tls_custom_root_path_empty",
-                "Custom-root TLS requires a nonempty trust path",
+            return Err(SdkExecutionDiagnostic::new(
+                ErrorCode::DIRECT_TLS_CUSTOM_ROOT_PATH_EMPTY,
+                SdkDiagnosticMessage::new("Custom-root TLS requires a nonempty trust path")
+                    .expect("static TLS policy diagnostic message is valid"),
             ));
         }
         Ok(Self {
@@ -71,11 +67,4 @@ impl fmt::Debug for TlsPolicy {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("TlsPolicy([REDACTED])")
     }
-}
-
-fn invalid_input(code: &'static str, message: &'static str) -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::invalid_input(
-        SdkDiagnosticCode::new(code).expect("static TLS policy diagnostic code is canonical"),
-        SdkDiagnosticMessage::new(message).expect("static TLS policy diagnostic message is valid"),
-    )
 }

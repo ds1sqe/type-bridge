@@ -3,7 +3,6 @@
 const OFFLINE: &str = include_str!("rust-offline/Cargo.lock");
 const LIVE: &str = include_str!("rust-live/Cargo.lock");
 const CODEC: &str = include_str!("rust-offline/codec.toml");
-const PROJECTED_LIVE: &str = include_str!("rust-live/projected.toml");
 
 const ADMINISTRATION: &str = include_str!("rust-live/administration.toml");
 
@@ -11,7 +10,6 @@ pub enum Consumer {
     Projected,
     Codec,
     ProjectedLive,
-    ManagerLive,
     AdministrationLive,
 }
 
@@ -22,17 +20,10 @@ impl Consumer {
             Self::Codec => {
                 replace_package(OFFLINE, "rust-projected-projection-parity", Some(CODEC))
             }
-            Self::ManagerLive => LIVE.to_owned(),
-            Self::AdministrationLive => replace_package(
-                &replace_package(LIVE, "rust-manager-live", Some(ADMINISTRATION)),
-                "type-bridge-generated-schema-foreign",
-                None,
-            ),
-            Self::ProjectedLive => replace_package(
-                &replace_package(LIVE, "rust-manager-live", Some(PROJECTED_LIVE)),
-                "type-bridge-generated-schema-foreign",
-                None,
-            ),
+            Self::ProjectedLive => LIVE.to_owned(),
+            Self::AdministrationLive => {
+                replace_package(LIVE, "rust-projected-projection-live", Some(ADMINISTRATION))
+            }
         }
     }
 }

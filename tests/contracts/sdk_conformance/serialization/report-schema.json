@@ -12,7 +12,7 @@
     "catalog": {"$ref": "#/$defs/sourceIdentity"},
     "journey": {"$ref": "#/$defs/sourceIdentity"},
     "record_contract": {"$ref": "#/$defs/sourceIdentity"},
-    "server_version": {"const": "3.12.3"},
+    "server_version": {"const": "3.16.0-rc1"},
     "results": {
       "type": "array", "minItems": 5, "maxItems": 5,
       "items": {"$ref": "#/$defs/result"}

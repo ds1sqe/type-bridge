@@ -1,20 +1,29 @@
 //! TypeDB implementation of the provider-neutral fenced execution stores.
 
+mod import;
+
+use crate::wire::{decode_data_event, encode_data_event};
+use type_bridge_contract::error_code::ErrorCode;
+use type_bridge_contract::reserved::DATA_STEP_EVENT_RECORD_KIND;
+use type_bridge_schema_migration::{DataStepDirection, DataStepEventRecord};
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(test)]
 use type_bridge_core_lib::__internal as tql;
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::failure::Failure;
 use type_bridge_contract::managed_scope::ManagedScopeId;
 use type_bridge_contract::migration::MigrationId;
-use type_bridge_contract::query_plan::v3::QueryPlanV3;
+use type_bridge_contract::query_plan::QueryPlan;
 use type_bridge_contract::reserved::TYPEBRIDGE_JOURNAL_DATABASE_SUFFIX;
 use type_bridge_contract::schema::{DocumentId, ManagedSchemaState};
 use type_bridge_orm::session::DatabaseCreateOutcome;
+#[cfg(test)]
 use type_bridge_orm::session::backend::QueryResult;
 use type_bridge_orm::session::eager::EagerTransaction as Transaction;
 use type_bridge_orm::session::staged::{
@@ -44,14 +53,15 @@ use crate::control_schema::{
     RECORD_PAYLOAD, RECORD_PAYLOAD_DIGEST, RECORD_SEQUENCE, ROLLBACK_EVENT_RECORD_KIND,
     ROLLBACK_PLAN_RECORD_KIND, ROLLED_BACK_RECORD_KIND,
 };
+use crate::data_plan::{self, DataQuery};
 use crate::lease_plan::{LeasePlans, LeaseRow};
 use crate::observation::{partition_typeql_export, partition_typeql_export_lossless};
 use crate::provider::{TypeDbExecutionBinding, require_managed_state_execution_context};
 use crate::wire::{
-    decode_applied, decode_backfill_event, decode_backfill_event_evidence, decode_event,
-    decode_plan, decode_rollback_event, decode_rollback_plan, decode_rolled_back, encode_applied,
-    encode_backfill_event, encode_event, encode_plan, encode_rollback_event, encode_rollback_plan,
-    encode_rolled_back, persisted_fence,
+    InspectedLedgerRecord, decode_applied, decode_backfill_event, decode_backfill_event_evidence,
+    decode_event, decode_plan, decode_rollback_event, decode_rollback_plan, decode_rolled_back,
+    encode_applied, encode_backfill_event, encode_event, encode_plan, encode_rollback_event,
+    encode_rollback_plan, encode_rolled_back, inspect_ledger_record, persisted_fence,
 };
 
 /// Derive the one-to-one companion journal database name.
@@ -74,6 +84,8 @@ pub enum ManagedDatabasePairState {
     Absent,
     /// Only a standalone managed database without TypeBridge control schema exists.
     StandaloneManaged,
+    /// An exact old pair is usable; migration writes must first import its journal.
+    ImportPending,
     /// Both databases exist and the journal owner binds this exact pair and scope.
     OwnedPair,
     /// Only the exact owner-verified journal remains.
@@ -154,8 +166,16 @@ impl ManagedDatabasePairAdministrator {
             .database_exists()
             .await
             .map_err(map_orm_error)?;
+        let legacy_exists = import::legacy_journal_present(
+            &self.inner.managed_database,
+            &self.inner.managed_scope_id,
+        )
+        .await?;
         if !journal_exists {
             if !managed_exists {
+                if legacy_exists {
+                    return Ok(ManagedDatabasePairState::OwnedJournalOrphan);
+                }
                 return Ok(ManagedDatabasePairState::Absent);
             }
             let export = self
@@ -164,11 +184,18 @@ impl ManagedDatabasePairAdministrator {
                 .schema_text()
                 .await
                 .map_err(map_orm_error)?;
+            if legacy_exists
+                && matches!(
+                    type_bridge_schema_compat::import_legacy_fence_schema_presence(&export),
+                    Ok(type_bridge_schema_compat::LiveQueryControlPresence::ManagedFence)
+                )
+            {
+                return Ok(ManagedDatabasePairState::ImportPending);
+            }
             if export.contains(crate::TYPEBRIDGE_INTERNAL_PREFIX) {
-                return Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_typedb_managed_pair_incomplete",
-                    "managed database carries TypeBridge control state but its journal is absent",
+                return Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_TYPEDB_MANAGED_PAIR_INCOMPLETE,
+                    "managed database carries TypeBridge control state but its journal is absent; to finish an interrupted pair deletion, use bare Database.delete_database()",
                 ));
             }
             return Ok(ManagedDatabasePairState::StandaloneManaged);
@@ -211,7 +238,9 @@ impl ManagedDatabasePairAdministrator {
         &self,
     ) -> Result<ManagedDatabasePairCreateOutcome, Diagnostic> {
         match self.inspect().await? {
-            ManagedDatabasePairState::StandaloneManaged | ManagedDatabasePairState::OwnedPair => {
+            ManagedDatabasePairState::StandaloneManaged
+            | ManagedDatabasePairState::OwnedPair
+            | ManagedDatabasePairState::ImportPending => {
                 Ok(ManagedDatabasePairCreateOutcome::AlreadyExists)
             }
             ManagedDatabasePairState::Absent | ManagedDatabasePairState::OwnedJournalOrphan => self
@@ -235,7 +264,9 @@ impl ManagedDatabasePairAdministrator {
         control: &MigrationExecutionControl,
     ) -> Result<ManagedDatabasePairCreateOutcome, Diagnostic> {
         match self.inspect_controlled(control).await? {
-            ManagedDatabasePairState::StandaloneManaged | ManagedDatabasePairState::OwnedPair => {
+            ManagedDatabasePairState::StandaloneManaged
+            | ManagedDatabasePairState::OwnedPair
+            | ManagedDatabasePairState::ImportPending => {
                 Ok(ManagedDatabasePairCreateOutcome::AlreadyExists)
             }
             ManagedDatabasePairState::Absent | ManagedDatabasePairState::OwnedJournalOrphan => {
@@ -276,6 +307,23 @@ impl ManagedDatabasePairAdministrator {
         })
     }
 
+    async fn delete_legacy_journal(&self) -> Result<(), Diagnostic> {
+        if import::legacy_journal_present(
+            &self.inner.managed_database,
+            &self.inner.managed_scope_id,
+        )
+        .await?
+        {
+            self.inner
+                .managed_database
+                .derived_legacy_journal_database()
+                .delete_database_outcome()
+                .await
+                .map_err(map_orm_error)?;
+        }
+        Ok(())
+    }
+
     async fn require_exact_journal_owner(&self) -> Result<(), Diagnostic> {
         let export = self
             .inner
@@ -284,31 +332,19 @@ impl ManagedDatabasePairAdministrator {
             .await
             .map_err(map_orm_error)?;
         if journal_schema_state(&export)? != JournalSchemaState::Exact {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_typedb_journal_control_schema_absent",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_TYPEDB_JOURNAL_CONTROL_SCHEMA_ABSENT,
                 "existing journal database has no exact owned migration control schema",
             ));
         }
-        let mut transaction = Transaction::open(
-            &self.inner.journal_database,
-            TransactionKind::Read,
-            TransactionOptions::default(),
-        )
-        .await
-        .map_err(map_orm_error)?;
+        let mut transaction = open_read(&self.inner.journal_database).await?;
         let result = require_journal_owner(
             &mut transaction,
             self.inner.managed_database.database_name(),
             &self.inner.managed_scope_id,
         )
         .await;
-        let close = transaction.close().await.map_err(map_orm_error);
-        match (result, close) {
-            (Err(error), _) => Err(error),
-            (Ok(()), Err(error)) => Err(error),
-            (Ok(()), Ok(())) => Ok(()),
-        }
+        finish_read(&mut transaction, result).await
     }
 }
 
@@ -324,53 +360,16 @@ impl ManagedDatabasePairDeletionPlan {
         self.inspected
     }
 
-    /// Revalidate the pair and delete journal-first so no trusted orphan remains.
+    /// Revalidate and delete the current pair before its retained old journal.
     pub async fn execute(self) -> Result<ManagedDatabasePairDeleteOutcome, Diagnostic> {
         let current = self.administrator.inspect().await?;
         if current != self.inspected {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_typedb_pair_changed_after_delete_preview",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_TYPEDB_PAIR_CHANGED_AFTER_DELETE_PREVIEW,
                 "database pair changed after destructive admission; inspect and approve again",
             ));
         }
-        match current {
-            ManagedDatabasePairState::Absent => Ok(ManagedDatabasePairDeleteOutcome::AlreadyAbsent),
-            ManagedDatabasePairState::StandaloneManaged => {
-                self.administrator
-                    .inner
-                    .managed_database
-                    .delete_database_outcome()
-                    .await
-                    .map_err(map_orm_error)?;
-                Ok(ManagedDatabasePairDeleteOutcome::DeletedStandaloneManaged)
-            }
-            ManagedDatabasePairState::OwnedJournalOrphan => {
-                self.administrator
-                    .inner
-                    .journal_database
-                    .delete_database_outcome()
-                    .await
-                    .map_err(map_orm_error)?;
-                Ok(ManagedDatabasePairDeleteOutcome::DeletedOwnedJournalOrphan)
-            }
-            ManagedDatabasePairState::OwnedPair => {
-                self.administrator.require_exact_journal_owner().await?;
-                self.administrator
-                    .inner
-                    .journal_database
-                    .delete_database_outcome()
-                    .await
-                    .map_err(map_orm_error)?;
-                self.administrator
-                    .inner
-                    .managed_database
-                    .delete_database_outcome()
-                    .await
-                    .map_err(map_orm_error)?;
-                Ok(ManagedDatabasePairDeleteOutcome::DeletedOwnedPair)
-            }
-        }
+        self.delete_inspected(current).await
     }
 
     /// Revalidate interruptibly, then execute deletion without masking its outcome.
@@ -380,15 +379,30 @@ impl ManagedDatabasePairDeletionPlan {
     ) -> Result<ManagedDatabasePairDeleteOutcome, Diagnostic> {
         let current = self.administrator.inspect_controlled(control).await?;
         if current != self.inspected {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_typedb_pair_changed_after_delete_preview",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_TYPEDB_PAIR_CHANGED_AFTER_DELETE_PREVIEW,
                 "database pair changed after destructive admission; inspect and approve again",
             ));
         }
         control.check()?;
-        match current {
-            ManagedDatabasePairState::Absent => Ok(ManagedDatabasePairDeleteOutcome::AlreadyAbsent),
+        self.delete_inspected(current).await
+    }
+
+    async fn delete_inspected(
+        &self,
+        current: ManagedDatabasePairState,
+    ) -> Result<ManagedDatabasePairDeleteOutcome, Diagnostic> {
+        let outcome = match current {
+            ManagedDatabasePairState::ImportPending => {
+                self.administrator
+                    .inner
+                    .managed_database
+                    .delete_database_outcome()
+                    .await
+                    .map_err(map_orm_error)?;
+                ManagedDatabasePairDeleteOutcome::DeletedOwnedPair
+            }
+            ManagedDatabasePairState::Absent => ManagedDatabasePairDeleteOutcome::AlreadyAbsent,
             ManagedDatabasePairState::StandaloneManaged => {
                 self.administrator
                     .inner
@@ -396,7 +410,7 @@ impl ManagedDatabasePairDeletionPlan {
                     .delete_database_outcome()
                     .await
                     .map_err(map_orm_error)?;
-                Ok(ManagedDatabasePairDeleteOutcome::DeletedStandaloneManaged)
+                ManagedDatabasePairDeleteOutcome::DeletedStandaloneManaged
             }
             ManagedDatabasePairState::OwnedJournalOrphan => {
                 self.administrator
@@ -405,7 +419,7 @@ impl ManagedDatabasePairDeletionPlan {
                     .delete_database_outcome()
                     .await
                     .map_err(map_orm_error)?;
-                Ok(ManagedDatabasePairDeleteOutcome::DeletedOwnedJournalOrphan)
+                ManagedDatabasePairDeleteOutcome::DeletedOwnedJournalOrphan
             }
             ManagedDatabasePairState::OwnedPair => {
                 self.administrator.require_exact_journal_owner().await?;
@@ -421,9 +435,11 @@ impl ManagedDatabasePairDeletionPlan {
                     .delete_database_outcome()
                     .await
                     .map_err(map_orm_error)?;
-                Ok(ManagedDatabasePairDeleteOutcome::DeletedOwnedPair)
+                ManagedDatabasePairDeleteOutcome::DeletedOwnedPair
             }
-        }
+        };
+        self.administrator.delete_legacy_journal().await?;
+        Ok(outcome)
     }
 }
 
@@ -435,24 +451,21 @@ pub(crate) fn require_migration_database_pair_identity(
     journal_database: &Database,
 ) -> Result<(), Diagnostic> {
     if !managed_database.shares_connection_authority_with(journal_database) {
-        return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_database_authority_mismatch",
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_TYPEDB_DATABASE_AUTHORITY_MISMATCH,
             "managed and journal databases must share one provider connection authority",
         ));
     }
     if managed_database.database_name() == journal_database.database_name() {
-        return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_database_pair_alias",
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_TYPEDB_DATABASE_PAIR_ALIAS,
             "managed and journal databases must be distinct",
         ));
     }
     let expected = derived_journal_database_name(managed_database.database_name());
     if journal_database.database_name() != expected {
-        return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_journal_database_name_mismatch",
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_TYPEDB_JOURNAL_DATABASE_NAME_MISMATCH,
             "journal database name is not the one-to-one derivative of the managed database",
         )
         .with_detail(
@@ -482,9 +495,8 @@ impl<'a> VerifiedMigrationCatalog<'a> {
         for manifest in manifests {
             verified_manifest_digest(manifest)?;
             if indexed.insert(manifest.id().clone(), manifest).is_some() {
-                return Err(failure(
-                    DiagnosticCategory::InvalidContract,
-                    "migration_typedb_duplicate_catalog_id",
+                return Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_TYPEDB_DUPLICATE_CATALOG_ID,
                     "verified migration catalog contains a duplicate migration identity",
                 ));
             }
@@ -522,9 +534,8 @@ impl<'a> VerifiedMigrationCatalog<'a> {
             .filter(|manifest| manifest.is_profile_bridge());
         let bridge = bridges.next();
         if bridges.next().is_some() {
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_typedb_catalog_multiple_profile_bridges",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_TYPEDB_CATALOG_MULTIPLE_PROFILE_BRIDGES,
                 "verified migration catalog crosses more than one profile-upgrade bridge",
             ));
         }
@@ -595,9 +606,8 @@ fn require_bridge_ancestor_execution_context(
         .profile_bridge()
         .expect("caller passes the catalog's profile bridge");
     if manifest.lowering_profile() != profile_bridge.from_lowering_profile() {
-        return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_manifest_lowering_profile_mismatch",
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_TYPEDB_MANIFEST_LOWERING_PROFILE_MISMATCH,
             "a profile bridge ancestor differs from the lowering profile the bridge moves from",
         )
         .with_detail("migration_id", migration_id_text(manifest.id())));
@@ -617,9 +627,8 @@ fn require_manifest_execution_context(
     context: &ManagedDeltaContext,
 ) -> Result<(), Diagnostic> {
     if manifest.managed_scope().id() != context.scope_id() {
-        return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_manifest_scope_mismatch",
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_TYPEDB_MANIFEST_SCOPE_MISMATCH,
             "verified migration manifest differs from the store execution scope",
         )
         .with_detail("migration_id", migration_id_text(manifest.id()))
@@ -630,9 +639,8 @@ fn require_manifest_execution_context(
         .with_detail("execution_scope", context.scope_id().as_str().to_owned()));
     }
     if manifest.semantic_profile().id() != context.semantic_profile() {
-        return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_manifest_semantic_profile_mismatch",
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_TYPEDB_MANIFEST_SEMANTIC_PROFILE_MISMATCH,
             "verified migration manifest differs from the store semantic profile",
         )
         .with_detail("migration_id", migration_id_text(manifest.id()))
@@ -701,9 +709,8 @@ fn require_lowering_execution_context(
     if lowering.profile_id() != manifest.lowering_profile().id()
         || lowering.profile_fingerprint() != manifest.lowering_profile().fingerprint()
     {
-        return Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_typedb_lowering_profile_mismatch",
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_TYPEDB_LOWERING_PROFILE_MISMATCH,
             "verified migration lowering differs from its manifest profile binding",
         )
         .with_detail("migration_id", migration_id_text(manifest.id())));
@@ -771,17 +778,15 @@ fn require_apply_plan_execution_context(
         }
         for group in migration.transaction_groups() {
             let Some(step) = migration.steps().get(group.schema_delta_step_index()) else {
-                return Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_typedb_transaction_group_out_of_bounds",
+                return Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_TYPEDB_TRANSACTION_GROUP_OUT_OF_BOUNDS,
                     "verified transaction group does not name a plan step",
                 )
                 .with_detail("migration_id", migration_id_text(manifest.id())));
             };
             let Some(lowering) = step.lowering() else {
-                return Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_typedb_transaction_group_missing_delta",
+                return Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_TYPEDB_TRANSACTION_GROUP_MISSING_DELTA,
                     "verified transaction group does not end in schema-delta evidence",
                 )
                 .with_detail("migration_id", migration_id_text(manifest.id())));
@@ -807,9 +812,8 @@ fn require_rollback_plan_execution_context(
     for rollback in plan.rollbacks() {
         let manifest = rollback.manifest();
         if manifest.is_profile_bridge() {
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_rollback_profile_bridge",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_ROLLBACK_PROFILE_BRIDGE,
                 "a profile-upgrade bridge cannot be rolled back; the older TypeDB line is gone",
             )
             .with_detail("migration_id", migration_id_text(manifest.id())));
@@ -850,6 +854,8 @@ pub struct TypeDbMigrationStore<'a> {
     journal_schema_verified: AtomicBool,
     journal_lease: LeasePlans,
     managed_lease: LeasePlans,
+    import_binding: Option<crate::runner::LegacyBridgeBinding>,
+    fresh_plan: AtomicBool,
 }
 
 impl<'a> TypeDbMigrationStore<'a> {
@@ -878,24 +884,14 @@ impl<'a> TypeDbMigrationStore<'a> {
             journal_schema_verified: AtomicBool::new(false),
             journal_lease: LeasePlans::journal(context.semantic_profile())?,
             managed_lease: LeasePlans::managed(context.semantic_profile())?,
+            import_binding: None,
+            fresh_plan: AtomicBool::new(false),
         })
     }
 
     /// Bind the store to the exact apply plan used for open-plan recovery.
     pub fn bind_plan(self, plan: &'a VerifiedMigrationApplyPlan) -> Result<Self, Diagnostic> {
         self.bind_plan_inner(plan, false)
-    }
-
-    /// Bind the one guarded legacy-import plan.
-    ///
-    /// This is intentionally crate-private: public/generic plan binding must
-    /// never establish the permanent bridge without the runner's managed-side
-    /// recovery anchor and V1 ledger guard.
-    pub(crate) fn bind_legacy_import_plan(
-        self,
-        plan: &'a VerifiedMigrationApplyPlan,
-    ) -> Result<Self, Diagnostic> {
-        self.bind_plan_inner(plan, true)
     }
 
     /// Bind a descendant apply plan after the runner validated the permanent
@@ -920,31 +916,27 @@ impl<'a> TypeDbMigrationStore<'a> {
                 .values()
                 .any(|manifest| manifest.is_legacy_bridge())
         {
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_legacy_import_required",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_LEGACY_IMPORT_REQUIRED,
                 "a bridge-rooted catalog requires the runner's validated cutover binding",
             ));
         }
         for migration in plan.migrations() {
             if migration.manifest().is_legacy_bridge() && !allow_legacy_bridge {
-                return Err(failure(
-                    DiagnosticCategory::InvalidContract,
-                    "migration_legacy_import_required",
+                return Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_LEGACY_IMPORT_REQUIRED,
                     "a legacy bridge can be bound only by the guarded legacy import runner",
                 ));
             }
             let Some(catalog_manifest) = self.catalog.get(migration.manifest().id()) else {
-                return Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_typedb_plan_manifest_missing",
+                return Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_TYPEDB_PLAN_MANIFEST_MISSING,
                     "apply plan references a manifest absent from the verified catalog",
                 ));
             };
             if verified_manifest_digest(catalog_manifest)? != migration.digest() {
-                return Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_typedb_plan_manifest_mismatch",
+                return Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_TYPEDB_PLAN_MANIFEST_MISMATCH,
                     "apply plan and verified catalog disagree on manifest identity",
                 ));
             }
@@ -982,30 +974,35 @@ impl<'a> TypeDbMigrationStore<'a> {
                 .values()
                 .any(|manifest| manifest.is_legacy_bridge())
         {
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_legacy_binding_required",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_LEGACY_BINDING_REQUIRED,
                 "a bridge-rooted rollback requires the runner's validated cutover binding",
             ));
         }
         for rollback in plan.rollbacks() {
             let Some(catalog_manifest) = self.catalog.get(rollback.manifest().id()) else {
-                return Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_typedb_plan_manifest_missing",
+                return Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_TYPEDB_PLAN_MANIFEST_MISSING,
                     "rollback plan references a manifest absent from the verified catalog",
                 ));
             };
             if verified_manifest_digest(catalog_manifest)? != *rollback.digest() {
-                return Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_typedb_plan_manifest_mismatch",
+                return Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_TYPEDB_PLAN_MANIFEST_MISMATCH,
                     "rollback plan and verified catalog disagree on manifest identity",
                 ));
             }
         }
         self.rollback_plan = Some(plan);
         Ok(self)
+    }
+
+    pub(crate) fn with_import_binding(
+        mut self,
+        binding: Option<crate::runner::LegacyBridgeBinding>,
+    ) -> Self {
+        self.import_binding = binding;
+        self
     }
 
     /// Install or verify the frozen control schema.
@@ -1033,9 +1030,8 @@ impl<'a> TypeDbMigrationStore<'a> {
         if scope.managed_scope_id() == &self.managed_scope_id {
             Ok(())
         } else {
-            Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_typedb_journal_owner_scope_mismatch",
+            Err(Diagnostic::new(
+                ErrorCode::MIGRATION_TYPEDB_JOURNAL_OWNER_SCOPE_MISMATCH,
                 "migration operation scope differs from the journal database owner identity",
             ))
         }
@@ -1043,9 +1039,8 @@ impl<'a> TypeDbMigrationStore<'a> {
 
     fn require_owned_lease(&self, lease: &MigrationLease) -> Result<(), Diagnostic> {
         if !lease.is_bound_to(&self.execution_binding) {
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_typedb_execution_binding_mismatch",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_TYPEDB_EXECUTION_BINDING_MISMATCH,
                 "migration lease belongs to a different TypeDB execution binding",
             ));
         }
@@ -1127,8 +1122,7 @@ impl<'a> TypeDbMigrationStore<'a> {
                     self.managed_database.database_name(),
                     &self.managed_scope_id,
                 )?;
-                if let Err(error) = transaction.query(&owner).await {
-                    let primary = map_orm_error(error);
+                if let Err(primary) = execute_data_plan(&mut transaction, &owner).await {
                     return Err(rollback_schema_error(
                         &mut transaction,
                         primary,
@@ -1152,11 +1146,7 @@ impl<'a> TypeDbMigrationStore<'a> {
                     .await
                     .map_err(map_orm_error)?;
                 if journal_schema_state(&installed)? != JournalSchemaState::Exact {
-                    return Err(failure(
-                        DiagnosticCategory::Integrity,
-                        "migration_typedb_control_schema_mismatch",
-                        "installed TypeDB migration journal schema differs from the frozen contract",
-                    )
+                    return Err(Diagnostic::new(ErrorCode::MIGRATION_TYPEDB_CONTROL_SCHEMA_MISMATCH, "installed TypeDB migration journal schema differs from the frozen contract")
                     .with_detail("control_contract", "journal-control"));
                 }
             }
@@ -1215,9 +1205,8 @@ impl<'a> TypeDbMigrationStore<'a> {
 
         let installed = database.schema_text().await.map_err(map_orm_error)?;
         if !control_schema_matches(&installed, schema, contract)? {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_typedb_control_schema_mismatch",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_TYPEDB_CONTROL_SCHEMA_MISMATCH,
                 "installed TypeDB migration control schema differs from the frozen contract",
             )
             .with_detail("control_contract", contract));
@@ -1228,9 +1217,8 @@ impl<'a> TypeDbMigrationStore<'a> {
 
     fn require_plan(&self) -> Result<&VerifiedMigrationApplyPlan, Diagnostic> {
         self.plan.ok_or_else(|| {
-            failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_typedb_plan_context_missing",
+            Diagnostic::new(
+                ErrorCode::MIGRATION_TYPEDB_PLAN_CONTEXT_MISSING,
                 "open-plan journal access requires an exact verified apply plan",
             )
         })
@@ -1238,9 +1226,8 @@ impl<'a> TypeDbMigrationStore<'a> {
 
     fn require_rollback_plan(&self) -> Result<&VerifiedMigrationRollbackPlan, Diagnostic> {
         self.rollback_plan.ok_or_else(|| {
-            failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_typedb_plan_context_missing",
+            Diagnostic::new(
+                ErrorCode::MIGRATION_TYPEDB_PLAN_CONTEXT_MISSING,
                 "open-plan journal access requires an exact verified rollback plan",
             )
         })
@@ -1252,8 +1239,9 @@ impl<'a> TypeDbMigrationStore<'a> {
         holder: &LeaseHolderId,
     ) -> Result<MigrationLease, Diagnostic> {
         self.ensure_schema_for_scope(scope).await?;
-        let lease = self.acquire_authoritative(scope, holder).await?;
-        self.publish_managed_fence(&lease).await?;
+        let (lease, evidence) = self.acquire_imported(scope, holder).await?;
+        self.publish_managed_fence(&lease, evidence.as_ref())
+            .await?;
         Ok(lease)
     }
 
@@ -1268,6 +1256,7 @@ impl<'a> TypeDbMigrationStore<'a> {
         &self,
         scope: &ExecutionScope,
         holder: &LeaseHolderId,
+        floor: u64,
     ) -> Result<MigrationLease, Diagnostic> {
         let observed = {
             let mut transaction = open_read(&self.journal_database).await?;
@@ -1277,7 +1266,7 @@ impl<'a> TypeDbMigrationStore<'a> {
         let given = self.journal_database.supports_given_stage();
         let (fence, plan) = match observed {
             Some(current) => {
-                let fence = ExecutionFence::new(current.fence)?.checked_successor()?;
+                let fence = ExecutionFence::new(current.fence.max(floor))?.checked_successor()?;
                 let row = LeaseRow {
                     scope,
                     holder,
@@ -1292,7 +1281,7 @@ impl<'a> TypeDbMigrationStore<'a> {
                 (fence, plan)
             }
             None => {
-                let fence = ExecutionFence::new(1)?;
+                let fence = ExecutionFence::new(floor.checked_add(1).ok_or_else(stale_fence)?)?;
                 let row = LeaseRow {
                     scope,
                     holder,
@@ -1314,7 +1303,11 @@ impl<'a> TypeDbMigrationStore<'a> {
         }
     }
 
-    async fn publish_managed_fence(&self, lease: &MigrationLease) -> Result<(), Diagnostic> {
+    async fn publish_managed_fence(
+        &self,
+        lease: &MigrationLease,
+        evidence: Option<&import::LegacyEvidence>,
+    ) -> Result<(), Diagnostic> {
         let current = {
             let mut transaction = open_read(&self.managed_database).await?;
             let current = load_managed_fence(&mut transaction, lease.scope()).await;
@@ -1328,13 +1321,15 @@ impl<'a> TypeDbMigrationStore<'a> {
                 self.managed_lease.take_over(row, current, None, given)?
             }
             Some(_) => {
-                return Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_typedb_managed_fence_not_monotonic",
+                return Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_TYPEDB_MANAGED_FENCE_NOT_MONOTONIC,
                     "managed fence mirror is not older than the acquired authoritative fence",
                 ));
             }
         };
+        if let Some(evidence) = evidence {
+            return self.publish_imported_mirror(lease, &plan, evidence).await;
+        }
         let settled = lease_state_query(lease, LEASE_HELD)?;
         match commit_lease_plan(&self.managed_database, &plan, &settled).await? {
             LeaseWrite::Applied => Ok(()),
@@ -1401,9 +1396,8 @@ impl<'a> TypeDbMigrationStore<'a> {
         let current = load_active_control(&mut transaction, lease).await?;
         if open_plan_exists(&mut transaction, lease.scope()).await? {
             let _ = rollback_and_close(&mut transaction).await;
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_typedb_open_plan_exists",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_TYPEDB_OPEN_PLAN_EXISTS,
                 "migration scope already has an open execution plan",
             ));
         }
@@ -1411,6 +1405,7 @@ impl<'a> TypeDbMigrationStore<'a> {
         let sequence =
             append_record(&mut transaction, lease, current, PLAN_RECORD_KIND, &payload).await?;
         transaction.commit().await.map_err(map_orm_error)?;
+        self.fresh_plan.store(true, Ordering::Release);
         Ok(JournalEntry::from_store(sequence, record))
     }
 
@@ -1504,6 +1499,62 @@ impl<'a> TypeDbMigrationStore<'a> {
         Ok(JournalEntry::from_store(sequence, record))
     }
 
+    async fn record_data_event_inner(
+        &self,
+        lease: &MigrationLease,
+        record: DataStepEventRecord,
+    ) -> Result<JournalEntry<DataStepEventRecord>, Diagnostic> {
+        ensure_record_lease(lease, record.scope(), record.fence())?;
+        self.ensure_schema_for_scope(lease.scope()).await?;
+        let mut transaction = Transaction::open(
+            &self.journal_database,
+            TransactionKind::Write,
+            TransactionOptions::default(),
+        )
+        .await
+        .map_err(map_orm_error)?;
+        let current = load_active_control(&mut transaction, lease).await?;
+        let member = match record.direction() {
+            DataStepDirection::Forward => {
+                let plan = self.require_plan()?;
+                self.load_open_plan_in_transaction(&mut transaction, lease, plan)
+                    .await?
+                    .is_some_and(|open| {
+                        open.plan()
+                            .record()
+                            .manifest_digests()
+                            .contains(&record.manifest_digest())
+                    })
+            }
+            DataStepDirection::Reverse => {
+                let plan = self.require_rollback_plan()?;
+                self.load_open_rollback_plan_in_transaction(&mut transaction, lease, plan)
+                    .await?
+                    .is_some_and(|open| {
+                        open.plan()
+                            .record()
+                            .manifest_digests()
+                            .contains(&record.manifest_digest())
+                    })
+            }
+        };
+        if !member {
+            let _ = rollback_and_close(&mut transaction).await;
+            return Err(record_identity_mismatch());
+        }
+        let payload = encode_data_event(&record)?;
+        let sequence = append_record(
+            &mut transaction,
+            lease,
+            current,
+            DATA_STEP_EVENT_RECORD_KIND,
+            &payload,
+        )
+        .await?;
+        transaction.commit().await.map_err(map_orm_error)?;
+        Ok(JournalEntry::from_store(sequence, record))
+    }
+
     async fn record_applied_inner(
         &self,
         lease: &MigrationLease,
@@ -1511,9 +1562,8 @@ impl<'a> TypeDbMigrationStore<'a> {
     ) -> Result<JournalEntry<AppliedRecord>, Diagnostic> {
         ensure_record_lease(lease, record.scope(), record.fence())?;
         let expected_manifest = self.catalog.get(record.migration_id()).ok_or_else(|| {
-            failure(
-                DiagnosticCategory::Integrity,
-                "migration_typedb_applied_manifest_unknown",
+            Diagnostic::new(
+                ErrorCode::MIGRATION_TYPEDB_APPLIED_MANIFEST_UNKNOWN,
                 "applied record references a manifest absent from verified history",
             )
         })?;
@@ -1545,9 +1595,8 @@ impl<'a> TypeDbMigrationStore<'a> {
                     existing.record().clone(),
                 ))
             } else {
-                Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_typedb_applied_record_conflict",
+                Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_TYPEDB_APPLIED_RECORD_CONFLICT,
                     "applied migration identity already exists with different evidence",
                 ))
             };
@@ -1594,27 +1643,45 @@ impl<'a> TypeDbMigrationStore<'a> {
     /// Read the applied ledger without a lease, a write, or a schema install.
     ///
     /// This is the inspection path for read-only commands such as verify:
-    /// the frozen control schema is checked against the journal export and
-    /// never installed, no control row is consulted, and the whole read is
-    /// one snapshot transaction. A journal database without the control
-    /// schema has never recorded history through the migration path, so the
-    /// load fails closed instead of bootstrapping control state into an
-    /// environment the caller promised not to mutate. The result is
+    /// the exact control schema and import evidence are checked without
+    /// installation. If the old journal still exists, its sequence must not
+    /// have advanced beyond the imported boundary. Applied records are read
+    /// from one snapshot after those checks. Missing completion evidence
+    /// reports import-pending rather than bootstrapping state. The result is
     /// reporting-grade data, never execution authority.
     pub async fn load_applied_read_only(
         &self,
         scope: &ExecutionScope,
     ) -> Result<Vec<JournalEntry<AppliedRecord>>, Diagnostic> {
+        Ok(self.load_ledger_read_only(scope).await?.0)
+    }
+
+    /// Read the applied ledger as [`Self::load_applied_read_only`] does, with
+    /// the migrations of the retired pairs it accepted.
+    ///
+    /// A ledger row that matches no manifest of history is accepted only in
+    /// a retired pair: an `applied` row and a later `rolled-back` row for one
+    /// migration identity that is absent from history, with one checksum,
+    /// both well-formed records of this scope, the rolled-back endpoints the
+    /// applied ones swapped; pairs match as rollback retires records, each
+    /// rolled-back row the latest earlier unmatched applied row. Any other
+    /// unmatched row refuses the ledger with
+    /// `migration_typedb_record_identity_mismatch`, as before. Retired pairs
+    /// never enter the applied set.
+    pub async fn load_ledger_read_only(
+        &self,
+        scope: &ExecutionScope,
+    ) -> Result<(Vec<JournalEntry<AppliedRecord>>, BTreeSet<MigrationId>), Diagnostic> {
         self.require_owned_scope(scope)?;
+        self.require_import_complete_read_only(scope).await?;
         let export = self
             .journal_database
             .schema_text()
             .await
             .map_err(map_orm_error)?;
         if journal_schema_state(&export)? == JournalSchemaState::Empty {
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_typedb_journal_control_schema_absent",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_TYPEDB_JOURNAL_CONTROL_SCHEMA_ABSENT,
                 "journal database carries no migration control schema; no \
                  history was recorded through the migration path and a \
                  read-only load will not install one",
@@ -1629,25 +1696,298 @@ impl<'a> TypeDbMigrationStore<'a> {
         // inspection-local identity keeps this path honest about never
         // having acquired anything.
         let holder = LeaseHolderId::new("typebridge-read-only-inspection")?;
+        let mut transaction = open_read(&self.journal_database).await?;
+        let result = async {
+            self.require_journal_owner(&mut transaction).await?;
+            let ledger = self
+                .load_ledger_in_transaction(&mut transaction, scope, &holder)
+                .await?;
+            Ok((
+                active_applied_entries(ledger.applied, &ledger.rolled_back)?,
+                ledger.retired,
+            ))
+        }
+        .await;
+        finish_read(&mut transaction, result).await
+    }
+
+    pub(crate) async fn open_plan_diagnostic(
+        &self,
+        scope: &ExecutionScope,
+    ) -> Result<Option<Diagnostic>, Diagnostic> {
+        let plans = self
+            .open_plans(scope)
+            .await?
+            .into_iter()
+            .map(|(kind, ids)| {
+                format!(
+                    "{kind}: {}",
+                    ids.iter()
+                        .map(|id| format!("{}/{}", id.app_label().as_str(), id.name().as_str()))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            })
+            .collect::<Vec<_>>();
+        Ok((!plans.is_empty()).then(|| Diagnostic::new(ErrorCode::MIGRATION_TYPEDB_OPEN_PLAN, "journal contains an open execution plan; restore its manifests and retry, or use migration abandon-plan").with_detail("plans", plans.join("; "))))
+    }
+
+    /// Return each open apply or rollback plan's kind and migrations, read
+    /// without manifests in one read transaction.
+    pub(crate) async fn open_plans(
+        &self,
+        scope: &ExecutionScope,
+    ) -> Result<Vec<(&'static str, Vec<MigrationId>)>, Diagnostic> {
+        self.require_owned_scope(scope)?;
+        let mut transaction = open_read(&self.journal_database).await?;
+        let result = async {
+            self.require_journal_owner(&mut transaction).await?;
+            let mut plans = Vec::new();
+            for (kind, rollback) in [(PLAN_RECORD_KIND, false), (ROLLBACK_PLAN_RECORD_KIND, true)] {
+                for row in load_rows(&mut transaction, scope, Some(kind)).await? {
+                    let ids = crate::wire::inspect_plan_ids(
+                        &row.payload,
+                        rollback,
+                        scope.managed_scope_id().as_str(),
+                    )?;
+                    plans.push((kind, ids));
+                }
+            }
+            Ok(plans)
+        }
+        .await;
+        finish_read(&mut transaction, result).await
+    }
+
+    pub(crate) async fn close_refused_plan(
+        &self,
+        lease: &MigrationLease,
+        authority: &crate::observation::ManagedObservationAuthority,
+    ) -> Result<(), Diagnostic> {
+        if !self.fresh_plan.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let source = self
+            .plan
+            .and_then(|plan| plan.source_state())
+            .or_else(|| self.rollback_plan.map(|plan| plan.source_state()));
+        if let Some(source) = source {
+            self.abandon_plan(lease, source, authority, true).await?;
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn abandon_plan(
+        &self,
+        lease: &MigrationLease,
+        expected: &ManagedSchemaState,
+        authority: &crate::observation::ManagedObservationAuthority,
+        automatic: bool,
+    ) -> Result<bool, Diagnostic> {
+        self.require_owned_lease(lease)?;
         let mut transaction = Transaction::open(
             &self.journal_database,
-            TransactionKind::Read,
+            TransactionKind::Write,
             TransactionOptions::default(),
         )
         .await
         .map_err(map_orm_error)?;
+        let current = load_active_control(&mut transaction, lease).await?;
+        let mut plans = Vec::new();
+        for (kind, rollback) in [(PLAN_RECORD_KIND, false), (ROLLBACK_PLAN_RECORD_KIND, true)] {
+            for row in load_rows(&mut transaction, lease.scope(), Some(kind)).await? {
+                crate::wire::inspect_plan_ids(
+                    &row.payload,
+                    rollback,
+                    lease.scope().managed_scope_id().as_str(),
+                )?;
+                plans.push((row, rollback));
+            }
+        }
+        let (plan, rollback) = match plans.as_slice() {
+            [] => {
+                transaction.close().await.map_err(map_orm_error)?;
+                return Ok(false);
+            }
+            [plan] => plan,
+            _ => {
+                return Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_TYPEDB_MULTIPLE_OPEN_PLANS,
+                    "scope has multiple open execution plans",
+                ));
+            }
+        };
+        let mut safe = true;
+        for kind in [BACKFILL_EVENT_RECORD_KIND, DATA_STEP_EVENT_RECORD_KIND] {
+            safe &= load_rows(&mut transaction, lease.scope(), Some(kind))
+                .await?
+                .is_empty();
+        }
+        let Ledger {
+            applied,
+            rolled_back: retired,
+            ..
+        } = self
+            .load_ledger_in_transaction(&mut transaction, lease.scope(), lease.holder())
+            .await?;
+        let checkpoints: BTreeMap<_, _> = if *rollback {
+            retired
+                .iter()
+                .map(|entry| (entry.record().migration_id().clone(), entry.sequence()))
+                .collect()
+        } else {
+            applied
+                .iter()
+                .map(|entry| (entry.record().migration_id().clone(), entry.sequence()))
+                .collect()
+        };
+        if automatic
+            && checkpoints
+                .values()
+                .any(|sequence| *sequence > plan.sequence)
+        {
+            safe = false;
+        }
+        let mut latest = BTreeMap::new();
+        for (kind, reverse) in [
+            (EVENT_RECORD_KIND, false),
+            (ROLLBACK_EVENT_RECORD_KIND, true),
+        ] {
+            for row in load_rows(&mut transaction, lease.scope(), Some(kind)).await? {
+                let (id, ordinal, event) = crate::wire::inspect_group_event(
+                    &row.payload,
+                    reverse,
+                    lease.scope().managed_scope_id().as_str(),
+                )?;
+                safe &= reverse == *rollback && row.sequence > plan.sequence;
+                latest.insert((id, ordinal), (event, row.sequence));
+            }
+        }
+        for ((id, _), (event, sequence)) in latest {
+            safe &= match event {
+                GroupJournalEventKind::DefinitelyAborted => true,
+                GroupJournalEventKind::Committed | GroupJournalEventKind::FormalOnlyAdvanced => {
+                    !automatic
+                        && checkpoints
+                            .get(&id)
+                            .is_some_and(|checkpoint| *checkpoint > sequence)
+                }
+                GroupJournalEventKind::BeforeCommit
+                | GroupJournalEventKind::CommitOutcomeUnknown => false,
+            };
+        }
+        if !safe {
+            transaction.close().await.map_err(map_orm_error)?;
+            return if automatic {
+                Ok(false)
+            } else {
+                Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_TYPEDB_ABANDON_PLAN_UNSAFE,
+                    "open plan has unresolved commit, backfill, data, or uncheckpointed schema evidence; restore its manifests and resume",
+                ))
+            };
+        }
+        let export = self
+            .managed_database
+            .schema_text()
+            .await
+            .map_err(map_orm_error)?;
+        let observed = crate::observation::observe_managed_state_from_export_with_authority(
+            DocumentId::new("typebridge-abandon-plan-live.typeql")?,
+            &export,
+            self.context.available_capabilities(),
+            expected,
+            expected,
+            authority,
+        );
+        if let Err(error) = observed {
+            transaction.close().await.map_err(map_orm_error)?;
+            return if automatic { Ok(false) } else { Err(error) };
+        }
+        let expected_control = [
+            (
+                CONTROL_SCOPE,
+                lease.scope().managed_scope_id().as_str().to_owned(),
+            ),
+            (LEASE_HOLDER, lease.holder().as_str().to_owned()),
+            (LEASE_FENCE, lease.fence().get().to_string()),
+            (LEASE_STATE, LEASE_HELD.to_owned()),
+            (NEXT_SEQUENCE, current.next_sequence.to_string()),
+        ];
+        let fields: Vec<_> = expected_control
+            .iter()
+            .map(|(key, value)| (*key, value.as_str()))
+            .collect();
+        let guard = data_plan::replace(CONTROL_ENTITY, &fields, &fields)?;
+        let answers = transaction
+            .execute_plan(&guard)
+            .await
+            .map_err(map_orm_error)?;
+        if !matches!(answers.as_slice(), [PlanAnswer::Matched(1)]) {
+            return Err(stale_fence());
+        }
+        if *rollback {
+            delete_open_rollback_plan(&mut transaction, lease.scope()).await?;
+        } else {
+            delete_open_plan(&mut transaction, lease.scope()).await?;
+        }
+        transaction.commit().await.map_err(map_orm_error)?;
+        Ok(true)
+    }
+
+    /// Recover the original execution basis from journal ordering. This is only
+    /// a reconstruction hint: the bound plan is subsequently checked against
+    /// every byte of the persisted plan record by the coordinator.
+    pub(crate) async fn load_execution_source_basis(
+        &self,
+        lease: &MigrationLease,
+        rollback: bool,
+    ) -> Result<
+        Option<std::collections::BTreeSet<type_bridge_contract::migration::MigrationId>>,
+        Diagnostic,
+    > {
+        let mut transaction = open_read(&self.journal_database).await?;
         let result = async {
-            self.require_journal_owner(&mut transaction).await?;
-            self.load_applied_in_transaction(&mut transaction, scope, &holder)
-                .await
+            load_active_control(&mut transaction, lease).await?;
+            let rows = load_rows(
+                &mut transaction,
+                lease.scope(),
+                Some(if rollback {
+                    ROLLBACK_PLAN_RECORD_KIND
+                } else {
+                    PLAN_RECORD_KIND
+                }),
+            )
+            .await?;
+            let row = match rows.as_slice() {
+                [] => return Ok(None),
+                [row] => row,
+                _ => {
+                    return Err(Diagnostic::new(
+                        ErrorCode::MIGRATION_TYPEDB_MULTIPLE_OPEN_PLANS,
+                        "scope has multiple open execution plans",
+                    ));
+                }
+            };
+            let Ledger {
+                applied: mut entries,
+                rolled_back: mut retired,
+                ..
+            } = self
+                .load_ledger_in_transaction(&mut transaction, lease.scope(), lease.holder())
+                .await?;
+            entries.retain(|entry| entry.sequence() < row.sequence);
+            retired.retain(|entry| entry.sequence() < row.sequence);
+            let entries = active_applied_entries(entries, &retired)?;
+            Ok(Some(
+                entries
+                    .into_iter()
+                    .map(|entry| entry.record().migration_id().clone())
+                    .collect(),
+            ))
         }
         .await;
-        let close = transaction.close().await.map_err(map_orm_error);
-        match (result, close) {
-            (Err(error), _) => Err(error),
-            (Ok(_), Err(error)) => Err(error),
-            (Ok(records), Ok(())) => Ok(records),
-        }
+        finish_read(&mut transaction, result).await
     }
 
     async fn load_applied_inner(
@@ -1655,23 +1995,12 @@ impl<'a> TypeDbMigrationStore<'a> {
         lease: &MigrationLease,
     ) -> Result<Vec<JournalEntry<AppliedRecord>>, Diagnostic> {
         self.ensure_schema_for_scope(lease.scope()).await?;
-        let mut transaction = Transaction::open(
-            &self.journal_database,
-            TransactionKind::Read,
-            TransactionOptions::default(),
-        )
-        .await
-        .map_err(map_orm_error)?;
+        let mut transaction = open_read(&self.journal_database).await?;
         load_active_control(&mut transaction, lease).await?;
         let result = self
             .load_applied_in_transaction(&mut transaction, lease.scope(), lease.holder())
             .await;
-        let close = transaction.close().await.map_err(map_orm_error);
-        match (result, close) {
-            (Err(error), _) => Err(error),
-            (Ok(_), Err(error)) => Err(error),
-            (Ok(records), Ok(())) => Ok(records),
-        }
+        finish_read(&mut transaction, result).await
     }
 
     async fn load_open_plan_inner(
@@ -1680,23 +2009,12 @@ impl<'a> TypeDbMigrationStore<'a> {
     ) -> Result<Option<OpenPlanRecord>, Diagnostic> {
         let plan = self.require_plan()?;
         self.ensure_schema_for_scope(lease.scope()).await?;
-        let mut transaction = Transaction::open(
-            &self.journal_database,
-            TransactionKind::Read,
-            TransactionOptions::default(),
-        )
-        .await
-        .map_err(map_orm_error)?;
+        let mut transaction = open_read(&self.journal_database).await?;
         load_active_control(&mut transaction, lease).await?;
         let result = self
             .load_open_plan_in_transaction(&mut transaction, lease, plan)
             .await;
-        let close = transaction.close().await.map_err(map_orm_error);
-        match (result, close) {
-            (Err(error), _) => Err(error),
-            (Ok(_), Err(error)) => Err(error),
-            (Ok(record), Ok(())) => Ok(record),
-        }
+        finish_read(&mut transaction, result).await
     }
 
     async fn load_applied_in_transaction(
@@ -1705,24 +2023,36 @@ impl<'a> TypeDbMigrationStore<'a> {
         scope: &ExecutionScope,
         holder: &LeaseHolderId,
     ) -> Result<Vec<JournalEntry<AppliedRecord>>, Diagnostic> {
-        let raw = self
-            .load_applied_rows_in_transaction(transaction, scope, holder)
+        let ledger = self
+            .load_ledger_in_transaction(transaction, scope, holder)
             .await?;
-        let rolled_back = self
-            .load_rolled_back_in_transaction(transaction, scope, holder)
-            .await?;
-        active_applied_entries(raw, &rolled_back)
+        active_applied_entries(ledger.applied, &ledger.rolled_back)
     }
 
-    async fn load_applied_rows_in_transaction(
+    /// Decode every `applied` and `rolled-back` row against history, and
+    /// accept the remaining rows only as retired pairs (see
+    /// [`Self::load_ledger_read_only`]).
+    async fn load_ledger_in_transaction(
         &self,
         transaction: &mut Transaction,
         scope: &ExecutionScope,
         holder: &LeaseHolderId,
-    ) -> Result<Vec<JournalEntry<AppliedRecord>>, Diagnostic> {
-        let rows = load_rows(transaction, scope, Some(APPLIED_RECORD_KIND)).await?;
-        let mut result = Vec::with_capacity(rows.len());
-        for row in rows {
+    ) -> Result<Ledger, Diagnostic> {
+        let applied = load_rows(transaction, scope, Some(APPLIED_RECORD_KIND)).await?;
+        let rolled_back = load_rows(transaction, scope, Some(ROLLED_BACK_RECORD_KIND)).await?;
+        self.decode_ledger_rows(scope, holder, applied, rolled_back)
+    }
+
+    fn decode_ledger_rows(
+        &self,
+        scope: &ExecutionScope,
+        holder: &LeaseHolderId,
+        applied_rows: Vec<StoredRow>,
+        retired_rows: Vec<StoredRow>,
+    ) -> Result<Ledger, Diagnostic> {
+        let mut unmatched = Vec::new();
+        let mut applied = Vec::new();
+        for row in applied_rows {
             let fence = persisted_fence(&row.payload, APPLIED_RECORD_KIND)?;
             let historical = MigrationLease::new(scope.clone(), holder.clone(), fence);
             let mut decoded = None;
@@ -1735,21 +2065,17 @@ impl<'a> TypeDbMigrationStore<'a> {
                     return Err(record_identity_mismatch());
                 }
             }
-            let record = decoded.ok_or_else(record_identity_mismatch)?;
-            result.push(JournalEntry::from_store(row.sequence, record));
+            match decoded {
+                Some(record) => applied.push(JournalEntry::from_store(row.sequence, record)),
+                None => unmatched.push((
+                    row.sequence,
+                    false,
+                    self.absent(&row.payload, false, scope)?,
+                )),
+            }
         }
-        Ok(result)
-    }
-
-    async fn load_rolled_back_in_transaction(
-        &self,
-        transaction: &mut Transaction,
-        scope: &ExecutionScope,
-        holder: &LeaseHolderId,
-    ) -> Result<Vec<JournalEntry<RolledBackRecord>>, Diagnostic> {
-        let rows = load_rows(transaction, scope, Some(ROLLED_BACK_RECORD_KIND)).await?;
-        let mut result = Vec::with_capacity(rows.len());
-        for row in rows {
+        let mut rolled_back = Vec::new();
+        for row in retired_rows {
             let fence = persisted_fence(&row.payload, ROLLED_BACK_RECORD_KIND)?;
             let historical = MigrationLease::new(scope.clone(), holder.clone(), fence);
             let mut decoded = None;
@@ -1762,10 +2088,34 @@ impl<'a> TypeDbMigrationStore<'a> {
                     return Err(record_identity_mismatch());
                 }
             }
-            let record = decoded.ok_or_else(record_identity_mismatch)?;
-            result.push(JournalEntry::from_store(row.sequence, record));
+            match decoded {
+                Some(record) => rolled_back.push(JournalEntry::from_store(row.sequence, record)),
+                None => {
+                    unmatched.push((row.sequence, true, self.absent(&row.payload, true, scope)?))
+                }
+            }
         }
-        Ok(result)
+        Ok(Ledger {
+            applied,
+            rolled_back,
+            retired: retire_pairs(unmatched)?,
+        })
+    }
+
+    /// Read a row no manifest decodes: a well-formed record of a migration
+    /// absent from history, or `migration_typedb_record_identity_mismatch`.
+    fn absent(
+        &self,
+        payload: &[u8],
+        rolled_back: bool,
+        scope: &ExecutionScope,
+    ) -> Result<InspectedLedgerRecord, Diagnostic> {
+        let record = inspect_ledger_record(payload, rolled_back, scope.managed_scope_id().as_str())
+            .map_err(|_| record_identity_mismatch())?;
+        if self.catalog.get(&record.migration_id).is_some() {
+            return Err(record_identity_mismatch());
+        }
+        Ok(record)
     }
 
     async fn load_open_plan_in_transaction(
@@ -1779,9 +2129,8 @@ impl<'a> TypeDbMigrationStore<'a> {
             return Ok(None);
         }
         if plan_rows.len() != 1 {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_typedb_multiple_open_plans",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_TYPEDB_MULTIPLE_OPEN_PLANS,
                 "migration scope contains more than one open plan record",
             ));
         }
@@ -1805,7 +2154,29 @@ impl<'a> TypeDbMigrationStore<'a> {
             let record = decode_apply_backfill_event_against_plan(&event_row.payload, lease, plan)?;
             backfill_events.push(JournalEntry::from_store(event_row.sequence, record));
         }
-        OpenPlanRecord::from_store_with_backfills(plan_entry, events, backfill_events).map(Some)
+        let mut data_events = Vec::new();
+        for row in load_rows(
+            transaction,
+            lease.scope(),
+            Some(DATA_STEP_EVENT_RECORD_KIND),
+        )
+        .await?
+        {
+            let record = decode_data_event(
+                &row.payload,
+                lease,
+                plan.migrations().iter().map(|entry| entry.manifest()),
+                DataStepDirection::Forward,
+            )?;
+            data_events.push(JournalEntry::from_store(row.sequence, record));
+        }
+        OpenPlanRecord::from_store_with_data_events(
+            plan_entry,
+            events,
+            backfill_events,
+            data_events,
+        )
+        .map(Some)
     }
 
     async fn begin_rollback_plan_inner(
@@ -1830,9 +2201,8 @@ impl<'a> TypeDbMigrationStore<'a> {
         let current = load_active_control(&mut transaction, lease).await?;
         if open_plan_exists(&mut transaction, lease.scope()).await? {
             let _ = rollback_and_close(&mut transaction).await;
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_typedb_open_plan_exists",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_TYPEDB_OPEN_PLAN_EXISTS,
                 "migration scope already has an open execution plan",
             ));
         }
@@ -1846,6 +2216,7 @@ impl<'a> TypeDbMigrationStore<'a> {
         )
         .await?;
         transaction.commit().await.map_err(map_orm_error)?;
+        self.fresh_plan.store(true, Ordering::Release);
         Ok(JournalEntry::from_store(sequence, record))
     }
 
@@ -1900,9 +2271,8 @@ impl<'a> TypeDbMigrationStore<'a> {
     ) -> Result<JournalEntry<RolledBackRecord>, Diagnostic> {
         ensure_record_lease(lease, record.scope(), record.fence())?;
         let expected_manifest = self.catalog.get(record.migration_id()).ok_or_else(|| {
-            failure(
-                DiagnosticCategory::Integrity,
-                "migration_typedb_applied_manifest_unknown",
+            Diagnostic::new(
+                ErrorCode::MIGRATION_TYPEDB_APPLIED_MANIFEST_UNKNOWN,
                 "retirement record references a manifest absent from verified history",
             )
         })?;
@@ -1920,11 +2290,12 @@ impl<'a> TypeDbMigrationStore<'a> {
         .await
         .map_err(map_orm_error)?;
         let current = load_active_control(&mut transaction, lease).await?;
-        let raw = self
-            .load_applied_rows_in_transaction(&mut transaction, lease.scope(), lease.holder())
-            .await?;
-        let rolled_back = self
-            .load_rolled_back_in_transaction(&mut transaction, lease.scope(), lease.holder())
+        let Ledger {
+            applied: raw,
+            rolled_back,
+            ..
+        } = self
+            .load_ledger_in_transaction(&mut transaction, lease.scope(), lease.holder())
             .await?;
         let active = active_applied_entries(raw, &rolled_back)?;
         let is_active = active.iter().any(|entry| {
@@ -1938,9 +2309,8 @@ impl<'a> TypeDbMigrationStore<'a> {
             {
                 Ok(existing.clone())
             } else {
-                Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_typedb_retirement_conflict",
+                Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_TYPEDB_RETIREMENT_CONFLICT,
                     "retirement target is not active in the applied ledger",
                 ))
             };
@@ -1962,9 +2332,8 @@ impl<'a> TypeDbMigrationStore<'a> {
             open.plan().record().manifest_digests().get(index) != Some(&record.manifest_digest())
         }) {
             let _ = rollback_and_close(&mut transaction).await;
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_typedb_foreign_retirement",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_TYPEDB_FOREIGN_RETIREMENT,
                 "retirement identity and digest are absent from the open rollback plan",
             ));
         }
@@ -2004,23 +2373,13 @@ impl<'a> TypeDbMigrationStore<'a> {
         lease: &MigrationLease,
     ) -> Result<Vec<JournalEntry<RolledBackRecord>>, Diagnostic> {
         self.ensure_schema_for_scope(lease.scope()).await?;
-        let mut transaction = Transaction::open(
-            &self.journal_database,
-            TransactionKind::Read,
-            TransactionOptions::default(),
-        )
-        .await
-        .map_err(map_orm_error)?;
+        let mut transaction = open_read(&self.journal_database).await?;
         load_active_control(&mut transaction, lease).await?;
         let result = self
-            .load_rolled_back_in_transaction(&mut transaction, lease.scope(), lease.holder())
-            .await;
-        let close = transaction.close().await.map_err(map_orm_error);
-        match (result, close) {
-            (Err(error), _) => Err(error),
-            (Ok(_), Err(error)) => Err(error),
-            (Ok(records), Ok(())) => Ok(records),
-        }
+            .load_ledger_in_transaction(&mut transaction, lease.scope(), lease.holder())
+            .await
+            .map(|ledger| ledger.rolled_back);
+        finish_read(&mut transaction, result).await
     }
 
     async fn load_open_rollback_plan_inner(
@@ -2029,23 +2388,12 @@ impl<'a> TypeDbMigrationStore<'a> {
     ) -> Result<Option<OpenRollbackPlanRecord>, Diagnostic> {
         let plan = self.require_rollback_plan()?;
         self.ensure_schema_for_scope(lease.scope()).await?;
-        let mut transaction = Transaction::open(
-            &self.journal_database,
-            TransactionKind::Read,
-            TransactionOptions::default(),
-        )
-        .await
-        .map_err(map_orm_error)?;
+        let mut transaction = open_read(&self.journal_database).await?;
         load_active_control(&mut transaction, lease).await?;
         let result = self
             .load_open_rollback_plan_in_transaction(&mut transaction, lease, plan)
             .await;
-        let close = transaction.close().await.map_err(map_orm_error);
-        match (result, close) {
-            (Err(error), _) => Err(error),
-            (Ok(_), Err(error)) => Err(error),
-            (Ok(record), Ok(())) => Ok(record),
-        }
+        finish_read(&mut transaction, result).await
     }
 
     async fn load_open_rollback_plan_in_transaction(
@@ -2060,9 +2408,8 @@ impl<'a> TypeDbMigrationStore<'a> {
             return Ok(None);
         }
         if plan_rows.len() != 1 {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_typedb_multiple_open_plans",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_TYPEDB_MULTIPLE_OPEN_PLANS,
                 "migration scope contains more than one open rollback plan record",
             ));
         }
@@ -2087,8 +2434,29 @@ impl<'a> TypeDbMigrationStore<'a> {
                 decode_rollback_backfill_event_against_plan(&event_row.payload, lease, plan)?;
             backfill_events.push(JournalEntry::from_store(event_row.sequence, record));
         }
-        OpenRollbackPlanRecord::from_store_with_backfills(plan_entry, events, backfill_events)
-            .map(Some)
+        let mut data_events = Vec::new();
+        for row in load_rows(
+            transaction,
+            lease.scope(),
+            Some(DATA_STEP_EVENT_RECORD_KIND),
+        )
+        .await?
+        {
+            let record = decode_data_event(
+                &row.payload,
+                lease,
+                plan.rollbacks().iter().map(|entry| entry.manifest()),
+                DataStepDirection::Reverse,
+            )?;
+            data_events.push(JournalEntry::from_store(row.sequence, record));
+        }
+        OpenRollbackPlanRecord::from_store_with_data_events(
+            plan_entry,
+            events,
+            backfill_events,
+            data_events,
+        )
+        .map(Some)
     }
 }
 
@@ -2140,6 +2508,16 @@ impl MigrationExecutionJournal for TypeDbMigrationStore<'_> {
         Box::pin(async move {
             self.require_owned_lease(lease)?;
             self.record_backfill_event_inner(lease, record).await
+        })
+    }
+    fn record_data_event<'a>(
+        &'a self,
+        lease: &'a MigrationLease,
+        record: DataStepEventRecord,
+    ) -> ExecutionFuture<'a, JournalEntry<DataStepEventRecord>> {
+        Box::pin(async move {
+            self.require_owned_lease(lease)?;
+            self.record_data_event_inner(lease, record).await
         })
     }
 
@@ -2241,10 +2619,54 @@ struct ManagedControlSnapshot {
 }
 
 struct StoredRow {
-    key: String,
     kind: String,
+    digest: String,
+    key: String,
     payload: Vec<u8>,
     sequence: JournalSequence,
+}
+
+/// The applied and rolled-back records of one scope.
+struct Ledger {
+    applied: Vec<JournalEntry<AppliedRecord>>,
+    rolled_back: Vec<JournalEntry<RolledBackRecord>>,
+    /// Migrations absent from history whose rows formed retired pairs.
+    retired: BTreeSet<MigrationId>,
+}
+
+/// Pair the rows of migrations absent from history: in sequence order, each
+/// rolled-back row retires the latest earlier unpaired applied row with its
+/// identity and checksum, whose endpoints it must swap. An unpaired row of
+/// either kind is `migration_typedb_record_identity_mismatch`.
+fn retire_pairs(
+    mut rows: Vec<(JournalSequence, bool, InspectedLedgerRecord)>,
+) -> Result<BTreeSet<MigrationId>, Diagnostic> {
+    rows.sort_by_key(|(sequence, _, _)| *sequence);
+    let mut open = Vec::<InspectedLedgerRecord>::new();
+    let mut retired = BTreeSet::new();
+    for (_, rolled_back, record) in rows {
+        if !rolled_back {
+            open.push(record);
+            continue;
+        }
+        let position = open
+            .iter()
+            .rposition(|applied| {
+                applied.migration_id == record.migration_id
+                    && applied.manifest_digest == record.manifest_digest
+            })
+            .ok_or_else(record_identity_mismatch)?;
+        let applied = open.remove(position);
+        if applied.source != record.target || applied.target != record.source {
+            return Err(record_identity_mismatch());
+        }
+        retired.insert(record.migration_id);
+    }
+    if open.is_empty() {
+        Ok(retired)
+    } else {
+        Err(record_identity_mismatch())
+    }
 }
 
 /// Require an exact active fence mirror inside a managed-database transaction.
@@ -2323,17 +2745,15 @@ fn parse_managed_control_documents(
         return Ok(None);
     }
     if documents.len() != 1 {
-        return Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_typedb_duplicate_managed_fence",
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_TYPEDB_DUPLICATE_MANAGED_FENCE,
             "managed database has more than one fence mirror row",
         ));
     }
     let document = &documents[0];
     if required_scalar(document, "scope")? != expected_scope.as_str() {
-        return Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_typedb_foreign_managed_scope",
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_TYPEDB_FOREIGN_MANAGED_SCOPE,
             "managed database is already bound to a different migration scope",
         ));
     }
@@ -2390,9 +2810,8 @@ fn parse_control_documents(documents: Vec<Value>) -> Result<Option<ControlSnapsh
         return Ok(None);
     }
     if documents.len() != 1 {
-        return Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_typedb_duplicate_control_row",
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_TYPEDB_DUPLICATE_CONTROL_ROW,
             "migration scope has more than one control row",
         ));
     }
@@ -2410,9 +2829,8 @@ async fn append_record(
     payload: &[u8],
 ) -> Result<JournalSequence, Diagnostic> {
     let next = current.next_sequence.checked_add(1).ok_or_else(|| {
-        failure(
-            DiagnosticCategory::ResourceLimit,
-            "migration_typedb_sequence_overflow",
+        Diagnostic::new(
+            ErrorCode::MIGRATION_TYPEDB_SEQUENCE_OVERFLOW,
             "migration journal sequence exhausted the u64 domain",
         )
     })?;
@@ -2423,68 +2841,44 @@ async fn append_record(
         sequence.get()
     );
     let payload = std::str::from_utf8(payload).map_err(|_| {
-        failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_record_not_utf8",
+        Diagnostic::new(
+            ErrorCode::MIGRATION_TYPEDB_RECORD_NOT_UTF8,
             "canonical migration record bytes are not UTF-8",
         )
     })?;
     let digest = payload_digest(payload.as_bytes());
-    let query = journal_query(|| {
-        Ok(tql::pipeline(vec![
-            tql::match_stage(vec![journal_pattern(
-                "control",
-                CONTROL_ENTITY,
-                &[
-                    (CONTROL_SCOPE, lease.scope().managed_scope_id().as_str()),
-                    (LEASE_HOLDER, lease.holder().as_str()),
-                    (LEASE_FENCE, &lease.fence().get().to_string()),
-                    (LEASE_STATE, LEASE_HELD),
-                    (NEXT_SEQUENCE, &current.next_sequence.to_string()),
-                ],
-                &[],
-            )?]),
-            tql::delete(vec![tql::delete_thing("control")?]),
-            tql::insert(vec![
-                journal_pattern(
-                    "next-control",
-                    CONTROL_ENTITY,
-                    &[
-                        (CONTROL_SCOPE, lease.scope().managed_scope_id().as_str()),
-                        (LEASE_HOLDER, lease.holder().as_str()),
-                        (LEASE_FENCE, &lease.fence().get().to_string()),
-                        (LEASE_STATE, LEASE_HELD),
-                        (NEXT_SEQUENCE, &next.to_string()),
-                    ],
-                    &[],
-                )?,
-                journal_pattern(
-                    "record",
-                    JOURNAL_ENTITY,
-                    &[
-                        (RECORD_KEY, &key),
-                        (CONTROL_SCOPE, lease.scope().managed_scope_id().as_str()),
-                        (RECORD_SEQUENCE, &next.to_string()),
-                        (RECORD_KIND, kind),
-                        (RECORD_PAYLOAD, payload),
-                        (RECORD_PAYLOAD_DIGEST, &digest),
-                    ],
-                    &[],
-                )?,
-            ]),
-        ]))
-    })?;
-    transaction.query(&query).await.map_err(map_orm_error)?;
-    let observed = load_active_control(transaction, lease).await?;
-    if observed.next_sequence != next {
+    let plan = data_plan::replace_and_insert(
+        CONTROL_ENTITY,
+        &[
+            (CONTROL_SCOPE, lease.scope().managed_scope_id().as_str()),
+            (LEASE_HOLDER, lease.holder().as_str()),
+            (LEASE_FENCE, &lease.fence().get().to_string()),
+            (LEASE_STATE, LEASE_HELD),
+            (NEXT_SEQUENCE, &current.next_sequence.to_string()),
+        ],
+        &[
+            (CONTROL_SCOPE, lease.scope().managed_scope_id().as_str()),
+            (LEASE_HOLDER, lease.holder().as_str()),
+            (LEASE_FENCE, &lease.fence().get().to_string()),
+            (LEASE_STATE, LEASE_HELD),
+            (NEXT_SEQUENCE, &next.to_string()),
+        ],
+        JOURNAL_ENTITY,
+        &[
+            (RECORD_KEY, &key),
+            (CONTROL_SCOPE, lease.scope().managed_scope_id().as_str()),
+            (RECORD_SEQUENCE, &next.to_string()),
+            (RECORD_KIND, kind),
+            (RECORD_PAYLOAD, payload),
+            (RECORD_PAYLOAD_DIGEST, &digest),
+        ],
+    )?;
+    let mut answers = transaction
+        .execute_plan(&plan)
+        .await
+        .map_err(map_orm_error)?;
+    if !matches!(answers.pop(), Some(PlanAnswer::Matched(1))) || !answers.is_empty() {
         return Err(stale_fence());
-    }
-    let inserted = load_row_by_key(transaction, &key).await?;
-    if inserted.kind != kind
-        || inserted.payload != payload.as_bytes()
-        || inserted.sequence != sequence
-    {
-        return Err(record_identity_mismatch());
     }
     Ok(sequence)
 }
@@ -2518,47 +2912,13 @@ async fn load_rows(
     rows.sort_by_key(|row| row.sequence);
     for pair in rows.windows(2) {
         if pair[0].sequence == pair[1].sequence || pair[0].key == pair[1].key {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_typedb_duplicate_journal_identity",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_TYPEDB_DUPLICATE_JOURNAL_IDENTITY,
                 "migration journal contains duplicate sequence or record identities",
             ));
         }
     }
     Ok(rows)
-}
-
-async fn load_row_by_key(
-    transaction: &mut Transaction,
-    key: &str,
-) -> Result<StoredRow, Diagnostic> {
-    let query = journal_query(|| {
-        Ok(tql::pipeline(vec![
-            tql::match_stage(vec![journal_pattern(
-                "record",
-                JOURNAL_ENTITY,
-                &[(RECORD_KEY, key)],
-                &[
-                    (RECORD_SEQUENCE, "sequence"),
-                    (RECORD_KIND, "kind"),
-                    (RECORD_PAYLOAD, "payload"),
-                    (RECORD_PAYLOAD_DIGEST, "digest"),
-                ],
-            )?]),
-            tql::fetch(vec![
-                ("key", tql::fetch_expr(tql::string(key)?)),
-                ("sequence", tql::fetch_expr(tql::var("sequence")?)),
-                ("kind", tql::fetch_expr(tql::var("kind")?)),
-                ("payload", tql::fetch_expr(tql::var("payload")?)),
-                ("digest", tql::fetch_expr(tql::var("digest")?)),
-            ])?,
-        ]))
-    })?;
-    let documents = query_documents(transaction, &query).await?;
-    if documents.len() != 1 {
-        return Err(record_identity_mismatch());
-    }
-    parse_stored_row(documents.into_iter().next().expect("length checked"))
 }
 
 fn parse_stored_row(document: Value) -> Result<StoredRow, Diagnostic> {
@@ -2569,29 +2929,31 @@ fn parse_stored_row(document: Value) -> Result<StoredRow, Diagnostic> {
         PLAN_RECORD_KIND
             | EVENT_RECORD_KIND
             | BACKFILL_EVENT_RECORD_KIND
+            | DATA_STEP_EVENT_RECORD_KIND
             | APPLIED_RECORD_KIND
             | ROLLBACK_PLAN_RECORD_KIND
             | ROLLBACK_EVENT_RECORD_KIND
             | ROLLED_BACK_RECORD_KIND
+            | type_bridge_contract::reserved::LEGACY_IMPORT_RECORD_KIND
+            | type_bridge_contract::reserved::IMPORT_COMPLETE_RECORD_KIND
     ) {
-        return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_record_kind_unknown",
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_TYPEDB_RECORD_KIND_UNKNOWN,
             "migration journal row has an unknown record kind",
         ));
     }
     let payload = required_scalar(&document, "payload")?.into_bytes();
     let digest = required_scalar(&document, "digest")?;
     if payload_digest(&payload) != digest {
-        return Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_typedb_payload_digest_mismatch",
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_TYPEDB_PAYLOAD_DIGEST_MISMATCH,
             "migration journal payload digest does not match its bytes",
         ));
     }
     Ok(StoredRow {
-        key,
         kind,
+        digest,
+        key,
         payload,
         sequence: JournalSequence::new(canonical_u64(&required_scalar(&document, "sequence")?)?)?,
     })
@@ -2599,16 +2961,29 @@ fn parse_stored_row(document: Value) -> Result<StoredRow, Diagnostic> {
 
 async fn query_documents<T: MigrationQuery + ?Sized>(
     transaction: &mut T,
-    query: &str,
+    query: &DataQuery,
 ) -> Result<Vec<Value>, Diagnostic> {
-    match transaction.query(query).await.map_err(map_orm_error)? {
-        QueryResult::Documents(documents) | QueryResult::Rows(documents) => Ok(documents),
-        QueryResult::Ok => Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_query_returned_no_documents",
+    let mut answers = transaction
+        .execute_plan(&query.plan)
+        .await
+        .map_err(map_orm_error)?;
+    if answers.len() != 1 {
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_TYPEDB_QUERY_RETURNED_NO_DOCUMENTS,
             "TypeDB control query returned no document result",
-        )),
+        ));
     }
+    query.documents(answers.remove(0))
+}
+async fn execute_data_plan<T: MigrationQuery + ?Sized>(
+    transaction: &mut T,
+    plan: &QueryPlan,
+) -> Result<(), Diagnostic> {
+    transaction
+        .execute_plan(plan)
+        .await
+        .map_err(map_orm_error)?;
+    Ok(())
 }
 
 fn required_scalar(document: &Value, key: &str) -> Result<String, Diagnostic> {
@@ -2654,8 +3029,8 @@ enum LeaseWrite {
 /// stands, because an absent row in one snapshot proves nothing.
 async fn commit_lease_plan(
     database: &Database,
-    plan: &QueryPlanV3,
-    settled: &str,
+    plan: &QueryPlan,
+    settled: &DataQuery,
 ) -> Result<LeaseWrite, Diagnostic> {
     let mut transaction =
         database.transaction(TransactionOptions::default().with_kind(TransactionKind::Write));
@@ -2669,9 +3044,8 @@ async fn commit_lease_plan(
     match *answer.get().map_err(pending_failure)? {
         PlanAnswer::Matched(1) => Ok(LeaseWrite::Applied),
         PlanAnswer::Matched(0) => Ok(LeaseWrite::Lost),
-        _ => Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_typedb_duplicate_control_row",
+        _ => Err(Diagnostic::new(
+            ErrorCode::MIGRATION_TYPEDB_DUPLICATE_CONTROL_ROW,
             "migration scope has more than one control row",
         )),
     }
@@ -2699,7 +3073,7 @@ fn pending_failure(error: PendingError) -> Diagnostic {
     }
 }
 
-async fn settled_exists(database: &Database, query: &str) -> Result<bool, Diagnostic> {
+async fn settled_exists(database: &Database, query: &DataQuery) -> Result<bool, Diagnostic> {
     let mut transaction = open_read(database).await?;
     let documents = query_documents(&mut transaction, query).await;
     Ok(finish_read(&mut transaction, documents).await?.len() == 1)
@@ -2707,7 +3081,7 @@ async fn settled_exists(database: &Database, query: &str) -> Result<bool, Diagno
 
 /// The control row a lease write leaves behind: held by this holder and
 /// fence, or free at this fence.
-fn lease_state_query(lease: &MigrationLease, state: &str) -> Result<String, Diagnostic> {
+fn lease_state_query(lease: &MigrationLease, state: &str) -> Result<DataQuery, Diagnostic> {
     let scope = lease.scope().managed_scope_id().as_str();
     let fence = lease.fence().get().to_string();
     let mut fields = vec![(CONTROL_SCOPE, scope), (LEASE_FENCE, fence.as_str())];
@@ -2743,56 +3117,38 @@ async fn delete_open_plan(
     transaction: &mut Transaction,
     scope: &ExecutionScope,
 ) -> Result<(), Diagnostic> {
-    for kind in [
-        PLAN_RECORD_KIND,
-        EVENT_RECORD_KIND,
-        BACKFILL_EVENT_RECORD_KIND,
-    ] {
-        let query = journal_query(|| {
-            Ok(tql::pipeline(vec![
-                tql::match_stage(vec![journal_pattern(
-                    "record",
-                    JOURNAL_ENTITY,
-                    &[
-                        (CONTROL_SCOPE, scope.managed_scope_id().as_str()),
-                        (RECORD_KIND, kind),
-                    ],
-                    &[],
-                )?]),
-                tql::delete(vec![tql::delete_thing("record")?]),
-            ]))
-        })?;
-        transaction.query(&query).await.map_err(map_orm_error)?;
-    }
-    Ok(())
+    let plan = data_plan::delete_kinds(
+        JOURNAL_ENTITY,
+        CONTROL_SCOPE,
+        scope.managed_scope_id().as_str(),
+        RECORD_KIND,
+        &[
+            PLAN_RECORD_KIND,
+            EVENT_RECORD_KIND,
+            BACKFILL_EVENT_RECORD_KIND,
+            DATA_STEP_EVENT_RECORD_KIND,
+        ],
+    )?;
+    execute_data_plan(transaction, &plan).await
 }
 
 async fn delete_open_rollback_plan(
     transaction: &mut Transaction,
     scope: &ExecutionScope,
 ) -> Result<(), Diagnostic> {
-    for kind in [
-        ROLLBACK_PLAN_RECORD_KIND,
-        ROLLBACK_EVENT_RECORD_KIND,
-        BACKFILL_EVENT_RECORD_KIND,
-    ] {
-        let query = journal_query(|| {
-            Ok(tql::pipeline(vec![
-                tql::match_stage(vec![journal_pattern(
-                    "record",
-                    JOURNAL_ENTITY,
-                    &[
-                        (CONTROL_SCOPE, scope.managed_scope_id().as_str()),
-                        (RECORD_KIND, kind),
-                    ],
-                    &[],
-                )?]),
-                tql::delete(vec![tql::delete_thing("record")?]),
-            ]))
-        })?;
-        transaction.query(&query).await.map_err(map_orm_error)?;
-    }
-    Ok(())
+    let plan = data_plan::delete_kinds(
+        JOURNAL_ENTITY,
+        CONTROL_SCOPE,
+        scope.managed_scope_id().as_str(),
+        RECORD_KIND,
+        &[
+            ROLLBACK_PLAN_RECORD_KIND,
+            ROLLBACK_EVENT_RECORD_KIND,
+            BACKFILL_EVENT_RECORD_KIND,
+            DATA_STEP_EVENT_RECORD_KIND,
+        ],
+    )?;
+    execute_data_plan(transaction, &plan).await
 }
 
 async fn open_plan_exists(
@@ -2813,9 +3169,8 @@ fn expected_plan_record(
     fence: ExecutionFence,
 ) -> Result<PlanRecord, Diagnostic> {
     let source = plan.source_state().ok_or_else(|| {
-        failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_empty_plan_unsupported",
+        Diagnostic::new(
+            ErrorCode::MIGRATION_TYPEDB_EMPTY_PLAN_UNSUPPORTED,
             "persistent execution store requires a non-empty apply plan",
         )
     })?;
@@ -3064,34 +3419,39 @@ fn journal_schema_state(export: &str) -> Result<JournalSchemaState, Diagnostic> 
         return Ok(JournalSchemaState::Empty);
     }
     let document = DocumentId::new("typebridge-journal-control-provider-export.typeql")?;
+    let original = type_bridge_schema_compat::released_typeql_to_declared_lossless_projection(
+        document.clone(),
+        export,
+    )
+    .map_err(|_| {
+        Diagnostic::new(
+            ErrorCode::MIGRATION_TYPEDB_EXPORT_INVALID,
+            "journal schema cannot be decoded losslessly",
+        )
+    })?;
     let partitioned = partition_typeql_export_lossless(document, export)?;
-    if partitioned.full().facts().next().is_none() {
+    if original.facts().next().is_none() {
         return Ok(JournalSchemaState::Empty);
     }
     if partitioned.user().facts().next().is_some()
         || partitioned.legacy_control().facts().next().is_some()
     {
-        return Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_typedb_journal_database_not_exclusive",
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_TYPEDB_JOURNAL_DATABASE_NOT_EXCLUSIVE,
             "journal database contains non-journal schema and will not be claimed or modified",
         ));
     }
     let expected_document = DocumentId::new("typebridge-journal-control-schema.typeql")?;
     let expected =
         typeql_to_declared(expected_document, JOURNAL_CONTROL_SCHEMA_TYPEQL).map_err(|_| {
-            failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_typedb_frozen_schema_invalid",
+            Diagnostic::new(
+                ErrorCode::MIGRATION_TYPEDB_FROZEN_SCHEMA_INVALID,
                 "frozen TypeDB control schema cannot be normalized",
             )
         })?;
-    if partitioned.internal().declared_identity_fingerprint()
-        != expected.declared_identity_fingerprint()
-    {
-        return Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_typedb_control_schema_mismatch",
+    if original.declared_identity_fingerprint() != expected.declared_identity_fingerprint() {
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_TYPEDB_CONTROL_SCHEMA_MISMATCH,
             "reserved TypeDB migration control schema differs from the frozen contract",
         )
         .with_detail("control_contract", "journal-control"));
@@ -3102,7 +3462,7 @@ fn journal_schema_state(export: &str) -> Result<JournalSchemaState, Diagnostic> 
 fn insert_journal_owner_query(
     managed_database_name: &str,
     managed_scope_id: &ManagedScopeId,
-) -> Result<String, Diagnostic> {
+) -> Result<QueryPlan, Diagnostic> {
     journal_insert(
         "owner",
         JOURNAL_OWNER_ENTITY,
@@ -3137,9 +3497,8 @@ async fn require_journal_owner(
     if exact {
         Ok(())
     } else {
-        Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_typedb_journal_owner_mismatch",
+        Err(Diagnostic::new(
+            ErrorCode::MIGRATION_TYPEDB_JOURNAL_OWNER_MISMATCH,
             "journal database owner identity is missing, duplicated, or bound to another managed database or scope",
         ))
     }
@@ -3155,20 +3514,21 @@ fn control_schema_matches(
     }
     let document = DocumentId::new(format!("typebridge-{contract}-provider-export.typeql"))?;
     let partitioned = partition_typeql_export(document, export)?;
+    if partitioned.internal().facts().next().is_none() {
+        return Ok(false);
+    }
     let expected_document = DocumentId::new(format!("typebridge-{contract}-schema.typeql"))?;
     let expected = typeql_to_declared(expected_document, expected_schema).map_err(|_| {
-        failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_frozen_schema_invalid",
+        Diagnostic::new(
+            ErrorCode::MIGRATION_TYPEDB_FROZEN_SCHEMA_INVALID,
             "frozen TypeDB control schema cannot be normalized",
         )
     })?;
     if partitioned.internal().declared_identity_fingerprint()
         != expected.declared_identity_fingerprint()
     {
-        return Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_typedb_control_schema_mismatch",
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_TYPEDB_CONTROL_SCHEMA_MISMATCH,
             "reserved TypeDB migration control schema differs from the frozen contract",
         )
         .with_detail("control_contract", contract));
@@ -3176,77 +3536,27 @@ fn control_schema_matches(
     Ok(true)
 }
 
-fn journal_query(
-    build: impl FnOnce() -> Result<tql::Query, tql::TqlError>,
-) -> Result<String, Diagnostic> {
-    build().and_then(|query| tql::render(&query)).map_err(|_| {
-        failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_journal_typeql_shape",
-            "journal query cannot be lowered to TypeQL",
-        )
-    })
-}
-fn journal_pattern(
-    variable: &str,
-    kind: &str,
-    fixed: &[(&str, &str)],
-    bound: &[(&str, &str)],
-) -> Result<tql::Pattern, tql::TqlError> {
-    let mut fields = Vec::new();
-    for &(name, value) in fixed {
-        fields.push((name, tql::string(value)?));
-    }
-    for &(name, value) in bound {
-        fields.push((name, tql::var(value)?));
-    }
-    tql::entity(variable, kind, fields)
-}
 fn journal_read(
-    variable: &str,
+    _variable: &str,
     kind: &str,
     fixed: &[(&str, &str)],
     bound: &[(&str, &str)],
-) -> Result<String, Diagnostic> {
-    journal_query(|| {
-        let fields = bound
-            .iter()
-            .map(|&(_, name)| Ok((name, tql::fetch_expr(tql::var(name)?))))
-            .collect::<Result<Vec<_>, tql::TqlError>>()?;
-        Ok(tql::pipeline(vec![
-            tql::match_stage(vec![journal_pattern(variable, kind, fixed, bound)?]),
-            tql::fetch(fields)?,
-        ]))
-    })
+) -> Result<DataQuery, Diagnostic> {
+    data_plan::read(kind, fixed, bound)
 }
 fn journal_exists(
-    variable: &str,
+    _variable: &str,
     kind: &str,
     fixed: &[(&str, &str)],
-) -> Result<String, Diagnostic> {
-    journal_query(|| {
-        Ok(tql::pipeline(vec![
-            tql::match_stage(vec![journal_pattern(variable, kind, fixed, &[])?]),
-            tql::fetch(vec![(
-                "exists",
-                tql::fetch_expr(tql::literal_source("true")?),
-            )])?,
-        ]))
-    })
+) -> Result<DataQuery, Diagnostic> {
+    data_plan::read(kind, fixed, &[])
 }
 fn journal_insert(
-    variable: &str,
+    _variable: &str,
     kind: &str,
-    fixed: &[(&str, &str)],
-) -> Result<String, Diagnostic> {
-    journal_query(|| {
-        Ok(tql::pipeline(vec![tql::insert(vec![journal_pattern(
-            variable,
-            kind,
-            fixed,
-            &[],
-        )?])]))
-    })
+    fields: &[(&str, &str)],
+) -> Result<QueryPlan, Diagnostic> {
+    data_plan::insert(kind, fields)
 }
 
 fn payload_digest(payload: &[u8]) -> String {
@@ -3260,9 +3570,8 @@ fn payload_digest(payload: &[u8]) -> String {
 }
 
 fn map_orm_error(error: OrmError) -> Diagnostic {
-    failure(
-        DiagnosticCategory::InvalidContract,
-        "migration_typedb_provider_error",
+    Diagnostic::new(
+        ErrorCode::MIGRATION_TYPEDB_PROVIDER_ERROR,
         "TypeDB migration execution store operation failed",
     )
     .with_detail("provider", error.to_string())
@@ -3284,9 +3593,8 @@ fn schema_cleanup_failure(
     primary: Option<&Diagnostic>,
     operation: &'static str,
 ) -> Diagnostic {
-    let mut diagnostic = failure(
-        DiagnosticCategory::Integrity,
-        "migration_typedb_schema_guard_cleanup_uncertain",
+    let mut diagnostic = Diagnostic::new(
+        ErrorCode::MIGRATION_TYPEDB_SCHEMA_GUARD_CLEANUP_UNCERTAIN,
         "TypeDB schema transaction termination was not acknowledged",
     )
     .with_detail("operation", operation)
@@ -3300,44 +3608,32 @@ fn schema_cleanup_failure(
 }
 
 fn stale_fence() -> Diagnostic {
-    failure(
-        DiagnosticCategory::Integrity,
-        "migration_execution_stale_fence",
+    Diagnostic::new(
+        ErrorCode::MIGRATION_EXECUTION_STALE_FENCE,
         "migration execution lease is not the current active holder and fence",
     )
 }
 
 fn no_open_plan() -> Diagnostic {
-    failure(
-        DiagnosticCategory::InvalidContract,
-        "migration_typedb_open_plan_missing",
+    Diagnostic::new(
+        ErrorCode::MIGRATION_TYPEDB_OPEN_PLAN_MISSING,
         "migration journal write requires one open execution plan",
     )
 }
 
 fn record_identity_mismatch() -> Diagnostic {
-    failure(
-        DiagnosticCategory::Integrity,
-        "migration_typedb_record_identity_mismatch",
+    Diagnostic::new(
+        ErrorCode::MIGRATION_TYPEDB_RECORD_IDENTITY_MISMATCH,
         "persisted migration record does not match independently verified execution evidence",
     )
 }
 
 fn malformed_provider_row(field: &str) -> Diagnostic {
-    failure(
-        DiagnosticCategory::InvalidContract,
-        "migration_typedb_row_malformed",
+    Diagnostic::new(
+        ErrorCode::MIGRATION_TYPEDB_ROW_MALFORMED,
         "TypeDB migration control row is missing a canonical scalar field",
     )
     .with_detail("field", field.to_owned())
-}
-
-fn failure(category: DiagnosticCategory, code: &'static str, message: &'static str) -> Diagnostic {
-    Diagnostic::new(
-        category,
-        DiagnosticCode::new(code).expect("static diagnostic code is valid"),
-        message,
-    )
 }
 
 async fn rollback_and_close(transaction: &mut Transaction) -> Result<(), OrmError> {
@@ -3348,42 +3644,61 @@ async fn rollback_and_close(transaction: &mut Transaction) -> Result<(), OrmErro
 
 // Both concrete owners share the released fence validation without changing its API.
 trait MigrationQuery: Send {
-    fn query<'a>(
+    fn execute_plan<'a>(
         &'a mut self,
-        typeql: &'a str,
-    ) -> type_bridge_orm::session::backend::BoxFuture<'a, Result<QueryResult, OrmError>>;
+        plan: &'a QueryPlan,
+    ) -> type_bridge_orm::session::backend::BoxFuture<'a, Result<Vec<PlanAnswer>, OrmError>>;
 }
 impl MigrationQuery for Transaction {
-    fn query<'a>(
+    fn execute_plan<'a>(
         &'a mut self,
-        typeql: &'a str,
-    ) -> type_bridge_orm::session::backend::BoxFuture<'a, Result<QueryResult, OrmError>> {
-        Box::pin(Transaction::query(self, typeql))
+        plan: &'a QueryPlan,
+    ) -> type_bridge_orm::session::backend::BoxFuture<'a, Result<Vec<PlanAnswer>, OrmError>> {
+        Box::pin(async move {
+            let limits = type_bridge_orm::QueryExecutionResourceLimits::default();
+            self.execute_plans(
+                std::slice::from_ref(plan),
+                &limits,
+                &type_bridge_orm::AnswerCancellation::default(),
+                type_bridge_orm::QueryExecutionDeadline::for_limits(limits),
+            )
+            .await
+        })
     }
 }
 impl MigrationQuery for type_bridge_orm::OwnedTransaction {
-    fn query<'a>(
+    fn execute_plan<'a>(
         &'a mut self,
-        typeql: &'a str,
-    ) -> type_bridge_orm::session::backend::BoxFuture<'a, Result<QueryResult, OrmError>> {
-        Box::pin(type_bridge_orm::OwnedTransaction::query(self, typeql))
+        plan: &'a QueryPlan,
+    ) -> type_bridge_orm::session::backend::BoxFuture<'a, Result<Vec<PlanAnswer>, OrmError>> {
+        Box::pin(async move {
+            let limits = type_bridge_orm::QueryExecutionResourceLimits::default();
+            self.execute_plans(
+                std::slice::from_ref(plan),
+                &limits,
+                &type_bridge_orm::AnswerCancellation::default(),
+                type_bridge_orm::QueryExecutionDeadline::for_limits(limits),
+            )
+            .await
+        })
     }
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
 
-    #[test]
-    fn journal_control_queries_keep_released_asts() {
+    #[tokio::test]
+    async fn journal_owner_plan_preserves_released_values_and_escaping() {
         fn literal(value: &str) -> String {
             serde_json::to_string(value).unwrap()
         }
+        // A matched write answers its count from the server.
         fn baseline_insert_journal_owner_query(
             managed_database_name: &str,
             managed_scope_id: &ManagedScopeId,
         ) -> String {
             format!(
-                "insert $owner isa {JOURNAL_OWNER_ENTITY}, has {JOURNAL_OWNER_KEY} {}, has {JOURNAL_OWNER_MANAGED_DATABASE} {}, has {JOURNAL_OWNER_MANAGED_SCOPE} {};",
+                "insert $inserted0 isa {JOURNAL_OWNER_ENTITY}, has {JOURNAL_OWNER_KEY} {}, has {JOURNAL_OWNER_MANAGED_DATABASE} {}, has {JOURNAL_OWNER_MANAGED_SCOPE} {}; reduce $PlanCount = count;",
                 literal(JOURNAL_OWNER_SINGLETON_KEY),
                 literal(managed_database_name),
                 literal(managed_scope_id.as_str()),
@@ -3395,6 +3710,7 @@ pub(crate) mod tests {
             baseline_insert_journal_owner_query("managed\"database", &scope_id),
         )];
         for (new, old) in cases {
+            let (new, _) = super::lease_tests::lowered(false, &new).await;
             assert!(tql::equivalent(&new, &old).unwrap(), "{new} != {old}");
         }
     }
@@ -3426,6 +3742,7 @@ pub(crate) mod tests {
     }
 
     struct AdministrationBackend {
+        database: String,
         exists: Arc<AtomicBool>,
         schema: String,
         deletes: Arc<AtomicUsize>,
@@ -3445,15 +3762,15 @@ pub(crate) mod tests {
         }
 
         fn server_version(&self) -> Option<Version> {
-            Some(Version::new(3, 12, 3))
+            Some(Version::new(3, 16, 0))
         }
 
         fn close_connection(&self) -> Result<(), OrmError> {
             Ok(())
         }
 
-        fn database_exists(&self, _database: &str) -> BoxFuture<'_, Result<bool, OrmError>> {
-            let exists = self.exists.load(Ordering::SeqCst);
+        fn database_exists(&self, database: &str) -> BoxFuture<'_, Result<bool, OrmError>> {
+            let exists = database == self.database && self.exists.load(Ordering::SeqCst);
             Box::pin(async move { Ok(exists) })
         }
 
@@ -3481,8 +3798,10 @@ pub(crate) mod tests {
         schema: impl Into<String>,
         deletes: Arc<AtomicUsize>,
     ) -> Arc<Database> {
+        let name = name.into();
         Arc::new(Database::with_backend_authority(
             Box::new(AdministrationBackend {
+                database: name.clone(),
                 exists,
                 schema: schema.into(),
                 deletes,
@@ -3508,7 +3827,7 @@ pub(crate) mod tests {
         }
 
         fn server_version(&self) -> Option<Version> {
-            Some(Version::new(3, 12, 3))
+            Some(Version::new(3, 16, 0))
         }
 
         fn close_connection(&self) -> Result<(), OrmError> {
@@ -3552,7 +3871,7 @@ pub(crate) mod tests {
     fn supported_context(scope: ManagedScopeId) -> ManagedDeltaContext {
         ManagedDeltaContext::new(
             scope,
-            SemanticProfileId::new("typedb-3.12.1/v1").expect("supported profile"),
+            SemanticProfileId::new("typedb-3.13.6/v1").expect("supported profile"),
             CapabilitySet::new(),
         )
     }
@@ -3580,6 +3899,122 @@ pub(crate) mod tests {
         });
         DeclaredSchema::from_facts(FormatVersion::V1, CapabilitySet::new(), facts)
             .expect("declared fixture")
+    }
+
+    /// The ledger record the migration reference shows: `applied` for its
+    /// v1 manifest example at fence 1.
+    fn reference_applied_record() -> Vec<u8> {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let manifest = type_bridge_schema_migration::decode_verified_manifest(
+            &std::fs::read(root.join("tests/contracts/migration/manifest-v1.json")).unwrap(),
+            (
+                &declared(&[]),
+                &ManagedDeltaContext::new(
+                    ManagedScopeId::new("example-schema").unwrap(),
+                    SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
+                    type_bridge_schema_migration::migration_runtime_capability_vocabulary()
+                        .unwrap(),
+                ),
+            ),
+        )
+        .unwrap();
+        let lease = MigrationLease::new(
+            ExecutionScope::new(ManagedScopeId::new("example-schema").unwrap()),
+            LeaseHolderId::new("type-bridge-cli").unwrap(),
+            ExecutionFence::new(1).unwrap(),
+        );
+        encode_applied(&AppliedRecord::from_verified_manifest_contract(&lease, &manifest).unwrap())
+            .unwrap()
+    }
+
+    #[test]
+    fn the_referenced_ledger_record_is_re_derived() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let fixture =
+            std::fs::read(root.join("tests/contracts/migration/applied-record.json")).unwrap();
+        assert_eq!(fixture, reference_applied_record());
+        let inspected = inspect_ledger_record(&fixture, false, "example-schema").unwrap();
+        assert_eq!(inspected.migration_id.name().as_str(), "0001_person");
+    }
+
+    #[test]
+    #[ignore = "rewrites a committed fixture; run explicitly and review the diff"]
+    fn regenerate_the_referenced_ledger_record() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        std::fs::write(
+            root.join("tests/contracts/migration/applied-record.json"),
+            reference_applied_record(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn only_retired_pairs_of_absent_migrations_are_accepted_unmatched() {
+        let context = supported_context(ManagedScopeId::new("retired-scope").unwrap());
+        let manifest = verified_manifest_for_context(&context);
+        let scope = ExecutionScope::new(context.scope_id().clone());
+        let holder = LeaseHolderId::new("retired-test").unwrap();
+        let lease = |fence| {
+            MigrationLease::new(
+                scope.clone(),
+                holder.clone(),
+                ExecutionFence::new(fence).unwrap(),
+            )
+        };
+        let applied = encode_applied(
+            &AppliedRecord::from_verified_manifest_contract(&lease(1), &manifest).unwrap(),
+        )
+        .unwrap();
+        let rolled_back = encode_rolled_back(
+            &RolledBackRecord::from_verified_manifest_contract(&lease(2), &manifest).unwrap(),
+        )
+        .unwrap();
+        let inspect = |bytes: &[u8], rolled_back| {
+            inspect_ledger_record(bytes, rolled_back, "retired-scope").unwrap()
+        };
+        let row = |sequence, rolled_back, bytes: &[u8]| {
+            (
+                JournalSequence::new(sequence).unwrap(),
+                rolled_back,
+                inspect(bytes, rolled_back),
+            )
+        };
+        assert_eq!(
+            retire_pairs(vec![row(4, true, &rolled_back), row(3, false, &applied)]).unwrap(),
+            BTreeSet::from([manifest.id().clone()])
+        );
+        // Still applied, retired before it was applied, retired twice, or
+        // retired by a record that does not swap the endpoints: refused.
+        let mut unswapped = inspect(&rolled_back, true);
+        std::mem::swap(&mut unswapped.source, &mut unswapped.target);
+        for rows in [
+            vec![row(1, false, &applied)],
+            vec![row(1, true, &rolled_back), row(2, false, &applied)],
+            vec![
+                row(1, false, &applied),
+                row(2, true, &rolled_back),
+                row(3, true, &rolled_back),
+            ],
+            vec![
+                row(1, false, &applied),
+                (JournalSequence::new(2).unwrap(), true, unswapped),
+            ],
+        ] {
+            assert_eq!(
+                retire_pairs(rows).unwrap_err().code().as_str(),
+                "migration_typedb_record_identity_mismatch"
+            );
+        }
+        // Only a well-formed record of this scope and kind is read.
+        let mut spaced = applied.clone();
+        spaced.push(b' ');
+        for (bytes, rolled_back, scope) in [
+            (&applied, false, "other-scope"),
+            (&applied, true, "retired-scope"),
+            (&spaced, false, "retired-scope"),
+        ] {
+            assert!(inspect_ledger_record(bytes, rolled_back, scope).is_err());
+        }
     }
 
     fn verified_manifest_for_context(
@@ -3679,7 +4114,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             administrator.inner.journal_database.database_name(),
-            "managed__tbv2_journal"
+            "managed__tb_journal"
         );
         assert!(
             administrator
@@ -3727,6 +4162,185 @@ pub(crate) mod tests {
         );
         assert!(!journal_exists.load(Ordering::SeqCst));
         assert_eq!(deletes.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn pair_delete_preserves_old_journal_until_other_deletes_succeed() {
+        #[derive(Clone)]
+        struct DeleteBackend(Arc<std::sync::Mutex<DeleteState>>);
+        struct DeleteState {
+            names: BTreeSet<String>,
+            fail: Option<String>,
+            deleted: Vec<String>,
+        }
+        impl DriverBackend for DeleteBackend {
+            fn is_open(&self) -> bool {
+                true
+            }
+            fn server_version(&self) -> Option<Version> {
+                Some(Version::new(3, 16, 0))
+            }
+            fn database_exists(&self, name: &str) -> BoxFuture<'_, Result<bool, OrmError>> {
+                let exists = self.0.lock().unwrap().names.contains(name);
+                Box::pin(async move { Ok(exists) })
+            }
+            fn schema_text(&self, name: &str) -> BoxFuture<'_, Result<String, OrmError>> {
+                let schema = if name.ends_with("__tbv2_journal") {
+                    type_bridge_contract::reserved::IMPORT_LEGACY_JOURNAL_CONTROL_SCHEMA_TYPEQL
+                } else if name.ends_with("__tb_journal") {
+                    JOURNAL_CONTROL_SCHEMA_TYPEQL
+                } else {
+                    type_bridge_contract::reserved::IMPORT_LEGACY_MANAGED_FENCE_SCHEMA_TYPEQL
+                }
+                .to_owned();
+                Box::pin(async move { Ok(schema) })
+            }
+            fn delete_database(&self, name: &str) -> BoxFuture<'_, Result<(), OrmError>> {
+                let mut state = self.0.lock().unwrap();
+                let result = if state.fail.as_deref() == Some(name) {
+                    Err(OrmError::Connection("injected delete failure".into()))
+                } else {
+                    state.deleted.push(name.to_owned());
+                    state.names.remove(name);
+                    Ok(())
+                };
+                Box::pin(async move { result })
+            }
+            fn open_transaction(
+                &self,
+                _: &str,
+                _: TxType,
+            ) -> BoxFuture<'_, Result<Box<dyn TransactionOps>, OrmError>> {
+                let tx: Box<dyn TransactionOps> = Box::new(self.clone());
+                Box::pin(async move { Ok(tx) })
+            }
+        }
+        impl TransactionOps for DeleteBackend {
+            fn query(
+                &mut self,
+                query: &str,
+            ) -> BoxFuture<'_, Result<type_bridge_orm::session::backend::QueryResult, OrmError>>
+            {
+                let fields = if query.contains("journal-owner") {
+                    vec![
+                        ("key", "typebridge-journal-owner/v1"),
+                        ("database", "managed"),
+                        ("scope", "delete-scope"),
+                    ]
+                } else {
+                    vec![("scope", "delete-scope"), ("fence", "1"), ("next", "0")]
+                };
+                let row = fields.into_iter().enumerate().map(|(index,(key,value))| (format!("{key}{}",index+1), serde_json::json!({"kind":"value", "value":{"kind":"string", "value":value}}))).collect::<serde_json::Map<_,_>>();
+                Box::pin(async move {
+                    Ok(type_bridge_orm::session::backend::QueryResult::Rows(vec![
+                        serde_json::Value::Object(row),
+                    ]))
+                })
+            }
+            fn commit(&mut self) -> BoxFuture<'_, Result<(), OrmError>> {
+                panic!("read only")
+            }
+            fn rollback(&mut self) -> BoxFuture<'_, Result<(), OrmError>> {
+                panic!("read only")
+            }
+            fn close(&mut self) -> BoxFuture<'_, Result<(), OrmError>> {
+                Box::pin(async { Ok(()) })
+            }
+        }
+        for controlled in [false, true] {
+            for failure in ["managed__tb_journal", "managed"] {
+                let state = Arc::new(std::sync::Mutex::new(DeleteState {
+                    names: ["managed", "managed__tb_journal", "managed__tbv2_journal"]
+                        .into_iter()
+                        .map(str::to_owned)
+                        .collect(),
+                    fail: Some(failure.to_owned()),
+                    deleted: vec![],
+                }));
+                let managed = Arc::new(Database::with_backend(
+                    Box::new(DeleteBackend(Arc::clone(&state))),
+                    "managed",
+                ));
+                let journal = Arc::new(managed.derived_journal_database());
+                let admin = ManagedDatabasePairAdministrator::new(
+                    managed,
+                    journal,
+                    ManagedScopeId::new("delete-scope").unwrap(),
+                )
+                .unwrap();
+                let plan = admin.plan_delete().await.unwrap();
+                let result = if controlled {
+                    plan.execute_controlled(&MigrationExecutionControl::default())
+                        .await
+                } else {
+                    plan.execute().await
+                };
+                assert!(result.is_err());
+                assert!(
+                    state
+                        .lock()
+                        .unwrap()
+                        .names
+                        .contains("managed__tbv2_journal")
+                );
+                state.lock().unwrap().fail = None;
+                let plan = admin
+                    .plan_delete()
+                    .await
+                    .expect("failed deletion must remain retryable");
+                if controlled {
+                    plan.execute_controlled(&MigrationExecutionControl::default())
+                        .await
+                        .unwrap();
+                } else {
+                    plan.execute().await.unwrap();
+                }
+                let state = state.lock().unwrap();
+                assert!(state.names.is_empty());
+                assert_eq!(state.deleted.last().unwrap(), "managed__tbv2_journal");
+            }
+        }
+
+        for controlled in [false, true] {
+            let state = Arc::new(std::sync::Mutex::new(DeleteState {
+                names: ["managed", "managed__tb_journal"]
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect(),
+                fail: Some("managed".to_owned()),
+                deleted: vec![],
+            }));
+            let managed = Arc::new(Database::with_backend(
+                Box::new(DeleteBackend(Arc::clone(&state))),
+                "managed",
+            ));
+            let admin = ManagedDatabasePairAdministrator::new(
+                Arc::clone(&managed),
+                Arc::new(managed.derived_journal_database()),
+                ManagedScopeId::new("delete-scope").unwrap(),
+            )
+            .unwrap();
+            let plan = admin.plan_delete().await.unwrap();
+            let result = if controlled {
+                plan.execute_controlled(&MigrationExecutionControl::default())
+                    .await
+            } else {
+                plan.execute().await
+            };
+            assert!(result.is_err());
+            let error = admin.inspect().await.unwrap_err();
+            assert_eq!(
+                error.code().as_str(),
+                "migration_typedb_managed_pair_incomplete"
+            );
+            assert!(error.message().contains("bare Database.delete_database()"));
+            state.lock().unwrap().fail = None;
+            managed.delete_database().await.unwrap();
+            assert_eq!(
+                admin.inspect().await.unwrap(),
+                ManagedDatabasePairState::Absent
+            );
+        }
     }
 
     #[tokio::test]
@@ -3862,7 +4476,7 @@ pub(crate) mod tests {
             Some(authority_a),
         );
         let binding_a = TypeDbExecutionBinding::new(managed_a, journal_a, context.clone())
-            .expect("first exact 3.12.3 pair");
+            .expect("first exact 3.16.0 pair");
 
         let authority_b = DatabaseConnectionAuthority::isolated();
         let managed_b = no_io_database(
@@ -3876,7 +4490,7 @@ pub(crate) mod tests {
             Some(authority_b),
         );
         let binding_b = TypeDbExecutionBinding::new(managed_b, journal_b, context.clone())
-            .expect("second exact 3.12.3 pair");
+            .expect("second exact 3.16.0 pair");
 
         let catalog_a =
             VerifiedMigrationCatalog::new(std::iter::empty::<&VerifiedSchemaMigrationManifest>())
@@ -3886,7 +4500,7 @@ pub(crate) mod tests {
                 .expect("empty catalog");
         let store_a = TypeDbMigrationStore::new(&binding_a, catalog_a).expect("first store");
         let store_b = TypeDbMigrationStore::new(&binding_b, catalog_b).expect("second store");
-        let provider_a = TypeDbMigrationProvider::new(&binding_a).expect("first provider");
+        let provider_a = TypeDbMigrationProvider::new(&binding_a, &[]).expect("first provider");
 
         let scope = ExecutionScope::new(scope_id);
         let holder = LeaseHolderId::new("same-holder").expect("holder");
@@ -3938,7 +4552,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn catalog_from_3_11_cannot_be_relabelled_with_a_3_12_execution_context() {
+    fn catalog_from_3_12_cannot_be_relabelled_with_a_3_13_execution_context() {
         let calls = Arc::new(AtomicUsize::new(0));
         let authority = DatabaseConnectionAuthority::isolated();
         let managed = no_io_database(
@@ -3954,7 +4568,7 @@ pub(crate) mod tests {
         let scope = ManagedScopeId::new("profile-relabel-scope").expect("scope");
         let legacy_context = ManagedDeltaContext::new(
             scope.clone(),
-            SemanticProfileId::new("typedb-3.11.5/v1").expect("legacy profile"),
+            SemanticProfileId::new("typedb-3.12.1/v1").expect("retired profile"),
             CapabilitySet::new(),
         );
         let manifest = verified_manifest_for_context(&legacy_context);
@@ -3965,7 +4579,7 @@ pub(crate) mod tests {
             .expect("the exact supported pair must bind without backend I/O");
         let error = TypeDbMigrationStore::new(&binding, catalog)
             .err()
-            .expect("a 3.11 catalog cannot be relabelled as a 3.12 execution catalog");
+            .expect("a 3.12 catalog cannot be relabelled as a 3.13 execution catalog");
         assert_eq!(
             error.code().as_str(),
             "migration_typedb_manifest_semantic_profile_mismatch"
@@ -4190,7 +4804,7 @@ pub(crate) mod tests {
         );
 
         let partial = journal_schema_state(
-            "define attribute typebridge-internal-v2-control-scope, value string;",
+            "define attribute typebridge-internal-control-scope, value string;",
         )
         .expect_err("partial reserved schema must fail closed");
         assert_eq!(
@@ -4201,21 +4815,21 @@ pub(crate) mod tests {
 
     #[test]
     fn journal_schema_contract_rejects_every_lossy_compatibility_construct() {
-        let payload_ownership = "owns typebridge-internal-v2-record-payload @card(1..1),";
+        let payload_ownership = "owns typebridge-internal-record-payload @card(1..1),";
         for (case, replacement, expected_code) in [
             (
                 "ordered distinct ownership",
-                "owns typebridge-internal-v2-record-payload[] @card(1..1) @distinct,",
+                "owns typebridge-internal-record-payload[] @card(1..1) @distinct,",
                 "migration_typedb_control_schema_mismatch",
             ),
             (
                 "cascade ownership",
-                "owns typebridge-internal-v2-record-payload @card(1..1) @cascade,",
+                "owns typebridge-internal-record-payload @card(1..1) @cascade,",
                 "migration_typedb_export_invalid",
             ),
             (
                 "subkey ownership",
-                "owns typebridge-internal-v2-record-payload @card(1..1) @subkey(journal),",
+                "owns typebridge-internal-record-payload @card(1..1) @subkey(journal),",
                 "migration_typedb_export_invalid",
             ),
         ] {
@@ -4239,10 +4853,11 @@ pub(crate) mod tests {
         }
     }
 
-    #[test]
-    fn journal_owner_insert_is_literal_escaped_and_binds_both_identities() {
+    #[tokio::test]
+    async fn journal_owner_insert_is_literal_escaped_and_binds_both_identities() {
         let scope = ManagedScopeId::new("scope\"with-quote").unwrap();
-        let query = insert_journal_owner_query("managed\"database", &scope).unwrap();
+        let plan = insert_journal_owner_query("managed\"database", &scope).unwrap();
+        let (query, _) = super::lease_tests::lowered(false, &plan).await;
         assert!(query.contains(JOURNAL_OWNER_SINGLETON_KEY));
         assert!(query.contains("managed\\\"database"));
         assert!(query.contains("scope\\\"with-quote"));
@@ -4317,9 +4932,17 @@ pub(crate) mod tests {
             "digest": payload_digest(payload),
             "sequence": "1",
         });
-        let parsed = parse_stored_row(row).expect("backfill journal row parses");
-        assert_eq!(parsed.kind, BACKFILL_EVENT_RECORD_KIND);
+        let parsed = parse_stored_row(row.clone()).expect("backfill journal row parses");
         assert_eq!(parsed.payload, payload);
+        let mut unknown_kind = row;
+        unknown_kind["kind"] = serde_json::json!("unknown-record-kind");
+        let Err(error) = parse_stored_row(unknown_kind) else {
+            panic!("unknown journal kind must be refused")
+        };
+        assert_eq!(
+            error.code().as_str(),
+            "migration_typedb_record_kind_unknown"
+        );
     }
 }
 
@@ -4377,8 +5000,17 @@ mod lease_tests {
         fn answer(&self, typeql: &str, rows: Option<GivenRowsSpec>) -> QueryResult {
             let mut script = self.0.lock().unwrap();
             script.statements.push((typeql.to_owned(), rows));
-            if typeql.contains("fetch") {
-                QueryResult::Documents(vec![serde_json::json!({"exists": true}); script.settled])
+            if typeql.ends_with("select $root0;") {
+                QueryResult::Rows(vec![
+                    serde_json::json!({"root0":{"kind":"thing", "iid":"0x01", "type_id":{"kind":"entity", "label":CONTROL_ENTITY}}});
+                    script.settled
+                ])
+            } else if typeql.contains("$PlanCount = count") {
+                // A matched write answers its count as one reduced row.
+                QueryResult::Rows(vec![serde_json::json!({"PlanCount": {
+                    "kind": "value",
+                    "value": {"kind": "long", "value": script.matched.to_string()},
+                }})])
             } else {
                 QueryResult::Rows(vec![serde_json::json!({}); script.matched])
             }
@@ -4400,7 +5032,7 @@ mod lease_tests {
         }
 
         fn server_version(&self) -> Option<Version> {
-            Some(Version::new(3, 13, 6))
+            Some(Version::new(3, 16, 0))
         }
 
         fn supports_given_rows(&self) -> bool {
@@ -4468,9 +5100,9 @@ mod lease_tests {
         );
     }
 
-    /// `$control has <attribute> $<var>; $<var> isa! <attribute>; $<var> == <value>;`
+    /// `$control has <attribute> $<var>; $<var> == <value>;`
     fn condition(attribute: &str, var: &str, value: &str) -> String {
-        format!("$control has {attribute} ${var}; ${var} isa! {attribute}; ${var} == {value};")
+        format!("$control has {attribute} ${var}; ${var} == {value};")
     }
 
     struct Fixture {
@@ -4495,9 +5127,10 @@ mod lease_tests {
         }
     }
 
-    async fn lowered(given: bool, plan: &QueryPlanV3) -> (String, Option<GivenRowsSpec>) {
+    pub(super) async fn lowered(given: bool, plan: &QueryPlan) -> (String, Option<GivenRowsSpec>) {
         let script = Scripted::new(given, 1, Commit::Ok, 0);
-        commit_lease_plan(&script.database(), plan, "unused")
+        let settled = data_plan::read(CONTROL_ENTITY, &[], &[]).unwrap();
+        commit_lease_plan(&script.database(), plan, &settled)
             .await
             .unwrap();
         let mut statements = script.statements();
@@ -4534,7 +5167,7 @@ mod lease_tests {
             &format!(
                 "given $expected_scope: string, $expected_fence: string, $expected_sequence: string, $next_fence: string, $holder_id: string; \
                  match {control} {} {} {} \
-                 update $control has {LEASE_FENCE} == $next_fence; $control has {LEASE_HOLDER} == $holder_id; $control has {LEASE_STATE} \"held\";",
+                 update $control has {LEASE_FENCE} == $next_fence; $control has {LEASE_HOLDER} == $holder_id; $control has {LEASE_STATE} \"held\"; reduce $PlanCount = count;",
                 condition(CONTROL_SCOPE, "scope", "$expected_scope"),
                 condition(LEASE_FENCE, "fence", "$expected_fence"),
                 condition(NEXT_SEQUENCE, "sequence", "$expected_sequence"),
@@ -4566,7 +5199,7 @@ mod lease_tests {
                  match {control} {} {} {} {} \
                  update $control has {LEASE_STATE} \"free\"; \
                  match try {{ $control has {LEASE_HOLDER} $PlanHas2x0; $PlanHas2x0 isa! {LEASE_HOLDER}; }}; \
-                 delete try {{ has $PlanHas2x0 of $control; }};",
+                 delete if {{ isset $PlanHas2x0; }} then {{ has $PlanHas2x0 of $control; }}; reduce $PlanCount = count;",
                 condition(CONTROL_SCOPE, "scope", "$expected_scope"),
                 condition(LEASE_HOLDER, "holder", "$expected_holder"),
                 condition(LEASE_FENCE, "fence", "$expected_fence"),
@@ -4584,7 +5217,7 @@ mod lease_tests {
             &format!(
                 "given $scope_id: string, $holder_id: string, $fence: string; \
                  insert $control isa {CONTROL_ENTITY}, has {CONTROL_SCOPE} == $scope_id, has {LEASE_HOLDER} == $holder_id, \
-                 has {LEASE_FENCE} == $fence, has {LEASE_STATE} \"held\", has {NEXT_SEQUENCE} \"0\";"
+                 has {LEASE_FENCE} == $fence, has {LEASE_STATE} \"held\", has {NEXT_SEQUENCE} \"0\"; reduce $PlanCount = count;"
             ),
         );
         assert_eq!(
@@ -4613,7 +5246,7 @@ mod lease_tests {
             &takeover,
             &format!(
                 "match $control isa! {CONTROL_ENTITY}; {} {} \
-                 update $control has {LEASE_FENCE} \"8\"; $control has {LEASE_HOLDER} \"holder-a\"; $control has {LEASE_STATE} \"held\";",
+                 update $control has {LEASE_FENCE} \"8\"; $control has {LEASE_HOLDER} \"holder-a\"; $control has {LEASE_STATE} \"held\"; reduce $PlanCount = count;",
                 condition(CONTROL_SCOPE, "scope", "\"lease-scope\""),
                 condition(LEASE_FENCE, "fence", "\"7\""),
             ),
@@ -4631,11 +5264,11 @@ mod lease_tests {
         let fixture = Fixture::new();
         let plans = LeasePlans::journal(&profile()).unwrap();
         let plan = plans.take_over(fixture.row(), 7, Some(9), true).unwrap();
-        let settled = "match $control isa! control; fetch { \"exists\": true };";
+        let settled = data_plan::read(CONTROL_ENTITY, &[], &[]).unwrap();
 
         let lost = Scripted::new(true, 0, Commit::Ok, 0);
         assert!(matches!(
-            commit_lease_plan(&lost.database(), &plan, settled)
+            commit_lease_plan(&lost.database(), &plan, &settled)
                 .await
                 .unwrap(),
             LeaseWrite::Lost
@@ -4643,7 +5276,7 @@ mod lease_tests {
 
         // A rejected commit is definite: no reconciling read.
         let conflict = Scripted::new(true, 1, Commit::Conflict, 1);
-        let error = commit_lease_plan(&conflict.database(), &plan, settled)
+        let error = commit_lease_plan(&conflict.database(), &plan, &settled)
             .await
             .err()
             .expect("conflict fails");
@@ -4653,14 +5286,15 @@ mod lease_tests {
         // An unknown outcome is applied only when a fresh read proves it.
         let applied = Scripted::new(true, 1, Commit::Unknown, 1);
         assert!(matches!(
-            commit_lease_plan(&applied.database(), &plan, settled)
+            commit_lease_plan(&applied.database(), &plan, &settled)
                 .await
                 .unwrap(),
             LeaseWrite::Applied
         ));
-        assert_eq!(applied.statements()[1].0, settled);
+        assert!(applied.statements()[1].0.contains(CONTROL_ENTITY));
+        assert!(applied.statements()[1].0.ends_with("select $root0;"));
         let unknown = Scripted::new(true, 1, Commit::Unknown, 0);
-        let error = commit_lease_plan(&unknown.database(), &plan, settled)
+        let error = commit_lease_plan(&unknown.database(), &plan, &settled)
             .await
             .err()
             .expect("unproven outcome stays uncertain");

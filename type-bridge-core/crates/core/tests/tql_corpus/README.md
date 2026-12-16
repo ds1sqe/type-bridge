@@ -36,6 +36,6 @@ regression reparse the output and verify the same literal value and zone.
 User input values should use `given` rows.
 
 The `live/` corpus is a representative executable schema and nine pipeline
-stages, verified through the real runtime on TypeDB 3.13.6. The top-level
+stages, verified through the real runtime on TypeDB 3.16. The top-level
 grammar fixtures also include syntactic forms requiring their own schema,
 functions or input bindings; they are parser/AST coverage fixtures.

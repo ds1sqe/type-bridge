@@ -54,7 +54,7 @@ fn projected(
     let declared = normalize_documents(&documents).unwrap();
     let resolved = resolve(
         &declared,
-        &SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
     )
     .unwrap();
     let projection = project(
@@ -69,6 +69,7 @@ fn projected(
 }
 
 fn compound_projection(
+    identifier_field: &str,
     resources: &[CodeResourceDigest],
     semantic_fingerprint: SemanticSchemaFingerprint,
 ) -> RuntimeProjection {
@@ -159,7 +160,7 @@ fn compound_projection(
                 FieldTokenProjection::new(
                     owns_identifier.clone(),
                     owns_identifier.clone(),
-                    TargetIdentifier::python("identifier").unwrap(),
+                    TargetIdentifier::python(identifier_field).unwrap(),
                     one,
                     true,
                     false,
@@ -438,10 +439,35 @@ fn rebuild(
 }
 
 #[test]
+fn reserved_model_member_names_are_escaped_and_reported() {
+    // iid is a TypeQL keyword. Use a legal schema label with an explicit
+    // projected field name to exercise that Python collision.
+    let emitter = PythonEmitter::new();
+    let authority = support::authority(COMPOUND_AUTHORITY_SOURCE);
+    for field in ["iid", "where", "reachable"] {
+        let projection = compound_projection(
+            field,
+            &emitter.code_resources().unwrap(),
+            authority.resolved_schema().semantic_fingerprint().clone(),
+        );
+        let escaped = format!("{field}_");
+        assert!(
+            emitter
+                .model_member_escapes(&projection)
+                .iter()
+                .any(|notice| notice.owner == "models.Person"
+                    && notice.label == "identifier"
+                    && notice.projected == escaped)
+        );
+    }
+}
+
+#[test]
 fn emits_exact_deterministic_compound_package_with_migration_resource() {
     let emitter = PythonEmitter::new();
     let authority = support::authority(COMPOUND_AUTHORITY_SOURCE);
     let projection = compound_projection(
+        "identifier",
         &emitter.code_resources().unwrap(),
         authority.resolved_schema().semantic_fingerprint().clone(),
     );
@@ -454,6 +480,10 @@ fn emits_exact_deterministic_compound_package_with_migration_resource() {
             "__init__.py",
             "__init__.pyi",
             "_authority.py",
+            "_binding_types.pyi",
+            "_legacy/__init__.py",
+            "_legacy/__init__.pyi",
+            "_legacy/_adapters.py",
             "_models.py",
             "_models.pyi",
             "_query.py",
@@ -461,8 +491,16 @@ fn emits_exact_deterministic_compound_package_with_migration_resource() {
             "_runtime.py",
             "_runtime.pyi",
             "_schema.py",
+            "models/__init__.py",
+            "models/__init__.pyi",
+            "models/_attributes_0.py",
+            "models/_attributes_0.pyi",
+            "models/_models_0.py",
+            "models/_models_0.pyi",
             "py.typed",
+            "typebridge/authority.json",
             "typebridge/migration-history.json",
+            "typebridge/runtime-projection.json",
         ]
     );
     let source = std::str::from_utf8(first.get("_models.py").unwrap()).unwrap();
@@ -479,6 +517,29 @@ fn emits_exact_deterministic_compound_package_with_migration_resource() {
                 .find("# Projection-owned dependency-first SCC link phase.")
                 .unwrap()
     );
+    // Unordered snapshots also retain native proofs through weak references.
+    for (declaration, slots) in [
+        ("Person(_Entity)", "(\"__weakref__\",)"),
+        ("PersonRef(_Reference)", "(\"__weakref__\",)"),
+        ("Membership(_Relation)", "(\"__weakref__\",)"),
+        ("MembershipRef(_Reference)", "(\"__weakref__\",)"),
+        ("Employment(Membership)", "()"),
+        ("EmploymentRef(MembershipRef)", "()"),
+    ] {
+        let body = source
+            .split_once(&format!("class {declaration}:\n"))
+            .unwrap()
+            .1;
+        let actual = body
+            .lines()
+            .find(|line| line.contains("__slots__ ="))
+            .unwrap();
+        assert_eq!(
+            actual.trim(),
+            format!("__slots__ = {slots}"),
+            "{declaration}"
+        );
+    }
     assert!(source.contains("class PlayerStats(_StructValue):"));
     assert!(
         source
@@ -505,9 +566,11 @@ fn emits_exact_deterministic_compound_package_with_migration_resource() {
     );
     assert!(schema.contains("SEMANTIC_SCHEMA_FINGERPRINT_JSON"));
     assert!(schema.contains("PROJECTION_FINGERPRINT_JSON"));
-    assert!(schema.contains("PLAYING_FACTS = _MappingProxyType({"));
+    assert!(schema.contains(
+        "PLAYING_FACTS: Final[_Mapping[str, _Mapping[str, object]]] = _MappingProxyType({"
+    ));
     let authority_source = std::str::from_utf8(first.get("_authority.py").unwrap()).unwrap();
-    assert!(authority_source.contains("typebridge.schema-authority/v1"));
+    assert!(authority_source.contains("authority.json"));
     assert!(authority_source.contains("SCHEMA_AUTHORITY_BYTES"));
     assert!(!authority_source.contains("DECLARED_SCHEMA_BYTES"));
     assert!(!authority_source.contains("MANAGED_SCOPE_ID"));
@@ -542,6 +605,26 @@ entities:
     assert!(source.contains(&format!("class Person(Actor):\n    {documentation}")));
     assert!(source.contains(&format!("class PersonRef(ActorRef):\n    {documentation}")));
     assert!(stub.contains(&format!("class Person(Actor):\n    {documentation}")));
+    for (declaration, slots) in [
+        ("Actor(_Entity)", "(\"__weakref__\",)"),
+        ("ActorRef(_Reference)", "(\"__weakref__\",)"),
+        ("Person(Actor)", "()"),
+        ("PersonRef(ActorRef)", "()"),
+    ] {
+        let body = source
+            .split_once(&format!("class {declaration}:\n"))
+            .unwrap()
+            .1;
+        let actual = body
+            .lines()
+            .find(|line| line.contains("__slots__ ="))
+            .unwrap();
+        assert_eq!(
+            actual.trim(),
+            format!("__slots__ = {slots}"),
+            "{declaration}"
+        );
+    }
 }
 
 #[test]
@@ -560,6 +643,7 @@ fn rejects_mutated_resource_evidence() {
     resources.sort_by(|left, right| left.id().cmp(right.id()));
     let authority = support::authority(COMPOUND_AUTHORITY_SOURCE);
     let projection = compound_projection(
+        "identifier",
         &resources,
         authority.resolved_schema().semantic_fingerprint().clone(),
     );
@@ -579,32 +663,35 @@ fn rejects_public_name_collisions_and_missing_parents() {
     let resources = emitter.code_resources().unwrap();
     let authority = support::authority(COMPOUND_AUTHORITY_SOURCE);
     let projection = compound_projection(
+        "identifier",
         &resources,
         authority.resolved_schema().semantic_fingerprint().clone(),
     );
     let employment_id = TypeId::new(TypeKind::Relation, "employment").unwrap();
     let employment = &projection.models()[&employment_id];
-    let collision = ModelProjection::new(
-        employment.id().clone(),
-        TargetIdentifier::python("Membership").unwrap(),
-        employment.declaration().clone(),
-        employment.create().clone(),
-        employment.complete_read().clone(),
-        employment.reference_read().clone(),
-        employment.query_tokens().clone(),
-    )
-    .unwrap();
-    let mut models = projection.models().clone();
-    models.insert(employment_id.clone(), collision);
-    let collision_projection = rebuild(&projection, models, &resources);
-    assert_eq!(
-        emitter
-            .emit(&collision_projection, &authority)
-            .unwrap_err()
-            .code()
-            .as_str(),
-        "python_emitter_name_collision"
-    );
+    for name in ["Membership", "WriteResult"] {
+        let collision = ModelProjection::new(
+            employment.id().clone(),
+            TargetIdentifier::python(name).unwrap(),
+            employment.declaration().clone(),
+            employment.create().clone(),
+            employment.complete_read().clone(),
+            employment.reference_read().clone(),
+            employment.query_tokens().clone(),
+        )
+        .unwrap();
+        let mut models = projection.models().clone();
+        models.insert(employment_id.clone(), collision);
+        let collision_projection = rebuild(&projection, models, &resources);
+        assert_eq!(
+            emitter
+                .emit(&collision_projection, &authority)
+                .unwrap_err()
+                .code()
+                .as_str(),
+            "python_emitter_name_collision"
+        );
+    }
 
     let ghost = TypeId::new(TypeKind::Relation, "ghost").unwrap();
     let declaration = DeclarationProjection::new(
@@ -661,4 +748,187 @@ fn fixed_resources_are_distinct_and_content_addressed() {
             assert_ne!(left.content_fingerprint(), right.content_fingerprint());
         }
     }
+}
+
+#[test]
+fn scalar_authoring_factories_omit_many_valued_ownerships() {
+    let emitter = PythonEmitter::new();
+    let source = include_str!("acceptance/schema-plan-idioms.yaml");
+    let (projection, authority) = projected(source, &emitter.code_resources().unwrap());
+    let package = emitter.emit(&projection, &authority).unwrap();
+    let stub = std::str::from_utf8(package.get("_models.pyi").unwrap()).unwrap();
+    let item = stub
+        .split("class Item(")
+        .nth(1)
+        .unwrap()
+        .split("class ItemHandle")
+        .next()
+        .unwrap();
+    assert!(item.contains("def insert("));
+    let many = stub
+        .split("class Many(")
+        .nth(1)
+        .unwrap()
+        .split("class ManyHandle")
+        .next()
+        .unwrap();
+    assert!(!many.contains("def insert("));
+    let handle = stub
+        .split("class ManyHandle(")
+        .nth(1)
+        .unwrap()
+        .split("\nclass ")
+        .next()
+        .unwrap();
+    assert!(handle.contains("def tags("));
+    assert!(!handle.contains("def set("));
+    let inherited = stub
+        .split("class ManyItem(")
+        .nth(1)
+        .unwrap()
+        .split("class ManyItemHandle")
+        .next()
+        .unwrap();
+    assert!(inherited.contains("insert: None = None"));
+}
+
+#[test]
+fn refuses_a_role_without_admitted_players() {
+    let source =
+        "format: typebridge.schema/v2\nrelations:\n  gathering:\n    relates: [participant]\n";
+    let emitter = PythonEmitter::new();
+    let (projection, authority) = projected(source, &emitter.code_resources().unwrap());
+    let error = emitter.emit(&projection, &authority).unwrap_err();
+    assert_eq!(error.code().as_str(), "python_emitter_facet_mismatch");
+    assert!(
+        error
+            .message()
+            .contains("gathering:participant has no admitted player types")
+    );
+}
+
+#[test]
+fn refuses_abstract_attribute_ownership_with_a_source_diagnostic() {
+    support::assert_abstract_attribute_ownership_refused(
+        type_bridge_contract::projection::BindingTarget::Python,
+    );
+}
+
+#[test]
+fn every_public_binding_attribute_is_a_reserved_member_name() {
+    use type_bridge_contract::projection::PYTHON_MODEL_RESERVED_NAMES;
+
+    // Generated binding classes add one property per field and role; a member
+    // sharing a public binding attribute's name would shadow that attribute.
+    let mut public = BTreeSet::new();
+    for (source, classes) in [
+        (
+            include_str!("../src/python/query.py"),
+            &["_Frozen", "BoundVar", "SubtypeBoundVar"][..],
+        ),
+        (
+            include_str!("../src/python/query.pyi"),
+            &["Selection", "_MatchBinding", "BoundVar", "SubtypeBoundVar"][..],
+        ),
+    ] {
+        for class in classes {
+            let body = source
+                .split(&format!("\nclass {class}"))
+                .nth(1)
+                .unwrap_or_else(|| panic!("class {class} is missing"));
+            let body = body.split("\nclass ").next().unwrap();
+            let body = body.split("\ndef ").next().unwrap();
+            for line in body.lines() {
+                let Some(rest) = line.strip_prefix("    def ") else {
+                    continue;
+                };
+                let name: String = rest
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                    .collect();
+                if !name.starts_with('_') {
+                    public.insert(name);
+                }
+            }
+        }
+    }
+    assert!(public.contains("is_collection") && public.contains("model"));
+    let missing: Vec<_> = public
+        .iter()
+        .filter(|name| !PYTHON_MODEL_RESERVED_NAMES.contains(&name.as_str()))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "unreserved binding attributes: {missing:?}"
+    );
+}
+
+const REDUCER_NAMED_FUNCTIONS: &str = r#"format: typebridge.schema/v2
+attributes:
+  score: { value: integer }
+entities:
+  person:
+    owns:
+      score: { card: 1 }
+functions:
+  count:
+    parameters: []
+    returns: { scalar: integer }
+    body:
+      typeql: |-
+        match
+          $p isa person;
+        reduce $n = count;
+        return first $n;
+  mean:
+    parameters: []
+    returns: { scalar: integer }
+    body:
+      typeql: |-
+        match
+          $p isa person;
+        reduce $n = count;
+        return first $n;
+  sum:
+    parameters: []
+    returns: { scalar: integer }
+    body:
+      typeql: |-
+        match
+          $p isa person;
+        reduce $n = count;
+        return first $n;
+"#;
+
+#[test]
+fn schema_functions_named_like_public_reducers_are_escaped() {
+    let emitter = PythonEmitter::new();
+    let resources = emitter.code_resources().unwrap();
+    let (projection, authority) = projected(REDUCER_NAMED_FUNCTIONS, &resources);
+    let names = projection
+        .functions()
+        .iter()
+        .map(|(id, function)| {
+            (
+                id.label().as_str().to_owned(),
+                function.target_name().as_str().to_owned(),
+            )
+        })
+        .collect::<Vec<_>>();
+    // `sum` is not a Python public name (the reducer is `sum_`).
+    assert_eq!(
+        names,
+        [("count", "count_"), ("mean", "mean_"), ("sum", "sum")]
+            .map(|(label, name)| (label.to_owned(), name.to_owned()))
+    );
+    let package = emitter.emit(&projection, &authority).unwrap();
+    let root = std::str::from_utf8(&package.files()["__init__.pyi"]).unwrap();
+    assert!(root.contains("from .models import functions as functions"));
+    let functions = std::str::from_utf8(&package.files()["models/functions.pyi"]).unwrap();
+    assert!(functions.contains("def count_(") && functions.contains("def mean_("));
+    let legacy = std::str::from_utf8(&package.files()["_legacy/__init__.py"]).unwrap();
+    assert!(
+        legacy.contains("count_") && legacy.contains("mean_"),
+        "{legacy}"
+    );
 }

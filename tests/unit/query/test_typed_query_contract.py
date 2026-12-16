@@ -112,10 +112,13 @@ def test_semantic_corpus_covers_the_normative_vocabulary() -> None:
     assert all(case["expected"]["zero_data_statements"] for case in construction_errors)
 
     capability = next(case for case in cases if case["id"] == "preflight.missing-capability")
-    stale = next(case for case in cases if case["id"] == "preflight.stale-schema")
-    for case in (capability, stale):
-        assert not case["expected"]["zero_executor_invocations"]
-        assert case["expected"]["zero_data_statements"]
+    assert not capability["expected"]["zero_executor_invocations"]
+    assert capability["expected"]["zero_data_statements"]
+    # No pre-flight schema check: a changed schema fails at the provider.
+    stale = next(case for case in cases if case["id"] == "execution.stale-schema")
+    assert not stale["expected"]["zero_executor_invocations"]
+    assert not stale["expected"]["zero_data_statements"]
+    assert not stale["expected"]["partial_result"]
 
 
 def test_error_cases_pin_real_boundary_and_canonical_codes() -> None:
@@ -129,7 +132,6 @@ def test_error_cases_pin_real_boundary_and_canonical_codes() -> None:
     assert actual == {
         "selection.duplicate-handle": ("invalid_plan", "duplicate_selection"),
         "selection.seventeen-slot-rejection": ("invalid_plan", "selection_cap_exceeded"),
-        "topology.disconnected": ("invalid_plan", "disconnected_plan"),
         "boolean.or-definite-binding": ("invalid_plan", "partial_or_binding"),
         "boolean.not-unattached-reference": ("invalid_plan", "unattached_binding"),
         "references.cross-owner-field": ("invalid_plan", "cross_owner_field"),
@@ -145,13 +147,8 @@ def test_error_cases_pin_real_boundary_and_canonical_codes() -> None:
         "aggregate.seventeen-terms": ("invalid_plan", "reducer_cap_exceeded"),
         "aggregate.seventeen-group-keys": ("invalid_plan", "field_group_tuple_cap_exceeded"),
         "reachability.reversed-bounds": ("invalid_plan", "reachable_bounds"),
-        "reachability.depth-ceiling": ("invalid_plan", "reachable_depth_limit"),
+        "reachability.depth-ceiling": ("resource_limit", "reachable_depth_limit"),
         "order.non-scalar-field": ("invalid_plan", "non_scalar_order_field"),
-        "order.missing-stable-root-key": ("invalid_plan", "missing_stable_unique_key"),
-        "order.missing-stable-collection-key": (
-            "invalid_plan",
-            "missing_stable_unique_key",
-        ),
         "cardinality.one-zero": ("cardinality", "no_result"),
         "cardinality.one-many": ("cardinality", "not_unique"),
         "transaction.non-read-context": (
@@ -162,7 +159,7 @@ def test_error_cases_pin_real_boundary_and_canonical_codes() -> None:
             "unsupported_capability",
             "missing_provider_capability",
         ),
-        "preflight.stale-schema": ("stale_schema", "stale_schema"),
+        "execution.stale-schema": ("stale_schema", "stale_schema"),
         "execution.resource-limit": ("resource_limit", "collected_concept_limit"),
         "execution.provider-failure": ("provider", "provider_statement_failed"),
         "execution.result-decode": ("result_decode", "result_shape_mismatch"),
@@ -270,6 +267,20 @@ def test_generated_operation_projection_is_derived_from_the_identity_manifest() 
     }
 
 
+def test_keyless_order_cases_use_iid_fallback() -> None:
+    cases = {case["id"]: case for case in _load(CORPUS_PATH)["cases"]}
+    for case_id, identity in (
+        ("order.iid-root-fallback", "root"),
+        ("order.iid-collection-fallback", "concept"),
+    ):
+        expected = cases[case_id]["expected"]
+        assert expected["outcome"] == "success"
+        assert expected["identity_basis"] == identity
+        assert not expected["zero_executor_invocations"]
+        assert not expected["zero_data_statements"]
+        assert expected["error_code"] is None
+
+
 def test_contract_document_pins_required_sections_and_implemented_import_status() -> None:
     contract = CONTRACT_PATH.read_text(encoding="utf-8")
     required_headings = {
@@ -289,8 +300,9 @@ def test_contract_document_pins_required_sections_and_implemented_import_status(
     }
 
     assert required_headings <= set(contract.splitlines())
-    assert "emitted together inside each generated Python or TypeScript package" in contract
-    assert "from your_generated_package import Query, QuerySession" in contract
+    assert "emitted together inside each" in contract
+    assert "generated TypeScript packages emit no `Query`, `QuerySession`" in contract
+    assert "import Query, QuerySession" not in contract
     assert 'from "./your-generated-package/index.js"' in contract
     assert "@type-bridge/node/typed" not in contract
     assert "from type_bridge.typed import" not in contract
@@ -299,3 +311,17 @@ def test_contract_document_pins_required_sections_and_implemented_import_status(
     assert "A seventeenth" in contract
     assert "no SQL wildcard meaning" in contract
     assert "does not accept handwritten descriptors" in contract
+
+
+def test_complex_fixture_surface_table_matches_canonical_string_operators() -> None:
+    readme = (ROOT / "tests/live/query_complex/README.md").read_text()
+    rows = {
+        parts[0]: parts
+        for line in readme.splitlines()
+        if line.startswith("| ")
+        if len(parts := [cell.strip() for cell in line.strip("|").split("|")]) == 8
+    }
+    for sdk in ("Python", "C"):
+        assert rows[f"{sdk} manager filter"][2].startswith("No")
+    assert not {"Node typed query", "Node manager filter", "Node generic Plan"} & rows.keys()
+    assert not {"Rust typed query", "Rust manager filter", "Rust generic Plan"} & rows.keys()

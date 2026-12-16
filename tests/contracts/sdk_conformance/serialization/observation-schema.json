@@ -14,7 +14,7 @@
     "canonicalRecordArchive": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["record_sha256", "archive_sha256", "round_trip", "foreign_schema_code", "direct_remote_equal", "detached_mutation_code"],
+      "required": ["record_sha256", "archive_sha256", "round_trip", "foreign_schema_code", "direct_remote_equal"],
       "properties": {
         "record_sha256": {
           "type": "array", "minItems": 9, "maxItems": 9,
@@ -23,8 +23,7 @@
         "archive_sha256": {"$ref": "#/$defs/sha256"},
         "round_trip": {"const": true},
         "foreign_schema_code": {"const": "projected_record_schema_mismatch"},
-        "direct_remote_equal": {"const": true},
-        "detached_mutation_code": {"const": "projected_snapshot_detached"}
+        "direct_remote_equal": {"const": true}
       }
     },
     "cancellation": {

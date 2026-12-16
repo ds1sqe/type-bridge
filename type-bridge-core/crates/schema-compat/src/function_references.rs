@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::{
-    diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode},
+    diagnostic::Diagnostic,
     id::{FunctionId, Label},
     reserved::is_typebridge_internal_label,
     schema::DeclaredSchema,
@@ -14,6 +15,7 @@ use typeql::{
         delete::DeletableKind,
         fetch::{FetchObjectBody, FetchSingle, FetchSome, FetchStream},
         modifier::Operator,
+        write_pattern::{WriteCondition, WritePattern},
     },
     schema::definable::function::{FunctionBlock, ReturnStatement},
     statement::{
@@ -80,11 +82,7 @@ pub(crate) fn reject_reserved_function_references(
 ) -> Result<(), Diagnostic> {
     for (function, references) in parsed.function_body_references() {
         if references.has_dynamic_type_reference() {
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_typedb_dynamic_function_reference",
-                "function body supplies a type position dynamically and cannot be proven free of the reserved control namespace",
-            )
+            return Err(Diagnostic::new(ErrorCode::MIGRATION_TYPEDB_DYNAMIC_FUNCTION_REFERENCE, "function body supplies a type position dynamically and cannot be proven free of the reserved control namespace")
             .with_detail("function", function.label().as_str().to_owned()));
         }
         for reference in references.references() {
@@ -97,9 +95,8 @@ pub(crate) fn reject_reserved_function_references(
                 SchemaReference::Function(id) => is_reserved_schema_label(id.label().as_str()),
             };
             if reserved {
-                return Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "reserved_schema_cross_reference",
+                return Err(Diagnostic::new(
+                    ErrorCode::RESERVED_SCHEMA_CROSS_REFERENCE,
                     "function body references the reserved TypeDB control namespace",
                 )
                 .with_detail("function", function.label().as_str().to_owned()));
@@ -111,14 +108,6 @@ pub(crate) fn reject_reserved_function_references(
 
 fn is_reserved_schema_label(label: &str) -> bool {
     is_typebridge_internal_label(label) || is_legacy_ledger_label(label)
-}
-
-fn failure(category: DiagnosticCategory, code: &'static str, message: &'static str) -> Diagnostic {
-    Diagnostic::new(
-        category,
-        DiagnosticCode::new(code).expect("static function-reference diagnostic code"),
-        message,
-    )
 }
 
 /// Static schema references found in one function body.
@@ -165,9 +154,8 @@ pub(crate) fn collect_function_body_references(
     collector.visit_stages(&block.stages);
     collector.visit_return_statement(&block.return_stmt);
     if collector.invalid_reference {
-        return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "typeql_function_reference_invalid",
+        return Err(Diagnostic::new(
+            ErrorCode::TYPEQL_FUNCTION_REFERENCE_INVALID,
             "function body contains a schema reference outside the canonical identifier domain",
         ));
     }
@@ -199,9 +187,9 @@ impl Collector {
                 }
             }
             Stage::Match(match_) => self.visit_patterns(&match_.patterns),
-            Stage::Insert(insert) => self.visit_patterns(&insert.patterns),
-            Stage::Put(put) => self.visit_patterns(&put.patterns),
-            Stage::Update(update) => self.visit_patterns(&update.patterns),
+            Stage::Insert(insert) => self.visit_write_patterns(&insert.patterns),
+            Stage::Put(put) => self.visit_write_patterns(&put.patterns),
+            Stage::Update(update) => self.visit_write_patterns(&update.patterns),
             Stage::Fetch(fetch) => self.visit_fetch_object_body(&fetch.object.body),
             Stage::Delete(delete) => self.visit_deletables(&delete.deletables),
             Stage::Operator(operator) => self.visit_operator(operator),
@@ -228,9 +216,35 @@ impl Collector {
         }
     }
 
+    fn visit_write_patterns(&mut self, patterns: &[WritePattern]) {
+        for pattern in patterns {
+            match pattern {
+                WritePattern::Statement(statement) => self.visit_statement(statement),
+                WritePattern::Optional(optional) => self.visit_patterns(&optional.patterns),
+                WritePattern::If(block) => {
+                    self.visit_write_conditions(&block.conditions);
+                    self.visit_write_patterns(&block.then);
+                }
+            }
+        }
+    }
+
+    fn visit_write_conditions(&mut self, conditions: &[WriteCondition]) {
+        for condition in conditions {
+            match condition {
+                WriteCondition::IsSet(_) => {}
+                WriteCondition::Comparison(comparison) => {
+                    self.visit_expression(&comparison.lhs);
+                    self.visit_expression(&comparison.comparison.rhs);
+                }
+                WriteCondition::Isa { isa, .. } => self.visit_type_ref(&isa.type_),
+            }
+        }
+    }
+
     fn visit_statement(&mut self, statement: &Statement) {
         match statement {
-            Statement::Is(_) => {}
+            Statement::Is(_) | Statement::IsSet(_) => {}
             Statement::InIterable(iterable) => self.visit_expression(&iterable.rhs),
             Statement::Comparison(comparison) => {
                 self.visit_expression(&comparison.lhs);
@@ -399,6 +413,13 @@ impl Collector {
                 DeletableKind::Has { .. } | DeletableKind::Concept { .. } => {}
                 DeletableKind::Links { players, .. } => self.visit_relation(players),
                 DeletableKind::Optional { deletables } => self.visit_deletables(deletables),
+                DeletableKind::If {
+                    conditions,
+                    deletables,
+                } => {
+                    self.visit_write_conditions(conditions);
+                    self.visit_deletables(deletables);
+                }
             }
         }
     }
@@ -434,7 +455,7 @@ impl Collector {
     fn visit_named_type(&mut self, type_: &NamedType) {
         match type_ {
             NamedType::Label(label) => self.insert_label(label),
-            NamedType::BuiltinValueType(_) => {}
+            NamedType::BuiltinValueType(_) | NamedType::Vector(_) => {}
         }
     }
 
@@ -473,4 +494,30 @@ impl Collector {
             _ => self.invalid_reference = true,
         }
     }
+}
+
+/// Inspect a canonical function through the official grammar without assembling
+/// an incomplete schema containing only its signature references.
+pub(crate) fn inspect_function_body(
+    function: &type_bridge_contract::schema::FunctionFact,
+) -> Result<FunctionBodyReferences, Diagnostic> {
+    use type_bridge_core_lib::__internal as tql;
+    use typeql::query::{QueryStructure, schema::SchemaQuery};
+    use typeql::schema::definable::Definable;
+    let invalid = || {
+        Diagnostic::new(
+            ErrorCode::INVALID_FUNCTION_BODY,
+            "function signature or body is not valid TypeQL",
+        )
+    };
+    let definition = tql::schema_function_fact(function, vec![]).map_err(|_| invalid())?;
+    let source = tql::render(&tql::schema_define(vec![definition])).map_err(|_| invalid())?;
+    let query = typeql::parse_query(&source).map_err(|_| invalid())?;
+    let QueryStructure::Schema(SchemaQuery::Define(define)) = query.structure else {
+        return Err(invalid());
+    };
+    let [Definable::Function(function)] = define.definables.as_slice() else {
+        return Err(invalid());
+    };
+    collect_function_body_references(&function.block)
 }

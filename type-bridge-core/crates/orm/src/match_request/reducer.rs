@@ -1,8 +1,9 @@
 //! Canonical binding-neutral typed reduction execution.
 
 use std::collections::{BTreeMap, BTreeSet};
+use type_bridge_contract::error_code::ErrorCode;
 
-use super::error::{MatchError, MatchErrorCategory, MatchErrorPathSegment};
+use super::error::{MatchError, MatchErrorPathSegment};
 use super::ids::{BindingId, BoundFieldId, FieldId};
 use super::model::Reduction;
 use super::result::{
@@ -44,14 +45,8 @@ pub(crate) struct LoweredReduceInput {
     pub(crate) domain: ReduceDomain,
 }
 
-fn decode_error(code: &'static str, message: &'static str) -> OrmError {
-    MatchError::new(MatchErrorCategory::ResultDecode, code, message)
-        .at(MatchErrorPathSegment::ProviderEvidence)
-        .into()
-}
-
-fn resource_error(code: &'static str, message: &'static str) -> OrmError {
-    MatchError::new(MatchErrorCategory::ResourceLimit, code, message)
+fn decode_error(code: ErrorCode, message: &'static str) -> OrmError {
+    MatchError::new(code, message)
         .at(MatchErrorPathSegment::ProviderEvidence)
         .into()
 }
@@ -79,7 +74,7 @@ impl CollectedInputs {
             (Self::Double(values), AttributeValue::Double(value)) => {
                 if !value.is_finite() {
                     return Err(decode_error(
-                        "reduction_input_not_finite",
+                        ErrorCode::REDUCTION_INPUT_NOT_FINITE,
                         "provider reducer input is not a finite double",
                     ));
                 }
@@ -87,7 +82,7 @@ impl CollectedInputs {
                 Ok(())
             }
             _ => Err(decode_error(
-                "reduction_input_domain",
+                ErrorCode::REDUCTION_INPUT_DOMAIN,
                 "provider reducer input does not match its validated domain",
             )),
         }
@@ -103,8 +98,8 @@ impl CollectedInputs {
 
 fn finite_reduction_double(value: f64) -> Result<ReducedValue, OrmError> {
     if !value.is_finite() {
-        return Err(resource_error(
-            "reduction_overflow",
+        return Err(decode_error(
+            ErrorCode::REDUCTION_OVERFLOW,
             "reduction result left the finite double domain",
         ));
     }
@@ -121,7 +116,7 @@ fn reduce_collected(
 ) -> Result<ReducedValue, OrmError> {
     match reduction {
         Reduction::Count => Err(decode_error(
-            "reduction_input_domain",
+            ErrorCode::REDUCTION_INPUT_DOMAIN,
             "count consumes the distinct root stream, not a field input",
         )),
         Reduction::Sum => match collected {
@@ -129,8 +124,8 @@ fn reduce_collected(
                 let mut total = 0_i64;
                 for value in values {
                     total = total.checked_add(*value).ok_or_else(|| {
-                        resource_error(
-                            "reduction_overflow",
+                        decode_error(
+                            ErrorCode::REDUCTION_OVERFLOW,
                             "integer sum left the canonical long domain",
                         )
                     })?;
@@ -212,7 +207,7 @@ fn reduction_input_value<'a>(
         .map(BoundConceptEvidence::thing)
         .ok_or_else(|| {
             decode_error(
-                "reduction_binding_missing",
+                ErrorCode::REDUCTION_BINDING_MISSING,
                 "provider solution omitted a reducer input binding",
             )
         })?;
@@ -262,13 +257,14 @@ const fn attribute_domain_rank(value: &AttributeValue) -> u8 {
         AttributeValue::DateTimeTZ(_) => 6,
         AttributeValue::Decimal(_) => 7,
         AttributeValue::Duration(_) => 8,
+        AttributeValue::Vector(_) => 9,
     }
 }
 
 fn attribute_group_key(value: &AttributeValue) -> Result<AttributeGroupKey, OrmError> {
     if super::result_validation::value_order(value, value).is_none() {
         return Err(decode_error(
-            "reduction_group_value_invalid",
+            ErrorCode::REDUCTION_GROUP_VALUE_INVALID,
             "field-grouped reduction received a non-canonical scalar",
         ));
     }
@@ -351,7 +347,7 @@ pub(crate) fn reduce_rows(
             .map(|bound| bound.thing().concept_id().as_str().to_owned())
             .ok_or_else(|| {
                 decode_error(
-                    "reduction_binding_missing",
+                    ErrorCode::REDUCTION_BINDING_MISSING,
                     "provider solution omitted the reduced root binding",
                 )
             })
@@ -362,27 +358,27 @@ pub(crate) fn reduce_rows(
         Some(LoweredReduceGroup::Fields(fields)) => fields.len(),
     };
     let cells_per_row = group_cells.checked_add(terms.len()).ok_or_else(|| {
-        resource_error(
-            "collected_concept_limit",
+        decode_error(
+            ErrorCode::COLLECTED_CONCEPT_LIMIT,
             "reduction result cell width overflowed",
         )
     })?;
     let admit_group = |current: usize, message: &'static str| -> Result<(), OrmError> {
         if current >= max_group_rows {
-            return Err(resource_error("reduction_group_limit", message));
+            return Err(decode_error(ErrorCode::REDUCTION_GROUP_LIMIT, message));
         }
         let cells = current
             .checked_add(1)
             .and_then(|rows| rows.checked_mul(cells_per_row))
             .ok_or_else(|| {
-                resource_error(
-                    "collected_concept_limit",
+                decode_error(
+                    ErrorCode::COLLECTED_CONCEPT_LIMIT,
                     "reduction result cell count overflowed",
                 )
             })?;
         if cells > max_collection_members {
-            return Err(resource_error(
-                "collected_concept_limit",
+            return Err(decode_error(
+                ErrorCode::COLLECTED_CONCEPT_LIMIT,
                 "reduction result exceeded the collection-member ceiling",
             ));
         }
@@ -413,7 +409,7 @@ pub(crate) fn reduce_rows(
                     .map(BoundConceptEvidence::thing)
                     .ok_or_else(|| {
                         decode_error(
-                            "reduction_binding_missing",
+                            ErrorCode::REDUCTION_BINDING_MISSING,
                             "provider solution omitted the group binding",
                         )
                     })?;
@@ -452,7 +448,7 @@ pub(crate) fn reduce_rows(
                     .map(BoundConceptEvidence::thing)
                     .ok_or_else(|| {
                         decode_error(
-                            "reduction_binding_missing",
+                            ErrorCode::REDUCTION_BINDING_MISSING,
                             "provider solution omitted the field-group owner binding",
                         )
                     })?;
@@ -510,7 +506,7 @@ pub(crate) fn reduce_rows(
                         .map(BoundConceptEvidence::thing)
                         .ok_or_else(|| {
                             decode_error(
-                                "reduction_binding_missing",
+                                ErrorCode::REDUCTION_BINDING_MISSING,
                                 "provider solution omitted a tuple-group field owner binding",
                             )
                         })?;
@@ -538,35 +534,35 @@ pub(crate) fn reduce_rows(
                 }
                 let tuple_count = choices.iter().try_fold(1_usize, |count, values| {
                     count.checked_mul(values.len()).ok_or_else(|| {
-                        resource_error(
-                            "reduction_group_limit",
+                        decode_error(
+                            ErrorCode::REDUCTION_GROUP_LIMIT,
                             "tuple-field reduction group cardinality overflowed",
                         )
                     })
                 })?;
                 if tuple_count > max_group_rows {
-                    return Err(resource_error(
-                        "reduction_group_limit",
+                    return Err(decode_error(
+                        ErrorCode::REDUCTION_GROUP_LIMIT,
                         "tuple-field reduction exceeded the result-row ceiling",
                     ));
                 }
                 let tuple_cells = tuple_count.checked_mul(cells_per_row).ok_or_else(|| {
-                    resource_error(
-                        "collected_concept_limit",
+                    decode_error(
+                        ErrorCode::COLLECTED_CONCEPT_LIMIT,
                         "tuple-field reduction result cell count overflowed",
                     )
                 })?;
                 if tuple_cells > max_collection_members {
-                    return Err(resource_error(
-                        "collected_concept_limit",
+                    return Err(decode_error(
+                        ErrorCode::COLLECTED_CONCEPT_LIMIT,
                         "tuple-field reduction exceeded the collection-member ceiling",
                     ));
                 }
                 let mut tuples = vec![(Vec::new(), Vec::new())];
                 for values in choices {
                     let capacity = tuples.len().checked_mul(values.len()).ok_or_else(|| {
-                        resource_error(
-                            "reduction_group_limit",
+                        decode_error(
+                            ErrorCode::REDUCTION_GROUP_LIMIT,
                             "tuple-field reduction group cardinality overflowed",
                         )
                     })?;

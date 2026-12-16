@@ -65,9 +65,6 @@ pub fn prepare_administration_workspace_for(destination: &Path, requested: &str)
         config.contains(committed),
         "the committed administration workspace is on typedb-3.12.1/v1"
     );
-    if requested == "typedb-3.12.1/v1" {
-        return;
-    }
     fs::write(
         &manifest,
         config.replacen(committed, &format!("  semantic-profile: {requested}\n"), 1),
@@ -120,6 +117,12 @@ fn author_administration_profile_bridge(directory: &Path, requested: &str) {
         encode_verified_manifest(&bridge).expect("profile bridge encodes"),
     )
     .expect("profile bridge writes");
+    fs::write(
+        directory.join(format!("{}.typeql", id.name().as_str())),
+        type_bridge_schema_migration::render_migration_preview(&bridge, &context)
+            .expect("profile bridge preview renders"),
+    )
+    .expect("profile bridge preview writes");
 }
 
 /// The live server an administration report on the requested profile declares.
@@ -132,12 +135,13 @@ pub async fn requested_administration_server_version() -> String {
         &std::env::var("TYPEDB_ADDRESS").unwrap_or_else(|_| "127.0.0.1:1729".to_owned()),
         &std::env::var("TYPEDB_USERNAME").unwrap_or_else(|_| "admin".to_owned()),
         &std::env::var("TYPEDB_PASSWORD").unwrap_or_else(|_| "password".to_owned()),
-        ConnectOptions {
-            http_port: std::env::var("TYPEDB_HTTP_PORT")
+        {
+            let mut options = ConnectOptions::default();
+            options.http_port = std::env::var("TYPEDB_HTTP_PORT")
                 .unwrap_or_else(|_| "8000".to_owned())
                 .parse()
-                .expect("HTTP port is valid"),
-            ..ConnectOptions::default()
+                .expect("HTTP port is valid");
+            options
         },
     )
     .await
@@ -172,9 +176,6 @@ pub fn prepare_administration_native_workspace_for(destination: &Path, requested
     };
 
     copy_tree(&administration_fixture(), destination);
-    if requested == "typedb-3.12.1/v1" {
-        return;
-    }
     let config_path = destination.join("typebridge.yaml");
     let config = fs::read_to_string(&config_path).expect("workspace config reads");
     fs::write(&config_path, config.replace("typedb-3.12.1/v1", requested))
@@ -221,6 +222,7 @@ pub fn prepare_administration_native_workspace_for(destination: &Path, requested
                 plan.owner().clone(),
                 plan.source().clone(),
                 plan.destination().clone(),
+                plan.mode(),
                 plan.partition().clone(),
                 state.managed_semantic_schema().clone(),
                 plan.reverse(),
@@ -255,8 +257,131 @@ pub fn prepare_administration_native_workspace_for(destination: &Path, requested
             *generated
         };
         assert_eq!(generated.manifest().id(), committed.id());
+        // Planning verifies each review preview against its manifest, and a
+        // backfill preview carries the profile's managed semantics, so the
+        // rebuilt manifest's preview is rendered beside it.
+        let preview = path.with_file_name(
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .and_then(|name| name.strip_suffix(".tbmigration.json"))
+                .map(|stem| format!("{stem}.typeql"))
+                .expect("manifest name"),
+        );
+        fs::write(
+            preview,
+            type_bridge_schema_migration::render_migration_preview(
+                generated.manifest(),
+                &requested_context,
+            )
+            .expect("native preview renders"),
+        )
+        .expect("native preview writes");
         fs::write(path, generated.canonical_bytes()).expect("native manifest writes");
         rebuilt.push(generated.manifest().clone());
         source = committed.target_schema().clone();
     }
+}
+
+/// Exact new-authoring format-2 histories; historical profile pins stay unchanged.
+pub fn format2_history_fingerprint(profile: &str) -> String {
+    let inventory: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../tests/contracts/sdk_conformance/administration/new-authoring-format2-history.json"
+    )).expect("format-2 inventory");
+    inventory[profile]
+        .as_str()
+        .expect("format-2 profile")
+        .to_owned()
+}
+
+/// Keep live fixtures within an operator-assigned database namespace.
+pub fn live_database_name(stem: &str) -> String {
+    let prefix = std::env::var("TYPE_BRIDGE_TEST_DATABASE_PREFIX").unwrap_or_default();
+    format!("{prefix}{stem}_{}", std::process::id())
+}
+
+/// The merged-history bundle the administration journey opens beside its
+/// package history: `0001_site`, branches `0002_north` and `0002_south`, and
+/// the merge `0003_sync` (two arms and a join), in the administration scope on
+/// the requested profile.
+pub fn merged_administration_history() -> Vec<u8> {
+    use type_bridge_schema_migration::{
+        MigrationGenerationOutcome, MigrationGenerationRequest, MigrationHistoryGraph,
+        MigrationMergeRequest, VerifiedMigrationHistoryBundle, VerifiedSchemaMigrationManifest,
+        encode_verified_migration_history_bundle, generate_merge_migration,
+        generate_next_migration, select_merge_heads,
+    };
+
+    let context = ManagedDeltaContext::new(
+        ManagedScopeId::new("administration").expect("administration scope"),
+        SemanticProfileId::new(sdk_profile_matrix::requested("administration").semantic_profile)
+            .expect("requested profile"),
+        execution_capability_vocabulary().expect("execution capabilities"),
+    );
+    let genesis =
+        DeclaredSchema::from_facts(FormatVersion::V1, CapabilitySet::new(), []).expect("genesis");
+    let schema = |labels: &str| {
+        type_bridge_schema_compat::typeql_to_declared(
+            type_bridge_contract::schema::DocumentId::new("merged-history.tql").expect("document"),
+            &format!("define {labels}"),
+        )
+        .expect("merged-history schema")
+    };
+    let make = |manifests: &[VerifiedSchemaMigrationManifest], name: &str, target: &str| {
+        let graph = MigrationHistoryGraph::from_verified(manifests.to_vec()).expect("history");
+        let MigrationGenerationOutcome::Generated(generated) = generate_next_migration(
+            &graph,
+            &MigrationGenerationRequest {
+                app_label: "administration",
+                base_name: name,
+                genesis_source: &genesis,
+                desired: &schema(target),
+                context: &context,
+            },
+        )
+        .expect("migration authors") else {
+            panic!("{name} changes the schema");
+        };
+        generated.manifest().clone()
+    };
+    let site = make(&[], "site", "entity site;");
+    let north = make(
+        std::slice::from_ref(&site),
+        "north",
+        "entity site; entity north;",
+    );
+    let south = make(
+        std::slice::from_ref(&site),
+        "south",
+        "entity site; entity south;",
+    );
+    let mut manifests = vec![site, north, south];
+    let graph = MigrationHistoryGraph::from_verified(manifests.clone()).expect("branches");
+    let heads = select_merge_heads(&graph, None).expect("two heads");
+    let merge = generate_merge_migration(
+        &graph,
+        &MigrationMergeRequest {
+            app_label: "administration",
+            base_name: "sync",
+            heads: &heads,
+            genesis_source: &genesis,
+            desired: &schema("entity site; entity north; entity south;"),
+            accepted_drops: &std::collections::BTreeSet::new(),
+            context: &context,
+        },
+    )
+    .expect("the merge keeps both branches");
+    manifests.extend(merge.arms().iter().map(|arm| arm.manifest().clone()));
+    manifests.push(merge.join().manifest().clone());
+    let merged = MigrationHistoryGraph::from_verified(manifests).expect("merged history");
+    encode_verified_migration_history_bundle(
+        &VerifiedMigrationHistoryBundle::from_graph(&merged).expect("bundle"),
+    )
+    .expect("bundle encodes")
+}
+
+/// Write [`merged_administration_history`] into `directory` and return its path.
+pub fn write_merged_administration_history(directory: &Path) -> PathBuf {
+    let path = directory.join("merged-history.json");
+    fs::write(&path, merged_administration_history()).expect("merged history writes");
+    path
 }

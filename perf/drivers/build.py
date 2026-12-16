@@ -11,8 +11,10 @@ Leaves in ``DIR``:
   ``type-bridge-core/crates/node`` with its types built.
 - ``clib/libtype_bridge_c.so`` and ``c-pipelines``: the C library built
   with ``perf-stages`` and the C driver linked against that copy.
-- ``workspace/``: the purchase workspace with its generated C package, for
-  the Node and C drivers (``perf.drivers.workspace``).
+- ``workspace/``: the purchase workspace with its generated C package and
+  its generated TypeScript package, compiled against
+  ``type-bridge-core/crates/node``, for the Node and C drivers
+  (``perf.drivers.workspace``).
 
 The Rust driver and the ``type-bridge`` CLI stay in the cargo target
 directory. Each binding's ``perf-stages`` artifact is copied out right
@@ -47,6 +49,8 @@ def commands(out: Path, env: Mapping[str, str]) -> list[tuple[list[str], Path]]:
     cargo = ["cargo", "build", "--locked", "--release", "--manifest-path", str(CORE / "Cargo.toml")]
     cli = release / "type-bridge"
     generated = out / "workspace/generated/c"
+    typescript = out / "workspace/generated/typescript"
+    node = CORE / "crates/node"
     return [
         (
             [*cargo, "-p", "type-bridge-cli", "--bin", "type-bridge"]
@@ -59,13 +63,22 @@ def commands(out: Path, env: Mapping[str, str]) -> list[tuple[list[str], Path]]:
             CORE,
         ),
         ([*cargo, "-p", "type-bridge-node", "--features", "perf-stages"], ROOT),
-        (["npm", "ci", "--ignore-scripts"], CORE / "crates/node"),
-        (["npm", "run", "build:types"], CORE / "crates/node"),
+        (["npm", "ci", "--ignore-scripts"], node),
+        (["npm", "run", "build:types"], node),
         ([*cargo, "-p", "type-bridge-c", "--features", "perf-stages"], ROOT),
         (
             [sys.executable, "-m", "perf.drivers.workspace", "--root", str(out), "--cli", str(cli)]
             + ["create"],
             ROOT,
+        ),
+        (
+            ["npm", "install", "--ignore-scripts", "--no-package-lock", "--no-audit"]
+            + ["--no-fund", str(node)],
+            typescript,
+        ),
+        (
+            ["node", str(node / "node_modules/typescript/bin/tsc"), "-p", "tsconfig.json"],
+            typescript,
         ),
         (
             ["cc", "-std=c17", "-O2", "-Wall", "-Wextra", "-Werror"]

@@ -18,7 +18,10 @@ use type_bridge_schema_codegen::{
 };
 
 mod support;
-use support::{Stage, write_package};
+use support::{
+    Stage, c_abi_version, c_descriptor_abi, c_pkg_config_requires, test_build_target,
+    workspace_target, write_package,
+};
 
 const UNORDERED_SOURCE: &str = r#"format: typebridge.schema/v2
 attributes:
@@ -65,7 +68,7 @@ fn resolved(source: &str) -> (ResolvedSchema, VerifiedSchemaAuthority) {
         SchemaDocumentSet::parse([(DocumentId::new("ordered-codegen.yaml").unwrap(), source)])
             .unwrap();
     let declared = normalize_documents(&documents).unwrap();
-    let profile = SemanticProfileId::new("typedb-3.12.1/v1").unwrap();
+    let profile = SemanticProfileId::new("typedb-3.13.6/v1").unwrap();
     (
         resolve(&declared, &profile).unwrap(),
         support::authority(source),
@@ -180,6 +183,44 @@ fn assert_exact_and_legacy_evidence(
 }
 
 #[test]
+fn ordered_roles_omit_plan_factories_and_link_helpers_but_keep_scalar_setters() {
+    let (schema, authority) = resolved(include_str!("acceptance/schema-plan-ordered-roles.yaml"));
+    let python = PythonEmitter::new();
+    let python_projection = projection(
+        &schema,
+        BindingTarget::Python,
+        &ProjectionConfig::python(),
+        &python.generator_handlers_for(&schema),
+        &python.code_resources_for(&schema).unwrap(),
+    );
+    let package = python.emit(&python_projection, &authority).unwrap();
+    for path in ["_models.py", "_models.pyi"] {
+        let source = std::str::from_utf8(package.get(path).unwrap()).unwrap();
+        let model = source
+            .split("class Team(")
+            .nth(1)
+            .unwrap()
+            .split("\nclass ")
+            .next()
+            .unwrap();
+        assert!(model.contains("def match("));
+        assert!(model.contains("def by_iid("));
+        assert!(!model.contains("def insert("));
+        assert!(!model.contains("def put("));
+        let handle = source
+            .split("class TeamHandle(")
+            .nth(1)
+            .unwrap()
+            .split("\nclass ")
+            .next()
+            .unwrap();
+        assert!(handle.contains("def set(self, *, count:"));
+        assert!(!handle.contains("def link("));
+        assert!(!handle.contains("def unlink("));
+    }
+}
+
+#[test]
 fn ordered_projection_selects_successor_evidence_and_descriptors_in_all_bindings() {
     let (schema, authority) = resolved(ORDERED_SOURCE);
 
@@ -194,10 +235,7 @@ fn ordered_projection_selects_successor_evidence_and_descriptors_in_all_bindings
     );
     assert_eq!(
         changed_resource_ids(&python_legacy_resources, &python_resources),
-        BTreeSet::from([
-            "typebridge.generator.python.runtime-source".to_owned(),
-            "typebridge.generator.python.runtime-stub".to_owned(),
-        ])
+        BTreeSet::new()
     );
     let python_projection = projection(
         &schema,
@@ -212,17 +250,28 @@ fn ordered_projection_selects_successor_evidence_and_descriptors_in_all_bindings
     let python_runtime = std::str::from_utf8(python_package.get("_runtime.py").unwrap()).unwrap();
     assert!(python_models.contains("\\\"collection_mode\\\":\\\"ordered_list\\\""));
     assert!(python_models.contains("\\\"kind\\\":\\\"distinct\\\""));
-    assert!(python_stub.contains("Sequence[Tag]"));
+    assert!(python_stub.contains("list[Tag | str] | tuple[Tag | str, ...]"));
     assert!(python_stub.contains("tuple[Tag, ...]"));
-    assert!(python_runtime.contains("_TYPE_BRIDGE_ORDERED_COLLECTION_RESOURCE_VERSION = 3"));
-    assert!(python_runtime.contains("class _WholeCreateProjectedField"));
-    assert!(python_runtime.contains("class _WholeCreateProjectedModelManager"));
+    assert!(python_runtime.contains("class _ProjectedField:"));
+    assert_eq!(
+        python_runtime
+            .matches("class ProjectedModelManager[")
+            .count(),
+        1
+    );
+    assert!(!python_runtime.contains("class _WholeCreateProjectedField"));
+    assert!(!python_runtime.contains("class _WholeCreateProjectedModelManager"));
+    assert!(python_runtime.contains("type(instance).__runtime_projection__.validate_create"));
     assert!(python_models.contains("_install_runtime_projection("));
-    assert!(python_runtime.contains("def _install_runtime_projection_with_authority("));
+    assert_eq!(
+        python_runtime
+            .matches("def install_runtime_projection(")
+            .count(),
+        1
+    );
     assert!(python_runtime.contains("from ._authority import SCHEMA_AUTHORITY_BYTES"));
-    assert!(python_runtime.contains(
-        "globals()[\"install_runtime_projection\"] = _install_runtime_projection_with_authority"
-    ));
+    assert!(python_runtime.contains("schema_authority != SCHEMA_AUTHORITY_BYTES"));
+    assert!(python_runtime.contains("install_runtime_projection_with_authority as install_native"));
 
     let typescript = TypeScriptEmitter::new();
     let typescript_handlers = typescript.generator_handlers_for(&schema);
@@ -235,7 +284,7 @@ fn ordered_projection_selects_successor_evidence_and_descriptors_in_all_bindings
     );
     assert_eq!(
         changed_resource_ids(&typescript_legacy_resources, &typescript_resources),
-        BTreeSet::from(["typebridge.generator.typescript.runtime-source".to_owned()])
+        BTreeSet::new()
     );
     let typescript_projection = projection(
         &schema,
@@ -250,24 +299,10 @@ fn ordered_projection_selects_successor_evidence_and_descriptors_in_all_bindings
     let typescript_runtime =
         std::str::from_utf8(typescript_package.get("src/runtime.ts").unwrap()).unwrap();
     assert!(typescript_models.contains("\"collection_mode\":\"ordered_list\""));
-    assert!(typescript_models.contains("defineOrderedModel as defineModel"));
-    assert!(typescript_models.contains("type OrderedModelToken as ModelToken"));
+    assert!(typescript_models.contains("\n  defineModel,\n"));
     assert!(typescript_models.contains("\"kind\":\"distinct\""));
     assert!(typescript_models.contains("readonly (Tag)[]"));
     assert!(typescript_runtime.contains("readonly collection_mode?: \"ordered_list\""));
-    assert!(typescript_runtime.contains("TYPE_BRIDGE_ORDERED_COLLECTION_RESOURCE_VERSION = 4"));
-    assert!(typescript_runtime.contains("export type ProjectedBatchUpdate<Complete>"));
-    assert!(typescript_runtime.contains("export interface OrderedProjectedModelManager<"));
-    assert!(typescript_runtime.contains("export interface ProjectedModelFilter<"));
-    assert!(typescript_runtime.contains("export type ProjectedManagerComparison ="));
-    assert!(typescript_runtime.contains("export type OrderedModelToken<"));
-    assert!(typescript_runtime.contains("native.insertManyProjected<Complete>"));
-    assert!(typescript_runtime.contains("native.putManyProjected<Complete>"));
-    assert!(typescript_runtime.contains("native.updateManyProjected<Complete>"));
-    assert!(typescript_runtime.contains("native.deleteManyProjected("));
-    assert!(
-        typescript_runtime.contains("projectedBatchMaterializer: materializeOrderedProjectedBatch")
-    );
     assert!(typescript_runtime.contains("descriptors[HYDRATE_COMPLETE_BRAND]"));
     assert!(typescript_runtime.contains("requireProjection().validateThingJson("));
     let typescript_index =
@@ -338,17 +373,20 @@ fn ordered_projection_selects_successor_evidence_and_descriptors_in_all_bindings
     assert!(c_header.contains("ordered_codegen_person_tag_count"));
     assert!(c_header.contains("ordered_codegen_membership_member_count"));
     assert!(c_header.contains("#include <typebridge/type_bridge.h>"));
-    assert!(c_header.contains("ordered_codegen_schema_package_open_v2("));
+    assert!(c_header.contains("ordered_codegen_schema_package_open("));
     assert!(contains_hex_bytes(c_source, b"ordered_list"));
     assert!(contains_hex_bytes(c_source, b"distinct"));
-    assert!(
-        c_source
-            .contains("sizeof(type_bridge_schema_package_chunked_descriptor_v1_t),\n  1u,\n  7u,")
-    );
-    assert!(c_source.contains("type_bridge_schema_package_open_chunked_v2("));
-    assert!(c_cmake.contains("find_package(TypeBridge 1.7.0 EXACT CONFIG REQUIRED)"));
-    assert!(c_package_config.contains("find_dependency(TypeBridge 1.7.0 EXACT CONFIG)"));
-    assert!(c_pkg_config.contains("Requires: type-bridge-abi >= 1.7.0"));
+    assert!(c_source.contains(&c_descriptor_abi()));
+    assert!(c_source.contains("type_bridge_schema_package_open_chunked("));
+    assert!(c_cmake.contains(&format!(
+        "find_package(TypeBridge {} EXACT CONFIG REQUIRED)",
+        c_abi_version()
+    )));
+    assert!(c_package_config.contains(&format!(
+        "find_dependency(TypeBridge {} EXACT CONFIG)",
+        c_abi_version()
+    )));
+    assert!(c_pkg_config.contains(&c_pkg_config_requires()));
 }
 
 #[test]
@@ -366,7 +404,7 @@ fn shared_package_gate_rejects_legacy_and_forged_ordered_evidence_in_all_binding
             python.code_resources_for(&schema).unwrap(),
         ),
         (
-            python.generator_handlers(),
+            vec![ProjectionHandler::python_v1()],
             python.code_resources().unwrap(),
         ),
     );
@@ -382,7 +420,7 @@ fn shared_package_gate_rejects_legacy_and_forged_ordered_evidence_in_all_binding
             typescript.code_resources_for(&schema).unwrap(),
         ),
         (
-            typescript.generator_handlers(),
+            vec![ProjectionHandler::typescript_v1()],
             typescript.code_resources().unwrap(),
         ),
     );
@@ -417,7 +455,19 @@ fn shared_package_gate_rejects_legacy_and_forged_ordered_evidence_in_all_binding
 #[test]
 #[ignore = "requires the combined Python, TypeScript, Rust, and C compiler toolchain"]
 fn ordered_generated_packages_pass_all_four_language_compilers() {
-    let (schema, authority) = resolved(ORDERED_SOURCE);
+    assert_generated_packages_compile_for_all_targets(ORDERED_SOURCE);
+}
+
+#[test]
+#[ignore = "requires the combined Python, TypeScript, Rust, and C compiler toolchain"]
+fn reserved_member_names_pass_all_four_language_compilers() {
+    assert_generated_packages_compile_for_all_targets(include_str!(
+        "fixtures/reserved-member-names.yaml"
+    ));
+}
+
+fn assert_generated_packages_compile_for_all_targets(source: &str) {
+    let (schema, authority) = resolved(source);
     let stage = Stage::new();
 
     let python = PythonEmitter::new();
@@ -478,6 +528,10 @@ fn ordered_generated_packages_pass_all_four_language_compilers() {
     )
     .unwrap();
     copy_tree(&node_package.join("dist"), &installed_node.join("dist"));
+    copy_tree(
+        &node_package.join("node_modules"),
+        &installed_node.join("node_modules"),
+    );
     checked_command(
         Command::new(node_package.join("node_modules/.bin/tsc"))
             .arg("--project")
@@ -517,12 +571,7 @@ fn ordered_generated_packages_pass_all_four_language_compilers() {
             .arg(patch)
             .env(
                 "CARGO_TARGET_DIR",
-                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                    .parent()
-                    .unwrap()
-                    .parent()
-                    .unwrap()
-                    .join("target/ordered-four-target"),
+                test_build_target("ordered-four-target", &workspace_target()),
             ),
         "ordered generated Rust compile",
     );
@@ -557,10 +606,11 @@ fn ordered_generated_packages_pass_all_four_language_compilers() {
 }
 
 #[test]
-fn ordered_typescript_runtime_names_are_reserved_only_for_successor_packages() {
+fn native_typescript_runtime_names_are_reserved_for_every_package() {
     let emitter = TypeScriptEmitter::new();
     for (label, target_name) in [
         ("ordered-model-token", "OrderedModelToken"),
+        ("batch-write-result", "BatchWriteResult"),
         (
             "ordered-projected-model-manager",
             "OrderedProjectedModelManager",
@@ -569,35 +619,44 @@ fn ordered_typescript_runtime_names_are_reserved_only_for_successor_packages() {
         ("projected-manager-comparison", "ProjectedManagerComparison"),
         ("projected-model-filter", "ProjectedModelFilter"),
     ] {
-        let ordered_source = ORDERED_SOURCE.replace("  person:", &format!("  {label}:"));
-        let (ordered_schema, ordered_authority) = resolved(&ordered_source);
-        let ordered_projection = projection(
-            &ordered_schema,
-            BindingTarget::TypeScript,
-            &ProjectionConfig::typescript(),
-            &emitter.generator_handlers_for(&ordered_schema),
-            &emitter.code_resources_for(&ordered_schema).unwrap(),
-        );
-        let error = emitter
-            .emit(&ordered_projection, &ordered_authority)
-            .unwrap_err();
-        assert_eq!(error.code().as_str(), "typescript_emitter_name_collision");
-        assert!(error.to_string().contains(target_name));
-
-        let unordered_source = UNORDERED_SOURCE.replace("  person:", &format!("  {label}:"));
-        let (unordered_schema, unordered_authority) = resolved(&unordered_source);
-        let unordered_projection = projection(
-            &unordered_schema,
-            BindingTarget::TypeScript,
-            &ProjectionConfig::typescript(),
-            &emitter.generator_handlers_for(&unordered_schema),
-            &emitter.code_resources_for(&unordered_schema).unwrap(),
-        );
-        let package = emitter
-            .emit(&unordered_projection, &unordered_authority)
+        for source in [
+            ORDERED_SOURCE.replace("  person:", &format!("  {label}:")),
+            UNORDERED_SOURCE.replace("  person:", &format!("  {label}:")),
+        ] {
+            let (schema, authority) = resolved(&source);
+            let projected = projection(
+                &schema,
+                BindingTarget::TypeScript,
+                &ProjectionConfig::typescript(),
+                &emitter.generator_handlers_for(&schema),
+                &emitter.code_resources_for(&schema).unwrap(),
+            );
+            let id = type_bridge_contract::id::TypeId::new(
+                type_bridge_contract::id::TypeKind::Entity,
+                label,
+            )
             .unwrap();
-        let models = std::str::from_utf8(package.get("src/models.ts").unwrap()).unwrap();
-        assert!(models.contains(&format!("export interface {target_name}")));
+            assert_eq!(
+                projected.models()[&id].target_name().as_str(),
+                format!("{target_name}_")
+            );
+            emitter.emit(&projected, &authority).unwrap();
+
+            // Explicit overrides still cannot shadow the runtime namespace.
+            let forced = ProjectionConfig::typescript()
+                .with_type_name_override(id, target_name)
+                .unwrap();
+            let projected = projection(
+                &schema,
+                BindingTarget::TypeScript,
+                &forced,
+                &emitter.generator_handlers_for(&schema),
+                &emitter.code_resources_for(&schema).unwrap(),
+            );
+            let error = emitter.emit(&projected, &authority).unwrap_err();
+            assert_eq!(error.code().as_str(), "typescript_emitter_name_collision");
+            assert!(error.to_string().contains(target_name));
+        }
     }
 
     const COLLIDING_FUNCTION: &str = r#"
@@ -622,11 +681,18 @@ functions:
         &emitter.generator_handlers_for(&ordered_schema),
         &emitter.code_resources_for(&ordered_schema).unwrap(),
     );
-    let error = emitter
+    // A schema function named like a runtime export is escaped, not refused.
+    assert_eq!(
+        ordered_projection
+            .functions()
+            .values()
+            .map(|function| function.target_name().as_str())
+            .collect::<Vec<_>>(),
+        ["defineOrderedModel_"]
+    );
+    emitter
         .emit(&ordered_projection, &ordered_authority)
-        .unwrap_err();
-    assert_eq!(error.code().as_str(), "typescript_emitter_name_collision");
-    assert!(error.to_string().contains("defineOrderedModel"));
+        .unwrap();
 
     let unordered_source = format!("{UNORDERED_SOURCE}{COLLIDING_FUNCTION}");
     let (unordered_schema, unordered_authority) = resolved(&unordered_source);
@@ -637,15 +703,22 @@ functions:
         &emitter.generator_handlers_for(&unordered_schema),
         &emitter.code_resources_for(&unordered_schema).unwrap(),
     );
-    let package = emitter
+    // A schema function named like a runtime export is escaped, not refused.
+    assert_eq!(
+        unordered_projection
+            .functions()
+            .values()
+            .map(|function| function.target_name().as_str())
+            .collect::<Vec<_>>(),
+        ["defineOrderedModel_"]
+    );
+    emitter
         .emit(&unordered_projection, &unordered_authority)
         .unwrap();
-    let functions = std::str::from_utf8(package.get("src/functions.ts").unwrap()).unwrap();
-    assert!(functions.contains("export function defineOrderedModel"));
 }
 
 #[test]
-fn unordered_schema_aware_evidence_and_fixed_resources_remain_exactly_legacy() {
+fn unordered_schema_aware_evidence_uses_the_same_native_fixed_resources() {
     let (schema, authority) = resolved(UNORDERED_SOURCE);
 
     let python = PythonEmitter::new();
@@ -680,7 +753,10 @@ fn unordered_schema_aware_evidence_and_fixed_resources_remain_exactly_legacy() {
             .contains("from ._authority import SCHEMA_AUTHORITY_BYTES as _SCHEMA_AUTHORITY_BYTES")
     );
     let python_init = std::str::from_utf8(python_package.get("__init__.py").unwrap()).unwrap();
-    assert!(python_init.contains("_open_migration_catalog(_SCHEMA_AUTHORITY_BYTES, history)"));
+    assert!(
+        python_init
+            .contains("_open_migration_catalog(_SCHEMA_AUTHORITY_BYTES, history, _registry)")
+    );
 
     let typescript = TypeScriptEmitter::new();
     assert_eq!(
@@ -706,25 +782,10 @@ fn unordered_schema_aware_evidence_and_fixed_resources_remain_exactly_legacy() {
     let typescript_models =
         std::str::from_utf8(typescript_package.get("src/models.ts").unwrap()).unwrap();
     assert!(typescript_models.contains("\n  defineModel,\n"));
-    assert!(!typescript_models.contains("defineOrderedModel"));
     assert!(typescript_models.contains("\n  type ModelToken,\n"));
-    assert!(!typescript_models.contains("OrderedModelToken"));
-    let typescript_runtime =
-        std::str::from_utf8(typescript_package.get("src/runtime.ts").unwrap()).unwrap();
-    assert!(!typescript_runtime.contains("ProjectedBatchUpdate"));
-    assert!(!typescript_runtime.contains("OrderedProjectedModelManager"));
-    assert!(!typescript_runtime.contains("ProjectedManagerComparison"));
-    assert!(!typescript_runtime.contains("ProjectedModelFilter"));
-    assert!(!typescript_runtime.contains("OrderedModelToken"));
-    assert!(!typescript_runtime.contains("insertManyProjected"));
-    assert!(!typescript_runtime.contains("putManyProjected"));
-    assert!(!typescript_runtime.contains("updateManyProjected"));
-    assert!(!typescript_runtime.contains("deleteManyProjected"));
-    assert!(!typescript_runtime.contains("projectedBatchMaterializer"));
     let typescript_index =
         std::str::from_utf8(typescript_package.get("src/index.ts").unwrap()).unwrap();
-    assert!(typescript_index.contains("__installRuntimeProjectionPackage("));
-    assert!(!typescript_index.contains("__installOrderedRuntimeProjectionPackage("));
+    assert!(typescript_index.contains("__installOrderedRuntimeProjectionPackage("));
 
     let rust = RustEmitter::new();
     assert_eq!(
@@ -776,22 +837,11 @@ fn unordered_schema_aware_evidence_and_fixed_resources_remain_exactly_legacy() {
 fn ordered_typescript_hydration_uses_common_projected_validation() {
     const SOURCE: &str = r#"format: typebridge.schema/v2
 attributes:
-  identifier: { value: string }
   tag:
     value:
       type: string
       regex: "^[a-z]+$"
-  occurred-on: { value: date }
-  observed-at: { value: datetime }
-  reported-at: { value: datetime-tz }
 entities:
-  record:
-    owns:
-      identifier: { key: true }
-      tag:
-        card: { min: 0, max: 4 }
-        ordered: true
-        distinct: true
   actor:
     abstract: true
     owns:
@@ -803,11 +853,6 @@ entities:
     sub: actor
   group:
     sub: actor
-  temporal-record:
-    owns:
-      occurred-on: { key: true }
-      observed-at: { card: 1 }
-      reported-at: { card: 1 }
 relations:
   membership-base:
     abstract: true
@@ -824,16 +869,7 @@ relations:
         card: { min: 0, max: 4 }
         ordered: true
         distinct: true
-  temporal-link:
-    relates:
-      subject: { card: 1 }
-  record-link:
-    relates:
-      subject: { card: 1 }
 plays:
-  record:
-    record-link:
-      subject: { card: { min: 0, max: 1 } }
   person:
     membership-base:
       participant: { card: { min: 0, max: 4 } }
@@ -843,11 +879,7 @@ plays:
   membership:
     activity-link:
       subject: { card: { min: 0, max: 4 } }
-  temporal-record:
-    temporal-link:
-      subject: { card: { min: 0, max: 1 } }
 "#;
-
     let (schema, authority) = resolved(SOURCE);
     let emitter = TypeScriptEmitter::new();
     let runtime_projection = projection(
@@ -875,129 +907,6 @@ plays:
     let foreign = stage.path().join("foreign");
     write_package(&package, &generated);
     write_package(&foreign_package, &foreign);
-    for root in [&generated, &foreign] {
-        let runtime_path = root.join("src/runtime.ts");
-        let mut runtime_source = fs::read_to_string(&runtime_path).unwrap();
-        let materializer_declaration = "const materializeOrderedProjectedBatch: NonNullable<";
-        assert_eq!(runtime_source.matches(materializer_declaration).count(), 1);
-        runtime_source = runtime_source.replacen(
-            materializer_declaration,
-            "const __testOrderedBatchMaterializeBase: NonNullable<",
-            1,
-        );
-        let install_anchor =
-            "/** @internal Install authority-backed evidence for an ordered generated package. */";
-        assert_eq!(runtime_source.matches(install_anchor).count(), 1);
-        runtime_source = runtime_source.replacen(
-            install_anchor,
-            r#"
-let __testOrderedBatchFault = "none";
-let __testOrderedBatchFaultOrdinal = -1;
-let __testOrderedBatchInterceptor:
-  | ((ordinal: number, value: object) => void)
-  | null = null;
-const __testOrderedBatchCaptured: object[] = [];
-const materializeOrderedProjectedBatch: typeof __testOrderedBatchMaterializeBase = (
-  typeKey,
-  ordinal,
-  json,
-  authority,
-): any => {
-  const value = __testOrderedBatchMaterializeBase(
-    typeKey,
-    ordinal,
-    json,
-    authority,
-  );
-  __testOrderedBatchCaptured.push(value);
-  __testOrderedBatchInterceptor?.(ordinal, value);
-  if (ordinal === __testOrderedBatchFaultOrdinal) {
-    if (__testOrderedBatchFault === "throw") {
-      throw new TypeError("injected ordered batch materializer failure");
-    }
-    if (__testOrderedBatchFault === "null") {
-      return null;
-    }
-    if (__testOrderedBatchFault === "primitive") {
-      return 7;
-    }
-  }
-  return value;
-};
-
-export function __testConfigureOrderedBatchMaterializer(
-  fault: string,
-  ordinal: number,
-  interceptor: ((ordinal: number, value: object) => void) | null = null,
-): void {
-  if (!["none", "throw", "null", "primitive"].includes(fault)) {
-    throw new TypeError("unknown ordered batch materializer fault");
-  }
-  __testOrderedBatchFault = fault;
-  __testOrderedBatchFaultOrdinal = ordinal;
-  __testOrderedBatchInterceptor = interceptor;
-  __testOrderedBatchCaptured.length = 0;
-}
-
-export function __testCapturedOrderedBatchValues(): readonly object[] {
-  return Object.freeze([...__testOrderedBatchCaptured]);
-}
-
-/** @internal Install authority-backed evidence for an ordered generated package. */"#,
-            1,
-        );
-        runtime_source.push_str(
-            r#"
-
-// Test-only access to the module-private successor registry. This is appended
-// only to the staged package and is never part of an emitted resource.
-export function __testOrderedHydrateEnvelope(
-  envelope: OrderedProjectedEnvelope,
-): unknown {
-  return hydrateOrderedProjectedEnvelope(envelope);
-}
-export function __testOrderedFacadeProof(value: object): unknown {
-  return orderedFacadeProofs.get(value) ?? null;
-}
-export function __testOrderedRoleProofs(
-  typeKey: string,
-  value: unknown,
-): readonly unknown[] {
-  return orderedRoleProofs(typeKey, value);
-}
-export function __testOrderedNativeManager(
-  typeKey: string,
-  connection: RuntimeProjectionConnection,
-): NativeProjectedManager {
-  return requireProjection().manager(typeKey, connection);
-}
-export function __testOrderedNativeCreate(
-  typeKey: string,
-  value: unknown,
-): { readonly json: string; readonly proofs: readonly unknown[] } {
-  return {
-    json: JSON.stringify(lowerOrderedProjectedValue(value)),
-    proofs: orderedRoleProofs(typeKey, value),
-  };
-}
-export function __testOrderedBatchMaterialize(
-  typeKey: string,
-  ordinal: number,
-  json: string,
-  authority: object,
-): object {
-  return __testOrderedBatchMaterializeBase(
-    typeKey,
-    ordinal,
-    json,
-    authority as Parameters<typeof materializeOrderedProjectedBatch>[3],
-  );
-}
-"#,
-        );
-        fs::write(runtime_path, runtime_source).unwrap();
-    }
-
     let node_package = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
@@ -1014,6 +923,10 @@ export function __testOrderedBatchMaterialize(
     )
     .unwrap();
     copy_tree(&node_package.join("dist"), &installed_node.join("dist"));
+    copy_tree(
+        &node_package.join("node_modules"),
+        &installed_node.join("node_modules"),
+    );
     let target = std::env::var_os("CARGO_TARGET_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
@@ -1054,15 +967,14 @@ export function __testOrderedBatchMaterialize(
     fs::write(
         stage.path().join("hydrate.mjs"),
         r#"import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import { createRequire } from "node:module";
 import * as Local from "./generated/dist/index.js";
 import * as Foreign from "./foreign/dist/index.js";
-import * as Runtime from "./generated/dist/runtime.js";
-import * as ForeignRuntime from "./foreign/dist/runtime.js";
 
 const require = createRequire(import.meta.url);
+const { Iid, TypeBridgeError } = require("@type-bridge/node");
 const Native = require("./node_modules/@type-bridge/node/type_bridge_node.node");
-const Handles = require("./node_modules/@type-bridge/node/dist/runtime-handles.js");
 
 assert.equal("NodeProjectedFacadeProof" in Native, false);
 assert.equal(
@@ -1070,951 +982,149 @@ assert.equal(
   false,
 );
 
-const fixture = (responses, authority = null, commitFailure = null) => {
-  const recording = commitFailure === null
-    ? new Native.__ProjectionRecordingFixture(JSON.stringify(responses), authority)
-    : new Native.__ProjectionRecordingFixture(
-        JSON.stringify(responses),
-        authority,
-        commitFailure,
-      );
-  const database = recording.takeDatabase();
-  const connection = Object.freeze({});
-  Handles.registerRustDatabaseHandle(connection, database);
-  return { recording, database, connection };
+const iidValue = (value) => {
+  assert.ok(value instanceof Iid);
+  return value.toString();
 };
-const counters = ({ recording }) => JSON.parse(recording.countersJson());
-const zeroCounters = {
-  opens: [], queries: [], commits: 0, rollbacks: 0, closes: 0,
-};
-const documents = (...values) => ({ Documents: values });
-const iidDocument = (iid) => documents({ iid });
-const personDocument = (iid, tag = "sourcetag") => ({
-  _iid: iid,
-  _type: "person",
-  attributes: { tag: [{ value: tag }] },
-});
-const membershipDocument = (iid, playerIid) => ({
-  _iid: iid,
-  _type: "membership",
-  attributes: {},
-  role_players: [{
-    role_name: "participant",
-    player_iid: playerIid,
-    player_type_name: "person",
-    attributes: { tag: [{ value: "sourcetag" }] },
-  }],
-});
-const activityLinkDocument = (iid, playerIid) => ({
-  _iid: iid,
-  _type: "activity-link",
-  attributes: {},
-  role_players: [{
-    role_name: "subject",
-    player_iid: playerIid,
-    player_type_name: "membership",
-    attributes: {},
-  }],
-});
-const recordDocument = (iid, identifier, tags) => ({
-  _iid: iid,
-  _type: "record",
-  attributes: {
-    identifier: [{ value: identifier }],
-    tag: tags.map((value) => ({ value })),
-  },
-});
-const batchRecordResponses = () => [
-  documents(
-    { ordinal: 2, iid: "0xd2" },
-    { ordinal: 0, iid: "0xd0" },
-    { ordinal: 1, iid: "0xd1" },
-  ),
-  documents(
-    { ordinal: 1, ...recordDocument("0xd1", "provider-1", ["normalizedone"]) },
-    { ordinal: 2, ...recordDocument("0xd2", "provider-2", ["normalizedtwo"]) },
-    { ordinal: 0, ...recordDocument("0xd0", "provider-0", ["normalizedzero"]) },
-  ),
-];
-const temporalRecordDocument = (ordinal, iid) => ({
-  ordinal,
-  _iid: iid,
-  _type: "temporal-record",
-  attributes: {
-    "occurred-on": [{ value: "+10000-01-02" }],
-    "observed-at": [{ value: "-9999-01-02T03:04:05" }],
-    "reported-at": [{ value: "-9999-01-02T03:04:05Z" }],
-  },
-});
-const temporalLinkDocument = (iid, playerIid) => ({
-  _iid: iid,
-  _type: "temporal-link",
-  attributes: {},
-  role_players: [{
-    role: "temporal-link:subject",
-    iid: playerIid,
-    type_name: "temporal-record",
-    attributes: {
-      "occurred-on": [{ value: "+10000-01-02" }],
-      "observed-at": [{ value: "-9999-01-02T03:04:05" }],
-      "reported-at": [{ value: "-9999-01-02T03:04:05Z" }],
-    },
-  }],
-});
-
 const diagnostic = (error) => {
-  assert.ok(error instanceof Error);
-  return JSON.parse(error.message);
+  assert.ok(error instanceof TypeBridgeError, String(error));
+  return { code: error.code, category: error.category, path: error.path, details: error.details };
 };
+// A stored value that breaks an input rule names the rule; other refusals of
+// a stored value keep their own integrity code.
 const rejects = (operation, code, memberKind) => {
   assert.throws(operation, (error) => {
     const value = diagnostic(error);
-    assert.equal(value.sdk_category, "integrity");
-    assert.equal(value.code, code);
+    assert.equal(value.category, "integrity");
+    if (value.code === "stored_value_constraint_violation") {
+      assert.equal(value.details.rule.value, code);
+    } else {
+      assert.equal(value.code, code);
+    }
     assert.equal(value.path[0].kind, "type");
     if (memberKind !== undefined) assert.equal(value.path[1].kind, memberKind);
     return true;
   });
 };
-const hydrate = (token, iid, input) => {
-  const symbol = Object.getOwnPropertySymbols(token).find(
-    (candidate) => candidate.description === "typebridge.hydrate-complete",
-  );
-  assert.notEqual(symbol, undefined);
-  const materialize = token[symbol];
-  assert.equal(typeof materialize, "function");
-  return materialize(iid, input);
+
+const canonical = (value) => {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value !== null && typeof value === "object") {
+    return `{${Object.keys(value).sort()
+      .map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+};
+// Seal `record` as a store keeps it, under the schema and profile of `like`.
+const stored = (like, record) => {
+  const { fingerprint: seal, ...envelope } = JSON.parse(Buffer.from(like).toString());
+  envelope.record = record;
+  const field = (text) => {
+    const bytes = Buffer.from(text);
+    const length = Buffer.alloc(8);
+    length.writeBigUInt64BE(BigInt(bytes.length));
+    return Buffer.concat([length, bytes]);
+  };
+  const digest = crypto.createHash("sha256")
+    .update("typebridge.fingerprint/v1\0")
+    .update(field(seal.domain))
+    .update(field(seal.canonicalization))
+    .update("\x01") // a semantic profile follows
+    .update(field(seal.semantic_profile))
+    .update(field(canonical(envelope)))
+    .digest("hex");
+  return Buffer.from(canonical({ ...envelope, fingerprint: { ...seal, digest } }));
+};
+// Read back what a store keeps for `value` at `iid`, after `edit` changes the
+// record. A stored relation embeds its stored entity players whole; a relation
+// player stays a reference.
+const kept = new Map();
+const read = (model, value, iid, edit = () => {}) => {
+  const like = model.encodeCreate(value);
+  const { record } = JSON.parse(Buffer.from(like).toString());
+  record.kind = record.kind.replace("_create", "_snapshot");
+  record.iid = iid;
+  for (const role of record.roles ?? []) {
+    for (const player of role.member.values ?? []) {
+      const known = kept.get(player.reference.iid);
+      if (known !== undefined && player.reference.type.kind === "entity") {
+        player.form = "complete";
+        player.fields = known.fields;
+      }
+    }
+  }
+  edit(record);
+  const decoded = model.decodeSnapshot(stored(like, record));
+  kept.set(iid, record);
+  return decoded;
+};
+const tags = (...values) => (record) => {
+  record.fields[0].member.values = values.map((value) => ({ kind: "string", value }));
 };
 
-const first = Local.Tag.create("first");
-const second = Local.Tag.create("second");
-rejects(
-  () => hydrate(Local.Tag, null, "INVALID"),
-  "regex_constraint_violation",
-);
-const person = hydrate(Local.Person, "0xa1", { tag: [first, second] });
+const person = read(Local.Person, Local.Person.create({ tag: [] }), "0xa1", tags("first", "second"));
 assert.deepEqual(person.tag.map((value) => value.value), ["first", "second"]);
 rejects(
-  () => hydrate(Local.Person, "0xa2", { tag: [first, first] }),
+  () => read(Local.Person, Local.Person.create({ tag: [] }), "0xa2", tags("first", "first")),
   "ordered_distinct_duplicate",
   "field",
 );
-
-const group = hydrate(Local.Group, "0xa3", { tag: [Local.Tag.create("group")] });
-const membership = hydrate(Local.Membership, "0xb1", { participant: [person, group] });
-assert.deepEqual(membership.participant.map((value) => value.iid), ["0xa1", "0xa3"]);
-assert.equal(group.iid, "0xa3");
 rejects(
-  () => hydrate(Local.Membership, "0xb2", { participant: [person, person] }),
+  () => read(Local.Person, Local.Person.create({ tag: [] }), "0xa4", tags("first", "INVALID")),
+  "regex_constraint_violation",
+  "field",
+);
+
+const group = read(Local.Group, Local.Group.create({ tag: [Local.Tag.create("group")] }), "0xa3");
+const membership = read(
+  Local.Membership,
+  Local.Membership.create({ participant: [person, group] }),
+  "0xb1",
+);
+assert.deepEqual(membership.participant.map((value) => iidValue(value.iid)), ["0xa1", "0xa3"]);
+rejects(
+  () => read(
+    Local.Membership,
+    Local.Membership.create({ participant: [person] }),
+    "0xb2",
+    (record) => {
+      const { values } = record.roles[0].member;
+      values.push(values[0]);
+    },
+  ),
   "ordered_distinct_duplicate",
   "role",
 );
-rejects(
-  () => hydrate(Local.Person, "person-a5", { tag: [] }),
-  "noncanonical_hydrated_iid",
-  "argument",
+assert.throws(
+  () => read(Local.Person, Local.Person.create({ tag: [] }), "person-a5"),
+  (error) => {
+    assert.ok(error instanceof TypeBridgeError);
+    assert.equal(error.code, "projected_record_noncanonical_iid");
+    assert.deepEqual(error.path, []);
+    return true;
+  },
 );
 
-const link = hydrate(Local.ActivityLink, "0xc1", {
-  subject: [Local.Membership.reference("0xb1", {})],
-});
-assert.equal(link.subject[0].iid, "0xb1");
-rejects(
-  () => hydrate(Local.ActivityLink, "0xc2", {
-    subject: [Local.Membership.reference("membership-bad", {})],
-  }),
-  "noncanonical_iid",
-  "role",
+const link = read(
+  Local.ActivityLink,
+  Local.ActivityLink.create({ subject: [Local.Membership.reference(new Iid("0xb1"), {})] }),
+  "0xc1",
+);
+assert.equal(iidValue(link.subject[0].iid), "0xb1");
+assert.throws(
+  () => Local.Membership.reference("membership-bad", {}),
+  { name: "TypeError", message: "Membership.reference iid must be an Iid" },
 );
 
-const foreignPerson = hydrate(Foreign.Person, "0xf1", {
-  tag: [Foreign.Tag.create("foreign")],
-});
+const foreignPerson = read(
+  Foreign.Person,
+  Foreign.Person.create({ tag: [Foreign.Tag.create("foreign")] }),
+  "0xf1",
+);
 rejects(
-  () => hydrate(Local.Membership, "0xf2", { participant: [foreignPerson] }),
+  () => Local.Membership.create({ participant: [foreignPerson] }),
   "generated_token_package_mismatch",
   "role",
-);
-
-const recordBatchInputs = () => ["alpha", "beta", "gamma"].map((tag, ordinal) => Local.Record.create({
-  identifier: Local.Identifier.create(`client-${ordinal}`),
-  tag: [Local.Tag.create(tag)],
-}));
-const rejectsRecordProofWithoutIo = (value, target) => {
-  assert.throws(
-    () => Local.RecordLink.manager(target.connection).insert(
-      Local.RecordLink.create({ subject: value }),
-    ),
-    (error) => error instanceof Error && error.message ===
-      "projected batch proof is not active for this installed package",
-  );
-  assert.deepEqual(counters(target), zeroCounters);
-};
-const rowAtFailure = fixture([]);
-const rawRecordManager = Runtime.__testOrderedNativeManager(
-  Local.Record.typeKey,
-  rowAtFailure.connection,
-);
-const hostileRowError = new Error("hostile rowAt failure");
-hostileRowError.cause = hostileRowError;
-Object.defineProperty(hostileRowError, "toString", {
-  value: () => {
-    throw new Error("rowAt error must not be coerced");
-  },
-});
-let failedRowAtCalls = 0;
-assert.throws(
-  () => rawRecordManager.insertManyProjected(3, () => {
-    failedRowAtCalls += 1;
-    throw hostileRowError;
-  }),
-  (error) => error === hostileRowError,
-);
-assert.equal(failedRowAtCalls, 1);
-assert.deepEqual(counters(rowAtFailure), zeroCounters);
-
-for (const fault of ["throw", "null", "primitive"]) {
-  for (const faultOrdinal of [0, 1, 2]) {
-    const batchFailure = fixture(batchRecordResponses());
-    const proofTarget = fixture([]);
-    const callbackOrdinals = [];
-    Runtime.__testConfigureOrderedBatchMaterializer(
-      fault,
-      faultOrdinal,
-      (ordinal, value) => {
-        callbackOrdinals.push(ordinal);
-        rejectsRecordProofWithoutIo(value, proofTarget);
-      },
-    );
-    assert.throws(
-      () => Local.Record.manager(batchFailure.connection).insertMany(
-        recordBatchInputs(),
-      ),
-      (error) => {
-        const value = diagnostic(error);
-        assert.equal(value.sdk_category, "integrity");
-        assert.equal(value.code, "generated_model_materialization_failed");
-        assert.deepEqual(value.path, [
-          { kind: "argument", value: "rows" },
-          { kind: "index", value: faultOrdinal },
-        ]);
-        return true;
-      },
-    );
-    assert.deepEqual(
-      callbackOrdinals,
-      Array.from({ length: faultOrdinal + 1 }, (_, index) => index),
-    );
-    const captured = Runtime.__testCapturedOrderedBatchValues();
-    assert.equal(Object.isFrozen(captured), true);
-    assert.equal(captured.length, faultOrdinal + 1);
-    assert.deepEqual(
-      captured.map((value) => value.identifier.value),
-      callbackOrdinals.map((ordinal) => `provider-${ordinal}`),
-    );
-    for (const value of captured) {
-      rejectsRecordProofWithoutIo(value, proofTarget);
-    }
-    const state = counters(batchFailure);
-    assert.deepEqual(state.opens, ["write"]);
-    assert.equal(state.queries.length, 2);
-    assert.equal(state.givenRows.length, 2);
-    assert.equal(state.commits, 0);
-    assert.equal(state.rollbacks, 1);
-    assert.equal(state.closes, 0);
-  }
-}
-
-for (const commitFailure of ["definitely_aborted", "unknown"]) {
-  const failedCommit = fixture(batchRecordResponses(), null, commitFailure);
-  const proofTarget = fixture([]);
-  const callbackOrdinals = [];
-  Runtime.__testConfigureOrderedBatchMaterializer(
-    "none",
-    -1,
-    (ordinal, value) => {
-      callbackOrdinals.push(ordinal);
-      rejectsRecordProofWithoutIo(value, proofTarget);
-    },
-  );
-  assert.throws(() => Local.Record.manager(failedCommit.connection).insertMany(
-    recordBatchInputs(),
-  ));
-  assert.deepEqual(callbackOrdinals, [0, 1, 2]);
-  const captured = Runtime.__testCapturedOrderedBatchValues();
-  assert.equal(captured.length, 3);
-  for (const value of captured) {
-    rejectsRecordProofWithoutIo(value, proofTarget);
-  }
-  const state = counters(failedCommit);
-  assert.deepEqual(state.opens, ["write"]);
-  assert.equal(state.queries.length, 2);
-  assert.equal(state.givenRows.length, 2);
-  assert.equal(state.commits, 1);
-}
-Runtime.__testConfigureOrderedBatchMaterializer("none", -1);
-
-const nativeRoundTrip = fixture([
-  iidDocument("0xd1"),
-  documents(recordDocument("0xd1", "provider-insert", ["inserted", "normalized"])),
-  documents(),
-  iidDocument("0xd2"),
-  documents(recordDocument("0xd2", "provider-put", ["put", "normalized"])),
-  "Ok",
-  documents(recordDocument("0xd2", "provider-update", ["updated", "normalized"])),
-  documents(recordDocument("0xd2", "provider-get", ["read", "normalized"])),
-]);
-const recordManager = Local.Record.manager(nativeRoundTrip.connection);
-const insertedRecord = recordManager.insert(Local.Record.create({
-  identifier: Local.Identifier.create("client-insert"),
-  tag: [Local.Tag.create("client")],
-}));
-assert.equal(insertedRecord.iid, "0xd1");
-assert.equal(insertedRecord.identifier.value, "provider-insert");
-assert.deepEqual(insertedRecord.tag.map((value) => value.value), ["inserted", "normalized"]);
-const putRecord = recordManager.put(Local.Record.create({
-  identifier: Local.Identifier.create("client-put"),
-  tag: [Local.Tag.create("client")],
-}));
-assert.equal(putRecord.identifier.value, "provider-put");
-const updatedRecord = recordManager.update("0xd2", Local.Record.create({
-  identifier: Local.Identifier.create("client-update"),
-  tag: [Local.Tag.create("client")],
-}));
-assert.equal(updatedRecord.identifier.value, "provider-update");
-const readRecord = recordManager.getByIid("0xd2");
-assert.equal(readRecord.identifier.value, "provider-get");
-assert.deepEqual(readRecord.tag.map((value) => value.value), ["read", "normalized"]);
-assert.deepEqual(counters(nativeRoundTrip), {
-  opens: ["write", "write", "write", "read"],
-  queries: counters(nativeRoundTrip).queries,
-  commits: 3,
-  rollbacks: 0,
-  closes: 1,
-});
-assert.equal(counters(nativeRoundTrip).queries.length, 8);
-
-const sharedAuthority = Native.__newProjectionRecordingAuthority();
-const source = fixture([documents(personDocument("0xa7"))], sharedAuthority);
-const exactPerson = Local.Person.manager(source.connection).getByIid("0xa7");
-assert.equal(exactPerson.iid, "0xa7");
-const exactPersonProof = Runtime.__testOrderedFacadeProof(exactPerson);
-assert.notEqual(exactPersonProof, null);
-
-const detachedPerson = Local.Person.decodeSnapshot(
-  Local.Person.encodeSnapshot(exactPerson),
-);
-assert.equal(detachedPerson.iid, "0xa7");
-assert.notEqual(Runtime.__testOrderedFacadeProof(detachedPerson), null);
-const detachedTarget = fixture([]);
-assert.throws(() => Local.Membership.manager(detachedTarget.connection).insert(
-  Local.Membership.create({ participant: [detachedPerson] }),
-), (error) => diagnostic(error).code === "projected_snapshot_detached");
-assert.deepEqual(counters(detachedTarget), zeroCounters);
-
-const sameEntity = fixture([
-  documents(membershipDocument("0xb7", "0xa7")),
-], sharedAuthority);
-const sameMembership = Local.Membership.manager(sameEntity.connection).insert(
-  Local.Membership.create({ participant: [exactPerson] }),
-);
-assert.equal(sameMembership.participant[0].iid, "0xa7");
-assert.equal(counters(sameEntity).commits, 1);
-
-const foreignEntity = fixture([]);
-assert.throws(() => Local.Membership.manager(foreignEntity.connection).insert(
-  Local.Membership.create({ participant: [exactPerson] }),
-), (error) => diagnostic(error).code === "reference_database_mismatch");
-assert.deepEqual(counters(foreignEntity), zeroCounters);
-
-const membershipSource = fixture([
-  documents(membershipDocument("0xb8", "0xa7")),
-], sharedAuthority);
-const exactMembership = Local.Membership.manager(membershipSource.connection).getByIid("0xb8");
-assert.equal(exactMembership.iid, "0xb8");
-const sameRelation = fixture([
-  documents(activityLinkDocument("0xc8", "0xb8")),
-], sharedAuthority);
-const sameLink = Local.ActivityLink.manager(sameRelation.connection).insert(
-  Local.ActivityLink.create({ subject: [exactMembership] }),
-);
-assert.equal(sameLink.subject[0].iid, "0xb8");
-assert.equal(counters(sameRelation).queries.length, 1);
-const foreignRelation = fixture([]);
-assert.throws(() => Local.ActivityLink.manager(foreignRelation.connection).insert(
-  Local.ActivityLink.create({ subject: [exactMembership] }),
-), (error) => diagnostic(error).code === "reference_database_mismatch");
-assert.deepEqual(counters(foreignRelation), zeroCounters);
-
-const nativeForeign = fixture([]);
-const foreignNativeManager = ForeignRuntime.__testOrderedNativeManager(
-  Foreign.Membership.typeKey,
-  nativeForeign.connection,
-);
-const localPersonWire = Runtime.__testOrderedNativeCreate(
-  Local.Membership.typeKey,
-  Local.Membership.create({ participant: [exactPerson] }),
-);
-assert.throws(() => foreignNativeManager.insertProjected(
-  localPersonWire.json,
-  localPersonWire.proofs,
-));
-assert.deepEqual(counters(nativeForeign), zeroCounters);
-
-const rawSource = fixture([documents(personDocument("0xa9"))], sharedAuthority);
-const rawPersonManager = Runtime.__testOrderedNativeManager(
-  Local.Person.typeKey,
-  rawSource.connection,
-);
-const rawEnvelope = rawPersonManager.getByIidProjected("0xa9");
-const rawPerson = Runtime.__testOrderedHydrateEnvelope(rawEnvelope);
-const rawProof = Runtime.__testOrderedFacadeProof(rawPerson);
-assert.notEqual(rawProof, null);
-const proofTarget = fixture([]);
-const rawMembershipManager = Runtime.__testOrderedNativeManager(
-  Local.Membership.typeKey,
-  proofTarget.connection,
-);
-const rawMembershipWire = Runtime.__testOrderedNativeCreate(
-  Local.Membership.typeKey,
-  Local.Membership.create({
-    participant: [rawPerson],
-  }),
-).json;
-const malformedProofs = [
-  rawEnvelope,
-  {},
-  Object.create(null),
-  JSON.parse(JSON.stringify(rawProof)),
-  Native.__newProjectionRecordingAuthority(),
-];
-for (const candidate of malformedProofs) {
-  assert.throws(() => rawMembershipManager.insertProjected(
-    rawMembershipWire,
-    [candidate],
-  ));
-  assert.deepEqual(counters(proofTarget), zeroCounters);
-}
-assert.throws(() => rawMembershipManager.insertProjected(
-  rawMembershipWire,
-  [new Proxy(rawProof, {})],
-));
-assert.deepEqual(counters(proofTarget), zeroCounters);
-let clonedProof;
-let cloneFailed = false;
-try {
-  clonedProof = structuredClone(rawProof);
-} catch (error) {
-  assert.ok(error instanceof Error);
-  cloneFailed = true;
-}
-if (!cloneFailed) {
-  assert.throws(() => rawMembershipManager.insertProjected(
-    rawMembershipWire,
-    [clonedProof],
-  ));
-}
-assert.deepEqual(counters(proofTarget), zeroCounters);
-
-assert.throws(() => new Native.NodeProjectedModelManager());
-assert.throws(() => new Native.NodeProjectedValueEnvelope());
-
-const mismatchedWire = JSON.parse(rawMembershipWire);
-mismatchedWire.values.participant[0].iid = "0xaa";
-assert.throws(() => rawMembershipManager.insertProjected(
-  JSON.stringify(mismatchedWire),
-  [rawProof],
-), (error) => diagnostic(error).code === "malformed_projected_create");
-assert.deepEqual(counters(proofTarget), zeroCounters);
-
-const managerReceivers = [
-  {},
-  Object.create(Native.NodeProjectedModelManager.prototype),
-  Object.create(rawMembershipManager),
-  new Proxy(rawMembershipManager, {}),
-  rawEnvelope,
-];
-for (const receiver of managerReceivers) {
-  assert.throws(() =>
-    Native.NodeProjectedModelManager.prototype.getByIidProjected.call(receiver, "0xa9"),
-  );
-  assert.deepEqual(counters(proofTarget), zeroCounters);
-}
-const envelopeReceivers = [
-  {},
-  Object.create(Native.NodeProjectedValueEnvelope.prototype),
-  Object.create(rawEnvelope),
-  new Proxy(rawEnvelope, {}),
-  rawMembershipManager,
-];
-for (const receiver of envelopeReceivers) {
-  assert.throws(() =>
-    Native.NodeProjectedValueEnvelope.prototype.rootProof.call(receiver),
-  );
-}
-
-const exactPersonProxy = new Proxy(exactPerson, {});
-const exactPersonCopy = Object.create(
-  Object.getPrototypeOf(exactPerson),
-  Object.getOwnPropertyDescriptors(exactPerson),
-);
-assert.deepEqual(
-  Runtime.__testOrderedRoleProofs(
-    Local.Membership.typeKey,
-    Local.Membership.create({ participant: [exactPersonProxy] }),
-  ),
-  [null],
-);
-assert.deepEqual(
-  Runtime.__testOrderedRoleProofs(
-    Local.Membership.typeKey,
-    Local.Membership.create({ participant: [exactPersonCopy] }),
-  ),
-  [null],
-);
-for (const unboundPlayer of [exactPersonProxy, exactPersonCopy]) {
-  const unboundTarget = fixture([
-    documents(membershipDocument("0xbe", "0xa7")),
-  ]);
-  const created = Local.Membership.manager(unboundTarget.connection).insert(
-    Local.Membership.create({ participant: [unboundPlayer] }),
-  );
-  assert.equal(created.iid, "0xbe");
-  assert.equal(counters(unboundTarget).queries.length, 1);
-  assert.equal(counters(unboundTarget).commits, 1);
-}
-
-const rootProof = Object.freeze({ marker: "private-root-proof" });
-const playerProof = Object.freeze({ marker: "private-player-proof" });
-const projected = Runtime.__testOrderedHydrateEnvelope({
-  json: JSON.stringify({
-    typeKey: Local.Membership.typeKey,
-    form: "complete",
-    iid: "0xb9",
-    value: null,
-    values: {
-      participant: [{
-        typeKey: Local.Person.typeKey,
-        form: "complete",
-        iid: "0xa9",
-        value: null,
-        values: { tag: [] },
-      }],
-    },
-  }),
-  rootProof: () => rootProof,
-  roleProof: (roleName, playerIndex) => {
-    assert.equal(roleName, "participant");
-    assert.equal(playerIndex, 0);
-    return playerProof;
-  },
-});
-const projectedPlayer = projected.participant[0];
-assert.equal(Runtime.__testOrderedFacadeProof(projected), rootProof);
-assert.equal(Runtime.__testOrderedFacadeProof(projectedPlayer), playerProof);
-assert.equal(JSON.stringify(projected).includes("private-"), false);
-assert.equal(
-  Reflect.ownKeys(projectedPlayer).some(
-    (key) => projectedPlayer[key] === playerProof,
-  ),
-  false,
-);
-assert.equal(Object.isFrozen(projected), true);
-assert.equal(Object.isFrozen(projectedPlayer), true);
-assert.throws(() => {
-  projectedPlayer.iid = "0xchanged";
-}, TypeError);
-const lookalike = Object.create(
-  Object.getPrototypeOf(projectedPlayer),
-  Object.getOwnPropertyDescriptors(projectedPlayer),
-);
-assert.notEqual(lookalike, projectedPlayer);
-assert.deepEqual(lookalike, projectedPlayer);
-assert.equal(Runtime.__testOrderedFacadeProof(lookalike), null);
-assert.deepEqual(
-  Runtime.__testOrderedRoleProofs(
-    Local.Membership.typeKey,
-    Local.Membership.create({ participant: [projectedPlayer] }),
-  ),
-  [playerProof],
-);
-assert.deepEqual(
-  Runtime.__testOrderedRoleProofs(
-    Local.Membership.typeKey,
-    Local.Membership.create({ participant: [lookalike] }),
-  ),
-  [null],
-);
-let failedRootProofCalls = 0;
-assert.throws(
-  () => Runtime.__testOrderedHydrateEnvelope({
-    json: JSON.stringify({
-      typeKey: Local.Membership.typeKey,
-      form: "complete",
-      iid: "0xba",
-      value: null,
-      values: {
-        participant: [{
-          typeKey: Local.Person.typeKey,
-          form: "complete",
-          iid: "0xaa",
-          value: null,
-          values: { tag: [] },
-        }],
-      },
-    }),
-    rootProof: () => {
-      failedRootProofCalls += 1;
-      return rootProof;
-    },
-    roleProof: () => {
-      throw new TypeError("proof lookup failed");
-    },
-  }),
-  /proof lookup failed/,
-);
-assert.equal(failedRootProofCalls, 0);
-
-const batchAuthority = Object.freeze({ marker: "private-batch-authority" });
-const batchProjected = Runtime.__testOrderedBatchMaterialize(
-  Local.Membership.typeKey,
-  7,
-  JSON.stringify({
-    typeKey: Local.Membership.typeKey,
-    form: "complete",
-    iid: "0xbb",
-    value: null,
-        values: {
-          participant: [{
-            typeKey: Local.Person.typeKey,
-            form: "complete",
-            iid: "0xab",
-            value: null,
-            values: {
-              tag: [{
-                typeKey: Local.Tag.typeKey,
-                form: "complete",
-                iid: null,
-                value: { valueType: "string", value: "batchtag" },
-                values: {},
-              }],
-            },
-          }],
-        },
-  }),
-  batchAuthority,
-);
-const batchRootProof = Runtime.__testOrderedFacadeProof(batchProjected);
-const batchRoleProof = Runtime.__testOrderedFacadeProof(
-  batchProjected.participant[0],
-);
-assert.deepEqual(batchRootProof, {
-  kind: "root",
-  authority: batchAuthority,
-  row: 7,
-});
-assert.deepEqual(batchRoleProof, {
-  kind: "role",
-  authority: batchAuthority,
-  row: 7,
-  roleName: "participant",
-  playerIndex: 0,
-});
-assert.equal(Object.isFrozen(batchRootProof), true);
-assert.equal(Object.isFrozen(batchRoleProof), true);
-assert.equal(batchProjected.participant[0].tag[0].value, "batchtag");
-assert.deepEqual(
-  Runtime.__testOrderedRoleProofs(
-    Local.Membership.typeKey,
-    Local.Membership.create({ participant: [batchProjected.participant[0]] }),
-  ),
-  [batchRoleProof],
-);
-
-const temporalRecord = Runtime.__testOrderedBatchMaterialize(
-  Local.TemporalRecord.typeKey,
-  9,
-  JSON.stringify({
-    typeKey: Local.TemporalRecord.typeKey,
-    form: "complete",
-    iid: "0xdc",
-    value: null,
-    values: {
-      occurredOn: {
-        typeKey: Local.OccurredOn.typeKey,
-        form: "complete",
-        iid: null,
-        value: { valueType: "date", value: "+010000-01-02" },
-        values: {},
-      },
-      observedAt: {
-        typeKey: Local.ObservedAt.typeKey,
-        form: "complete",
-        iid: null,
-        value: {
-          valueType: "datetime",
-          value: "-009999-01-02T03:04:05",
-        },
-        values: {},
-      },
-      reportedAt: {
-        typeKey: Local.ReportedAt.typeKey,
-        form: "complete",
-        iid: null,
-        value: {
-          valueType: "datetime_tz",
-          value: "-009999-01-02T03:04:05Z",
-        },
-        values: {},
-      },
-    },
-  }),
-  batchAuthority,
-);
-assert.equal(temporalRecord.occurredOn.value.toISOString(), "+010000-01-02T00:00:00.000Z");
-assert.equal(temporalRecord.observedAt.value.toISOString(), "-009999-01-02T03:04:05.000Z");
-assert.equal(temporalRecord.reportedAt.value.toISOString(), "-009999-01-02T03:04:05.000Z");
-const temporalRecordInput = Runtime.__testOrderedNativeCreate(
-  Local.TemporalRecord.typeKey,
-  temporalRecord,
-);
-const temporalRecordWire = JSON.parse(temporalRecordInput.json);
-assert.equal(temporalRecordWire.values.occurredOn.value.value, "+10000-01-02");
-assert.equal(
-  temporalRecordWire.values.observedAt.value.value,
-  "-9999-01-02T03:04:05",
-);
-assert.equal(
-  temporalRecordWire.values.reportedAt.value.value,
-  "-9999-01-02T03:04:05Z",
-);
-const temporalLinkInput = Local.TemporalLink.create({ subject: temporalRecord });
-assert.deepEqual(
-  Runtime.__testOrderedRoleProofs(
-    Local.TemporalLink.typeKey,
-    temporalLinkInput,
-  ),
-  [Runtime.__testOrderedFacadeProof(temporalRecord)],
-);
-const temporalLinkWire = JSON.parse(
-  Runtime.__testOrderedNativeCreate(
-    Local.TemporalLink.typeKey,
-    temporalLinkInput,
-  ).json,
-);
-assert.equal(
-  temporalLinkWire.values.subject.values.occurredOn.value.value,
-  "+10000-01-02",
-);
-const negativeSmallTemporalRecord = Runtime.__testOrderedBatchMaterialize(
-  Local.TemporalRecord.typeKey,
-  10,
-  JSON.stringify({
-    ...temporalRecordWire,
-    iid: "0xdd",
-    values: {
-      occurredOn: {
-        ...temporalRecordWire.values.occurredOn,
-        value: { valueType: "date", value: "-000001-01-02" },
-      },
-      observedAt: {
-        ...temporalRecordWire.values.observedAt,
-        value: {
-          valueType: "datetime",
-          value: "-000001-01-02T03:04:05",
-        },
-      },
-      reportedAt: {
-        ...temporalRecordWire.values.reportedAt,
-        value: {
-          valueType: "datetime_tz",
-          value: "-000001-01-02T03:04:05Z",
-        },
-      },
-    },
-  }),
-  batchAuthority,
-);
-const negativeSmallWire = JSON.parse(
-  Runtime.__testOrderedNativeCreate(
-    Local.TemporalRecord.typeKey,
-    negativeSmallTemporalRecord,
-  ).json,
-);
-assert.equal(negativeSmallWire.values.occurredOn.value.value, "-0001-01-02");
-assert.equal(
-  negativeSmallWire.values.observedAt.value.value,
-  "-0001-01-02T03:04:05",
-);
-assert.equal(
-  negativeSmallWire.values.reportedAt.value.value,
-  "-0001-01-02T03:04:05Z",
-);
-
-const temporalDatabaseAuthority = Native.__newProjectionRecordingAuthority();
-const temporalBatch = fixture([
-  documents({ ordinal: 0, iid: "0xde" }),
-  documents(temporalRecordDocument(0, "0xde")),
-], temporalDatabaseAuthority);
-Runtime.__testConfigureOrderedBatchMaterializer("none", -1);
-const temporalNativeManager = Runtime.__testOrderedNativeManager(
-  Local.TemporalRecord.typeKey,
-  temporalBatch.connection,
-);
-let temporalRowAtCalls = 0;
-const temporalBatchValues = temporalNativeManager.insertManyProjected(
-  1,
-  (ordinal) => {
-    temporalRowAtCalls += 1;
-    assert.equal(ordinal, 0);
-    return {
-      instanceJson: JSON.stringify({ ...temporalRecordWire, iid: null }),
-      proofs: [],
-    };
-  },
-);
-assert.equal(temporalRowAtCalls, 1);
-assert.equal(Object.isFrozen(temporalBatchValues), true);
-assert.equal(temporalBatchValues.length, 1);
-const activeTemporalRecord = temporalBatchValues[0];
-assert.equal(activeTemporalRecord.iid, "0xde");
-assert.equal(
-  activeTemporalRecord.occurredOn.value.toISOString(),
-  "+010000-01-02T00:00:00.000Z",
-);
-const activeTemporalProof = Runtime.__testOrderedFacadeProof(activeTemporalRecord);
-assert.equal(activeTemporalProof.kind, "root");
-assert.equal(activeTemporalProof.row, 0);
-const temporalLinkTarget = fixture([
-  documents({
-    kind: 1,
-    ordinal: 0,
-    reference_ordinal: 0,
-    iid: "0xde",
-    type: "temporal-record",
-  }),
-  documents({ ordinal: 0, iid: "0xdf" }),
-  documents({ ordinal: 0, ...temporalLinkDocument("0xdf", "0xde") }),
-], temporalDatabaseAuthority);
-const [activeTemporalLink] = Local.TemporalLink.manager(
-  temporalLinkTarget.connection,
-).insertMany([Local.TemporalLink.create({ subject: activeTemporalRecord })]);
-assert.equal(activeTemporalLink.iid, "0xdf");
-assert.equal(activeTemporalLink.subject.iid, "0xde");
-assert.equal(
-  activeTemporalLink.subject.occurredOn.value.toISOString(),
-  "+010000-01-02T00:00:00.000Z",
-);
-assert.equal(counters(temporalBatch).commits, 1);
-assert.equal(counters(temporalLinkTarget).commits, 1);
-
-Runtime.__testConfigureOrderedBatchMaterializer("none", -1);
-const abortedTemporalLinkBatch = fixture([
-  documents({
-    kind: 1,
-    ordinal: 0,
-    reference_ordinal: 0,
-    iid: "0xde",
-    type: "temporal-record",
-  }),
-  documents({ ordinal: 0, iid: "0xe0" }),
-  documents({ ordinal: 0, ...temporalLinkDocument("0xe0", "0xde") }),
-], temporalDatabaseAuthority, "definitely_aborted");
-assert.throws(() => Local.TemporalLink.manager(
-  abortedTemporalLinkBatch.connection,
-).insertMany([Local.TemporalLink.create({ subject: activeTemporalRecord })]));
-const [abortedTemporalLink] = Runtime.__testCapturedOrderedBatchValues();
-const abortedTemporalRoleProof = Runtime.__testOrderedFacadeProof(
-  abortedTemporalLink.subject,
-);
-assert.equal(abortedTemporalRoleProof.kind, "role");
-assert.equal(abortedTemporalRoleProof.row, 0);
-assert.equal(abortedTemporalRoleProof.roleName, "subject");
-assert.equal(abortedTemporalRoleProof.playerIndex, 0);
-const abortedTemporalRoleTarget = fixture([], temporalDatabaseAuthority);
-assert.throws(
-  () => Local.TemporalLink.manager(
-    abortedTemporalRoleTarget.connection,
-  ).insert(Local.TemporalLink.create({ subject: abortedTemporalLink.subject })),
-  (error) => error instanceof Error && error.message ===
-    "projected batch proof is not active for this installed package",
-);
-assert.deepEqual(counters(abortedTemporalRoleTarget), zeroCounters);
-const abortedTemporalLinkState = counters(abortedTemporalLinkBatch);
-assert.equal(abortedTemporalLinkState.queries.length, 3);
-assert.equal(abortedTemporalLinkState.givenRows.length, 3);
-assert.equal(abortedTemporalLinkState.commits, 1);
-
-const materializeMalformedBatch = (typeKey, wire) =>
-  Runtime.__testOrderedBatchMaterialize(
-    typeKey,
-    8,
-    JSON.stringify(wire),
-    batchAuthority,
-  );
-const identifierWire = {
-  typeKey: Local.Identifier.typeKey,
-  form: "complete",
-  iid: null,
-  value: { valueType: "string", value: "identifier" },
-  values: {},
-};
-const personWire = {
-  typeKey: Local.Person.typeKey,
-  form: "complete",
-  iid: "0xac",
-  value: null,
-  values: { tag: [] },
-};
-assert.throws(
-  () => materializeMalformedBatch(Local.Membership.typeKey, {
-    typeKey: Local.Membership.typeKey,
-    form: "complete",
-    iid: null,
-    value: null,
-    values: { participant: [] },
-  }),
-  /native complete thing wire has no IID/,
-);
-assert.throws(
-  () => materializeMalformedBatch(Local.Membership.typeKey, {
-    typeKey: Local.Membership.typeKey,
-    form: "complete",
-    iid: "0xbc",
-    value: null,
-    values: { participant: [], extra: null },
-  }),
-  /native projected wire has an inexact member set/,
-);
-assert.throws(
-  () => materializeMalformedBatch(Local.Membership.typeKey, {
-    typeKey: Local.Membership.typeKey,
-    form: "complete",
-    iid: "0xbd",
-    value: null,
-    values: { participant: personWire },
-  }),
-  /participant must be a sequence/,
-);
-assert.throws(
-  () => materializeMalformedBatch(Local.Membership.typeKey, {
-    typeKey: Local.Membership.typeKey,
-    form: "complete",
-    iid: "0xbe",
-    value: null,
-    values: { participant: [identifierWire] },
-  }),
-  /participant has an incompatible projected model form/,
-);
-assert.throws(
-  () => materializeMalformedBatch(Local.Person.typeKey, {
-    typeKey: Local.Person.typeKey,
-    form: "complete",
-    iid: "0xad",
-    value: null,
-    values: { tag: [identifierWire] },
-  }),
-  /tag is not the field's exact attribute value/,
 );
 "#,
     )
@@ -2095,40 +1205,50 @@ use type_bridge::__codegen::{
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let first = Tag::new("first")?;
     let second = Tag::new("second")?;
-    let person = PersonCreate::new(vec![first.clone(), second.clone()])?;
+    use type_bridge::__codegen::IntoEncodedCreate;
+    let person = Person::new().tag(vec![first.clone(), second.clone()]).into_encoded_create()?;
     assert_eq!(
-        person.tag().iter().map(|value| value.value().as_str()).collect::<Vec<_>>(),
+        person.fields()[0].1.iter().map(|value| value.as_string().unwrap()).collect::<Vec<_>>(),
         ["first", "second"],
     );
 
-    let error = PersonCreate::new(vec![first.clone(), first.clone()]).unwrap_err();
+    let error = Person::new().tag(vec![first.clone(), first.clone()]).build().unwrap_err();
     assert_eq!(error.code(), "ordered_distinct_duplicate");
-    assert_eq!(error.field(), "type.tag[1]");
+    assert_eq!(error.field(), "entity:person.person:tag[1]");
 
-    let first_player = PersonRef::from_iid("0xa")?;
-    let second_player = PersonRef::from_iid("0xb")?;
-    let membership = MembershipCreate::new(vec![first_player.clone(), second_player])?;
+    let first_player = PersonRef::from_iid(type_bridge::Iid::new("0xa")?)?;
+    let second_player = PersonRef::from_iid(type_bridge::Iid::new("0xb")?)?;
+    let membership = Membership::new().participant(vec![first_player.clone(), second_player]).into_encoded_create()?;
     assert_eq!(
-        membership
-            .participant()
+        membership.roles()[0].1
             .iter()
             .map(|reference| reference.iid())
             .collect::<Vec<_>>(),
         [Some("0xa"), Some("0xb")],
     );
     let error =
-        MembershipCreate::new(vec![first_player.clone(), first_player]).unwrap_err();
+        Membership::new().participant(vec![first_player.clone(), first_player]).build().unwrap_err();
     assert_eq!(error.code(), "ordered_distinct_duplicate");
-    assert_eq!(error.field(), "type.participant[1].type");
+    assert_eq!(
+        error.field(),
+        "relation:membership.membership-base:participant[1].entity:person"
+    );
+
+    // TypeDB has no ordered list write: a step write that sets an ordered
+    // member is refused before IO, and one that leaves it unset is planned.
+    use type_bridge::step::IntoPlan as _;
+    Person::insert().explain()?;
+    let refused = Person::insert().tag(["first"]).explain().unwrap_err();
+    assert_eq!(refused.code().as_str(), "query_plan_ordered_collection_unsupported");
 
     let error = CanonicalDouble::try_new(f64::INFINITY).unwrap_err();
-    assert_eq!((error.code(), error.field()), ("noncanonical_double", ""));
+    assert_eq!((error.code().as_str(), error.field()), ("wrong_scalar_domain", ""));
 
     let duplicate_field_row = HydratedRow::new(
         Person::TYPE_ID_JSON,
         "0x1".to_owned(),
         vec![(
-            PersonType::tag.owns_id_json(),
+            Person::TAG.owns_id_json(),
             vec![
                 first.value().into_encoded_scalar(),
                 first.value().into_encoded_scalar(),
@@ -2137,15 +1257,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         vec![],
     );
     let error = materialize_model_for_test::<Person>(&duplicate_field_row).unwrap_err();
-    assert_eq!(error.code(), "ordered_distinct_duplicate");
-    assert_eq!(error.field(), "type.tag[1]");
+    assert_eq!(error.code(), "stored_value_constraint_violation");
+    assert_eq!(error.field(), "entity:person.person:tag[1]");
 
     let duplicate_shape_row = HydratedRow::new(
         Person::TYPE_ID_JSON,
         "0x1".to_owned(),
         vec![
-            (PersonType::tag.owns_id_json(), vec![]),
-            (PersonType::tag.owns_id_json(), vec![]),
+            (Person::TAG.owns_id_json(), vec![]),
+            (Person::TAG.owns_id_json(), vec![]),
         ],
         vec![],
     );
@@ -2156,7 +1276,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let wrong_domain_row = HydratedRow::new(
         Person::TYPE_ID_JSON,
         "0x1".to_owned(),
-        vec![(PersonType::tag.owns_id_json(), vec![1_i64.into_encoded_scalar()])],
+        vec![(Person::TAG.owns_id_json(), vec![1_i64.into_encoded_scalar()])],
         vec![],
     );
     let error = materialize_model_for_test::<Person>(&wrong_domain_row).unwrap_err();
@@ -2174,20 +1294,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "0x2".to_owned(),
         vec![],
         vec![(
-            MembershipType::participant.role_id_json(),
+            Membership::PARTICIPANT.role_id_json(),
             vec![hydrated_player.clone(), hydrated_player],
         )],
     );
     let error = materialize_model_for_test::<Membership>(&duplicate_role_row).unwrap_err();
-    assert_eq!(error.code(), "ordered_distinct_duplicate");
-    assert_eq!(error.field(), "type.participant[1].type");
+    assert_eq!(error.code(), "stored_value_constraint_violation");
+    assert_eq!(
+        error.field(),
+        "relation:membership.membership-base:participant[1].entity:person"
+    );
 
     let accepted_role_row = HydratedRow::new(
         Membership::TYPE_ID_JSON,
         "0x2".to_owned(),
         vec![],
         vec![(
-            MembershipType::participant.role_id_json(),
+            Membership::PARTICIPANT.role_id_json(),
             vec![
                 HydratedPlayer::from_complete_row(HydratedRow::new(
                     Person::TYPE_ID_JSON,
@@ -2206,10 +1329,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let accepted_membership: Membership = materialize_model_for_test(&accepted_role_row)?;
     assert_eq!(
-        accepted_membership
-            .participant()
+        accepted_membership.participant()
             .iter()
-            .map(Person::iid)
+            .map(|person| person.iid().as_str())
             .collect::<Vec<_>>(),
         ["0xa", "0xb"],
     );
@@ -2219,7 +1341,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "0x2".to_owned(),
         vec![],
         vec![(
-            MembershipType::participant.role_id_json(),
+            Membership::PARTICIPANT.role_id_json(),
             vec![HydratedPlayer::from_complete_row(HydratedRow::new(
                 Person::TYPE_ID_JSON,
                 "person-a".to_owned(),
@@ -2229,14 +1351,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )],
     );
     let error = materialize_model_for_test::<Membership>(&invalid_player_iid_row).unwrap_err();
-    assert_eq!(error.code(), "noncanonical_hydrated_iid");
-    assert_eq!(error.field(), "participant[0].type.iid");
+    assert_eq!(error.code(), "invalid_iid");
+    assert_eq!(error.field(), "participant[0].iid");
 
     let accepted_row = HydratedRow::new(
         Person::TYPE_ID_JSON,
         "0x3".to_owned(),
         vec![(
-            PersonType::tag.owns_id_json(),
+            Person::TAG.owns_id_json(),
             vec![
                 first.value().into_encoded_scalar(),
                 second.value().into_encoded_scalar(),
@@ -2245,7 +1367,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         vec![],
     );
     let accepted: Person = materialize_model_for_test(&accepted_row)?;
-    assert_eq!(accepted.iid(), "0x3");
+    assert_eq!(accepted.iid().as_str(), "0x3");
     assert_eq!(
         accepted.tag().iter().map(|value| value.value().as_str()).collect::<Vec<_>>(),
         ["first", "second"],
@@ -2255,14 +1377,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Person::TYPE_ID_JSON,
         "person-3".to_owned(),
         vec![(
-            PersonType::tag.owns_id_json(),
+            Person::TAG.owns_id_json(),
             vec![first.value().into_encoded_scalar()],
         )],
         vec![],
     );
     let error = materialize_model_for_test::<Person>(&noncanonical_iid_row).unwrap_err();
-    assert_eq!(error.code(), "noncanonical_hydrated_iid");
-    assert_eq!(error.field(), "type.iid");
+    assert_eq!(error.code(), "invalid_iid");
+    assert_eq!(error.field(), "iid");
     Ok(())
 }
 "#,
@@ -2278,10 +1400,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .arg(consumer.join("Cargo.toml"))
             .env(
                 "CARGO_TARGET_DIR",
-                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                    .parent()
-                    .unwrap()
-                    .join("target/ordered-rust-projected"),
+                test_build_target("ordered-rust-projected", &workspace_target()),
             ),
         "ordered generated Rust common-validation consumer",
     );
@@ -2310,7 +1429,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     fs::write(
         foreign_consumer.join("src/main.rs"),
         r#"fn foreign_package_value(player: schema_b::PersonRef) {
-    let _ = schema_a::MembershipCreate::new(vec![player]);
+    let _ = schema_a::Membership::new().participant(vec![player]).build();
 }
 
 fn main() {}
@@ -2325,24 +1444,16 @@ fn main() {}
         .arg(foreign_consumer.join("Cargo.toml"))
         .env(
             "CARGO_TARGET_DIR",
-            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .parent()
-                .unwrap()
-                .join("target/ordered-rust-projected"),
+            test_build_target("ordered-rust-projected", &workspace_target()),
         )
         .output()
         .unwrap();
     assert!(!output.status.success(), "foreign ordered package compiled");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("mismatched types")
-            && stderr.contains("actually distinct types")
-            && stderr.contains(
-                "`PersonRef` is defined in crate `type_bridge_generated_schema_foreign`"
-            )
-            && stderr.contains(
-                "`type_bridge_generated_schema::PersonRef` is defined in crate `type_bridge_generated_schema`"
-            ),
+        stderr.contains("type_bridge_generated_schema_foreign::PersonRef")
+            && stderr.contains("type_bridge_generated_schema::PersonRef")
+            && stderr.contains("type_bridge_generated_schema::MembershipNew::participant"),
         "foreign package rejection did not preserve nominal identities:\n{stderr}",
     );
 }

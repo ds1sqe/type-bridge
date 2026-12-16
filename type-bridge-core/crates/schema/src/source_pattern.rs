@@ -1,4 +1,5 @@
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use unicode_normalization::UnicodeNormalization;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -13,18 +14,8 @@ pub(crate) enum PatternSegment {
     Component(String),
 }
 
-fn violation(
-    category: DiagnosticCategory,
-    code: &'static str,
-    message: &'static str,
-    pattern: String,
-) -> Diagnostic {
-    Diagnostic::new(
-        category,
-        DiagnosticCode::new(code).expect("static source-pattern diagnostic code is valid"),
-        message,
-    )
-    .with_detail("pattern", pattern)
+fn violation(code: ErrorCode, message: &'static str, pattern: String) -> Diagnostic {
+    Diagnostic::new(code, message).with_detail("pattern", pattern)
 }
 
 pub(crate) fn validate_source_pattern(
@@ -33,8 +24,7 @@ pub(crate) fn validate_source_pattern(
 ) -> Result<ValidatedSourcePattern, Diagnostic> {
     if value.is_empty() || value.len() > maximum_bytes {
         return Err(violation(
-            DiagnosticCategory::ResourceLimit,
-            "schema_source_pattern_size_limit",
+            ErrorCode::SCHEMA_SOURCE_PATTERN_SIZE_LIMIT,
             "schema source pattern size is outside its configured limit",
             value,
         )
@@ -49,16 +39,14 @@ pub(crate) fn validate_source_pattern(
         || value.contains('\0')
     {
         return Err(violation(
-            DiagnosticCategory::InvalidContract,
-            "invalid_schema_source_path",
+            ErrorCode::INVALID_SCHEMA_SOURCE_PATH,
             "schema source patterns must be portable relative paths",
             value,
         ));
     }
     if value.nfc().ne(value.chars()) {
         return Err(violation(
-            DiagnosticCategory::InvalidContract,
-            "schema_source_pattern_not_nfc",
+            ErrorCode::SCHEMA_SOURCE_PATTERN_NOT_NFC,
             "schema source patterns must use NFC path spelling",
             value,
         ));
@@ -68,8 +56,7 @@ pub(crate) fn validate_source_pattern(
     for segment in value.split('/') {
         if segment.is_empty() || segment == "." || segment == ".." {
             return Err(violation(
-                DiagnosticCategory::InvalidContract,
-                "invalid_schema_source_path",
+                ErrorCode::INVALID_SCHEMA_SOURCE_PATH,
                 "schema source patterns cannot contain empty, dot, or parent segments",
                 value,
             ));
@@ -85,8 +72,7 @@ pub(crate) fn validate_source_pattern(
             || segment.contains('}')
         {
             return Err(violation(
-                DiagnosticCategory::InvalidContract,
-                "unsupported_schema_glob_syntax",
+                ErrorCode::UNSUPPORTED_SCHEMA_GLOB_SYNTAX,
                 "schema source pattern uses syntax outside the portable glob grammar",
                 value,
             ));

@@ -2,20 +2,21 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use type_bridge_contract::capability::{CapabilityId, CapabilitySet};
 use type_bridge_contract::codec::to_canonical_json;
-use type_bridge_contract::diagnostic::DiagnosticCategory;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::fingerprint::{
     CanonicalizationVersion, Fingerprint, FingerprintDomain, SemanticProfileId,
 };
 use type_bridge_contract::id::{AttributeId, FunctionId, RoleId, StructId, TypeId, TypeKind};
 use type_bridge_contract::schema::{
-    AnnotationKindId, AnnotationSubjectId, CollectionMode, DeclaredIdentityFingerprint,
-    DeclaredSchema, FunctionFact, InterfaceKind, OwnsFact, OwnsFactId, PlaysFact, PlaysFactId,
-    RelatesFact, SchemaAnnotationValue, SchemaDiagnostics, SchemaFact, SchemaFactId,
-    SemanticProfile, SemanticSchemaFingerprint, StructFact, StructField, SubFactId, ValueFactId,
+    AnnotationFactId, AnnotationKindId, AnnotationSubjectId, CollectionMode,
+    DeclaredIdentityFingerprint, DeclaredSchema, FunctionFact, InterfaceKind, OwnsFact, OwnsFactId,
+    PlaysFact, PlaysFactId, RelatesFact, SchemaAnnotationValue, SchemaDiagnostics, SchemaFact,
+    SchemaFactId, SemanticProfile, SemanticSchemaFingerprint, SourceSpan, StructFact, StructField,
+    SubFactId, ValueFactId,
 };
 use type_bridge_contract::value::{Cardinality, ValueTypeTag};
 
-use crate::semantic::{semantic_schema_fingerprint, validate_collection_profile};
+use crate::semantic::semantic_schema_fingerprint;
 
 /// Direct-fact identity plus the inheritance path used to derive an effective entry.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -558,9 +559,14 @@ pub struct ResolvedSchema {
     structs: BTreeMap<StructId, ResolvedStruct>,
     descriptor_index: DescriptorIndex,
     dependency_graph: SchemaDependencyGraph,
+    ownership_sources: BTreeMap<OwnsFactId, SourceSpan>,
 }
 
 impl ResolvedSchema {
+    pub(crate) fn ownership_source(&self, id: &OwnsFactId) -> Option<&SourceSpan> {
+        self.ownership_sources.get(id)
+    }
+
     /// Return the unchanged direct-declaration identity.
     #[must_use]
     pub const fn declared_identity_fingerprint(&self) -> &DeclaredIdentityFingerprint {
@@ -663,10 +669,40 @@ pub fn resolve_schema_with_capabilities(
             type_bridge_contract::schema::SchemaDiagnostic::new(diagnostic, None),
         )
     })?;
-    validate_collection_profile(declared, profile_id)?;
+    for fact in declared.facts() {
+        if let SchemaFact::Annotation(annotation) = fact
+            && let SchemaAnnotationValue::Regex(pattern) = annotation.value()
+            && pattern.as_str().match_indices('"').any(|(offset, _)| {
+                pattern.as_str()[..offset]
+                    .bytes()
+                    .rev()
+                    .take_while(|byte| *byte == b'\\')
+                    .count()
+                    % 2
+                    == 1
+            })
+        {
+            return Err(source_error(
+                declared,
+                &fact.id(),
+                ErrorCode::UNSUPPORTED_REGEX_ESCAPED_QUOTE,
+                "supported TypeDB lines export a regex with an odd backslash before a double quote as an invalid literal, preventing post-commit observation; write the quote without the redundant backslash (a double quote needs no escape in a regex)",
+            ));
+        }
+        if let SchemaFact::Annotation(annotation) = fact
+            && let SchemaAnnotationValue::Values(values) = annotation.value()
+            && values.iter().any(|value| matches!(value,
+                type_bridge_contract::value::CanonicalValue::String(text) if text.as_str().contains('\\')))
+        {
+            return Err(source_error(declared, &fact.id(),
+                ErrorCode::UNSUPPORTED_VALUES_BACKSLASH,
+                "TypeDB cannot losslessly export a string @values entry containing a backslash"));
+        }
+    }
     let index = DirectIndex::build(declared)?;
     let parents = validate_parents(declared, &index)?;
     validate_inheritance_cycles(declared, &index.types, &parents)?;
+    validate_owns_value_constraints(declared, &index, &parents)?;
 
     let mut order = index.types.iter().cloned().collect::<Vec<_>>();
     order.sort_by_key(|id| (ancestor_chain(id, &parents).len(), id.clone()));
@@ -728,7 +764,7 @@ pub fn resolve_schema_with_capabilities(
                     declared,
                     &SchemaFactId::Owns(owns.id().clone()),
                     inherited.origin.declared(),
-                    "inherited_owns_collection_mode_conflict",
+                    ErrorCode::INHERITED_OWNS_COLLECTION_MODE_CONFLICT,
                     "a direct ownership redeclaration must preserve the inherited collection mode",
                     "inherited ownership collection mode is declared here",
                 ));
@@ -764,6 +800,8 @@ pub fn resolve_schema_with_capabilities(
             let annotations =
                 annotations_for(&index, AnnotationSubjectId::Relates(relates.id().clone()));
             let mut replaced_roles = BTreeSet::new();
+            let mut effective_cardinality =
+                cardinality(&annotations, &profile, InterfaceKind::Relates);
             if let Some(specialized) = relates.specializes() {
                 let replaced_role = resolved
                     .relates
@@ -776,7 +814,7 @@ pub fn resolve_schema_with_capabilities(
                         source_error(
                             declared,
                             &SchemaFactId::Relates(relates.id().clone()),
-                            "invalid_role_specialization",
+                            ErrorCode::INVALID_ROLE_SPECIALIZATION,
                             "specialized role is not effective on the child relation",
                         )
                     })?;
@@ -789,11 +827,20 @@ pub fn resolve_schema_with_capabilities(
                         declared,
                         &SchemaFactId::Relates(relates.id().clone()),
                         replaced.origin.declared(),
-                        "specialized_role_collection_mode_conflict",
+                        ErrorCode::SPECIALIZED_ROLE_COLLECTION_MODE_CONFLICT,
                         "a specialized role must preserve the effective parent-role collection mode",
                         "effective parent-role collection mode is declared here",
                     ));
                 }
+                let inherited = replaced.cardinality;
+                let maximum = match (effective_cardinality.max(), inherited.max()) {
+                    (Some(local), Some(parent)) => Some(local.min(parent)),
+                    (local, parent) => local.or(parent),
+                };
+                effective_cardinality = Cardinality::new(effective_cardinality.min().max(inherited.min()), maximum)
+                    .map_err(|_| source_error(declared, &SchemaFactId::Relates(relates.id().clone()),
+                        ErrorCode::INCOMPATIBLE_SPECIALIZATION_CARDINALITY,
+                        "specializing and parent role cardinality constraints have no common interval"))?;
                 let replaced = resolved
                     .relates
                     .remove(&replaced_role)
@@ -805,7 +852,7 @@ pub fn resolve_schema_with_capabilities(
                 id: EffectiveRelatesId::new(id.clone(), relates.id().role().clone()),
                 origin: ResolutionOrigin::direct(SchemaFactId::Relates(relates.id().clone())),
                 collection_mode: relates.collection_mode(),
-                cardinality: cardinality(&annotations, &profile, InterfaceKind::Relates),
+                cardinality: effective_cardinality,
                 is_abstract: annotations.contains_key(&AnnotationKindId::Abstract),
                 annotations,
                 replaced_roles,
@@ -880,6 +927,16 @@ pub fn resolve_schema_with_capabilities(
         structs,
         descriptor_index,
         dependency_graph,
+        ownership_sources: declared
+            .facts()
+            .filter_map(|fact| match fact {
+                SchemaFact::Owns(owns) => declared
+                    .source(&fact.id())
+                    .cloned()
+                    .map(|span| (owns.id().clone(), span)),
+                _ => None,
+            })
+            .collect(),
     })
 }
 
@@ -949,8 +1006,7 @@ fn validate_parents(
             let related = declared.source(&first).cloned();
             if let (Some(primary), Some(related)) = (primary, related) {
                 return Err(crate::yaml::diagnostic_with_related(
-                    DiagnosticCategory::InvalidContract,
-                    "multiple_type_parents",
+                    ErrorCode::MULTIPLE_TYPE_PARENTS,
                     "a schema type has more than one same-kind parent",
                     primary,
                     related,
@@ -960,7 +1016,7 @@ fn validate_parents(
             return Err(source_error(
                 declared,
                 &second,
-                "multiple_type_parents",
+                ErrorCode::MULTIPLE_TYPE_PARENTS,
                 "a schema type has more than one same-kind parent",
             ));
         }
@@ -969,8 +1025,23 @@ fn validate_parents(
             return Err(source_error(
                 declared,
                 &SchemaFactId::Sub(facts[0].clone()),
-                "invalid_type_parent_kind",
+                ErrorCode::INVALID_TYPE_PARENT_KIND,
                 "schema subtype and supertype must have the same kind",
+            ));
+        }
+        let is_abstract = |ty: &TypeId| {
+            index
+                .annotations
+                .get(&AnnotationSubjectId::Type(ty.clone()))
+                .is_some_and(|annotations| annotations.contains_key(&AnnotationKindId::Abstract))
+        };
+        if is_abstract(subtype) && !is_abstract(&parent) {
+            let code = ErrorCode::ABSTRACT_SUBTYPE_OF_CONCRETE_TYPE;
+            return Err(source_error(
+                declared,
+                &SchemaFactId::Sub(facts[0].clone()),
+                code,
+                code.message(),
             ));
         }
         parents.insert(subtype.clone(), parent);
@@ -992,7 +1063,7 @@ fn validate_inheritance_cycles(
                 return Err(source_error(
                     declared,
                     &SchemaFactId::Sub(fact),
-                    "schema_inheritance_cycle",
+                    ErrorCode::SCHEMA_INHERITANCE_CYCLE,
                     "schema type inheritance contains a cycle",
                 ));
             }
@@ -1010,6 +1081,100 @@ fn ancestor_chain(id: &TypeId, parents: &BTreeMap<TypeId, TypeId>) -> Vec<TypeId
         current = parent;
     }
     ancestors
+}
+
+// TypeDB compares each owns constraint with every inherited attribute constraint
+// of the same kind. Different regexes are conjunctive; it does not prove regex
+// containment, but rejects repeated identical constraints as redundant.
+fn validate_owns_value_constraints(
+    declared: &DeclaredSchema,
+    index: &DirectIndex,
+    parents: &BTreeMap<TypeId, TypeId>,
+) -> Result<(), SchemaDiagnostics> {
+    use std::cmp::Ordering;
+    for owns in index.owns.values().flatten() {
+        let subject = AnnotationSubjectId::Owns(owns.id().clone());
+        let local = annotations_for(index, subject.clone());
+        let attribute = TypeId::new(TypeKind::Attribute, owns.id().attribute().label().as_str())
+            .map_err(no_source)?;
+        for ancestor in
+            std::iter::once(attribute.clone()).chain(ancestor_chain(&attribute, parents))
+        {
+            let id = AttributeId::new(ancestor.label().as_str()).map_err(no_source)?;
+            let Some((_, value_id)) = index.values.get(&id) else {
+                continue;
+            };
+            let inherited_subject = AnnotationSubjectId::Value(value_id.clone());
+            for (kind, inherited) in annotations_for(index, inherited_subject.clone()) {
+                let Some(own) = local.get(&kind) else {
+                    continue;
+                };
+                let narrows = match (own, &inherited) {
+                    (SchemaAnnotationValue::Range(own), SchemaAnnotationValue::Range(parent)) => {
+                        let lower = match (own.lower(), parent.lower()) {
+                            (_, None) => true,
+                            (Some(own), Some(parent)) => matches!(
+                                own.semantic_cmp_same_domain(parent),
+                                Some(Ordering::Equal | Ordering::Greater)
+                            ),
+                            (None, Some(_)) => false,
+                        };
+                        let upper = match (own.upper(), parent.upper()) {
+                            (_, None) => true,
+                            (Some(own), Some(parent)) => matches!(
+                                own.semantic_cmp_same_domain(parent),
+                                Some(Ordering::Equal | Ordering::Less)
+                            ),
+                            (None, Some(_)) => false,
+                        };
+                        lower && upper && own != parent
+                    }
+                    (SchemaAnnotationValue::Values(own), SchemaAnnotationValue::Values(parent)) => {
+                        let mut matched = BTreeSet::new();
+                        own != parent
+                            && own.iter().all(|value| {
+                                parent
+                                    .iter()
+                                    .position(|candidate| {
+                                        candidate == value
+                                            || candidate.semantic_cmp_same_domain(value)
+                                                == Some(Ordering::Equal)
+                                    })
+                                    .is_some_and(|index| matched.insert(index))
+                            })
+                    }
+                    (SchemaAnnotationValue::Regex(own), SchemaAnnotationValue::Regex(parent)) => {
+                        own != parent
+                    }
+                    _ => continue,
+                };
+                if !narrows {
+                    let message = if matches!((own, &inherited),
+                        (SchemaAnnotationValue::Values(own), SchemaAnnotationValue::Values(parent)) if own == parent)
+                    {
+                        "owns-level values equal the attribute-level values; this constraint is redundant regardless of order; remove the owns-level values"
+                    } else {
+                        "ownership range and values must strictly narrow the attribute constraint; an ownership regex must differ from the attribute regex"
+                    };
+                    return Err(collection_mode_conflict(
+                        declared,
+                        &SchemaFactId::Annotation(AnnotationFactId::new(
+                            subject.clone(),
+                            kind.clone(),
+                        )),
+                        &SchemaFactId::Annotation(AnnotationFactId::new(
+                            inherited_subject.clone(),
+                            kind,
+                        )),
+                        ErrorCode::OWNS_CONSTRAINT_NOT_NARROWING,
+                        message,
+                        "attribute constraint is declared here",
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn empty_resolved_type(id: TypeId) -> ResolvedType {
@@ -1299,28 +1464,22 @@ fn strongly_connected_components(
 fn source_error(
     declared: &DeclaredSchema,
     fact: &SchemaFactId,
-    code: &'static str,
+    code: ErrorCode,
     message: &'static str,
 ) -> SchemaDiagnostics {
-    crate::yaml::diagnostic(
-        DiagnosticCategory::InvalidContract,
-        code,
-        message,
-        declared.source(fact).cloned(),
-    )
+    crate::yaml::diagnostic(code, message, declared.source(fact).cloned())
 }
 
 fn collection_mode_conflict(
     declared: &DeclaredSchema,
     direct: &SchemaFactId,
     inherited: &SchemaFactId,
-    code: &'static str,
+    code: ErrorCode,
     message: &'static str,
     related_message: &'static str,
 ) -> SchemaDiagnostics {
     match (declared.source(direct), declared.source(inherited)) {
         (Some(primary), Some(related)) => crate::yaml::diagnostic_with_related(
-            DiagnosticCategory::InvalidContract,
             code,
             message,
             primary.clone(),

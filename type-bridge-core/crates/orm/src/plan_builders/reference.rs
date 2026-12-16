@@ -9,7 +9,7 @@
 use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::id::{AttributeId, TypeId};
 use type_bridge_contract::migration_assertion::{BindingId, ValueComparator};
-use type_bridge_contract::query_plan::v3::Pattern;
+use type_bridge_contract::query_plan::Pattern;
 use type_bridge_contract::query_plan::{QueryOperand, QueryPattern};
 use type_bridge_contract::value::CanonicalValue;
 
@@ -56,6 +56,7 @@ pub(crate) fn reference_binding(
             // Each branch binds its own key attribute; only the player is
             // established by every branch.
             let value = draft.bind("key")?;
+            draft.mark_literal_comparison(value, "reference_key")?;
             branch.push(QueryPattern::Has {
                 attribute: value,
                 attribute_id: (*attribute).clone(),
@@ -75,6 +76,7 @@ pub(crate) fn reference_binding(
         patterns.push(Pattern::Read(QueryPattern::Or { branches }));
     }
     if let ReferenceIdentity::Iid(iid) = reference.identity {
+        draft.mark_iid_binding(player, true);
         patterns.push(Pattern::Iid {
             binding: player,
             iid: iid.to_owned(),

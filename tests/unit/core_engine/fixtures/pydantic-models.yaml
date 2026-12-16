@@ -1,0 +1,91 @@
+format: typebridge.schema/v2
+attributes:
+  sku: { value: string }
+  stock: { value: integer }
+  tags:
+    value:
+      type: string
+      regex: '^[a-z]+$'
+  flag: { value: boolean }
+  amount: { value: decimal }
+  reading: { value: double }
+  embedding: { value: { type: 'vector(4, "float32")' } }
+  day: { value: date }
+  stamp: { value: datetime }
+  zoned: { value: datetime-tz }
+  span: { value: duration }
+  code: { value: string }
+  colour: { value: string }
+  get: { value: string }
+  model-dump: { value: string }
+entities:
+  abstract-item:
+    abstract: true
+    owns:
+      sku: { key: true }
+      stock: { card: 1 }
+      tags: { card: { min: 0, max: 2 } }
+      get: { card: { min: 0, max: 1 } }
+      model-dump: { card: { min: 0, max: 1 } }
+      colour: { card: { min: 0, max: 1 }, values: [red, green, blue] }
+  item:
+    sub: abstract-item
+  alternate-item:
+    sub: item
+    owns:
+      code: { key: true }
+  final-item:
+    sub: item
+  meter:
+    owns:
+      stock: { card: 1 }
+  image:
+    owns:
+      embedding: { card: 1 }
+  keyed-meter:
+    sub: meter
+    owns:
+      stock: { key: true }
+  named-meter:
+    sub: keyed-meter
+    owns:
+      code: { card: 1 }
+  sample:
+    owns:
+      flag: { card: 1 }
+      amount: { card: 1 }
+      reading: { card: 1 }
+      day: { card: 1 }
+      stamp: { card: 1 }
+      zoned: { card: 1 }
+      span: { card: 1 }
+relations:
+  purchase:
+    owns:
+      code: { card: { min: 0, max: 1 }, values: ["p", "new"] }
+    relates:
+      product: { card: 1 }
+      alternatives: { card: { min: 0, max: 2 }, ordered: true }
+  basket:
+    relates:
+      entry: { card: { min: 0, max: 1 } }
+      entries: { card: { min: 0, max: 2 }, ordered: true }
+plays:
+  item:
+    purchase:
+      product: {}
+      alternatives: {}
+  purchase:
+    basket:
+      entry: {}
+      entries: {}
+functions:
+  increment:
+    parameters:
+      - { name: input, type: integer }
+    returns: { scalar: integer }
+    body:
+      typeql: |-
+        match
+          let $answer = $input + 1;
+        return first $answer;

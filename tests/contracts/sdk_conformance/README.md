@@ -15,7 +15,7 @@ inventory is supporting evidence; it does not define FULL acceptance.
 | `administration` | Database administration, migration history, rollback and backfill | `sdk_administration_compare.py` |
 | `serialization` | Canonical generated records, archives and lifecycle evidence | `sdk_serialization_compare.py` |
 | `artifacts` | C distribution and terminal cross-slice acceptance, binding the other four suites | `sdk_artifacts_compare.py` |
-| `writes` | One staged program per binding: plan bytes offline, answers and state live, direct and over the proxy | `sdk_writes_compare.py` |
+| `writes` | Staged programs and shop scenarios across four bindings, with live answers and raw state on both routes | `sdk_writes_compare.py` |
 
 Every suite except `writes` has `catalog.json`, `journey.json`,
 `report-schema.json`, and `profiles.json`. Additional evidence schemas, proof allowlists and workspaces
@@ -26,7 +26,7 @@ use `TYPE_BRIDGE_SDK_<SUITE>_*`.
 
 The former three-binding smoke journey is folded into the four-binding queries
 suite. It has no separate report, comparer or output. Queries preserves its
-34 selected observations, including the smoke rows, across Python, Node,
+36 selected observations, including the smoke rows, across Python, Node,
 Rust and C. Its cancellation, resource, diagnostic and close observations are
 query-scoped evidence; broad transitions require the cross-slice artifacts
 suite.
@@ -37,23 +37,25 @@ reports under `reports/<suite>/<binding>.json` when composed by
 example `--predecessor queries=reports/queries/python.json`, and must cover
 queries, models, administration and serialization for the same binding.
 
-`writes` is outside the FULL-C fan-in and needs the staged surface of TypeDB
-3.13.6, so it runs on `typedb-3.13.6/v1` only; see [writes](writes/README.md).
+`writes` runs independently of the FULL-C fan-in on TypeDB 3.16 with
+`typedb-3.13.6/v1`. Live reports record the observed server version. See
+[writes](writes/README.md).
 
 ## TypeDB profiles
 
-Each suite's `profiles.json` lists `typedb-3.12.1/v1` on TypeDB 3.12.3 and
-`typedb-3.13.6/v1` on TypeDB 3.13.6. The catalog retains its frozen default
-identity. Producers select `TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE` (or the
-runner's `--semantic-profile`), otherwise that default. A comparison requires
-one shared profile or exact server version and validates its matrix entry.
+Each suite's `profiles.json` lists `typedb-3.13.6/v1` on TypeDB 3.16.0-rc1; the
+catalogs use it as their default identity. The matrix keeps its shape so a
+later TypeDB line can add a profile. Producers select
+`TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE` (or the runner's
+`--semantic-profile`), otherwise that default. A comparison requires one
+shared profile or exact server version and validates its matrix entry.
 
 Queries and models pin semantic and per-binding projection fingerprints.
 `schema-codegen/tests/sdk_profile_matrix.rs` reproduces every pinned entry
 from the fixture source. Administration pins a native history digest per
-profile: non-default per-run copies regenerate the same four migrations with
-the existing engine. The committed base history remains unchanged, and bridge
-replay has separate tests.
+profile: per-run copies regenerate the same four migrations with the existing
+engine. The committed base history, recorded on the retired
+`typedb-3.12.1/v1`, remains unchanged, and bridge replay has separate tests.
 
 ## Proofs and support boundaries
 

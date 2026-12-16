@@ -182,7 +182,7 @@ fn fragment(stage: &Stage) -> Value {
             {
                 "observation": {
                     "before_exchange": {"exchange_count": 0},
-                    "during_decode": {"exchange_count": 1},
+                    "after_reply": {"exchange_count": 1},
                 },
                 "observation_ref": "cancellation_remote",
                 "outcome": "passed",
@@ -190,7 +190,7 @@ fn fragment(stage: &Stage) -> Value {
                 "test_id": REMOTE_TEST_ID,
             },
             {
-                "observation": {"claim_consumed": true, "redacted": true},
+                "observation": {"redacted": true, "replayed_reply_refused": true},
                 "observation_ref": "remote_structured_diagnostic",
                 "outcome": "passed",
                 "proof_kind": "diagnostic",

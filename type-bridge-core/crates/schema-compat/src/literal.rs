@@ -1,3 +1,4 @@
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::temporal::{
     CanonicalDate, CanonicalDateTime, CanonicalDuration, CanonicalTime, TimeZoneDesignator,
 };
@@ -9,19 +10,19 @@ use typeql::value::{
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LiteralConversionError {
-    code: &'static str,
+    code: ErrorCode,
     message: String,
 }
 
 impl LiteralConversionError {
-    fn new(code: &'static str, message: impl Into<String>) -> Self {
+    fn new(code: ErrorCode, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),
         }
     }
 
-    pub(crate) const fn code(&self) -> &'static str {
+    pub(crate) const fn code(&self) -> ErrorCode {
         self.code
     }
 
@@ -53,14 +54,20 @@ pub(crate) fn canonical_literal(
         ValueLiteral::DateTimeTz(value) => {
             let local = canonical_datetime(&value.date, &value.time)?;
             let zone = canonical_timezone(&value.timezone)?;
+            // The zone's own code says why (`unknown_named_timezone`,
+            // `ambiguous_named_timezone_local_datetime`, ...).
             type_bridge_schema::resolve_provider_datetime_tz(local, zone)
                 .map(CanonicalValue::DateTimeTz)
-                .map_err(|error| invalid("datetime_tz", error.to_string()))
+                .map_err(|error| LiteralConversionError::new(error.code(), error.message()))
         }
         ValueLiteral::Duration(value) => canonical_duration(value).map(CanonicalValue::Duration),
         ValueLiteral::Struct(_) => Err(LiteralConversionError::new(
-            "unsupported_typeql_struct_literal",
+            ErrorCode::UNSUPPORTED_TYPEQL_STRUCT_LITERAL,
             "struct literals are not canonical scalar annotation values",
+        )),
+        ValueLiteral::Vector(_) => Err(invalid(
+            "vector",
+            "vector literals are not canonical scalar annotation values",
         )),
     }
 }
@@ -222,14 +229,14 @@ fn canonical_timezone(value: &TimeZone) -> Result<TimeZoneDesignator, LiteralCon
                     "ISO timezone offsets must contain ASCII digits and separators",
                 ));
             }
+            // The grammar also admits `±HH`; TypeDB refuses it (`LIT8`).
             let (hours, minutes) = match body.len() {
-                2 => (&body[..2], "0"),
                 4 => (&body[..2], &body[2..]),
                 5 if &body[2..3] == ":" => (&body[..2], &body[3..]),
                 _ => {
                     return Err(invalid(
                         "datetime_tz",
-                        "ISO timezone must use HH, HHMM, or HH:MM",
+                        "ISO timezone must use HHMM or HH:MM",
                     ));
                 }
             };
@@ -491,11 +498,16 @@ fn decimal_seconds(value: &str) -> Result<(u64, u32), LiteralConversionError> {
         .checked_neg()
         .and_then(|places| u32::try_from(places).ok())
         .ok_or_else(|| invalid("duration", "duration fractional scale overflow"))?;
+    // TypeDB truncates seconds to nanoseconds (`PT0.1234567899S` is stored
+    // as `PT0.123456789S`).
+    let mut scale = scale;
     if fractional_places > 9 {
-        return Err(invalid(
-            "duration",
-            "duration seconds are not exactly representable as nanoseconds",
-        ));
+        let dropped = usize::try_from(fractional_places - 9).unwrap_or(usize::MAX);
+        digits.truncate(digits.len().saturating_sub(dropped));
+        scale = -9;
+        if digits.is_empty() {
+            return Ok((0, 0));
+        }
     }
     let split = (digits.len() as i64)
         .checked_add(scale)
@@ -624,16 +636,16 @@ fn signed_text(sign: Option<Sign>, value: &str) -> String {
 
 fn invalid(domain: &'static str, message: impl Into<String>) -> LiteralConversionError {
     let code = match domain {
-        "boolean" => "invalid_typeql_boolean",
-        "integer" => "invalid_typeql_integer",
-        "double" => "invalid_typeql_double",
-        "decimal" => "invalid_typeql_decimal",
-        "string" => "invalid_typeql_string",
-        "date" => "invalid_typeql_date",
-        "datetime" => "invalid_typeql_datetime",
-        "datetime_tz" => "invalid_typeql_datetime_tz",
-        "duration" => "invalid_typeql_duration",
-        _ => "invalid_typeql_literal",
+        "boolean" => ErrorCode::INVALID_TYPEQL_BOOLEAN,
+        "integer" => ErrorCode::INVALID_TYPEQL_INTEGER,
+        "double" => ErrorCode::INVALID_TYPEQL_DOUBLE,
+        "decimal" => ErrorCode::INVALID_TYPEQL_DECIMAL,
+        "string" => ErrorCode::INVALID_TYPEQL_STRING,
+        "date" => ErrorCode::INVALID_TYPEQL_DATE,
+        "datetime" => ErrorCode::INVALID_TYPEQL_DATETIME,
+        "datetime_tz" => ErrorCode::INVALID_TYPEQL_DATETIME_TZ,
+        "duration" => ErrorCode::INVALID_TYPEQL_DURATION,
+        _ => ErrorCode::INVALID_TYPEQL_LITERAL,
     };
     LiteralConversionError::new(code, message)
 }
@@ -686,7 +698,7 @@ mod tests {
                 second: None,
                 second_fraction: None,
             },
-            timezone: TimeZone::ISO("+09".to_owned()),
+            timezone: TimeZone::ISO("+09:00".to_owned()),
         });
         let value = canonical_literal(&Literal {
             span: None,
@@ -698,6 +710,7 @@ mod tests {
         };
         assert_eq!(value.to_string(), "2024-01-02T03:04:00+09:00");
         assert!(canonical_timezone(&TimeZone::ISO("+é".to_owned())).is_err());
+        assert!(canonical_timezone(&TimeZone::ISO("+09".to_owned())).is_err());
 
         let named = ValueLiteral::DateTimeTz(DateTimeTZLiteral {
             date: DateFragment {
@@ -722,7 +735,8 @@ mod tests {
             panic!("expected named timezone datetime")
         };
         assert_eq!(value.effective_offset_seconds(), 7_200);
-        assert_eq!(value.to_string(), "2024-07-01T12:00:00[europe/paris]");
+        // TypeDB stores the zone database's spelling.
+        assert_eq!(value.to_string(), "2024-07-01T12:00:00[Europe/Paris]");
     }
 
     #[test]
@@ -747,7 +761,11 @@ mod tests {
             panic!("expected duration")
         };
         assert_eq!(value.components(), (false, 0, 0, 0, 1));
-        assert!(duration("1.2e-9").is_err());
+        // TypeDB truncates past nanoseconds.
+        let CanonicalValue::Duration(value) = duration("1.2e-9").unwrap() else {
+            panic!("expected duration")
+        };
+        assert_eq!(value.components(), (false, 0, 0, 0, 1));
     }
 
     trait CanonicalValueTestDisplay {

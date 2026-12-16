@@ -1,9 +1,13 @@
 //! Canonical private persistence wire for trusted execution records.
 
+mod data;
+pub(crate) use data::{decode_data_event, encode_data_event};
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use type_bridge_contract::codec::{from_canonical_json_with_limits, to_canonical_json_with_limits};
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::fingerprint::Fingerprint;
 use type_bridge_contract::limits::CodecLimits;
 use type_bridge_schema_migration::{
@@ -595,13 +599,12 @@ pub(crate) fn decode_rolled_back(
 
 pub(crate) fn persisted_fence(
     bytes: &[u8],
-    expected_kind: &'static str,
+    expected_kind: &str,
 ) -> Result<ExecutionFence, Diagnostic> {
     let value: Value = from_canonical_json_with_limits(bytes, EXECUTION_RECORD_LIMITS)?;
     let object = value.as_object().ok_or_else(|| {
-        failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_record_header_invalid",
+        Diagnostic::new(
+            ErrorCode::MIGRATION_TYPEDB_RECORD_HEADER_INVALID,
             "persisted migration record has no canonical object header",
         )
     })?;
@@ -609,23 +612,20 @@ pub(crate) fn persisted_fence(
         .get("format")
         .and_then(Value::as_str)
         .ok_or_else(|| {
-            failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_typedb_record_header_invalid",
+            Diagnostic::new(
+                ErrorCode::MIGRATION_TYPEDB_RECORD_HEADER_INVALID,
                 "persisted migration record has no canonical format discriminator",
             )
         })?;
     if format != EXECUTION_RECORD_V1 {
-        return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_record_version_unsupported",
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_TYPEDB_RECORD_VERSION_UNSUPPORTED,
             "persisted migration record format is unsupported",
         ));
     }
     if object.get("kind").and_then(Value::as_str) != Some(expected_kind) {
-        return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_record_kind_unknown",
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_TYPEDB_RECORD_KIND_UNKNOWN,
             "persisted migration record kind does not match its journal row",
         ));
     }
@@ -634,9 +634,8 @@ pub(crate) fn persisted_fence(
         .and_then(|object| object.get("fence"))
         .and_then(Value::as_u64)
         .ok_or_else(|| {
-            failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_typedb_record_fence_invalid",
+            Diagnostic::new(
+                ErrorCode::MIGRATION_TYPEDB_RECORD_FENCE_INVALID,
                 "persisted migration record has no canonical fence",
             )
         })?;
@@ -653,6 +652,174 @@ fn event_kind(kind: GroupJournalEventKind) -> &'static str {
     }
 }
 
+// Recovery inspects persisted identities without trusting a changed manifest.
+pub(crate) fn inspect_plan_ids(
+    bytes: &[u8],
+    rollback: bool,
+    scope: &str,
+) -> Result<Vec<type_bridge_contract::migration::MigrationId>, Diagnostic> {
+    let kind = if rollback { "rollback-plan" } else { "plan" };
+    let fence = persisted_fence(bytes, kind)?;
+    let (format, actual_kind, actual_scope, ids) = if rollback {
+        let wire: RollbackPlanWire =
+            from_canonical_json_with_limits(bytes, EXECUTION_RECORD_LIMITS)?;
+        (wire.format, wire.kind, wire.scope, wire.rollback_ids)
+    } else {
+        let wire: PlanWire = from_canonical_json_with_limits(bytes, EXECUTION_RECORD_LIMITS)?;
+        (wire.format, wire.kind, wire.scope, wire.migration_ids)
+    };
+    ensure_header(
+        &format,
+        &actual_kind,
+        &actual_scope,
+        fence.get(),
+        kind,
+        scope,
+        fence,
+    )?;
+    ids.as_array()
+        .ok_or_else(identity_mismatch)?
+        .iter()
+        .map(inspect_migration_id)
+        .collect()
+}
+
+/// An applied or rolled-back record read without a manifest.
+///
+/// Nothing in it is trusted beyond being a well-formed record of the
+/// journal's scope; only the retired-pair rule reads records this way.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct InspectedLedgerRecord {
+    pub(crate) migration_id: type_bridge_contract::migration::MigrationId,
+    pub(crate) manifest_digest: type_bridge_contract::migration::MigrationManifestDigest,
+    /// Declared identity and managed semantics before the transition.
+    pub(crate) source: [Fingerprint; 2],
+    /// Declared identity and managed semantics after the transition.
+    pub(crate) target: [Fingerprint; 2],
+}
+
+/// Read an `applied` (or, with `rolled_back`, a `rolled-back`) payload
+/// without a manifest: canonical bytes with exactly the record's members,
+/// the v1 format, the kind, the journal's `scope` and a nonzero fence, a
+/// valid identity and checksum, and four fingerprints of the declared and
+/// semantic domains.
+pub(crate) fn inspect_ledger_record(
+    bytes: &[u8],
+    rolled_back: bool,
+    scope: &str,
+) -> Result<InspectedLedgerRecord, Diagnostic> {
+    let kind = if rolled_back {
+        "rolled-back"
+    } else {
+        "applied"
+    };
+    let fence = persisted_fence(bytes, kind)?;
+    // Both kinds have one member set.
+    let wire: AppliedWire = from_canonical_json_with_limits(bytes, EXECUTION_RECORD_LIMITS)?;
+    ensure_header(
+        &wire.format,
+        &wire.kind,
+        &wire.scope,
+        wire.fence,
+        kind,
+        scope,
+        fence,
+    )?;
+    let fingerprint = |value: Value, domain: &str| {
+        serde_json::from_value::<Fingerprint>(value)
+            .ok()
+            .filter(|fingerprint| fingerprint.domain().as_str() == domain)
+            .ok_or_else(identity_mismatch)
+    };
+    const DECLARED: &str = "typebridge.schema.managed-declared-identity";
+    const SEMANTICS: &str = "typebridge.schema.managed-semantic";
+    Ok(InspectedLedgerRecord {
+        migration_id: inspect_migration_id(&wire.migration_id)?,
+        manifest_digest: type_bridge_contract::migration::MigrationManifestDigest::from_hex(
+            &wire.manifest_digest,
+        )?,
+        source: [
+            fingerprint(wire.source_declared, DECLARED)?,
+            fingerprint(wire.source_semantics, SEMANTICS)?,
+        ],
+        target: [
+            fingerprint(wire.target_declared, DECLARED)?,
+            fingerprint(wire.target_semantics, SEMANTICS)?,
+        ],
+    })
+}
+
+fn inspect_migration_id(
+    value: &Value,
+) -> Result<type_bridge_contract::migration::MigrationId, Diagnostic> {
+    let object = value.as_object().ok_or_else(identity_mismatch)?;
+    if object.len() != 2 {
+        return Err(identity_mismatch());
+    }
+    type_bridge_contract::migration::MigrationId::new(
+        object
+            .get("app_label")
+            .and_then(Value::as_str)
+            .ok_or_else(identity_mismatch)?,
+        object
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or_else(identity_mismatch)?,
+    )
+}
+
+pub(crate) fn inspect_group_event(
+    bytes: &[u8],
+    rollback: bool,
+    scope: &str,
+) -> Result<
+    (
+        type_bridge_contract::migration::MigrationId,
+        u32,
+        GroupJournalEventKind,
+    ),
+    Diagnostic,
+> {
+    let kind = if rollback { "rollback-event" } else { "event" };
+    let fence = persisted_fence(bytes, kind)?;
+    let (format, actual_kind, actual_scope, id, ordinal, event) = if rollback {
+        let wire: RollbackEventWire =
+            from_canonical_json_with_limits(bytes, EXECUTION_RECORD_LIMITS)?;
+        (
+            wire.format,
+            wire.kind,
+            wire.scope,
+            wire.migration_id,
+            wire.step_ordinal,
+            wire.event_kind,
+        )
+    } else {
+        let wire: EventWire = from_canonical_json_with_limits(bytes, EXECUTION_RECORD_LIMITS)?;
+        (
+            wire.format,
+            wire.kind,
+            wire.scope,
+            wire.migration_id,
+            wire.group_ordinal,
+            wire.event_kind,
+        )
+    };
+    ensure_header(
+        &format,
+        &actual_kind,
+        &actual_scope,
+        fence.get(),
+        kind,
+        scope,
+        fence,
+    )?;
+    Ok((
+        inspect_migration_id(&id)?,
+        ordinal,
+        parse_event_kind(&event)?,
+    ))
+}
+
 fn parse_event_kind(value: &str) -> Result<GroupJournalEventKind, Diagnostic> {
     match value {
         "before_commit" => Ok(GroupJournalEventKind::BeforeCommit),
@@ -660,9 +827,8 @@ fn parse_event_kind(value: &str) -> Result<GroupJournalEventKind, Diagnostic> {
         "commit_outcome_unknown" => Ok(GroupJournalEventKind::CommitOutcomeUnknown),
         "definitely_aborted" => Ok(GroupJournalEventKind::DefinitelyAborted),
         "formal_only_advanced" => Ok(GroupJournalEventKind::FormalOnlyAdvanced),
-        _ => Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_record_event_kind_unknown",
+        _ => Err(Diagnostic::new(
+            ErrorCode::MIGRATION_TYPEDB_RECORD_EVENT_KIND_UNKNOWN,
             "persisted migration record event kind is unsupported",
         )),
     }
@@ -685,9 +851,8 @@ fn ensure_header(
     expected_fence: ExecutionFence,
 ) -> Result<(), Diagnostic> {
     if format != EXECUTION_RECORD_V1 {
-        return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_record_version_unsupported",
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_TYPEDB_RECORD_VERSION_UNSUPPORTED,
             "persisted migration record format is unsupported",
         ));
     }
@@ -706,17 +871,8 @@ fn ensure_expected_bytes(actual: &[u8], expected: &[u8]) -> Result<(), Diagnosti
 }
 
 fn identity_mismatch() -> Diagnostic {
-    failure(
-        DiagnosticCategory::Integrity,
-        "migration_typedb_record_identity_mismatch",
-        "persisted migration record does not match independently verified execution evidence",
-    )
-}
-
-fn failure(category: DiagnosticCategory, code: &'static str, message: &'static str) -> Diagnostic {
     Diagnostic::new(
-        category,
-        DiagnosticCode::new(code).expect("static diagnostic code is valid"),
-        message,
+        ErrorCode::MIGRATION_TYPEDB_IDENTITY_MISMATCH,
+        "persisted migration record does not match independently verified execution evidence",
     )
 }

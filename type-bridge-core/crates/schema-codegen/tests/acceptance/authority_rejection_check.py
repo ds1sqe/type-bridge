@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import ast
 import hashlib
 import json
 import shutil
@@ -14,8 +13,6 @@ STAGE = Path(__file__).resolve().parent
 SOURCE = STAGE / "generated_ordered"
 FOREIGN = STAGE / "generated_variant"
 MAX_SCHEMA_AUTHORITY_BYTES = 16 * 1024 * 1024
-PREFIX = "SCHEMA_AUTHORITY_BYTES: _Final[bytes] = "
-SUFFIX = '.encode("utf-8")'
 
 
 def canonical(value: object) -> bytes:
@@ -23,16 +20,7 @@ def canonical(value: object) -> bytes:
 
 
 def envelope(package: Path) -> str:
-    line = next(
-        line
-        for line in (package / "_authority.py").read_text().splitlines()
-        if line.startswith(PREFIX)
-    )
-    expression = line.removeprefix(PREFIX).removesuffix(SUFFIX)
-    value = ast.literal_eval(expression)
-    if not isinstance(value, str):
-        raise AssertionError("generated authority constant is not a string")
-    return value
+    return (package / "typebridge/authority.json").read_text()
 
 
 def fingerprint(content: object) -> str:
@@ -68,7 +56,6 @@ def mutated(change: Callable[[dict[str, object]], None], *, resign_after: bool) 
 
 EXPECTED_DIAGNOSTIC = {
     "category": "integrity",
-    "sdk_category": "integrity",
     "code": "projection_evidence_mismatch",
     "message": "Generated projection evidence does not match the verified schema package",
     "path": [{"kind": "argument", "value": "projection_evidence"}],
@@ -80,11 +67,7 @@ def reject(name: str, authority: str) -> None:
     package = STAGE / package_name
     shutil.rmtree(package, ignore_errors=True)
     shutil.copytree(SOURCE, package)
-    (package / "_authority.py").write_text(
-        "from __future__ import annotations\n\n"
-        "from typing import Final as _Final\n\n"
-        f"{PREFIX}{authority!r}{SUFFIX}\n"
-    )
+    (package / "typebridge/authority.json").write_text(authority)
     probe = (
         "import importlib, json\n"
         "try:\n"
@@ -92,7 +75,6 @@ def reject(name: str, authority: str) -> None:
         "except BaseException as error:\n"
         "    print(json.dumps({\n"
         "        'category': error.category,\n"
-        "        'sdk_category': error.sdk_category,\n"
         "        'code': error.code,\n"
         "        'message': error.message,\n"
         "        'path': error.path,\n"
@@ -128,9 +110,9 @@ if query_aliases != -1 and query_aliases <= native_install:
     raise AssertionError("ordered model query aliases were not deferred past native admission")
 
 ordered_init = (SOURCE / "__init__.py").read_text()
-if ordered_init.index("from ._models import ") >= ordered_init.index("from ._query import "):
+if ordered_init.index("from . import _models") >= ordered_init.index("\nfrom .models import "):
     raise AssertionError("ordered package init did not trigger model admission before query")
-if (SOURCE / "_query.py").read_bytes() != (STAGE / "generated_v2" / "_query.py").read_bytes():
+if (SOURCE / "_query.py").read_bytes() != (STAGE / "generated_package" / "_query.py").read_bytes():
     raise AssertionError("ordered package changed the fixed Python query resource")
 
 completed = subprocess.run(

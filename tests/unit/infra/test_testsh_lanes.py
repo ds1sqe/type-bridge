@@ -1,4 +1,4 @@
-"""`./test.sh --typedb`: per-line live lanes and the two-server upgrade lane."""
+"""`./test.sh --typedb`: the live lane on its own managed server."""
 
 from __future__ import annotations
 
@@ -55,12 +55,12 @@ def _run(*arguments: str, **pins: str) -> subprocess.CompletedProcess[str]:
 def test_unknown_line_is_refused_with_usage() -> None:
     result = _run("--typedb", "3.10.0")
     assert result.returncode == 1
-    assert "--typedb must be one of 3.11.5 3.12.3 3.13.6 3.14.0 or all, got 3.10.0" in result.stderr
+    assert "--typedb must be one of 3.16.0-rc1, got 3.10.0" in result.stderr
     assert "--typedb LINE" in result.stdout
 
 
 def test_lane_option_needs_a_managed_server() -> None:
-    result = _run("--no-isolated", "--typedb", "all")
+    result = _run("--no-isolated", "--typedb", "3.16.0-rc1")
     assert result.returncode == 2
     assert "with --no-isolated the running server is the lane" in result.stderr
 
@@ -68,13 +68,12 @@ def test_lane_option_needs_a_managed_server() -> None:
 @pytest.mark.parametrize(
     ("request_", "pins", "refused"),
     [
-        ("3.12.3", {"TYPEDB_IMAGE": "typedb/typedb:custom"}, "TYPEDB_IMAGE"),
+        ("3.16.0-rc1", {"TYPEDB_IMAGE": "typedb/typedb:custom"}, "TYPEDB_IMAGE"),
         (
-            "3.13.6",
-            {"TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE": "typedb-3.12.1/v1"},
+            "3.16.0-rc1",
+            {"TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE": "typedb-3.13.6/v1"},
             "TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE",
         ),
-        ("all", {"TYPEDB_PORT": "1729"}, "TYPEDB_PORT"),
     ],
 )
 def test_lane_option_refuses_caller_pins(request_: str, pins: dict[str, str], refused: str) -> None:
@@ -85,53 +84,40 @@ def test_lane_option_refuses_caller_pins(request_: str, pins: dict[str, str], re
     )
 
 
-def test_offline_tiers_run_once_and_live_steps_run_per_lane() -> None:
+def test_offline_tiers_run_once_before_the_live_lane() -> None:
     source = TEST_SH.read_text(encoding="utf-8")
     offline = source.index("# ── Offline tiers (always)")
-    dispatch = source.index('    for typedb_lane in "${typedb_lanes[@]}"; do')
+    dispatch = source.index('    run_live_lane "$typedb_lane"')
     assert source.index("run_live_lane() {") > offline
     assert source.index('run_step "cargo test --all-targets"') < dispatch
     assert source.count('run_step "pytest tests/unit/"') == 1
-    assert 'if [[ "$typedb_request" == all ]]; then\n        run_upgrade_lane' in source
-    # Each managed server is its own compose project and is torn down.
-    assert 'lane_compose_project "typedb-$requested_server"' in source
+    # TypeDB 3.12 is refused at admission, so no two-server upgrade lane runs.
+    assert "run_upgrade_lane" not in source
+    # The managed server is the worktree's compose project and is torn down.
+    assert 'lane_project="$(compose_project)"' in source
     assert "trap stop_all_typedb EXIT" in source
     assert '$compose -f docker-compose.yml -p "$proj" down -v' in source
 
 
 def test_live_step_gates_follow_the_lane_not_a_pinned_server() -> None:
     source = TEST_SH.read_text(encoding="utf-8")
-    assert '"$typedb_server_version" == "3.12.3"' not in source
+    assert '"$typedb_server_version" == "3.' not in source
     lane = source[source.index("run_live_lane() {") : source.index("finish_sdk_evidence() {")]
     # Projected exact-live parity, C live, the fan-in skip notice, and the
-    # staged C ABI plans with the four-language writes.
+    # staged C ABI plans.
     assert lane.count('if [[ "$lane_in_sdk_matrix" == 1 ]]; then') == 4
     assert 'if [[ "$lane_migrations" == 1 ]]; then\n        run_live_migration_steps' in lane
-    assert '[[ "$typedb_server_version" == 3.11.* ]]' in lane
+    assert "lane_migrations=1" in lane
+    assert "lane_given_rows=1" in lane
+    pytest_step = lane[lane.index('run_step "pytest -m integration"') :]
+    pytest_step = pytest_step[: pytest_step.index('printf "${BOLD}━━━ Node')]
+    assert 'TYPE_BRIDGE_EXPECTED_SERVER_VERSION="$typedb_server_version"' in pytest_step
     tls = source[source.index("run_lane_tls() {") :]
     assert 'if [[ "$lane_in_sdk_matrix" != 1 ]]; then' in tls
 
 
-def test_upgrade_lane_always_runs_two_servers() -> None:
-    source = TEST_SH.read_text(encoding="utf-8")
-    upgrade = source[source.index("run_upgrade_lane() {") :]
-    upgrade = upgrade[: upgrade.index("\n}\n")]
-    assert 'start_typedb 3.12.3 "$from_project" 0' in upgrade
-    assert 'start_typedb 3.13.6 "$to_project" 0' in upgrade
-    assert "CONSOLE" not in upgrade
-    assert "return 0" not in upgrade
-    for variable in (
-        "TYPE_BRIDGE_MIGRATION_UPGRADE_FROM=",
-        "TYPE_BRIDGE_MIGRATION_UPGRADE_FROM_HTTP_PORT=",
-        "TYPE_BRIDGE_MIGRATION_UPGRADE_TO=",
-        "TYPE_BRIDGE_MIGRATION_UPGRADE_TO_HTTP_PORT=",
-    ):
-        assert variable in upgrade
-    assert 'stop_typedb "$from_project"' in upgrade
-    assert 'stop_typedb "$to_project"' in upgrade
-
-
-@pytest.mark.parametrize("profile", ["typedb-3.12.1/v1", "typedb-3.13.6/v1"])
+# An empty profile is an unmeasured server the lane cannot pair.
+@pytest.mark.parametrize("profile", ["", "typedb-3.13.6/v1"])
 def test_migration_steps_forward_profile_and_gate_documented_examples(profile: str) -> None:
     source = TEST_SH.read_text(encoding="utf-8")
     function = source[source.index("run_live_migration_steps() {") :]
@@ -212,3 +198,27 @@ def test_step_timeout_terminates_and_reaps_a_descendant(tmp_path: Path) -> None:
                 with suppress(ProcessLookupError):
                     os.killpg(group, signal.SIGKILL)
         process.wait(timeout=60)
+
+
+def test_shared_library_uses_cargo_target_directory(tmp_path: Path) -> None:
+    source = TEST_SH.read_text()
+    start = source.index('target_directory="$(cargo metadata')
+    setup = source[start : source.index('run_step "cargo test --all-targets"', start)]
+    target = tmp_path / "target with spaces"
+    probe = "\n".join(
+        [
+            'cargo() { printf \'{"target_directory":"%s"}\\n\' "$TEST_TARGET"; }',
+            'uname() { printf "Linux\\n"; }',
+            'run_step() { test "$TYPE_BRIDGE_C_SHARED_LIBRARY" = "$TEST_TARGET/debug/libtype_bridge_c.so"; }',
+            setup,
+            'printf "%s" "$TYPE_BRIDGE_C_SHARED_LIBRARY"',
+        ]
+    )
+    result = subprocess.run(
+        ["bash", "-eu", "-c", probe],
+        env={**os.environ, "TEST_TARGET": str(target)},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout == str(target / "debug/libtype_bridge_c.so")

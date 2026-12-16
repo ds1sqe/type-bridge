@@ -1,9 +1,10 @@
+use type_bridge_contract::error_code::ErrorCategory;
 use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
 use type_bridge_contract::projection::{BindingTarget, ProjectionConfig, ProjectionHandler};
 use type_bridge_contract::schema::{DocumentId, OwnsFactId};
 use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCategory, SdkDiagnosticDetailValue, SdkDiagnosticName, SdkDiagnosticPathSegment,
+    SdkDiagnosticDetailValue, SdkDiagnosticName, SdkDiagnosticPathSegment, SdkExecutionDiagnostic,
 };
 use type_bridge_contract::temporal::{CanonicalDateTimeTz, TimeZoneDesignator};
 use type_bridge_contract::value::{CanonicalString, CanonicalValue, DecimalValue};
@@ -60,7 +61,7 @@ fn installed_from(target: BindingTarget, source: &str) -> InstalledRuntimeProjec
             .unwrap();
     let resolved = resolve(
         &normalize_documents(&documents).unwrap(),
-        &SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
     )
     .unwrap();
     let (config, handler) = match target {
@@ -147,7 +148,7 @@ fn membership_create(installed: &InstalledRuntimeProjection, identifier: &str) -
 fn roleless_membership_create(
     installed: &InstalledRuntimeProjection,
     identifier: &str,
-) -> ProjectedCreate {
+) -> Result<ProjectedCreate, SdkExecutionDiagnostic> {
     let membership = type_id(TypeKind::Relation, "membership");
     ProjectedCreate::try_new(
         installed,
@@ -158,7 +159,6 @@ fn roleless_membership_create(
         )],
         vec![],
     )
-    .unwrap()
 }
 
 fn scalar_key_create(
@@ -330,10 +330,6 @@ fn binding_budget_authority_brand_and_row_model_match_full_construction() {
             type_id(TypeKind::Entity, "abstract-item"),
             ProjectedBatchOperation::Delete,
         ),
-        (
-            type_id(TypeKind::Entity, "log"),
-            ProjectedBatchOperation::Put,
-        ),
     ];
     for (model, operation) in constructor_cases {
         let incremental_error =
@@ -430,16 +426,19 @@ fn binding_budget_preserves_authority_control_and_row_precedence_before_brand_fe
         ProjectedBatchBindingBudget::try_new(&python, person.clone(), ProjectedBatchOperation::Put)
             .unwrap();
     let row = ProjectedBatchRow::Create(person_create(&unkeyed, "foreign"));
+    // A keyless put is admitted; a foreign row then meets the brand fence.
     let incremental = put.try_add_row(&unkeyed, &row).unwrap_err();
-    let authoritative = ProjectedBatch::try_new(
+    assert_eq!(
+        incremental.code().as_str(),
+        "generated_token_package_mismatch"
+    );
+    ProjectedBatch::try_new(
         &unkeyed,
         person.clone(),
         ProjectedBatchOperation::Put,
         vec![row],
     )
-    .unwrap_err();
-    assert_eq!(incremental, authoritative);
-    assert_eq!(incremental.code().as_str(), "put_requires_projected_key");
+    .unwrap();
     assert!(put.is_empty());
 
     let cancellation = AnswerCancellation::default();
@@ -577,7 +576,10 @@ fn binding_budget_resource_crossing_precedes_duplicate_only_before_retention() {
     budget.try_add_row(&installed, &row).unwrap();
     let retained_measure = budget.resource_measure();
     let crossing = budget.try_add_row(&installed, &row).unwrap_err();
-    assert_eq!(crossing.code().as_str(), "batch_byte_limit");
+    assert_eq!(
+        crossing.code().as_str(),
+        type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT.as_str()
+    );
     assert_eq!(budget.len(), 1);
     assert_eq!(budget.resource_measure(), retained_measure);
 
@@ -627,7 +629,7 @@ fn binding_budget_matches_every_invocation_resource_crossing() {
             ),
         ),
         (
-            "batch_byte_limit",
+            type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT.as_str(),
             QueryExecutionResourceLimits::tightened(
                 30_000,
                 u64::MAX,
@@ -741,7 +743,10 @@ fn binding_budget_matches_every_invocation_resource_crossing() {
         &full_control,
     )
     .unwrap_err();
-    assert_eq!(full_error.code().as_str(), "batch_statement_limit");
+    assert_eq!(
+        full_error.code().as_str(),
+        type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str()
+    );
     let incremental_control =
         ProjectedBatchInvocationControl::capture(statement_limits, AnswerCancellation::default());
     let mut budget = ProjectedBatchBindingBudget::try_new_for_invocation(
@@ -892,37 +897,22 @@ fn all_operations_validate_empty_authority_and_store_ordinals() {
     assert_eq!(batch.row_at(1).map(|(ordinal, _)| ordinal), Some(1));
 }
 
+/// A membership with no player is a value, as TypeDB runs `insert $m isa
+/// membership, has identifier "empty";`; this manager batch still refuses
+/// it as a row before any provider work, and a delete batch builds.
 #[test]
-fn relation_writes_reject_a_roleless_final_row_before_io_but_delete_is_valid() {
+fn a_membership_with_no_player_is_a_value_the_manager_batch_refuses() {
     let installed = installed(BindingTarget::Python);
     let membership = type_id(TypeKind::Relation, "membership");
-    for operation in [
+    let empty = roleless_membership_create(&installed, "empty").unwrap();
+    let error = ProjectedBatch::try_new(
+        &installed,
+        membership.clone(),
         ProjectedBatchOperation::Insert,
-        ProjectedBatchOperation::Put,
-        ProjectedBatchOperation::Update,
-    ] {
-        let row = if operation == ProjectedBatchOperation::Update {
-            ProjectedBatchRow::Update {
-                iid: "0x10".into(),
-                replacement: roleless_membership_create(&installed, "empty"),
-            }
-        } else {
-            ProjectedBatchRow::Create(roleless_membership_create(&installed, "empty"))
-        };
-        let error = ProjectedBatch::try_new(&installed, membership.clone(), operation, vec![row])
-            .unwrap_err();
-        assert_eq!(error.category(), SdkDiagnosticCategory::InvalidInput);
-        assert_eq!(error.code().as_str(), "relation_requires_role_player");
-        assert_eq!(
-            error.path(),
-            [
-                SdkDiagnosticPathSegment::Argument(name("rows")),
-                SdkDiagnosticPathSegment::Index(0),
-                SdkDiagnosticPathSegment::Type(membership.clone()),
-            ]
-        );
-    }
-
+        vec![ProjectedBatchRow::Create(empty)],
+    )
+    .unwrap_err();
+    assert_eq!(error.code().as_str(), "relation_requires_role_player");
     ProjectedBatch::try_new(
         &installed,
         membership,
@@ -933,7 +923,7 @@ fn relation_writes_reject_a_roleless_final_row_before_io_but_delete_is_valid() {
 }
 
 #[test]
-fn roleless_relation_failure_reports_the_exact_later_ordinal() {
+fn relation_row_model_failure_reports_the_exact_later_ordinal() {
     let installed = installed(BindingTarget::Python);
     let membership = type_id(TypeKind::Relation, "membership");
     let error = ProjectedBatch::try_new(
@@ -942,17 +932,17 @@ fn roleless_relation_failure_reports_the_exact_later_ordinal() {
         ProjectedBatchOperation::Insert,
         vec![
             ProjectedBatchRow::Create(membership_create(&installed, "valid")),
-            ProjectedBatchRow::Create(roleless_membership_create(&installed, "empty")),
+            ProjectedBatchRow::Create(person_create(&installed, "wrong-model")),
         ],
     )
     .unwrap_err();
-    assert_eq!(error.code().as_str(), "relation_requires_role_player");
+    assert_eq!(error.code().as_str(), "batch_row_model_mismatch");
     assert_eq!(
         error.path(),
         [
             SdkDiagnosticPathSegment::Argument(name("rows")),
             SdkDiagnosticPathSegment::Index(1),
-            SdkDiagnosticPathSegment::Type(membership),
+            SdkDiagnosticPathSegment::Type(type_id(TypeKind::Entity, "person")),
         ]
     );
 }
@@ -1315,7 +1305,7 @@ fn decimal_and_datetime_tz_keys_use_semantic_identity() {
 }
 
 #[test]
-fn unkeyed_insert_and_update_keep_equal_rows_distinct_but_put_rejects() {
+fn unkeyed_insert_update_and_put_keep_equal_rows_distinct() {
     let installed = installed(BindingTarget::Python);
     let log = type_id(TypeKind::Entity, "log");
     let create = || {
@@ -1356,9 +1346,53 @@ fn unkeyed_insert_and_update_keep_equal_rows_distinct_but_put_rejects() {
         ],
     )
     .unwrap();
-    let error =
-        ProjectedBatch::try_new(&installed, log, ProjectedBatchOperation::Put, vec![]).unwrap_err();
-    assert_eq!(error.code().as_str(), "put_requires_projected_key");
+    let empty = ProjectedBatch::try_new(
+        &installed,
+        log.clone(),
+        ProjectedBatchOperation::Put,
+        vec![],
+    )
+    .unwrap();
+    assert!(empty.is_empty());
+    assert_eq!(empty.resource_measure().statements(), 0);
+    empty.validate_for(&installed).unwrap();
+    // A keyless put is a TypeQL put of each row's whole pattern; equal rows
+    // are admitted and chain at execution.
+    let mut budget =
+        ProjectedBatchBindingBudget::try_new(&installed, log.clone(), ProjectedBatchOperation::Put)
+            .unwrap();
+    assert!(budget.is_empty());
+    let row = ProjectedBatchRow::Create(create());
+    budget.try_add_row(&installed, &row).unwrap();
+    budget.try_add_row(&installed, &row).unwrap();
+    assert_eq!(budget.len(), 2);
+    ProjectedBatch::try_new(
+        &installed,
+        log.clone(),
+        ProjectedBatchOperation::Put,
+        vec![row.clone(), row.clone()],
+    )
+    .unwrap();
+    // A keyless put forecasts one statement per row chunk, as insert does:
+    // the plans it needs are known once the rows are grouped, and charged
+    // before execution.
+    let mut limits = full_limits();
+    limits.statements = Some(2);
+    let control = ProjectedBatchInvocationControl::capture(limits, AnswerCancellation::default());
+    for operation in [
+        ProjectedBatchOperation::Put,
+        ProjectedBatchOperation::Insert,
+    ] {
+        let batch = ProjectedBatch::try_new_for_invocation(
+            &installed,
+            log.clone(),
+            operation,
+            vec![row.clone(), row.clone(), row.clone()],
+            &control,
+        )
+        .unwrap();
+        assert_eq!(batch.resource_measure().statements(), 1);
+    }
 }
 
 #[test]
@@ -1377,7 +1411,7 @@ fn measures_do_not_conflate_structural_members_and_forecast_bulk_statements() {
     assert_eq!(person_measure.attribute_values(), 3);
     assert_eq!(person_measure.collection_members(), 3);
     assert_eq!(person_measure.role_players(), 0);
-    assert_eq!(person_measure.statements(), 2);
+    assert_eq!(person_measure.statements(), 1);
 
     let relation = ProjectedBatch::try_new(
         &installed,
@@ -1394,7 +1428,7 @@ fn measures_do_not_conflate_structural_members_and_forecast_bulk_statements() {
     assert_eq!(relation_measure.attribute_values(), 2);
     assert_eq!(relation_measure.collection_members(), 3);
     assert_eq!(relation_measure.role_players(), 1);
-    assert_eq!(relation_measure.statements(), 3);
+    assert_eq!(relation_measure.statements(), 1);
 
     let delete = ProjectedBatch::try_new(
         &installed,
@@ -1453,7 +1487,7 @@ fn every_resource_dimension_is_checked_in_deterministic_order() {
             ),
         ),
         (
-            "batch_byte_limit",
+            type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT.as_str(),
             QueryExecutionResourceLimits::tightened(
                 30_000,
                 u64::MAX,
@@ -1518,7 +1552,7 @@ fn every_resource_dimension_is_checked_in_deterministic_order() {
             ),
         ),
         (
-            "batch_statement_limit",
+            type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT.as_str(),
             QueryExecutionResourceLimits::tightened(
                 30_000,
                 u64::MAX,
@@ -1533,11 +1567,11 @@ fn every_resource_dimension_is_checked_in_deterministic_order() {
     ];
     for (code, limits) in cases {
         let error = prepare(&installed, &batch, limits).unwrap_err();
-        assert_eq!(error.category(), SdkDiagnosticCategory::ResourceLimit);
+        assert_eq!(error.category(), ErrorCategory::ResourceLimit);
         assert_eq!(error.code().as_str(), code);
         let (dimension, actual, maximum) = match code {
             "batch_item_limit" => ("items", measure.items(), measure.items() - 1),
-            "batch_byte_limit" => ("bytes", measure.bytes(), measure.bytes() - 1),
+            "request_byte_limit" => ("bytes", measure.bytes(), measure.bytes() - 1),
             "batch_graph_node_limit" => (
                 "graph_nodes",
                 measure.graph_nodes(),
@@ -1558,7 +1592,7 @@ fn every_resource_dimension_is_checked_in_deterministic_order() {
                 measure.role_players(),
                 measure.role_players() - 1,
             ),
-            "batch_statement_limit" => (
+            "statement_count_limit" => (
                 "statements",
                 u64::from(measure.statements()),
                 u64::from(measure.statements() - 1),
@@ -1572,14 +1606,17 @@ fn every_resource_dimension_is_checked_in_deterministic_order() {
                 SdkDiagnosticPathSegment::Argument(name(dimension)),
             ]
         );
-        assert_eq!(error.details().len(), 2);
-        if code == "batch_byte_limit" {
+        assert_eq!(
+            error.details().len(),
+            2 + usize::from(type_bridge_contract::execution_limits::message(code).is_some())
+        );
+        if code == type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT.as_str() {
             assert_eq!(
-                error.details().get(&name("actual_bytes")),
+                error.details().get(&name("actual")),
                 Some(&SdkDiagnosticDetailValue::ByteCount(measure.bytes()))
             );
             assert_eq!(
-                error.details().get(&name("maximum_bytes")),
+                error.details().get(&name("maximum")),
                 Some(&SdkDiagnosticDetailValue::ByteCount(measure.bytes() - 1))
             );
             assert_eq!(actual, measure.bytes());
@@ -1605,8 +1642,8 @@ fn every_resource_dimension_is_checked_in_deterministic_order() {
     assert_eq!(first.code().as_str(), "batch_item_limit");
 }
 
-#[test]
-fn cancellation_and_deadline_diagnostics_are_exact() {
+#[tokio::test(start_paused = true)]
+async fn cancellation_and_deadline_diagnostics_are_exact() {
     let installed = installed(BindingTarget::Python);
     let person = type_id(TypeKind::Entity, "person");
     let make_insert = || vec![ProjectedBatchRow::Create(person_create(&installed, "ada"))];
@@ -1628,29 +1665,27 @@ fn cancellation_and_deadline_diagnostics_are_exact() {
         ),
     )
     .unwrap_err();
-    assert_eq!(cancellation.category(), SdkDiagnosticCategory::Cancelled);
+    assert_eq!(cancellation.category(), ErrorCategory::Cancelled);
     assert_eq!(cancellation.code().as_str(), "provider_cancelled");
     assert!(cancellation.path().is_empty());
     assert!(cancellation.details().is_empty());
-    let deadline = PreparedProjectedBatchInvocation::try_new(
-        &installed,
-        &batch,
-        ProjectedBatchInvocationControl::capture(
-            QueryExecutionResourceLimits::tightened(
-                0,
-                u64::MAX,
-                u64::MAX,
-                u64::MAX,
-                u64::MAX,
-                u64::MAX,
-                u64::MAX,
-                3,
-            ),
-            AnswerCancellation::default(),
+    let control = ProjectedBatchInvocationControl::capture(
+        QueryExecutionResourceLimits::tightened(
+            1,
+            u64::MAX,
+            u64::MAX,
+            u64::MAX,
+            u64::MAX,
+            u64::MAX,
+            u64::MAX,
+            3,
         ),
-    )
-    .unwrap_err();
-    assert_eq!(deadline.category(), SdkDiagnosticCategory::ResourceLimit);
+        AnswerCancellation::default(),
+    );
+    tokio::time::advance(std::time::Duration::from_millis(2)).await;
+    let deadline =
+        PreparedProjectedBatchInvocation::try_new(&installed, &batch, control).unwrap_err();
+    assert_eq!(deadline.category(), ErrorCategory::ResourceLimit);
     assert_eq!(deadline.code().as_str(), "transaction_deadline_exceeded");
     assert!(deadline.path().is_empty());
     assert!(deadline.details().is_empty());
@@ -1784,7 +1819,10 @@ fn plain_constructor_rejects_a_non_item_hard_limit() {
         rows,
     )
     .unwrap_err();
-    assert_eq!(error.code().as_str(), "batch_byte_limit");
+    assert_eq!(
+        error.code().as_str(),
+        type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT.as_str()
+    );
     assert_eq!(
         error.path(),
         [

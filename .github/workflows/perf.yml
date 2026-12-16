@@ -11,7 +11,8 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, labeled]
   # A published release runs everything, and the released matrix adds it to
-  # the version comparison once PyPI and npm both serve it.
+  # the version comparison once PyPI and npm both serve it (that matrix is
+  # skipped until the final performance pass; see `versions`).
   release:
     types: [published]
   schedule:
@@ -123,7 +124,7 @@ jobs:
         working-directory: type-bridge-core
         run: |
           CRITERION_HOME="$PERF_DIR/criterion/core" cargo bench --locked -p type-bridge-core-lib \
-            --bench validation --bench compilation --bench schema -- --noplot
+            --bench validation --bench schema -- --noplot
           CRITERION_HOME="$PERF_DIR/criterion/orm" cargo bench --locked -p type-bridge-orm \
             --bench serde --bench query_building --bench staged -- --noplot
 
@@ -133,7 +134,7 @@ jobs:
           GUNGRAUN_SAVE_SUMMARY: json
         run: |
           GUNGRAUN_HOME="$PERF_DIR/iai/core" cargo bench --locked -p type-bridge-core-lib \
-            --bench validation_iai --bench compilation_iai --bench schema_iai
+            --bench validation_iai --bench schema_iai
           GUNGRAUN_HOME="$PERF_DIR/iai/orm" cargo bench --locked -p type-bridge-orm \
             --bench serde_iai --bench query_building_iai --bench staged_iai
 
@@ -262,13 +263,13 @@ jobs:
             -p type-bridge-cli --bin type-bridge
           cp "$CARGO_TARGET_DIR/release/type-bridge" "$PERF_DIR/cli-unstripped"
           cargo build --locked --release --manifest-path type-bridge-core/Cargo.toml \
-            -p type-bridge-server --no-default-features --features band8,band9,v2-query
+            -p type-bridge-server --no-default-features --features band10,axum-transport
           strip -o "$PERF_DIR/server" "$CARGO_TARGET_DIR/release/type-bridge-server"
       - name: Build canonical stripped CLI
         run: >-
           python scripts/ci/standalone_cli_artifact.py build
           --output "$GITHUB_WORKSPACE/tmp/perf-cli"
-      # The release C helper remains frozen to 1.6 until 2.3 release prep.
+      # Measure the current ABI runtime using the release Cargo build flags.
       - name: Archive current CMake runtime install with release Cargo flags
         run: |
           python - <<'PY'
@@ -383,7 +384,7 @@ jobs:
           path: perf-out/suite.json
           if-no-files-found: error
 
-  # Live pipelines through every SDK against a TypeDB 3.13.6 service on
+  # Live pipelines through every SDK against the tested TypeDB server on
   # tmpfs. The bindings are built with perf-stages for their private stage
   # recorders (perf/drivers/build.py); shipped builds never enable it. Pull
   # requests skip them: a base-versus-head comparison needs two release
@@ -397,7 +398,7 @@ jobs:
     timeout-minutes: 60
     services:
       typedb:
-        image: typedb/typedb:3.13.6
+        image: typedb/typedb:3.16.0-rc1
         ports:
           - 1729:1729
           - 8000:8000
@@ -621,12 +622,19 @@ jobs:
   # come from PyPI and npm; the head is built from this commit.
   # The newest patch of every line from 2.0 that PyPI and npm both serve,
   # then the head. A release run waits until its own version is there.
+  #
+  # Skipped until the final performance pass: `versions` and `released`
+  # have no common server. Head supports TypeDB 3.16 only and refuses
+  # 3.14.0; released 2.3.x packages cannot parse `3.16.0-rc0`. That pass
+  # compares on a TypeDB 3.16 release both lines reach; it removes
+  # `false &&` here, which also runs `released`, and moves that job's
+  # 3.14.0 service to the release. `store` waits for neither job.
   versions:
     name: Compared versions
     if: >-
-      github.event_name == 'schedule'
+      false && (github.event_name == 'schedule'
       || github.event_name == 'workflow_dispatch'
-      || github.event_name == 'release'
+      || github.event_name == 'release')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
@@ -653,6 +661,7 @@ jobs:
 
   released:
     needs: [metadata, versions]
+    # Skipped while `versions` is: a job whose need was skipped does not run.
     name: Released ${{ matrix.sdk }} ${{ matrix.version }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -663,8 +672,10 @@ jobs:
         version: ${{ fromJSON(needs.versions.outputs.versions) }}
     services:
       typedb:
-        # Every compared version accepts semantic profile typedb-3.12.1/v1.
-        image: typedb/typedb:3.12.3
+        # Head refuses 3.14.0 and released 2.3.x packages cannot parse
+        # 3.16.0-rc0. Keep this comparison disabled until both can run
+        # on a stable TypeDB 3.16 release.
+        image: typedb/typedb:3.14.0
         ports:
           - 1729:1729
           - 8000:8000
@@ -894,8 +905,9 @@ jobs:
   # Concurrent stores are serialized by the push retry below instead.
   store:
     name: Store perf history
-    # versions and released are skipped on master runs; any failed or cancelled producer
-    # still stores nothing.
+    # Any failed or cancelled producer stores nothing. It does not wait for
+    # versions and released, which are skipped until the final performance
+    # pass.
     if: >-
       !cancelled()
       && !contains(needs.*.result, 'failure')
@@ -905,7 +917,7 @@ jobs:
         || github.event_name == 'release'
         || github.event_name == 'schedule'
         || github.event_name == 'workflow_dispatch')
-    needs: [micro, build, size, suite, pipeline, binding, versions, released]
+    needs: [micro, build, size, suite, pipeline, binding]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

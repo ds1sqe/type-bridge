@@ -3,13 +3,13 @@ import fs = require("node:fs");
 import path = require("node:path");
 import test = require("node:test");
 
-import { loadNative } from "../../typescript/native.js";
+import { loadNative } from "../../typescript/internal/native.js";
 
 // Node half of tests/contracts/diagnostic-json.json: a native error's
-// message is the core's diagnostic JSON, byte-for-byte the form Python
+// message is the core's error form (each case's `error`), the form Python
 // exposes as exception attributes. (The group-key case needs a generated
 // package; the projection-integration tier checks it.)
-type GoldenCase = Readonly<{ id: string; diagnostic: unknown }>;
+type GoldenCase = Readonly<{ id: string; error: unknown }>;
 
 const repositoryRoot = path.resolve(process.cwd(), "../../..");
 const golden = JSON.parse(
@@ -19,7 +19,7 @@ const golden = JSON.parse(
 function expected(id: string): unknown {
   const entry = golden.cases.find((candidate) => candidate.id === id);
   assert.ok(entry, id);
-  return entry.diagnostic;
+  return entry.error;
 }
 
 function nativeJson(operation: () => unknown): unknown {
@@ -32,7 +32,7 @@ function nativeJson(operation: () => unknown): unknown {
   assert.fail("operation was not refused");
 }
 
-test("an unknown enum spelling is the golden SDK diagnostic JSON", () => {
+test("an unknown enum spelling is the golden error form", () => {
   const native = loadNative();
   assert.deepEqual(
     nativeJson(() => native.canonicalEnumSpelling("sort_direction", "sideways")),
@@ -40,10 +40,10 @@ test("an unknown enum spelling is the golden SDK diagnostic JSON", () => {
   );
 });
 
-test("a malformed schema authority is the golden contract diagnostic JSON", () => {
+test("a malformed schema authority is the golden error form", () => {
   const native = loadNative();
   assert.deepEqual(
-    nativeJson(() => native.queryV2Authority(Buffer.from("{"), "scope", "profile")),
+    nativeJson(() => native.planAuthority(Buffer.from("{"), "scope", "profile")),
     expected("contract.malformed_canonical_json"),
   );
 });

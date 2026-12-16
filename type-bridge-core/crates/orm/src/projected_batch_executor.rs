@@ -3,14 +3,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::sync::Arc;
 
 use serde_json::Value;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{RoleId, TypeId, TypeKind, is_canonical_thing_iid};
 use type_bridge_contract::projection::{ModelProjection, ProjectedModelForm, ReadRoleProjection};
 use type_bridge_contract::schema::{AnnotationKindId, OwnsFactId};
 use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCategory, SdkDiagnosticCode, SdkDiagnosticDetailValue, SdkDiagnosticMessage,
-    SdkDiagnosticName, SdkDiagnosticPathSegment, SdkExecutionDiagnostic, SdkProviderOperation,
+    SdkDiagnosticDetailValue, SdkDiagnosticMessage, SdkDiagnosticName, SdkDiagnosticPathSegment,
+    SdkExecutionDiagnostic, SdkProviderOperation,
 };
 use type_bridge_contract::split::SplitLimits;
 use type_bridge_contract::value::{CanonicalValue, ValueTypeTag};
@@ -33,13 +35,16 @@ use crate::projected_model::{
 use crate::query_execution_limits::{QueryExecutionDeadline, QueryExecutionResourceLimits};
 use crate::runtime_projection::InstalledRuntimeProjection;
 use crate::session::backend::{
-    AnswerConsumer, AnswerControl, AnswerItem, BoundedAnswerLimits, BoundedAnswerReader,
-    BoundedAnswerStats, GivenRowsSpec, GivenValue, QueryV2AnswerLimits,
+    AnswerConsumer, AnswerControl, AnswerItem, AnswerLimits, BoundedAnswerLimits,
+    BoundedAnswerReader, BoundedAnswerStats, GivenRowsSpec, GivenValue,
 };
 use crate::session::context::TransactionContextMutationLease;
 use crate::session::database::DatabaseExecutionIdentity;
 use crate::session::{Database, TransactionContext, TxType};
 use crate::value::AttributeValue;
+
+#[path = "projected_batch_native.rs"]
+mod native;
 
 const COMPILER_CARDINALITY_MAX: u64 = u16::MAX as u64;
 const MAX_PROVIDER_IID_BYTES: u64 = (2 + type_bridge_contract::id::MAX_THING_IID_HEX_DIGITS) as u64;
@@ -60,7 +65,7 @@ impl From<SdkExecutionDiagnostic> for MappedExecutionFailure {
 #[non_exhaustive]
 pub enum ProjectedBatchResult {
     /// Complete post-mutation projected things in input ordinal order.
-    Things(Vec<ProjectedThing>),
+    Things(crate::BatchWriteResult<ProjectedThing>),
     /// Every requested delete was applied as an idempotent present-or-absent operation.
     Deleted,
 }
@@ -68,19 +73,98 @@ pub enum ProjectedBatchResult {
 /// Binding-neutral atomic executor for [`ProjectedBatch`].
 pub struct ProjectedBatchExecutor<'projection> {
     installed: &'projection InstalledRuntimeProjection,
+    return_deleted: bool,
     #[cfg(test)]
     fail_hydration_allocation: bool,
 }
 
+struct PreparedNativeBatch<'a> {
+    invocation: PreparedProjectedBatchInvocation<'a>,
+    program: Option<(BatchPlan<'a>, DatabaseExecutionIdentity)>,
+}
+
 impl<'projection> ProjectedBatchExecutor<'projection> {
+    fn prepare_native_batch<'a>(
+        &'a self,
+        target: crate::projected_crud::ProjectedWriteTarget<'_>,
+        batch: &'a ProjectedBatch,
+        control: ProjectedBatchInvocationControl,
+    ) -> std::result::Result<PreparedNativeBatch<'a>, SdkExecutionDiagnostic> {
+        use crate::projected_crud::ProjectedWriteTarget as Target;
+        if self.return_deleted && batch.operation() != ProjectedBatchOperation::Delete {
+            return Err(diagnostic_at_type(
+                ErrorCode::DELETE_RETURNING_OPERATION,
+                "Deletion snapshots require a delete batch",
+                batch.model(),
+            ));
+        }
+        let ceiling = match target {
+            Target::Database(database) => database.answer_limits(),
+            Target::Transaction(transaction) => transaction.answer_limits(),
+        };
+        let invocation = PreparedProjectedBatchInvocation::try_new(
+            self.installed,
+            batch,
+            control.constrained_by(ceiling),
+        )?;
+        if batch.is_empty() {
+            return Ok(PreparedNativeBatch {
+                invocation,
+                program: None,
+            });
+        }
+        if let Target::Transaction(transaction) = target
+            && transaction.tx_type() != TxType::Write
+        {
+            return Err(diagnostic_at_type(
+                ErrorCode::TRANSACTION_TYPE_MISMATCH,
+                "Projected batch execution requires a borrowed write transaction",
+                batch.model(),
+            ));
+        }
+        invocation.check_control()?;
+        let (identity, limits) = match target {
+            Target::Database(database) => (
+                database.execution_identity(),
+                database.shared_query_limits(),
+            ),
+            Target::Transaction(transaction) => (
+                transaction.execution_identity().clone(),
+                transaction.shared_query_limits(),
+            ),
+        };
+        let plan = BatchPlan::compile(
+            self.installed,
+            &invocation,
+            &identity,
+            self.return_deleted,
+            limits,
+        )?;
+        invocation.check_control()?;
+        Ok(PreparedNativeBatch {
+            invocation,
+            program: Some((plan, identity)),
+        })
+    }
+
     /// Create an executor over one verified installed runtime projection.
     #[must_use]
     pub const fn new(installed: &'projection InstalledRuntimeProjection) -> Self {
         Self {
             installed,
+            return_deleted: false,
             #[cfg(test)]
             fail_hydration_allocation: false,
         }
+    }
+
+    /// Capture complete deleted things before mutation, in input order.
+    ///
+    /// Only delete batches may use this mode. Missing IIDs are omitted.
+    #[must_use]
+    pub const fn returning_deleted(mut self) -> Self {
+        self.return_deleted = true;
+        self
     }
 
     /// Construct the shared redacted diagnostic for one binding
@@ -88,8 +172,8 @@ impl<'projection> ProjectedBatchExecutor<'projection> {
     #[doc(hidden)]
     #[must_use]
     pub fn binding_materialization_failure(ordinal: u64) -> SdkExecutionDiagnostic {
-        SdkExecutionDiagnostic::integrity(
-            code("generated_model_materialization_failed"),
+        SdkExecutionDiagnostic::new(
+            ErrorCode::GENERATED_MODEL_MATERIALIZATION_FAILED,
             message("The generated model could not materialize validated projected evidence"),
         )
         .try_at(SdkDiagnosticPathSegment::Argument(name("rows")))
@@ -98,8 +182,8 @@ impl<'projection> ProjectedBatchExecutor<'projection> {
     }
 
     fn binding_materialization_panic() -> SdkExecutionDiagnostic {
-        SdkExecutionDiagnostic::integrity(
-            code("generated_model_materialization_failed"),
+        SdkExecutionDiagnostic::new(
+            ErrorCode::GENERATED_MODEL_MATERIALIZATION_FAILED,
             message("The generated model could not materialize validated projected evidence"),
         )
         .try_at(SdkDiagnosticPathSegment::Argument(name("rows")))
@@ -110,6 +194,39 @@ impl<'projection> ProjectedBatchExecutor<'projection> {
     fn failing_hydration_allocation_for_test(mut self) -> Self {
         self.fail_hydration_allocation = true;
         self
+    }
+
+    /// Execute a batch on the connection-selected target with the same mapper.
+    ///
+    /// Empty batches validate admission without dispatch or materialization.
+    /// Direct owned writes retain pre-commit mapping; borrowed writes retain
+    /// their mutation lease. Proxy mapping preserves the staged commit outcome.
+    #[doc(hidden)]
+    pub async fn execute_on_target_mapped<T, F>(
+        &self,
+        target: crate::QueryTarget<'_>,
+        batch: &ProjectedBatch,
+        control: ProjectedBatchInvocationControl,
+        empty: T,
+        mapper: F,
+    ) -> std::result::Result<T, crate::QueryTargetError>
+    where
+        F: FnOnce(ProjectedBatchResult) -> std::result::Result<T, SdkExecutionDiagnostic>,
+    {
+        match target {
+            crate::QueryTarget::Database(database) => self
+                .execute_mapped(database, batch, control, empty, mapper)
+                .await
+                .map_err(Into::into),
+            crate::QueryTarget::Transaction(transaction) => self
+                .execute_in_transaction_mapped(transaction, batch, control, empty, mapper)
+                .await
+                .map_err(Into::into),
+            crate::QueryTarget::Proxy(proxy) => {
+                self.execute_on_proxy_mapped(proxy, batch, control, empty, mapper)
+                    .await
+            }
+        }
     }
 
     /// Execute and commit one batch in an owned write transaction.
@@ -123,7 +240,11 @@ impl<'projection> ProjectedBatchExecutor<'projection> {
             database,
             batch,
             control,
-            empty_result(batch.operation()),
+            if self.return_deleted {
+                ProjectedBatchResult::Things(crate::BatchWriteResult::default())
+            } else {
+                empty_result(batch.operation())
+            },
             Ok,
         )
         .await
@@ -154,16 +275,17 @@ impl<'projection> ProjectedBatchExecutor<'projection> {
     where
         F: FnOnce(ProjectedBatchResult) -> std::result::Result<T, SdkExecutionDiagnostic>,
     {
-        let control = control.constrained_by(database.answer_limits());
-        let prepared = PreparedProjectedBatchInvocation::try_new(self.installed, batch, control)?;
-        if batch.is_empty() {
+        let PreparedNativeBatch {
+            invocation: prepared,
+            program,
+        } = self.prepare_native_batch(
+            crate::projected_crud::ProjectedWriteTarget::Database(database),
+            batch,
+            control,
+        )?;
+        let Some((plan, identity)) = program else {
             return Ok(empty);
-        }
-        prepared.check_control()?;
-        require_given_capability(database.supports_given_stage())?;
-        let identity = database.execution_identity();
-        let plan = BatchPlan::compile(self.installed, &prepared, &identity)?;
-        prepared.check_control()?;
+        };
 
         let transaction = await_controlled(
             database.transaction_context(TxType::Write),
@@ -188,7 +310,12 @@ impl<'projection> ProjectedBatchExecutor<'projection> {
                 // commit is attempted, its outcome is terminal and rollback is
                 // never dispatched.
                 if let Err(primary) = prepared.check_control() {
-                    let _ = transaction.rollback().await;
+                    let _ = await_controlled(
+                        transaction.rollback(),
+                        prepared.deadline(),
+                        prepared.cancellation(),
+                    )
+                    .await;
                     return Err(primary);
                 }
                 transaction
@@ -198,7 +325,12 @@ impl<'projection> ProjectedBatchExecutor<'projection> {
                 Ok(value)
             }
             Err(primary) => {
-                let _ = transaction.rollback().await;
+                let _ = await_controlled(
+                    transaction.rollback(),
+                    prepared.deadline(),
+                    prepared.cancellation(),
+                )
+                .await;
                 match primary {
                     MappedExecutionFailure::Diagnostic(diagnostic) => Err(diagnostic),
                     MappedExecutionFailure::Panic(payload) => resume_unwind(payload),
@@ -218,7 +350,11 @@ impl<'projection> ProjectedBatchExecutor<'projection> {
             transaction,
             batch,
             control,
-            empty_result(batch.operation()),
+            if self.return_deleted {
+                ProjectedBatchResult::Things(crate::BatchWriteResult::default())
+            } else {
+                empty_result(batch.operation())
+            },
             Ok,
         )
         .await
@@ -248,30 +384,17 @@ impl<'projection> ProjectedBatchExecutor<'projection> {
     where
         F: FnOnce(ProjectedBatchResult) -> std::result::Result<T, SdkExecutionDiagnostic>,
     {
-        let control = control.constrained_by(transaction.answer_limits());
-        let prepared = PreparedProjectedBatchInvocation::try_new(self.installed, batch, control)?;
-        if batch.is_empty() {
+        let PreparedNativeBatch {
+            invocation: prepared,
+            program,
+        } = self.prepare_native_batch(
+            crate::projected_crud::ProjectedWriteTarget::Transaction(transaction),
+            batch,
+            control,
+        )?;
+        let Some((plan, identity)) = program else {
             return Ok(empty);
-        }
-        if transaction.tx_type() != TxType::Write {
-            return Err(invalid_at_type(
-                "transaction_type_mismatch",
-                "Projected batch execution requires a borrowed write transaction",
-                batch.model(),
-            ));
-        }
-        prepared.check_control()?;
-        let supported = await_controlled(
-            transaction.supports_given_stage(),
-            prepared.deadline(),
-            prepared.cancellation(),
-        )
-        .await
-        .map_err(|error| controlled_orm(error, SdkProviderOperation::Read, batch.model()))?;
-        require_given_capability(supported)?;
-        let identity = transaction.execution_identity().clone();
-        let plan = BatchPlan::compile(self.installed, &prepared, &identity)?;
-        prepared.check_control()?;
+        };
         match self
             .execute_prepared_in_transaction(transaction, &prepared, plan, &identity, mapper)
             .await
@@ -301,7 +424,7 @@ impl<'projection> ProjectedBatchExecutor<'projection> {
         .await
         .map_err(|error| controlled_orm(error, SdkProviderOperation::Write, plan.model.id()))?;
         let result = match self
-            .run_with_lease(&mut lease, prepared, &mut plan, identity)
+            .run_native(&mut lease, prepared, &mut plan, identity)
             .await
         {
             Err(diagnostic) => Err(MappedExecutionFailure::Diagnostic(diagnostic)),
@@ -329,152 +452,63 @@ impl<'projection> ProjectedBatchExecutor<'projection> {
             }
         }
     }
+}
 
-    async fn run_with_lease(
-        &self,
-        lease: &mut TransactionContextMutationLease,
-        prepared: &PreparedProjectedBatchInvocation<'_>,
-        plan: &mut BatchPlan<'_>,
-        identity: &DatabaseExecutionIdentity,
-    ) -> std::result::Result<ProjectedBatchResult, SdkExecutionDiagnostic> {
-        let mut ledger = ExecutionLedger::new(
-            prepared.limits(),
-            prepared.batch().resource_measure().bytes(),
-        );
-        ledger.charge_preflight(plan.preflight_bytes, plan.statement_count)?;
-        prepared.check_control()?;
-
-        let mut resolved = ResolvedPrerequisites::new(plan)?;
-        if let Some(ProviderStatement { source, rows }) = plan.prerequisite.take() {
-            let item_ceiling = plan.prerequisite_item_ceiling();
-            let mut consumer = PrerequisiteConsumer::new(plan, &mut resolved);
-            for chunk in split_lookups(&source, rows, SplitLimits::CANONICAL)? {
-                let dispatched = dispatch_rows(
-                    lease,
-                    false,
-                    &source,
-                    chunk,
-                    prepared,
-                    &mut consumer,
-                    item_ceiling.min(ledger.remaining_items()),
-                    ledger.remaining_bytes(),
+#[cfg(test)]
+pub(crate) fn inline_batch_plan_bytes_for_test(
+    installed: &InstalledRuntimeProjection,
+    batch: &ProjectedBatch,
+    identity: &DatabaseExecutionIdentity,
+    returning: bool,
+) -> std::result::Result<Vec<u8>, SdkExecutionDiagnostic> {
+    let prepared = PreparedProjectedBatchInvocation::try_new(
+        installed,
+        batch,
+        ProjectedBatchInvocationControl::capture(Default::default(), Default::default()),
+    )?;
+    let mut plan = BatchPlan::compile(installed, &prepared, identity, returning, None)?;
+    let native = if let Some((mut program, _)) = plan.write_program.take() {
+        assert_eq!(program.statement_count(), 1);
+        program
+            .next()
+            .map_err(|error| {
+                lower_orm_error(
+                    &crate::plan_builders::manager::diagnostic(error),
+                    SdkProviderOperation::Write,
                 )
-                .await;
-                let stats = match dispatched {
-                    Ok(stats) => stats,
-                    Err(later) => return Err(consumer.take_deferred().unwrap_or(later)),
-                };
-                ledger.record_reply(stats)?;
-            }
-            consumer.finish()?;
-        }
-        resolved.finish(plan)?;
-        prepared.check_control()?;
-
-        let remaining_reply_items = u64::try_from(plan.row_count)
-            .unwrap_or(u64::MAX)
-            .saturating_mul(if plan.operation == ProjectedBatchOperation::Delete {
-                1
-            } else {
-                2
-            });
-        ledger.require_remaining_items(remaining_reply_items)?;
-
-        let mutation_rows = plan.mutation_rows(&resolved)?;
-        let mut identities = OrdinalIdentityConsumer::new(plan.row_count, plan.operation)?;
-        let mut pending_attach = if plan.operation == ProjectedBatchOperation::Delete {
-            None
-        } else {
-            Some(plan.attach_rows(&resolved, None)?)
-        };
-        let mut hydrated = if plan.operation == ProjectedBatchOperation::Delete {
-            None
-        } else {
-            Some(HydrationConsumer::new(self, plan, identity)?)
-        };
-        for chunk in split_stage(&plan.mutation_source, mutation_rows, SplitLimits::CANONICAL)? {
-            let dispatched = dispatch_rows(
-                lease,
-                true,
-                &plan.mutation_source,
-                chunk,
-                prepared,
-                &mut identities,
-                (plan.row_count as u64 + 1).min(ledger.remaining_items()),
-                ledger.remaining_bytes(),
-            )
-            .await;
-            let stats = match dispatched {
-                Ok(stats) => stats,
-                Err(later) => return Err(identities.take_deferred().unwrap_or(later)),
-            };
-            ledger.record_reply(stats)?;
-        }
-        identities.finish(plan, &resolved)?;
-
-        if plan.operation == ProjectedBatchOperation::Delete {
-            prepared.check_control()?;
-            return Ok(ProjectedBatchResult::Deleted);
-        }
-
-        let mut attach_rows = pending_attach
-            .take()
-            .expect("non-delete plan reserved attach rows");
-        let hydration_consumer = hydrated
-            .as_mut()
-            .expect("non-delete plan reserved hydration slots");
-        identities.move_iids_into(&mut hydration_consumer.targets)?;
-        fill_target_iids(&mut attach_rows, &hydration_consumer.targets)?;
-        let attach_source = plan
-            .attach_source
-            .as_deref()
-            .expect("non-delete plan has attach source");
-        for chunk in split_stage(attach_source, attach_rows, SplitLimits::CANONICAL)? {
-            let dispatched = dispatch_rows(
-                lease,
-                true,
-                attach_source,
-                chunk,
-                prepared,
-                hydration_consumer,
-                (plan.row_count as u64 + 1).min(ledger.remaining_items()),
-                ledger.remaining_bytes(),
-            )
-            .await;
-            let stats = match dispatched {
-                Ok(stats) => stats,
-                Err(later) => return Err(hydration_consumer.take_deferred().unwrap_or(later)),
-            };
-            ledger.record_reply(stats)?;
-        }
-        let things = hydrated
-            .take()
-            .expect("non-delete plan retained hydration consumer")
-            .finish()?;
-        ledger.charge_projected(&things)?;
-        prepared.check_control()?;
-        Ok(ProjectedBatchResult::Things(things))
-    }
+            })?
+            .expect("one inline direct write")
+            .plan
+    } else if returning {
+        let iids = plan
+            .rows
+            .iter()
+            .map(|(_, row)| row_iid(row).unwrap().to_owned())
+            .collect::<Vec<_>>();
+        let plans = crate::plan_builders::manager::ManagerPlans::new(
+            installed
+                .manager_registry()
+                .map_err(|error| lower_orm_error(&error, SdkProviderOperation::Write))?,
+        );
+        plans
+            .delete_many(plan.model.id().label().as_str(), &iids, true, true)
+            .map_err(|error| lower_orm_error(&error, SdkProviderOperation::Write))?
+    } else {
+        plan.native_delete(plan.delete_rows()?)?
+    };
+    native.local().canonical_bytes().map_err(|error| {
+        lower_orm_error(
+            &crate::plan_builders::manager::diagnostic(error),
+            SdkProviderOperation::Write,
+        )
+    })
 }
 
 fn empty_result(operation: ProjectedBatchOperation) -> ProjectedBatchResult {
     if operation == ProjectedBatchOperation::Delete {
         ProjectedBatchResult::Deleted
     } else {
-        ProjectedBatchResult::Things(Vec::new())
-    }
-}
-
-fn require_given_capability(supported: bool) -> std::result::Result<(), SdkExecutionDiagnostic> {
-    if supported {
-        Ok(())
-    } else {
-        Err(SdkExecutionDiagnostic::unsupported_capability(
-            code("projected_batch_transport_unsupported"),
-            message(
-                "Projected batch execution requires TypeDB 3.12 and band-9 scalar GivenRows transport",
-            ),
-        ))
+        ProjectedBatchResult::Things(crate::BatchWriteResult::default())
     }
 }
 
@@ -495,7 +529,7 @@ where
     tokio::select! {
         biased;
         _ = cancellation.cancelled() => Err(ControlledAwaitError::Interrupted(SdkExecutionDiagnostic::data_operation_cancelled())),
-        _ = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline.instant())) => Err(ControlledAwaitError::Interrupted(SdkExecutionDiagnostic::data_operation_deadline_exceeded())),
+        _ = deadline.elapsed() => Err(ControlledAwaitError::Interrupted(SdkExecutionDiagnostic::data_operation_deadline_exceeded())),
         result = &mut future => result.map_err(ControlledAwaitError::Inner),
     }
 }
@@ -511,16 +545,9 @@ fn controlled_orm(
     }
 }
 
-#[derive(Clone)]
-struct ProviderStatement {
-    source: String,
-    rows: GivenRowsSpec,
-}
-
 struct FieldRoute {
     field: OwnsFactId,
     variable: String,
-    typeql_type: &'static str,
 }
 
 #[derive(Clone, Eq, Ord, PartialEq, PartialOrd)]
@@ -531,9 +558,7 @@ struct RoleRouteKey {
 
 struct RoleRoute {
     key: RoleRouteKey,
-    provider_role: String,
     variable: String,
-    player_variable: String,
 }
 
 #[derive(Clone, Eq, Ord, PartialEq, PartialOrd)]
@@ -546,7 +571,6 @@ struct ReferenceRoute {
     key: ReferenceRouteKey,
     candidate_types: Vec<TypeId>,
     key_variable: Option<String>,
-    key_typeql_type: Option<&'static str>,
 }
 
 struct RoleReference<'a> {
@@ -558,18 +582,23 @@ struct RoleReference<'a> {
 
 struct BatchPlan<'a> {
     installed: &'a InstalledRuntimeProjection,
+    authority: Arc<crate::plan_builders::authority::PlanAuthority>,
     model: &'a ModelProjection,
     operation: ProjectedBatchOperation,
     rows: Vec<(usize, &'a ProjectedBatchRow)>,
     field_routes: Vec<FieldRoute>,
-    role_routes: Vec<RoleRoute>,
     role_references: Vec<RoleReference<'a>>,
-    prerequisite: Option<ProviderStatement>,
-    mutation_source: String,
-    attach_source: Option<String>,
+    reference_routes: Vec<ReferenceRoute>,
+    return_deleted: bool,
     row_count: usize,
+    single_input: bool,
     statement_count: u32,
     preflight_bytes: u64,
+    capture_role_snapshots: bool,
+    write_program: Option<(
+        crate::plan_builders::bulk_write::WriteProgram,
+        ExecutionLedger,
+    )>,
 }
 
 impl<'a> BatchPlan<'a> {
@@ -577,15 +606,24 @@ impl<'a> BatchPlan<'a> {
         installed: &'a InstalledRuntimeProjection,
         prepared: &PreparedProjectedBatchInvocation<'a>,
         identity: &DatabaseExecutionIdentity,
+        return_deleted: bool,
+        query_limits: Option<&Arc<type_bridge_contract::limits::QueryLimits>>,
     ) -> std::result::Result<Self, SdkExecutionDiagnostic> {
         let batch = prepared.batch();
+        if return_deleted && batch.operation() != ProjectedBatchOperation::Delete {
+            return Err(diagnostic_at_type(
+                ErrorCode::DELETE_RETURNING_OPERATION,
+                "Deletion snapshots require a delete batch",
+                batch.model(),
+            ));
+        }
         let model = installed
             .projection()
             .models()
             .get(batch.model())
             .ok_or_else(|| {
-                integrity_at_type(
-                    "runtime_projection_mismatch",
+                stored_value_at_type(
+                    ErrorCode::RUNTIME_PROJECTION_MISMATCH,
                     "The projected batch model disappeared from the installed projection",
                     batch.model(),
                 )
@@ -597,7 +635,7 @@ impl<'a> BatchPlan<'a> {
             rows.push(batch.row_at(index).expect("normalized batch row exists"));
         }
         validate_reference_origins(&rows, identity)?;
-        validate_provider_scalar_inputs(&rows)?;
+        validate_provider_write_inputs(&rows)?;
 
         let field_routes = compile_field_routes(installed, model)?;
         let (role_routes, role_references) = compile_role_routes(installed, model, &rows)?;
@@ -612,219 +650,119 @@ impl<'a> BatchPlan<'a> {
             &reference_routes,
             &role_references,
         )?;
-        let prerequisite = compile_prerequisite(
-            installed,
-            model,
-            batch.operation(),
-            &rows,
-            &reference_routes,
-            &role_references,
-        )?;
-        let mutation_source = compile_mutation_source(installed, model, batch.operation())?;
-        let attach_source = if batch.operation() == ProjectedBatchOperation::Delete {
-            None
-        } else {
-            Some(compile_attach_source(
+        let authority = installed
+            .plan_authority_with_query_limits(query_limits)
+            .map_err(|error| {
+                lower_orm_error(
+                    &crate::plan_builders::manager::diagnostic(error),
+                    SdkProviderOperation::Write,
+                )
+            })?;
+        if batch.operation() != ProjectedBatchOperation::Delete {
+            let capture_role_snapshots = batch.operation() == ProjectedBatchOperation::Update
+                && role_references.iter().any(|reference| {
+                    reference.reference.iid().is_none()
+                        && is_same_or_subtype(installed, model.id(), reference.reference.type_id())
+                });
+            let mut plan = Self {
                 installed,
+                authority,
                 model,
+                operation: batch.operation(),
+                rows,
+                field_routes,
+                role_references,
+                reference_routes,
+                return_deleted,
+                row_count: batch.len(),
+                single_input: batch.is_single_write(),
+                statement_count: batch.resource_measure().statements(),
+                preflight_bytes: 0,
+                capture_role_snapshots,
+                write_program: None,
+            };
+            let program = plan
+                .complete_write_plans()?
+                .prepare_static()
+                .map_err(|error| {
+                    lower_orm_error(
+                        &crate::plan_builders::manager::diagnostic(error),
+                        SdkProviderOperation::Write,
+                    )
+                })?;
+            let statements =
+                u32::try_from(program.statement_count()).map_err(|_| complexity_overflow())?;
+            let mut ledger = ExecutionLedger::new(
+                prepared
+                    .limits()
+                    .for_adapter_statements(program.statement_count()),
+                batch.resource_measure().bytes(),
+            );
+            ledger.charge_preflight(0, statements)?;
+            plan.statement_count = statements;
+            plan.write_program = Some((program, ledger));
+            return Ok(plan);
+        }
+        let attach = batch.operation() != ProjectedBatchOperation::Delete;
+        let statement_count = batch.resource_measure().statements();
+        let preflight_bytes = {
+            preflight_transport_bytes(
+                prepared,
+                model,
+                &rows,
                 &field_routes,
                 &role_routes,
-            )?)
+                &role_references,
+                attach,
+            )?
         };
-        let statement_count = batch.resource_measure().statements();
-        let actual_statement_count =
-            u32::from(prerequisite.is_some()) + 1 + u32::from(attach_source.is_some());
-        if actual_statement_count != statement_count {
-            return Err(SdkExecutionDiagnostic::internal_failure());
-        }
-        preflight_complexity(
-            prerequisite.as_ref(),
-            &mutation_source,
-            attach_source.as_deref(),
-        )?;
-        let preflight_bytes = preflight_transport_bytes(
-            prepared,
-            model,
-            &rows,
-            &field_routes,
-            &role_routes,
-            &role_references,
-            prerequisite.as_ref(),
-            &mutation_source,
-            attach_source.as_deref(),
-        )?;
+        let (statement_count, preflight_bytes) = if return_deleted {
+            let rows = preflight_mutation_rows(batch.operation(), &rows, model)?;
+            let bytes = given_rows_bytes(&rows)?;
+            (
+                statement_count + 1,
+                checked_add_u64(preflight_bytes, bytes)?,
+            )
+        } else {
+            (statement_count, preflight_bytes)
+        };
         Ok(Self {
             installed,
+            authority,
             model,
             operation: batch.operation(),
             rows,
             field_routes,
-            role_routes,
             role_references,
-            prerequisite,
-            mutation_source,
-            attach_source,
+            reference_routes,
+            return_deleted,
             row_count: batch.len(),
+            single_input: batch.is_single_write(),
             statement_count,
             preflight_bytes,
+            capture_role_snapshots: false,
+            write_program: None,
         })
     }
 
-    fn prerequisite_item_ceiling(&self) -> u64 {
-        u64::try_from(self.row_count + self.role_references.len())
-            .unwrap_or(u64::MAX)
-            .saturating_add(1)
-    }
-
-    fn mutation_rows(
-        &self,
-        _resolved: &ResolvedPrerequisites,
-    ) -> std::result::Result<GivenRowsSpec, SdkExecutionDiagnostic> {
-        let mut variables = vec!["ordinal".to_owned()];
-        let mut result_rows = Vec::new();
-        result_rows
-            .try_reserve_exact(self.row_count)
+    fn delete_rows(&self) -> std::result::Result<GivenRowsSpec, SdkExecutionDiagnostic> {
+        let mut rows = Vec::new();
+        rows.try_reserve_exact(self.row_count)
             .map_err(|_| allocation_failure())?;
-        match self.operation {
-            ProjectedBatchOperation::Insert => {
-                for (ordinal, _) in &self.rows {
-                    result_rows.push(vec![ordinal_value(*ordinal)?]);
-                }
-            }
-            ProjectedBatchOperation::Update | ProjectedBatchOperation::Delete => {
-                variables.push("target-iid".to_owned());
-                for (ordinal, row) in &self.rows {
-                    result_rows.push(vec![
-                        ordinal_value(*ordinal)?,
-                        GivenValue::String(
-                            row_iid(row)
-                                .expect("update/delete normalized row has IID")
-                                .to_ascii_lowercase(),
-                        ),
-                    ]);
-                }
-            }
-            ProjectedBatchOperation::Put => {
-                for index in 0..self.model.reference_read().key_fields().len() {
-                    variables.push(format!("put-key-{index}"));
-                }
-                for (ordinal, row) in &self.rows {
-                    let create = row_create(row).expect("put row is create");
-                    let mut values = Vec::new();
-                    values
-                        .try_reserve_exact(variables.len())
-                        .map_err(|_| allocation_failure())?;
-                    values.push(ordinal_value(*ordinal)?);
-                    for field in self.model.reference_read().key_fields() {
-                        values.push(given_from_canonical(
-                            create.fields()[field][0].value().clone(),
-                        )?);
-                    }
-                    result_rows.push(values);
-                }
-            }
+        for (ordinal, row) in &self.rows {
+            rows.push(vec![
+                ordinal_value(*ordinal)?,
+                GivenValue::String(
+                    row_iid(row)
+                        .expect("normalized delete IID")
+                        .to_ascii_lowercase(),
+                ),
+            ]);
         }
         Ok(GivenRowsSpec {
-            variables,
-            rows: result_rows,
+            variables: vec!["ordinal".to_owned(), "target-iid".to_owned()],
+            rows,
         })
-    }
-
-    fn attach_rows(
-        &self,
-        resolved: &ResolvedPrerequisites,
-        target_iids: Option<&[String]>,
-    ) -> std::result::Result<GivenRowsSpec, SdkExecutionDiagnostic> {
-        let mut variables = vec!["ordinal".to_owned(), "target-iid".to_owned()];
-        variables.extend(self.field_routes.iter().map(|route| route.variable.clone()));
-        variables.extend(self.role_routes.iter().map(|route| route.variable.clone()));
-        let width = variables.len();
-        let event_count = self
-            .rows
-            .iter()
-            .map(|(_, row)| {
-                row_create(row)
-                    .map_or(0, |create| {
-                        create.fields().values().map(Vec::len).sum::<usize>()
-                            + create.roles().values().map(Vec::len).sum::<usize>()
-                    })
-                    .max(1)
-            })
-            .try_fold(0_usize, usize::checked_add)
-            .ok_or_else(complexity_overflow)?;
-        let mut rows = Vec::new();
-        rows.try_reserve_exact(event_count)
-            .map_err(|_| allocation_failure())?;
-        let field_index = self
-            .field_routes
-            .iter()
-            .enumerate()
-            .map(|(index, route)| (route.field.clone(), index + 2))
-            .collect::<BTreeMap<_, _>>();
-        let role_index = self
-            .role_routes
-            .iter()
-            .enumerate()
-            .map(|(index, route)| (route.key.clone(), index + 2 + self.field_routes.len()))
-            .collect::<BTreeMap<_, _>>();
-
-        let mut flat_reference = 0_usize;
-        for (ordinal, row) in &self.rows {
-            let create = row_create(row).expect("non-delete row has create");
-            let mut emitted = false;
-            for (field, values) in create.fields() {
-                let column = *field_index
-                    .get(field)
-                    .ok_or_else(SdkExecutionDiagnostic::internal_failure)?;
-                for value in values {
-                    let mut event = empty_event(
-                        width,
-                        *ordinal,
-                        target_iids.map(|iids| iids[*ordinal].as_str()),
-                    )?;
-                    event[column] = given_from_canonical(value.value().clone())?;
-                    rows.push(event);
-                    emitted = true;
-                }
-            }
-            for (role, references) in create.roles() {
-                for reference in references {
-                    let prepared_reference = self
-                        .role_references
-                        .get(flat_reference)
-                        .ok_or_else(SdkExecutionDiagnostic::internal_failure)?;
-                    debug_assert_eq!(prepared_reference.reference, reference);
-                    let resolved_reference = resolved.reference(flat_reference)?;
-                    let route = RoleRouteKey {
-                        role: role.clone(),
-                        player_type: resolved_reference.concrete_type.clone(),
-                    };
-                    let column = *role_index
-                        .get(&route)
-                        .ok_or_else(SdkExecutionDiagnostic::internal_failure)?;
-                    let mut event = empty_event(
-                        width,
-                        *ordinal,
-                        target_iids.map(|iids| iids[*ordinal].as_str()),
-                    )?;
-                    event[column] = GivenValue::String(resolved_reference.iid.clone());
-                    rows.push(event);
-                    flat_reference += 1;
-                    emitted = true;
-                }
-            }
-            if !emitted {
-                rows.push(empty_event(
-                    width,
-                    *ordinal,
-                    target_iids.map(|iids| iids[*ordinal].as_str()),
-                )?);
-            }
-        }
-        if flat_reference != self.role_references.len() {
-            return Err(SdkExecutionDiagnostic::internal_failure());
-        }
-        Ok(GivenRowsSpec { variables, rows })
     }
 }
 
@@ -873,7 +811,7 @@ fn preflight_route_shape(
         let actual = u64::try_from(actual).unwrap_or(u64::MAX);
         if actual > COMPILER_CARDINALITY_MAX {
             return Err(resource_limit(
-                "projected_batch_compilation_complexity_limit",
+                ErrorCode::PROJECTED_BATCH_COMPILATION_COMPLEXITY_LIMIT,
                 "Projected batch schema routing exceeds the provider compiler cardinality",
                 dimension,
                 actual,
@@ -959,7 +897,7 @@ fn preflight_route_shape(
     // Scalar strings/temporals are cloned into the synthetic sizing rows and
     // later into the one retained provider matrix. Charging two additional
     // input-sized regions is conservative and keeps preparation beneath the
-    // same captured allocation ceiling even at hard V3 shapes.
+    // same captured allocation ceiling even at hard staged shapes.
     let scalar_clone_bytes = usize::try_from(prepared.batch().resource_measure().bytes())
         .unwrap_or(usize::MAX)
         .checked_mul(2)
@@ -976,7 +914,7 @@ fn preflight_route_shape(
         .saturating_sub(prepared.batch().resource_measure().bytes());
     if actual > ceiling {
         return Err(resource_limit(
-            "projected_batch_preparation_allocation_limit",
+            ErrorCode::PROJECTED_BATCH_PREPARATION_ALLOCATION_LIMIT,
             "Projected batch GivenRows preparation exceeds the captured byte ceiling",
             "bytes",
             actual,
@@ -1018,31 +956,6 @@ fn empty_event(
     Ok(event)
 }
 
-fn fill_target_iids(
-    rows: &mut GivenRowsSpec,
-    target_iids: &[String],
-) -> std::result::Result<(), SdkExecutionDiagnostic> {
-    for row in &mut rows.rows {
-        let Some(GivenValue::Integer(ordinal)) = row.first() else {
-            return Err(SdkExecutionDiagnostic::internal_failure());
-        };
-        let ordinal =
-            usize::try_from(*ordinal).map_err(|_| SdkExecutionDiagnostic::internal_failure())?;
-        let iid = target_iids
-            .get(ordinal)
-            .ok_or_else(SdkExecutionDiagnostic::internal_failure)?;
-        let target = row
-            .get_mut(1)
-            .ok_or_else(SdkExecutionDiagnostic::internal_failure)?;
-        let GivenValue::String(target) = target else {
-            return Err(SdkExecutionDiagnostic::internal_failure());
-        };
-        target.clear();
-        target.push_str(iid);
-    }
-    Ok(())
-}
-
 fn compile_field_routes(
     installed: &InstalledRuntimeProjection,
     model: &ModelProjection,
@@ -1051,11 +964,17 @@ fn compile_field_routes(
     routes
         .try_reserve_exact(model.create().fields().len())
         .map_err(|_| allocation_failure())?;
-    for (index, field) in model.create().fields().iter().enumerate() {
+    for (index, field) in model
+        .create()
+        .fields()
+        .iter()
+        .filter(|field| field.multiplicity().collection_mode().is_unordered())
+        .enumerate()
+    {
+        require_field_domain(installed, field.token())?;
         routes.push(FieldRoute {
             field: field.token().clone(),
             variable: format!("field-{index}"),
-            typeql_type: field_typeql_type(installed, field.token())?,
         });
     }
     Ok(routes)
@@ -1096,12 +1015,10 @@ fn compile_role_routes<'a>(
         .try_reserve_exact(keys.len())
         .map_err(|_| allocation_failure())?;
     for (index, key) in keys.into_iter().enumerate() {
-        let provider_role = provider_role_name(installed, model, &key.role)?;
+        validate_provider_role_descriptor(installed, model, &key.role)?;
         routes.push(RoleRoute {
             key,
-            provider_role,
             variable: format!("player-iid-{index}"),
-            player_variable: format!("player-{index}"),
         });
     }
     Ok((routes, references))
@@ -1145,8 +1062,8 @@ fn concrete_role_candidates(
         .collect::<Vec<_>>();
     candidates.sort();
     if candidates.is_empty() {
-        return Err(integrity_at_reference(
-            "projected_role_candidate_missing",
+        return Err(stored_value_at_reference(
+            ErrorCode::PROJECTED_ROLE_CANDIDATE_MISSING,
             "A validated projected role reference has no concrete provider candidate",
             relation.id(),
             role,
@@ -1158,11 +1075,11 @@ fn concrete_role_candidates(
     Ok(candidates)
 }
 
-fn provider_role_name(
+fn validate_provider_role_descriptor(
     installed: &InstalledRuntimeProjection,
     model: &ModelProjection,
     role: &RoleId,
-) -> std::result::Result<String, SdkExecutionDiagnostic> {
+) -> std::result::Result<(), SdkExecutionDiagnostic> {
     let descriptor = installed
         .relation_descriptor(model.id())
         .map_err(|error| runtime_projection_error(error, model.id()))?;
@@ -1176,8 +1093,8 @@ fn provider_role_name(
         .iter()
         .filter(|candidate| candidate.role_name == token.role().label().as_str());
     let Some(found) = matches.next() else {
-        return Err(integrity_at_role(
-            "projected_role_descriptor_mismatch",
+        return Err(stored_value_at_role(
+            ErrorCode::PROJECTED_ROLE_DESCRIPTOR_MISMATCH,
             "The projected role has no exact provider descriptor",
             model.id(),
             role,
@@ -1194,14 +1111,14 @@ fn provider_role_name(
                 == 1
         })
     {
-        return Err(integrity_at_role(
-            "projected_role_descriptor_mismatch",
+        return Err(stored_value_at_role(
+            ErrorCode::PROJECTED_ROLE_DESCRIPTOR_MISMATCH,
             "The projected role does not match one exact provider descriptor",
             model.id(),
             role,
         ));
     }
-    Ok(found.role_name.clone())
+    Ok(())
 }
 
 fn compile_reference_routes(
@@ -1241,630 +1158,29 @@ fn compile_reference_routes(
         .try_reserve_exact(keys.len())
         .map_err(|_| allocation_failure())?;
     for (index, (key, candidate_types)) in keys.into_iter().enumerate() {
-        let (key_variable, key_typeql_type) = match &key {
-            ReferenceRouteKey::Iid(_, _) => (None, None),
-            ReferenceRouteKey::Key(_, _, field) => (
-                Some(format!("reference-key-{index}")),
-                Some(field_typeql_type(installed, field)?),
-            ),
+        let key_variable = match &key {
+            ReferenceRouteKey::Iid(_, _) => None,
+            ReferenceRouteKey::Key(_, _, field) => {
+                require_field_domain(installed, field)?;
+                Some(format!("reference-key-{index}"))
+            }
         };
         routes.push(ReferenceRoute {
             key,
             candidate_types: candidate_types.into_iter().collect(),
             key_variable,
-            key_typeql_type,
         });
     }
     Ok(routes)
 }
 
-fn compile_prerequisite(
-    installed: &InstalledRuntimeProjection,
-    model: &ModelProjection,
-    operation: ProjectedBatchOperation,
-    rows: &[(usize, &ProjectedBatchRow)],
-    routes: &[ReferenceRoute],
-    references: &[RoleReference<'_>],
-) -> std::result::Result<Option<ProviderStatement>, SdkExecutionDiagnostic> {
-    let include_put = operation == ProjectedBatchOperation::Put;
-    if !include_put && references.is_empty() {
-        return Ok(None);
-    }
-
-    let put_keys = model.reference_read().key_fields();
-    let mut variables = vec![
-        "kind".to_owned(),
-        "ordinal".to_owned(),
-        "reference-ordinal".to_owned(),
-        "route".to_owned(),
-        "wanted-iid".to_owned(),
-    ];
-    variables.extend((0..put_keys.len()).map(|index| format!("put-key-{index}")));
-    variables.extend(routes.iter().filter_map(|route| route.key_variable.clone()));
-    let width = variables.len();
-    let mut given_rows = Vec::new();
-    given_rows
-        .try_reserve_exact(rows.len() + references.len())
-        .map_err(|_| allocation_failure())?;
-
-    if include_put {
-        for (ordinal, row) in rows {
-            let mut values = base_prerequisite_row(width, 0, *ordinal, -1, -1)?;
-            let create = row_create(row).expect("put rows have create input");
-            for (index, field) in put_keys.iter().enumerate() {
-                values[5 + index] =
-                    given_from_canonical(create.fields()[field][0].value().clone())?;
-            }
-            given_rows.push(values);
-        }
-    }
-
-    let route_index = routes
-        .iter()
-        .enumerate()
-        .map(|(index, route)| (route.key.clone(), index))
-        .collect::<BTreeMap<_, _>>();
-    let mut key_column_by_route = BTreeMap::new();
-    let mut next_key_column = 5 + put_keys.len();
-    for (index, route) in routes.iter().enumerate() {
-        if route.key_variable.is_some() {
-            key_column_by_route.insert(index, next_key_column);
-            next_key_column += 1;
-        }
-    }
-    for prepared in references {
-        let route_key = match prepared.reference.iid() {
-            Some(_) => {
-                ReferenceRouteKey::Iid(prepared.role.clone(), prepared.reference.type_id().clone())
-            }
-            None => ReferenceRouteKey::Key(
-                prepared.role.clone(),
-                prepared.reference.type_id().clone(),
-                prepared
-                    .reference
-                    .keys()
-                    .first_key_value()
-                    .expect("validated key reference has one key")
-                    .0
-                    .clone(),
-            ),
-        };
-        let index = *route_index
-            .get(&route_key)
-            .ok_or_else(SdkExecutionDiagnostic::internal_failure)?;
-        let mut values = base_prerequisite_row(
-            width,
-            1,
-            prepared.owner_ordinal,
-            i64::try_from(prepared.reference_ordinal).map_err(|_| complexity_overflow())?,
-            i64::try_from(index).map_err(|_| complexity_overflow())?,
-        )?;
-        if let Some(iid) = prepared.reference.iid() {
-            values[4] = GivenValue::String(iid.to_ascii_lowercase());
-        } else {
-            let (_, key) = prepared
-                .reference
-                .keys()
-                .first_key_value()
-                .expect("validated key reference has one key");
-            values[*key_column_by_route
-                .get(&index)
-                .ok_or_else(SdkExecutionDiagnostic::internal_failure)?] =
-                given_from_canonical(key.value().clone())?;
-        }
-        given_rows.push(values);
-    }
-
-    let mut source = String::new();
-    source.push_str("given $kind: integer, $ordinal: integer, $reference-ordinal: integer, $route: integer, $wanted-iid: string?");
-    for (index, field) in put_keys.iter().enumerate() {
-        source.push_str(&format!(
-            ", $put-key-{index}: {}?",
-            field_typeql_type(installed, field)?
-        ));
-    }
-    for route in routes {
-        if let (Some(variable), Some(domain)) = (&route.key_variable, route.key_typeql_type) {
-            source.push_str(&format!(", ${variable}: {domain}?"));
-        }
-    }
-    source.push_str(";\nmatch\n");
-    let mut branches = Vec::new();
-    if include_put {
-        let mut branch = format!(
-            "{{\n  $kind == 0;\n  $thing isa! {}",
-            model.id().label().as_str()
-        );
-        for (index, field) in put_keys.iter().enumerate() {
-            branch.push_str(&format!(
-                ", has {} == $put-key-{index}",
-                field.attribute().label().as_str()
-            ));
-        }
-        // `$actual-iid` is the shared scalar fetched after the disjunction.
-        // TypeQL requires every outer arm to bind a promoted value variable.
-        branch.push_str(";\n  let $actual-iid = iid($thing);\n}");
-        branches.push(branch);
-    }
-    for (index, route) in routes.iter().enumerate() {
-        let exact_type_route = match route.candidate_types.as_slice() {
-            [candidate] => format!("$thing isa! {};", candidate.label().as_str()),
-            candidates => {
-                candidates
-                    .iter()
-                    .map(|candidate| format!("{{ $thing isa! {}; }}", candidate.label().as_str()))
-                    .collect::<Vec<_>>()
-                    .join(" or ")
-                    + ";"
-            }
-        };
-        let identity = match &route.key {
-            ReferenceRouteKey::Iid(_, _) => "$actual-iid == $wanted-iid;".to_owned(),
-            ReferenceRouteKey::Key(_, _, field) => format!(
-                "$thing has {} == ${};",
-                field.attribute().label().as_str(),
-                route
-                    .key_variable
-                    .as_deref()
-                    .expect("key route has variable")
-            ),
-        };
-        branches.push(format!(
-            "{{\n  $kind == 1;\n  $route == {index};\n  {exact_type_route}\n  let $actual-iid = iid($thing);\n  {identity}\n}}",
-        ));
-    }
-    source.push_str(&branches.join(" or "));
-    source.push_str(
-        ";\n$thing isa! $thing-type;\nfetch {\n  \"kind\": $kind,\n  \"ordinal\": $ordinal,\n  \"reference_ordinal\": $reference-ordinal,\n  \"iid\": $actual-iid,\n  \"type\": label($thing-type)\n};",
-    );
-    Ok(Some(ProviderStatement {
-        source,
-        rows: GivenRowsSpec {
-            variables,
-            rows: given_rows,
-        },
-    }))
-}
-
-fn base_prerequisite_row(
-    width: usize,
-    kind: i64,
-    ordinal: usize,
-    reference_ordinal: i64,
-    route: i64,
-) -> std::result::Result<Vec<GivenValue>, SdkExecutionDiagnostic> {
-    let mut values = Vec::new();
-    values
-        .try_reserve_exact(width)
-        .map_err(|_| allocation_failure())?;
-    values.extend([
-        GivenValue::Integer(kind),
-        ordinal_value(ordinal)?,
-        GivenValue::Integer(reference_ordinal),
-        GivenValue::Integer(route),
-        GivenValue::Empty,
-    ]);
-    values.resize(width, GivenValue::Empty);
-    Ok(values)
-}
-
-fn compile_mutation_source(
-    installed: &InstalledRuntimeProjection,
-    model: &ModelProjection,
-    operation: ProjectedBatchOperation,
-) -> std::result::Result<String, SdkExecutionDiagnostic> {
-    let label = model.id().label().as_str();
-    if operation == ProjectedBatchOperation::Delete {
-        return Ok(format!(
-            "given $ordinal: integer, $target-iid: string;\nmatch\ntry {{\n  $thing isa! {label};\n  let $actual-iid = iid($thing);\n  $actual-iid == $target-iid;\n}};\ndelete try {{ $thing; }};\nselect $ordinal;\nfetch {{ \"ordinal\": $ordinal }};"
-        ));
-    }
-
-    let mut source = String::new();
-    match operation {
-        ProjectedBatchOperation::Insert => {
-            source.push_str(&format!(
-                "given $ordinal: integer;\ninsert\n$thing isa {label};"
-            ));
-        }
-        ProjectedBatchOperation::Update => {
-            source.push_str(&format!(
-                "given $ordinal: integer, $target-iid: string;\nmatch\n$thing isa! {label};\nlet $actual-iid = iid($thing);\n$actual-iid == $target-iid;"
-            ));
-            append_clear_stages(installed, model, operation, &mut source)?;
-        }
-        ProjectedBatchOperation::Put => {
-            source.push_str("given $ordinal: integer");
-            for (index, field) in model.reference_read().key_fields().iter().enumerate() {
-                source.push_str(&format!(
-                    ", $put-key-{index}: {}",
-                    field_typeql_type(installed, field)?
-                ));
-            }
-            source.push_str(&format!(";\nput\n$thing isa {label}"));
-            for (index, field) in model.reference_read().key_fields().iter().enumerate() {
-                source.push_str(&format!(
-                    ", has {} == $put-key-{index}",
-                    field.attribute().label().as_str()
-                ));
-            }
-            source.push_str(&format!(
-                ";\nmatch\n$thing isa! {label};\nselect $ordinal, $thing;\ndistinct;"
-            ));
-            append_clear_stages(installed, model, operation, &mut source)?;
-        }
-        ProjectedBatchOperation::Delete => unreachable!(),
-    }
-    source.push_str("\nfetch {\n  \"ordinal\": $ordinal,\n  \"iid\": iid($thing)\n};");
-    Ok(source)
-}
-
-fn append_clear_stages(
-    installed: &InstalledRuntimeProjection,
-    model: &ModelProjection,
-    operation: ProjectedBatchOperation,
-    source: &mut String,
-) -> std::result::Result<(), SdkExecutionDiagnostic> {
-    let attributes = match model.id().kind() {
-        TypeKind::Entity => {
-            &installed
-                .entity_descriptor(model.id())
-                .map_err(|error| runtime_projection_error(error, model.id()))?
-                .owned_attributes
-        }
-        TypeKind::Relation => {
-            &installed
-                .relation_descriptor(model.id())
-                .map_err(|error| runtime_projection_error(error, model.id()))?
-                .owned_attributes
-        }
-        _ => return Err(SdkExecutionDiagnostic::internal_failure()),
-    };
-    for (index, attribute) in attributes
-        .iter()
-        .filter(|attribute| operation != ProjectedBatchOperation::Put || !attribute.is_key())
-        .enumerate()
-    {
-        source.push_str(&format!(
-            "\nmatch\ntry {{\n  $thing has {} $old-attribute-{index};\n  $old-attribute-{index} isa! {};\n}};\ndelete try {{ has $old-attribute-{index} of $thing; }};\nselect $ordinal, $thing;\ndistinct;",
-            attribute.attr_name, attribute.attr_name
-        ));
-    }
-    if model.id().kind() == TypeKind::Relation {
-        let descriptor = installed
-            .relation_descriptor(model.id())
-            .map_err(|error| runtime_projection_error(error, model.id()))?;
-        for (index, role) in descriptor.roles.iter().enumerate() {
-            // This exact relation binding is intentionally repeated before
-            // every links stage. It prevents the TypeDB 3.12.1 mixed-kind
-            // `links` executor panic from ever receiving an untyped relation
-            // position.
-            source.push_str(&format!(
-                "\nmatch\n$thing isa! {};\nmatch\ntry {{ $thing links ({}: $old-player-{index}); }};\ndelete try {{ links ({}: $old-player-{index}) of $thing; }};\nselect $ordinal, $thing;\ndistinct;",
-                model.id().label().as_str(), role.role_name, role.role_name
-            ));
-        }
-    }
-    Ok(())
-}
-
-fn compile_attach_source(
-    _installed: &InstalledRuntimeProjection,
-    model: &ModelProjection,
-    fields: &[FieldRoute],
-    roles: &[RoleRoute],
-) -> std::result::Result<String, SdkExecutionDiagnostic> {
-    let label = model.id().label().as_str();
-    let mut source = "given $ordinal: integer, $target-iid: string".to_owned();
-    for field in fields {
-        source.push_str(&format!(", ${}: {}?", field.variable, field.typeql_type));
-    }
-    for role in roles {
-        source.push_str(&format!(", ${}: string?", role.variable));
-    }
-    source.push_str(&format!(
-        ";\nmatch\n$thing isa! {label};\nlet $actual-iid = iid($thing);\n$actual-iid == $target-iid;\n$thing isa! $thing-type;"
-    ));
-    for (index, role) in roles.iter().enumerate() {
-        source.push_str(&format!(
-            "\ntry {{\n  ${} isa! {};\n  let $player-actual-iid-{index} = iid(${});\n  $player-actual-iid-{index} == ${};\n}};",
-            role.player_variable,
-            role.key.player_type.label().as_str(),
-            role.player_variable,
-            role.variable
-        ));
-    }
-    if !fields.is_empty() || !roles.is_empty() {
-        source.push_str("\ninsert");
-        for field in fields {
-            source.push_str(&format!(
-                "\ntry {{ $thing has {} == ${}; }};",
-                field.field.attribute().label().as_str(),
-                field.variable
-            ));
-        }
-        for role in roles {
-            if model.id().kind() != TypeKind::Relation {
-                return Err(SdkExecutionDiagnostic::internal_failure());
-            }
-            // `$thing` is exact-bound to the concrete relation above; only
-            // the player position varies across exact entity/relation routes.
-            source.push_str(&format!(
-                "\ntry {{ $thing links ({}: ${}); }};",
-                role.provider_role, role.player_variable
-            ));
-        }
-    }
-    source.push_str("\nselect $ordinal, $thing, $thing-type;\ndistinct;");
-    if model.id().kind() == TypeKind::Relation {
-        source.push_str("\nreduce $event-count = count groupby $ordinal, $thing, $thing-type;");
-    }
-    source.push_str(
-        "\nfetch {\n  \"ordinal\": $ordinal,\n  \"_iid\": iid($thing),\n  \"_type\": label($thing-type),\n  \"attributes\": { $thing.* }",
-    );
-    if model.id().kind() == TypeKind::Relation {
-        source.push_str(
-            ",\n  \"role_players\": [\n    match\n    $thing links ($role: $player);\n    $player isa! $player-type;\n    fetch {\n      \"role\": label($role),\n      \"iid\": iid($player),\n      \"type_name\": label($player-type),\n      \"attributes\": { $player.* }\n    };\n  ]",
-        );
-    }
-    source.push_str("\n};");
-    Ok(source)
-}
-
-struct ResolvedReference {
-    concrete_type: TypeId,
-    iid: String,
-}
-
-struct ResolvedPrerequisites {
-    put_hits: Vec<Option<String>>,
-    put_seen: Vec<bool>,
-    references: Vec<Option<ResolvedReference>>,
-}
-
-impl ResolvedPrerequisites {
-    fn new(plan: &BatchPlan<'_>) -> std::result::Result<Self, SdkExecutionDiagnostic> {
-        let mut put_hits = Vec::new();
-        let mut put_seen = Vec::new();
-        if plan.operation == ProjectedBatchOperation::Put {
-            put_hits
-                .try_reserve_exact(plan.row_count)
-                .map_err(|_| allocation_failure())?;
-            put_hits.resize(plan.row_count, None);
-            put_seen
-                .try_reserve_exact(plan.row_count)
-                .map_err(|_| allocation_failure())?;
-            put_seen.resize(plan.row_count, false);
-        }
-        let mut references = Vec::new();
-        references
-            .try_reserve_exact(plan.role_references.len())
-            .map_err(|_| allocation_failure())?;
-        references.resize_with(plan.role_references.len(), || None);
-        Ok(Self {
-            put_hits,
-            put_seen,
-            references,
-        })
-    }
-
-    fn finish(&self, plan: &BatchPlan<'_>) -> std::result::Result<(), SdkExecutionDiagnostic> {
-        for (index, resolved) in self.references.iter().enumerate() {
-            if resolved.is_none() {
-                let prepared = &plan.role_references[index];
-                return Err(integrity_at_reference(
-                    "projected_batch_reference_missing",
-                    "A projected role-player reference did not resolve exactly once",
-                    plan.model.id(),
-                    &prepared.role,
-                    prepared.owner_ordinal,
-                    prepared.reference_ordinal,
-                    prepared.reference.type_id(),
-                ));
-            }
-        }
-        Ok(())
-    }
-
-    fn reference(
-        &self,
-        index: usize,
-    ) -> std::result::Result<&ResolvedReference, SdkExecutionDiagnostic> {
-        self.references
-            .get(index)
-            .and_then(Option::as_ref)
-            .ok_or_else(SdkExecutionDiagnostic::internal_failure)
-    }
-}
-
-struct PrerequisiteConsumer<'plan, 'result> {
-    plan: &'plan BatchPlan<'plan>,
-    resolved: &'result mut ResolvedPrerequisites,
-    deferred: Option<SdkExecutionDiagnostic>,
-}
-
-impl<'plan, 'result> PrerequisiteConsumer<'plan, 'result> {
-    fn new(plan: &'plan BatchPlan<'plan>, resolved: &'result mut ResolvedPrerequisites) -> Self {
-        Self {
-            plan,
-            resolved,
-            deferred: None,
-        }
-    }
-
-    fn finish(self) -> std::result::Result<(), SdkExecutionDiagnostic> {
-        self.deferred.map_or(Ok(()), Err)
-    }
-
-    fn take_deferred(&mut self) -> Option<SdkExecutionDiagnostic> {
-        self.deferred.take()
-    }
-
-    fn accept_document(
-        &mut self,
-        document: Value,
-    ) -> std::result::Result<(), SdkExecutionDiagnostic> {
-        let kind = document_integer(&document, "kind")?;
-        let ordinal = document_index(&document, "ordinal", self.plan.row_count)?;
-        let mut iid = document_string(&document, "iid")?;
-        let concrete_label = document_string(&document, "type")?;
-        if !is_canonical_thing_iid(&iid) {
-            return Err(integrity_at_type(
-                "provider_identity_mismatch",
-                "The provider prerequisite returned a noncanonical IID",
-                self.plan.model.id(),
-            ));
-        }
-        iid.make_ascii_lowercase();
-        match kind {
-            0 if self.plan.operation == ProjectedBatchOperation::Put => {
-                if concrete_label != self.plan.model.id().label().as_str() {
-                    return Err(integrity_at_type(
-                        "provider_identity_mismatch",
-                        "The provider put prerequisite returned a different exact type",
-                        self.plan.model.id(),
-                    ));
-                }
-                if self.resolved.put_seen[ordinal] {
-                    return Err(integrity_at_row(
-                        "projected_batch_put_identity_ambiguous",
-                        "A projected put key resolved more than one existing exact thing",
-                        self.plan.model.id(),
-                        ordinal,
-                    ));
-                }
-                self.resolved.put_seen[ordinal] = true;
-                self.resolved.put_hits[ordinal] = Some(iid);
-                Ok(())
-            }
-            1 => {
-                let reference_ordinal = document_index(
-                    &document,
-                    "reference_ordinal",
-                    self.plan.role_references.len(),
-                )?;
-                let prepared = &self.plan.role_references[reference_ordinal];
-                if prepared.owner_ordinal != ordinal {
-                    return Err(integrity_at_reference(
-                        "projected_batch_reference_ordinal_mismatch",
-                        "Provider prerequisite evidence was correlated to a different input row",
-                        self.plan.model.id(),
-                        &prepared.role,
-                        prepared.owner_ordinal,
-                        reference_ordinal,
-                        prepared.reference.type_id(),
-                    ));
-                }
-                let concrete_type = resolve_concrete_type(self.plan, prepared, &concrete_label)?;
-                if let Some(expected_iid) = prepared.reference.iid()
-                    && !iid.eq_ignore_ascii_case(expected_iid)
-                {
-                    return Err(integrity_at_reference(
-                        "provider_identity_mismatch",
-                        "The provider prerequisite returned a different requested IID",
-                        self.plan.model.id(),
-                        &prepared.role,
-                        ordinal,
-                        reference_ordinal,
-                        prepared.reference.type_id(),
-                    ));
-                }
-                if self.resolved.references[reference_ordinal].is_some() {
-                    return Err(integrity_at_reference(
-                        "projected_batch_reference_ambiguous",
-                        "A projected role-player reference resolved more than one exact thing",
-                        self.plan.model.id(),
-                        &prepared.role,
-                        ordinal,
-                        reference_ordinal,
-                        prepared.reference.type_id(),
-                    ));
-                }
-                self.resolved.references[reference_ordinal] =
-                    Some(ResolvedReference { concrete_type, iid });
-                Ok(())
-            }
-            _ => Err(integrity_at_type(
-                "projected_batch_prerequisite_kind_invalid",
-                "Provider prerequisite evidence carried an unknown lookup kind",
-                self.plan.model.id(),
-            )),
-        }
-    }
-}
-
-impl AnswerConsumer for PrerequisiteConsumer<'_, '_> {
-    fn accept(&mut self, item: AnswerItem) -> crate::Result<AnswerControl> {
-        if self.deferred.is_some() {
-            return Ok(AnswerControl::Continue);
-        }
-        let result = match item {
-            AnswerItem::Document(document) => self.accept_document(document),
-            AnswerItem::Row(_) => Err(integrity_at_type(
-                "projected_batch_answer_kind_invalid",
-                "A projected batch prerequisite returned rows instead of documents",
-                self.plan.model.id(),
-            )),
-        };
-        if let Err(error) = result {
-            self.deferred = Some(error);
-        }
-        Ok(AnswerControl::Continue)
-    }
-}
-
-fn resolve_concrete_type(
-    plan: &BatchPlan<'_>,
-    prepared: &RoleReference<'_>,
-    label: &str,
-) -> std::result::Result<TypeId, SdkExecutionDiagnostic> {
-    let candidates = plan
-        .role_routes
-        .iter()
-        .filter(|route| {
-            route.key.role == prepared.role
-                && route.key.player_type.label().as_str() == label
-                && is_same_or_subtype(
-                    plan.installed,
-                    &route.key.player_type,
-                    prepared.reference.type_id(),
-                )
-        })
-        .map(|route| route.key.player_type.clone())
-        .collect::<Vec<_>>();
-    match candidates.as_slice() {
-        [candidate] => Ok(candidate.clone()),
-        _ => Err(integrity_at_reference(
-            if candidates.is_empty() {
-                "projected_batch_reference_type_invalid"
-            } else {
-                "projected_batch_reference_type_ambiguous"
-            },
-            if candidates.is_empty() {
-                "The provider resolved a role-player type outside the projected domain"
-            } else {
-                "The provider role-player label maps to more than one projected concrete type"
-            },
-            plan.model.id(),
-            &prepared.role,
-            prepared.owner_ordinal,
-            prepared.reference_ordinal,
-            prepared.reference.type_id(),
-        )),
-    }
-}
-
-struct OrdinalIdentityConsumer {
+struct DeleteIdentityConsumer {
     slots: Vec<Option<String>>,
-    operation: ProjectedBatchOperation,
     deferred: Option<SdkExecutionDiagnostic>,
 }
 
-impl OrdinalIdentityConsumer {
-    fn new(
-        row_count: usize,
-        operation: ProjectedBatchOperation,
-    ) -> std::result::Result<Self, SdkExecutionDiagnostic> {
+impl DeleteIdentityConsumer {
+    fn new(row_count: usize) -> std::result::Result<Self, SdkExecutionDiagnostic> {
         let mut slots = Vec::new();
         slots
             .try_reserve_exact(row_count)
@@ -1872,88 +1188,24 @@ impl OrdinalIdentityConsumer {
         slots.resize(row_count, None);
         Ok(Self {
             slots,
-            operation,
             deferred: None,
         })
     }
 
-    fn finish(
-        &self,
-        plan: &BatchPlan<'_>,
-        resolved: &ResolvedPrerequisites,
-    ) -> std::result::Result<(), SdkExecutionDiagnostic> {
+    fn finish(&self, plan: &BatchPlan<'_>) -> std::result::Result<(), SdkExecutionDiagnostic> {
         if let Some(error) = &self.deferred {
             return Err(error.clone());
         }
         for (ordinal, value) in self.slots.iter().enumerate() {
-            if value.is_none() {
-                return Err(integrity_at_row(
-                    "projected_batch_mutation_result_missing",
-                    "A projected batch mutation omitted one input ordinal",
-                    plan.model.id(),
-                    ordinal,
-                ));
-            }
-            if plan.operation == ProjectedBatchOperation::Put
-                && let Some(expected) = &resolved.put_hits[ordinal]
-                && !value
-                    .as_deref()
-                    .is_some_and(|value| value.eq_ignore_ascii_case(expected))
-            {
-                return Err(integrity_at_row(
-                    "projected_batch_put_identity_changed",
-                    "A projected put hit returned a different exact IID",
-                    plan.model.id(),
-                    ordinal,
-                ));
-            }
-            if plan.operation == ProjectedBatchOperation::Update {
-                let expected = row_iid(plan.rows[ordinal].1)
-                    .ok_or_else(SdkExecutionDiagnostic::internal_failure)?;
-                if !value
-                    .as_deref()
-                    .is_some_and(|value| value.eq_ignore_ascii_case(expected))
-                {
-                    return Err(integrity_at_row(
-                        "projected_batch_update_identity_changed",
-                        "A projected update returned a different exact target IID",
-                        plan.model.id(),
-                        ordinal,
-                    ));
-                }
-            }
-            if plan.operation == ProjectedBatchOperation::Delete
-                && let Some(returned) = value.as_deref()
-                && !returned.is_empty()
-            {
+            if let Some(returned) = value.as_deref().filter(|iid| !iid.is_empty()) {
                 let expected = row_iid(plan.rows[ordinal].1)
                     .ok_or_else(SdkExecutionDiagnostic::internal_failure)?;
                 if !is_canonical_thing_iid(returned) || !returned.eq_ignore_ascii_case(expected) {
-                    return Err(integrity_at_row(
-                        "projected_batch_delete_identity_changed",
+                    return Err(stored_value_at_row(
+                        ErrorCode::PROJECTED_BATCH_DELETE_IDENTITY_CHANGED,
                         "A projected delete returned a different or malformed target IID",
                         plan.model.id(),
                         ordinal,
-                    ));
-                }
-            }
-        }
-        if plan.operation != ProjectedBatchOperation::Delete {
-            for (ordinal, iid) in self.slots.iter().enumerate() {
-                let iid = iid
-                    .as_deref()
-                    .ok_or_else(SdkExecutionDiagnostic::internal_failure)?;
-                if let Some(first) = self.slots[..ordinal].iter().position(|candidate| {
-                    candidate
-                        .as_deref()
-                        .is_some_and(|candidate| candidate.eq_ignore_ascii_case(iid))
-                }) {
-                    return Err(integrity_at_row_with_first(
-                        "projected_batch_mutation_identity_duplicate",
-                        "Provider mutation returned the same IID for two input ordinals",
-                        plan.model.id(),
-                        ordinal,
-                        first,
                     ));
                 }
             }
@@ -1964,64 +1216,38 @@ impl OrdinalIdentityConsumer {
     fn take_deferred(&mut self) -> Option<SdkExecutionDiagnostic> {
         self.deferred.take()
     }
-
-    fn move_iids_into(
-        self,
-        output: &mut Vec<String>,
-    ) -> std::result::Result<(), SdkExecutionDiagnostic> {
-        if !output.is_empty() || output.capacity() < self.slots.len() {
-            return Err(SdkExecutionDiagnostic::internal_failure());
-        }
-        for value in self.slots {
-            output.push(value.ok_or_else(SdkExecutionDiagnostic::internal_failure)?);
-        }
-        Ok(())
-    }
 }
 
-impl AnswerConsumer for OrdinalIdentityConsumer {
+impl AnswerConsumer for DeleteIdentityConsumer {
     fn accept(&mut self, item: AnswerItem) -> crate::Result<AnswerControl> {
         if self.deferred.is_some() {
             return Ok(AnswerControl::Continue);
         }
         let result = (|| {
             let AnswerItem::Document(document) = item else {
-                return Err(integrity(
-                    "projected_batch_answer_kind_invalid",
+                return Err(stored_value_diagnostic(
+                    ErrorCode::PROJECTED_BATCH_ANSWER_KIND_INVALID,
                     "A projected batch mutation returned rows instead of documents",
                 ));
             };
             let ordinal = document_index(&document, "ordinal", self.slots.len())?;
             let iid = document.as_object().and_then(|object| object.get("iid"));
             let mut value = match iid {
-                None if self.operation == ProjectedBatchOperation::Delete => String::new(),
-                None => {
-                    return Err(integrity(
-                        "projected_batch_mutation_identity_missing",
-                        "A projected batch mutation omitted its canonical IID",
-                    ));
-                }
+                None => String::new(),
                 Some(value) => unwrap_scalar(value)
                     .as_str()
                     .map(str::to_owned)
                     .ok_or_else(|| {
-                        integrity(
-                            "projected_batch_mutation_identity_invalid",
+                        stored_value_diagnostic(
+                            ErrorCode::PROJECTED_BATCH_MUTATION_IDENTITY_INVALID,
                             "A projected batch mutation returned a malformed IID field",
                         )
                     })?,
             };
-            if self.operation != ProjectedBatchOperation::Delete && !is_canonical_thing_iid(&value)
-            {
-                return Err(integrity(
-                    "provider_identity_mismatch",
-                    "A projected batch mutation returned a noncanonical IID",
-                ));
-            }
             value.make_ascii_lowercase();
             if self.slots[ordinal].replace(value).is_some() {
-                return Err(integrity(
-                    "projected_batch_mutation_result_duplicate",
+                return Err(stored_value_diagnostic(
+                    ErrorCode::PROJECTED_BATCH_MUTATION_RESULT_DUPLICATE,
                     "A projected batch mutation repeated one input ordinal",
                 ));
             }
@@ -2035,53 +1261,6 @@ impl AnswerConsumer for OrdinalIdentityConsumer {
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn dispatch_rows(
-    lease: &mut TransactionContextMutationLease,
-    mutation: bool,
-    source: &str,
-    rows: GivenRowsSpec,
-    prepared: &PreparedProjectedBatchInvocation<'_>,
-    consumer: &mut dyn AnswerConsumer,
-    max_items: u64,
-    max_bytes: u64,
-) -> std::result::Result<BoundedAnswerStats, SdkExecutionDiagnostic> {
-    prepared.check_control()?;
-    let limits = QueryV2AnswerLimits {
-        answer: BoundedAnswerLimits {
-            max_items: max_items.min(prepared.limits().items),
-            max_bytes,
-            deadline: Some(prepared.deadline().instant()),
-            cancellation: prepared.cancellation().clone(),
-        },
-        max_collection_members: prepared.limits().collection_members,
-    };
-    let operation = if mutation {
-        SdkProviderOperation::Write
-    } else {
-        SdkProviderOperation::Read
-    };
-    let mut observed = LocallyBoundedConsumer::new(consumer, limits.answer.clone());
-    let future = async {
-        if mutation {
-            lease
-                .mutate_v2_with_rows_bounded(source, rows, limits, &mut observed)
-                .await
-        } else {
-            lease
-                .query_v2_with_rows_bounded(source, rows, limits, &mut observed)
-                .await
-        }
-    };
-    let mut provider = await_controlled(future, prepared.deadline(), prepared.cancellation())
-        .await
-        .map_err(|error| controlled_orm(error, operation, prepared.batch().model()))?;
-    let local = observed.stats();
-    provider.processed_items = provider.processed_items.max(local.processed_items);
-    provider.response_bytes = provider.response_bytes.max(local.response_bytes);
-    provider.stopped_early |= local.stopped_early;
-    Ok(provider)
-}
-
 struct LocallyBoundedConsumer<'a> {
     inner: &'a mut dyn AnswerConsumer,
     reader: BoundedAnswerReader,
@@ -2106,7 +1285,7 @@ impl AnswerConsumer for LocallyBoundedConsumer<'_> {
     }
 }
 
-struct ExecutionLedger {
+pub(crate) struct ExecutionLedger {
     limits: QueryExecutionResourceLimits,
     bytes: u64,
     items: u64,
@@ -2114,7 +1293,7 @@ struct ExecutionLedger {
 }
 
 impl ExecutionLedger {
-    const fn new(limits: QueryExecutionResourceLimits, input_bytes: u64) -> Self {
+    pub(crate) const fn new(limits: QueryExecutionResourceLimits, input_bytes: u64) -> Self {
         Self {
             limits,
             bytes: input_bytes,
@@ -2123,23 +1302,33 @@ impl ExecutionLedger {
         }
     }
 
-    fn charge_preflight(
+    /// One inline proxy mutation and its optional unconditional diagnostic.
+    pub(crate) fn for_inline_proxy_mutation(
+        limits: QueryExecutionResourceLimits,
+        input_bytes: u64,
+    ) -> std::result::Result<Self, SdkExecutionDiagnostic> {
+        let mut ledger = Self::new(limits, input_bytes);
+        ledger.charge_preflight(0, 1)?;
+        Ok(ledger)
+    }
+
+    pub(crate) fn charge_preflight(
         &mut self,
         request_bytes: u64,
         statements: u32,
     ) -> std::result::Result<(), SdkExecutionDiagnostic> {
-        if statements > self.limits.statements {
+        if statements > self.limits.statement_limit() {
             return Err(resource_limit(
-                "projected_batch_statement_limit",
-                "Projected batch execution exceeds the provider statement ceiling",
+                type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT,
+                "Raise the provider statement count ceiling to admit this batch",
                 "statements",
                 u64::from(statements),
-                u64::from(self.limits.statements),
+                u64::from(self.limits.statement_limit()),
             ));
         }
         let total = self.bytes.checked_add(request_bytes).ok_or_else(|| {
             resource_limit(
-                "projected_batch_transport_byte_limit",
+                type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT,
                 "Projected batch transport byte accounting overflowed",
                 "bytes",
                 u64::MAX,
@@ -2148,7 +1337,7 @@ impl ExecutionLedger {
         })?;
         if total > self.limits.bytes {
             return Err(resource_limit(
-                "projected_batch_transport_byte_limit",
+                type_bridge_contract::error_code::ErrorCode::REQUEST_BYTE_LIMIT,
                 "Projected batch request transport exceeds the byte ceiling",
                 "bytes",
                 total,
@@ -2160,14 +1349,14 @@ impl ExecutionLedger {
         Ok(())
     }
 
-    fn record_reply(
+    pub(crate) fn record_reply(
         &mut self,
         stats: BoundedAnswerStats,
     ) -> std::result::Result<(), SdkExecutionDiagnostic> {
         let items = self.items.saturating_add(stats.processed_items);
         if items > self.limits.items {
             return Err(resource_limit(
-                "projected_batch_reply_item_limit",
+                type_bridge_contract::error_code::ErrorCode::PROCESSED_ITEM_LIMIT,
                 "Projected batch cumulative provider answers exceed the item ceiling",
                 "items",
                 items,
@@ -2175,35 +1364,25 @@ impl ExecutionLedger {
             ));
         }
         self.items = items;
-        self.charge_bytes(stats.response_bytes, "projected_batch_reply_byte_limit")
+        self.charge_bytes(
+            stats.response_bytes,
+            type_bridge_contract::error_code::ErrorCode::RESPONSE_BYTE_LIMIT,
+        )
     }
 
-    fn remaining_bytes(&self) -> u64 {
+    pub(crate) fn statement_limit(&self) -> u32 {
+        self.limits.statement_limit()
+    }
+
+    pub(crate) fn remaining_bytes(&self) -> u64 {
         self.limits.bytes.saturating_sub(self.bytes)
     }
 
-    fn remaining_items(&self) -> u64 {
+    pub(crate) fn remaining_items(&self) -> u64 {
         self.limits.items.saturating_sub(self.items)
     }
 
-    fn require_remaining_items(
-        &self,
-        required: u64,
-    ) -> std::result::Result<(), SdkExecutionDiagnostic> {
-        let remaining = self.remaining_items();
-        if required > remaining {
-            return Err(resource_limit(
-                "projected_batch_reply_item_limit",
-                "Projected batch requires more correlated provider answers than remain",
-                "items",
-                self.items.saturating_add(required),
-                self.limits.items,
-            ));
-        }
-        Ok(())
-    }
-
-    fn charge_projected(
+    pub(crate) fn charge_projected(
         &mut self,
         things: &[ProjectedThing],
     ) -> std::result::Result<(), SdkExecutionDiagnostic> {
@@ -2254,7 +1433,7 @@ impl ExecutionLedger {
         ] {
             if actual > ceiling {
                 return Err(resource_limit(
-                    "projected_batch_output_resource_limit",
+                    ErrorCode::PROJECTED_BATCH_OUTPUT_RESOURCE_LIMIT,
                     "Projected batch output exceeds a captured resource ceiling",
                     name,
                     actual,
@@ -2262,13 +1441,13 @@ impl ExecutionLedger {
                 ));
             }
         }
-        self.charge_bytes(bytes, "projected_batch_output_byte_limit")
+        self.charge_bytes(bytes, ErrorCode::PROJECTED_BATCH_OUTPUT_BYTE_LIMIT)
     }
 
     fn charge_bytes(
         &mut self,
         amount: u64,
-        code_value: &'static str,
+        code_value: ErrorCode,
     ) -> std::result::Result<(), SdkExecutionDiagnostic> {
         let actual = self.bytes.saturating_add(amount);
         if actual > self.limits.bytes {
@@ -2290,8 +1469,11 @@ struct HydrationConsumer<'executor, 'projection, 'plan> {
     plan: &'plan BatchPlan<'plan>,
     identity: &'plan DatabaseExecutionIdentity,
     targets: Vec<String>,
+    resolved_references: Option<Box<crate::plan_builders::bulk_write::ReferenceSnapshots>>,
     slots: Vec<Option<ProjectedThing>>,
-    ordered: Vec<ProjectedThing>,
+    ordered: crate::BatchWriteResult<ProjectedThing>,
+    additional: Option<BTreeMap<usize, Vec<ProjectedThing>>>,
+    single_documents: Vec<Value>,
     deferred: Option<SdkExecutionDiagnostic>,
 }
 
@@ -2310,17 +1492,18 @@ impl<'executor, 'projection, 'plan> HydrationConsumer<'executor, 'projection, 'p
             .try_reserve_exact(plan.row_count)
             .map_err(|_| allocation_failure())?;
         slots.resize_with(plan.row_count, || None);
-        let mut ordered = Vec::new();
-        ordered
-            .try_reserve_exact(plan.row_count)
+        let ordered = crate::BatchWriteResult::try_with_capacity(plan.row_count)
             .map_err(|_| allocation_failure())?;
         Ok(Self {
             executor,
             plan,
             identity,
             targets,
+            resolved_references: None,
             slots,
             ordered,
+            additional: None,
+            single_documents: Vec::new(),
             deferred: None,
         })
     }
@@ -2334,22 +1517,78 @@ impl<'executor, 'projection, 'plan> HydrationConsumer<'executor, 'projection, 'p
             return Err(allocation_failure());
         }
         let ordinal = document_index(&document, "ordinal", self.plan.row_count)?;
-        if self.slots[ordinal].is_some() {
-            return Err(integrity_at_row(
-                "projected_batch_hydration_duplicate",
-                "Provider hydration repeated one projected batch ordinal",
+        if self.plan.single_input {
+            if self.plan.model.id().kind() == TypeKind::Relation {
+                let descriptor = self
+                    .executor
+                    .installed
+                    .relation_descriptor(self.plan.model.id())
+                    .map_err(|error| runtime_projection_error(error, self.plan.model.id()))?;
+                normalize_scoped_role_labels(self.plan.model, descriptor, &mut document)?;
+            }
+            self.capture_reference_snapshot(&document, ordinal)?;
+            self.single_documents
+                .try_reserve(1)
+                .map_err(|_| allocation_failure())?;
+            self.single_documents.push(document);
+            return Ok(());
+        }
+        let returned_iid = document
+            .get("_iid")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                stored_value_at_row(
+                    ErrorCode::PROJECTED_BATCH_HYDRATION_TARGET_MISSING,
+                    "Provider hydration omitted its mutation identity",
+                    self.plan.model.id(),
+                    ordinal,
+                )
+            })?
+            .to_owned();
+        if self.slots[ordinal]
+            .as_ref()
+            .is_some_and(|thing| thing.iid().eq_ignore_ascii_case(&returned_iid))
+            || self
+                .additional
+                .as_ref()
+                .and_then(|rows| rows.get(&ordinal))
+                .is_some_and(|rows| {
+                    rows.iter()
+                        .any(|thing| thing.iid().eq_ignore_ascii_case(&returned_iid))
+                })
+        {
+            return Err(stored_value_at_row(
+                ErrorCode::PROJECTED_BATCH_HYDRATION_DUPLICATE,
+                "Provider hydration repeated one root within its input row",
                 self.plan.model.id(),
                 ordinal,
             ));
         }
-        let expected = self.targets.get(ordinal).ok_or_else(|| {
-            integrity_at_row(
-                "projected_batch_hydration_target_missing",
-                "Provider hydration arrived before its mutation identity",
+        let expected = if self.plan.operation == ProjectedBatchOperation::Update {
+            self.targets
+                .get(ordinal)
+                .map(String::as_str)
+                .ok_or_else(|| {
+                    stored_value_at_row(
+                        ErrorCode::PROJECTED_BATCH_HYDRATION_TARGET_MISSING,
+                        "Provider hydration arrived before its mutation identity",
+                        self.plan.model.id(),
+                        ordinal,
+                    )
+                })?
+        } else {
+            returned_iid.as_str()
+        };
+        if self.plan.operation == ProjectedBatchOperation::Update
+            && !returned_iid.eq_ignore_ascii_case(expected)
+        {
+            return Err(stored_value_at_row(
+                ErrorCode::PROJECTED_BATCH_UPDATE_IDENTITY_CHANGED,
+                "A projected update returned a different exact target IID",
                 self.plan.model.id(),
                 ordinal,
-            )
-        })?;
+            ));
+        }
         let thing = match self.plan.model.id().kind() {
             TypeKind::Entity => {
                 let descriptor = self
@@ -2388,7 +1627,44 @@ impl<'executor, 'projection, 'plan> HydrationConsumer<'executor, 'projection, 'p
             }
             _ => return Err(SdkExecutionDiagnostic::internal_failure()),
         };
-        self.slots[ordinal] = Some(thing);
+        self.capture_reference_snapshot(&document, ordinal)?;
+        if self.slots[ordinal].is_none() {
+            self.slots[ordinal] = Some(thing);
+        } else {
+            let additional = self
+                .additional
+                .get_or_insert_default()
+                .entry(ordinal)
+                .or_default();
+            additional
+                .try_reserve(1)
+                .map_err(|_| allocation_failure())?;
+            additional.push(thing);
+        }
+        Ok(())
+    }
+
+    fn capture_reference_snapshot(
+        &mut self,
+        document: &Value,
+        ordinal: usize,
+    ) -> std::result::Result<(), SdkExecutionDiagnostic> {
+        if self.plan.capture_role_snapshots
+            && !self
+                .resolved_references
+                .as_ref()
+                .is_some_and(|references| references.contains_key(&ordinal))
+        {
+            let captured = document_reference_snapshots(
+                self.executor.installed,
+                self.plan,
+                document,
+                ordinal,
+            )?;
+            self.resolved_references
+                .get_or_insert_default()
+                .insert(ordinal, captured);
+        }
         Ok(())
     }
 
@@ -2396,22 +1672,217 @@ impl<'executor, 'projection, 'plan> HydrationConsumer<'executor, 'projection, 'p
         self.deferred.take()
     }
 
-    fn finish(mut self) -> std::result::Result<Vec<ProjectedThing>, SdkExecutionDiagnostic> {
+    fn finish(
+        mut self,
+    ) -> std::result::Result<crate::BatchWriteResult<ProjectedThing>, SdkExecutionDiagnostic> {
         if let Some(error) = self.deferred {
             return Err(error);
         }
+        if self.plan.single_input {
+            let executor = crate::ProjectedCrudExecutor::new(self.executor.installed);
+            let type_id = self.plan.model.id();
+            let mode = crate::projected_crud::ExecutionMode::default();
+            let result = match type_id.kind() {
+                TypeKind::Entity => executor.hydrate_entity_documents(
+                    self.identity,
+                    type_id,
+                    self.executor
+                        .installed
+                        .entity_descriptor(type_id)
+                        .map_err(|error| runtime_projection_error(error, type_id))?,
+                    &self.single_documents,
+                    mode,
+                ),
+                TypeKind::Relation => executor.hydrate_relation_documents(
+                    self.identity,
+                    type_id,
+                    self.executor
+                        .installed
+                        .relation_descriptor(type_id)
+                        .map_err(|error| runtime_projection_error(error, type_id))?,
+                    &self.single_documents,
+                    mode,
+                ),
+                _ => return Err(SdkExecutionDiagnostic::internal_failure()),
+            }?;
+            if self.plan.operation == ProjectedBatchOperation::Update {
+                let expected = self
+                    .targets
+                    .first()
+                    .ok_or_else(SdkExecutionDiagnostic::internal_failure)?;
+                for thing in result.items() {
+                    if !thing.iid().eq_ignore_ascii_case(expected) {
+                        return Err(stored_value_at_row(
+                            ErrorCode::PROJECTED_BATCH_UPDATE_IDENTITY_CHANGED,
+                            "A projected update returned a different exact target IID",
+                            type_id,
+                            0,
+                        ));
+                    }
+                }
+            }
+            return crate::BatchWriteResult::try_from_input(result.into_items(), 0);
+        }
         for (ordinal, value) in self.slots.into_iter().enumerate() {
-            self.ordered.push(value.ok_or_else(|| {
-                integrity_at_row(
-                    "projected_batch_hydration_missing",
-                    "Provider hydration omitted one projected batch ordinal",
-                    self.plan.model.id(),
-                    ordinal,
-                )
-            })?);
+            if let Some(thing) = value {
+                self.ordered
+                    .try_push(ordinal, thing)
+                    .map_err(|_| allocation_failure())?;
+            }
+            if let Some(additional) = self
+                .additional
+                .as_mut()
+                .and_then(|rows| rows.remove(&ordinal))
+            {
+                for thing in additional {
+                    self.ordered
+                        .try_push(ordinal, thing)
+                        .map_err(|_| allocation_failure())?;
+                }
+            }
         }
         Ok(self.ordered)
     }
+}
+
+fn document_reference_snapshots(
+    installed: &InstalledRuntimeProjection,
+    plan: &BatchPlan<'_>,
+    document: &Value,
+    ordinal: usize,
+) -> std::result::Result<BTreeMap<RoleId, Vec<String>>, SdkExecutionDiagnostic> {
+    let mut snapshots = BTreeMap::new();
+    for (index, role) in plan.model.complete_read().roles().keys().enumerate() {
+        if !plan.role_references.iter().any(|reference| {
+            &reference.role == role
+                && reference.reference.iid().is_none()
+                && is_same_or_subtype(installed, plan.model.id(), reference.reference.type_id())
+        }) {
+            continue;
+        }
+        let prefix = format!("reference_{index}_");
+        let mut iids = Vec::new();
+        for (key, value) in document
+            .as_object()
+            .ok_or_else(SdkExecutionDiagnostic::internal_failure)?
+        {
+            if !key.starts_with(&prefix) || value.is_null() {
+                continue;
+            }
+            let iid = value
+                .as_str()
+                .filter(|iid| type_bridge_contract::id::is_canonical_thing_iid(iid))
+                .ok_or_else(|| {
+                    stored_value_at_row(
+                        ErrorCode::PROVIDER_IDENTITY_MISMATCH,
+                        "Reference snapshot did not carry a canonical IID",
+                        plan.model.id(),
+                        ordinal,
+                    )
+                })?;
+            iids.push(iid.to_ascii_lowercase());
+        }
+        iids.sort_unstable();
+        snapshots.insert(role.clone(), iids);
+    }
+    Ok(snapshots)
+}
+
+fn validate_written_role_identities(
+    installed: &InstalledRuntimeProjection,
+    plan: &BatchPlan<'_>,
+    thing: &ProjectedThing,
+    ordinal: usize,
+    snapshots: Option<&BTreeMap<RoleId, Vec<String>>>,
+) -> std::result::Result<(), SdkExecutionDiagnostic> {
+    let create =
+        row_create(plan.rows[ordinal].1).ok_or_else(SdkExecutionDiagnostic::internal_failure)?;
+    for (role, read_role) in plan.model.complete_read().roles() {
+        if !read_role.multiplicity().collection_mode().is_unordered() {
+            continue;
+        }
+        let requested = create
+            .roles()
+            .get(role)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let returned = thing
+            .roles()
+            .get(role)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        // A keyless put may match an instance with more players than given.
+        let keyless_put = plan.operation == ProjectedBatchOperation::Put
+            && plan.model.reference_read().key_fields().is_empty();
+        if !plan.single_input && !keyless_put && requested.len() != returned.len() {
+            return Err(stored_value_at_row(
+                ErrorCode::PROVIDER_IDENTITY_MISMATCH,
+                "Returned role players differ from the write input",
+                plan.model.id(),
+                ordinal,
+            ));
+        }
+        let resolved = snapshots.and_then(|snapshots| snapshots.get(role));
+        if let Some(resolved) = resolved {
+            let mut returned_iids = returned
+                .iter()
+                .map(|player| player.iid().to_ascii_lowercase())
+                .collect::<Vec<_>>();
+            returned_iids.sort_unstable();
+            let matches = if plan.single_input {
+                returned_iids.dedup();
+                let mut expected_iids = resolved.clone();
+                expected_iids.sort_unstable();
+                expected_iids.dedup();
+                expected_iids == returned_iids
+            } else {
+                resolved == &returned_iids
+            };
+            if !matches {
+                return Err(stored_value_at_row(
+                    ErrorCode::PROVIDER_IDENTITY_MISMATCH,
+                    "Returned role players differ from the invocation reference IIDs",
+                    plan.model.id(),
+                    ordinal,
+                ));
+            }
+        }
+        for expected in requested {
+            // An IID remains authoritative when this update changes that
+            // same target's keys; those hydrated keys are post-write values.
+            let updated_iid = !expected.keys().is_empty()
+                && plan.operation == ProjectedBatchOperation::Update
+                && is_same_or_subtype(installed, plan.model.id(), expected.type_id())
+                && expected.iid().is_some_and(|iid| {
+                    plan.rows.iter().any(|(_, row)| {
+                        row_iid(row).is_some_and(|target| target.eq_ignore_ascii_case(iid))
+                    })
+                });
+            let found = returned.iter().any(|player| {
+                is_same_or_subtype(installed, player.type_id(), expected.type_id())
+                    && expected
+                        .iid()
+                        .is_none_or(|iid| iid.eq_ignore_ascii_case(player.iid()))
+                    && (resolved.is_some()
+                        || updated_iid
+                        || expected.keys().iter().all(|(field, value)| {
+                            player.keys().iter().any(|(actual, supplied)| {
+                                actual.attribute() == field.attribute()
+                                    && supplied.value() == value.value()
+                            })
+                        }))
+            });
+            if !found {
+                return Err(stored_value_at_row(
+                    ErrorCode::PROVIDER_IDENTITY_MISMATCH,
+                    "Returned role player contradicts its requested IID or key",
+                    plan.model.id(),
+                    ordinal,
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 impl AnswerConsumer for HydrationConsumer<'_, '_, '_> {
@@ -2421,8 +1892,8 @@ impl AnswerConsumer for HydrationConsumer<'_, '_, '_> {
         }
         let result = match item {
             AnswerItem::Document(document) => self.accept_document(document),
-            AnswerItem::Row(_) => Err(integrity_at_type(
-                "projected_batch_answer_kind_invalid",
+            AnswerItem::Row(_) => Err(stored_value_at_type(
+                ErrorCode::PROJECTED_BATCH_ANSWER_KIND_INVALID,
                 "Projected batch hydration returned rows instead of documents",
                 self.plan.model.id(),
             )),
@@ -2497,11 +1968,11 @@ impl ProjectedBatchExecutor<'_> {
                 .map(Vec::as_slice)
                 .unwrap_or_default();
             let [field] = candidates else {
-                return Err(integrity_at_type(
+                return Err(stored_value_at_type(
                     if candidates.is_empty() {
-                        "unexpected_provider_attribute"
+                        ErrorCode::UNEXPECTED_PROVIDER_ATTRIBUTE
                     } else {
-                        "ambiguous_provider_attribute"
+                        ErrorCode::AMBIGUOUS_PROVIDER_ATTRIBUTE
                     },
                     if candidates.is_empty() {
                         "The provider row contains an unprojected ownership"
@@ -2566,11 +2037,11 @@ impl ProjectedBatchExecutor<'_> {
                 .map(Vec::as_slice)
                 .unwrap_or_default();
             let [role] = candidates else {
-                return Err(integrity_at_type(
+                return Err(stored_value_at_type(
                     if candidates.is_empty() {
-                        "unexpected_provider_role"
+                        ErrorCode::UNEXPECTED_PROVIDER_ROLE
                     } else {
-                        "ambiguous_provider_role"
+                        ErrorCode::AMBIGUOUS_PROVIDER_ROLE
                     },
                     if candidates.is_empty() {
                         "The provider row contains an unprojected active role"
@@ -2599,8 +2070,8 @@ impl ProjectedBatchExecutor<'_> {
                 .any(|annotation| annotation.kind() == &AnnotationKindId::Distinct)
                 && let Some((first, duplicate)) = first_player_duplicate(&players)
             {
-                return Err(integrity_at_role_with_indices(
-                    "ordered_distinct_duplicate",
+                return Err(stored_value_at_role_with_indices(
+                    ErrorCode::ORDERED_DISTINCT_DUPLICATE,
                     "The provider repeated a player in a distinct projected role",
                     relation_type,
                     role,
@@ -2640,24 +2111,24 @@ impl ProjectedBatchExecutor<'_> {
         identity: &DatabaseExecutionIdentity,
     ) -> std::result::Result<ProjectedRolePlayer, SdkExecutionDiagnostic> {
         let iid = player.player_iid.as_deref().ok_or_else(|| {
-            integrity_at_role(
-                "hydrated_player_iid_missing",
+            stored_value_at_role(
+                ErrorCode::HYDRATED_PLAYER_IID_MISSING,
                 "A provider role player omitted its canonical IID",
                 relation_type,
                 role,
             )
         })?;
         if !is_canonical_thing_iid(iid) {
-            return Err(integrity_at_role(
-                "hydrated_player_iid_invalid",
+            return Err(stored_value_at_role(
+                ErrorCode::HYDRATED_PLAYER_IID_INVALID,
                 "A provider role player returned a noncanonical IID",
                 relation_type,
                 role,
             ));
         }
         let label = player.player_type_name.as_deref().ok_or_else(|| {
-            integrity_at_role(
-                "hydrated_player_type_missing",
+            stored_value_at_role(
+                ErrorCode::HYDRATED_PLAYER_TYPE_MISSING,
                 "A provider role player omitted its exact concrete type",
                 relation_type,
                 role,
@@ -2683,11 +2154,11 @@ impl ProjectedBatchExecutor<'_> {
             .map(ModelProjection::id)
             .collect::<Vec<_>>();
         let [player_type] = candidates.as_slice() else {
-            return Err(integrity_at_role(
+            return Err(stored_value_at_role(
                 if candidates.is_empty() {
-                    "hydrated_role_player_not_accepted"
+                    ErrorCode::HYDRATED_ROLE_PLAYER_NOT_ACCEPTED
                 } else {
-                    "projected_player_type_ambiguous"
+                    ErrorCode::PROJECTED_PLAYER_TYPE_AMBIGUOUS
                 },
                 if candidates.is_empty() {
                     "The provider role player type is outside the projected role domain"
@@ -2788,16 +2259,16 @@ impl ProjectedBatchExecutor<'_> {
                     .map_err(provider_integrity)?,
                 )),
                 [] => {
-                    return Err(integrity_at_field(
-                        "hydrated_reference_key_mismatch",
+                    return Err(stored_value_at_field(
+                        ErrorCode::HYDRATED_REFERENCE_KEY_MISMATCH,
                         "The provider role player omitted a projected reference key",
                         player_type,
                         field,
                     ));
                 }
                 _ => {
-                    return Err(integrity_at_field(
-                        "duplicate_reference_key",
+                    return Err(stored_value_at_field(
+                        ErrorCode::DUPLICATE_REFERENCE_KEY,
                         "The provider role player repeated a projected reference key",
                         player_type,
                         field,
@@ -2817,28 +2288,13 @@ impl ProjectedBatchExecutor<'_> {
             .models()
             .get(type_id)
             .ok_or_else(|| {
-                integrity_at_type(
-                    "runtime_projection_mismatch",
+                stored_value_at_type(
+                    ErrorCode::RUNTIME_PROJECTION_MISMATCH,
                     "Provider hydration refers to a model outside the installed projection",
                     type_id,
                 )
             })
     }
-}
-
-fn preflight_complexity(
-    prerequisite: Option<&ProviderStatement>,
-    mutation_source: &str,
-    attach_source: Option<&str>,
-) -> std::result::Result<(), SdkExecutionDiagnostic> {
-    if let Some(statement) = prerequisite {
-        preflight_statement_complexity(&statement.source)?;
-    }
-    preflight_statement_complexity(mutation_source)?;
-    if let Some(source) = attach_source {
-        preflight_statement_complexity(source)?;
-    }
-    Ok(())
 }
 
 fn preflight_statement_complexity(source: &str) -> std::result::Result<(), SdkExecutionDiagnostic> {
@@ -2878,7 +2334,7 @@ fn preflight_statement_complexity(source: &str) -> std::result::Result<(), SdkEx
     ] {
         if actual > COMPILER_CARDINALITY_MAX {
             return Err(resource_limit(
-                "projected_batch_compilation_complexity_limit",
+                ErrorCode::PROJECTED_BATCH_COMPILATION_COMPLEXITY_LIMIT,
                 "Projected batch schema routing exceeds the provider compiler cardinality",
                 dimension,
                 actual,
@@ -2897,21 +2353,13 @@ fn preflight_transport_bytes(
     fields: &[FieldRoute],
     roles: &[RoleRoute],
     references: &[RoleReference<'_>],
-    prerequisite: Option<&ProviderStatement>,
-    mutation_source: &str,
-    attach_source: Option<&str>,
+    attach: bool,
 ) -> std::result::Result<u64, SdkExecutionDiagnostic> {
     let mut total = 0_u64;
-    if let Some(statement) = prerequisite {
-        total = checked_add_u64(total, source_bytes(&statement.source)?)?;
-        total = checked_add_u64(total, given_rows_bytes(&statement.rows)?)?;
-    }
     let mutation_rows = preflight_mutation_rows(prepared.batch().operation(), rows, model)?;
-    total = checked_add_u64(total, source_bytes(mutation_source)?)?;
     total = checked_add_u64(total, given_rows_bytes(&mutation_rows)?)?;
-    if let Some(source) = attach_source {
+    if attach {
         let attach_rows = preflight_attach_rows(rows, fields, roles, references)?;
-        total = checked_add_u64(total, source_bytes(source)?)?;
         total = checked_add_u64(total, given_rows_bytes(&attach_rows)?)?;
     }
     Ok(total)
@@ -2986,7 +2434,11 @@ fn preflight_attach_rows(
     for (ordinal, row) in rows {
         let create = row_create(row).expect("non-delete attach row");
         let mut emitted = false;
-        for (field, values) in create.fields() {
+        for (field, values) in create
+            .fields()
+            .iter()
+            .filter(|(_, values)| !values.is_empty())
+        {
             let column = *field_columns
                 .get(field)
                 .ok_or_else(SdkExecutionDiagnostic::internal_failure)?;
@@ -3028,7 +2480,21 @@ fn source_bytes(source: &str) -> std::result::Result<u64, SdkExecutionDiagnostic
     u64::try_from(source.len()).map_err(|_| complexity_overflow())
 }
 
-fn given_rows_bytes(rows: &GivenRowsSpec) -> std::result::Result<u64, SdkExecutionDiagnostic> {
+pub(crate) fn native_request_bytes(
+    query: &crate::session::staged::StagedQuery,
+) -> std::result::Result<u64, SdkExecutionDiagnostic> {
+    let rows = query
+        .rows
+        .as_ref()
+        .map(|rows| given_rows_bytes(&rows.rows))
+        .transpose()?
+        .unwrap_or(0);
+    checked_add_u64(source_bytes(&query.typeql)?, rows)
+}
+
+pub(crate) fn given_rows_bytes(
+    rows: &impl serde::Serialize,
+) -> std::result::Result<u64, SdkExecutionDiagnostic> {
     #[derive(Default)]
     struct CountingWriter(u64);
 
@@ -3052,35 +2518,25 @@ fn given_rows_bytes(rows: &GivenRowsSpec) -> std::result::Result<u64, SdkExecuti
     Ok(writer.0)
 }
 
-fn field_typeql_type(
+fn require_field_domain(
     installed: &InstalledRuntimeProjection,
     field: &OwnsFactId,
-) -> std::result::Result<&'static str, SdkExecutionDiagnostic> {
+) -> std::result::Result<(), SdkExecutionDiagnostic> {
     let attribute = attribute_type(field);
-    let tag = installed
+    installed
         .projection()
         .models()
         .get(&attribute)
         .and_then(|model| model.declaration().value_type())
         .ok_or_else(|| {
-            integrity_at_field(
-                "projected_attribute_domain_missing",
+            stored_value_at_field(
+                ErrorCode::PROJECTED_ATTRIBUTE_DOMAIN_MISSING,
                 "A projected ownership has no canonical scalar domain",
                 field.owner(),
                 field,
             )
         })?;
-    Ok(match tag {
-        ValueTypeTag::String => "string",
-        ValueTypeTag::Long => "integer",
-        ValueTypeTag::Double => "double",
-        ValueTypeTag::Boolean => "boolean",
-        ValueTypeTag::Date => "date",
-        ValueTypeTag::DateTime => "datetime",
-        ValueTypeTag::DateTimeTz => "datetime-tz",
-        ValueTypeTag::Decimal => "decimal",
-        ValueTypeTag::Duration => "duration",
-    })
+    Ok(())
 }
 
 fn given_from_canonical(
@@ -3088,8 +2544,8 @@ fn given_from_canonical(
 ) -> std::result::Result<GivenValue, SdkExecutionDiagnostic> {
     use type_bridge_contract::temporal::TimeZoneDesignator;
     if let Err(error) = type_bridge_schema::validate_provider_temporal_value(&value) {
-        return Err(SdkExecutionDiagnostic::invalid_input(
-            code(error.code().as_str()),
+        return Err(SdkExecutionDiagnostic::new(
+            error.code(),
             message("Projected temporal scalar is outside the exact provider transport domain"),
         ));
     }
@@ -3116,16 +2572,16 @@ fn given_from_canonical(
                 "provider temporal preflight rejects negative duration"
             );
             let months = u32::try_from(months).map_err(|_| {
-                SdkExecutionDiagnostic::invalid_input(
-                    code("provider_duration_out_of_range"),
+                SdkExecutionDiagnostic::new(
+                    ErrorCode::PROVIDER_DURATION_OUT_OF_RANGE,
                     message(
                         "Projected temporal scalar is outside the exact provider transport domain",
                     ),
                 )
             })?;
             let days = u32::try_from(days).map_err(|_| {
-                SdkExecutionDiagnostic::invalid_input(
-                    code("provider_duration_out_of_range"),
+                SdkExecutionDiagnostic::new(
+                    ErrorCode::PROVIDER_DURATION_OUT_OF_RANGE,
                     message(
                         "Projected temporal scalar is outside the exact provider transport domain",
                     ),
@@ -3135,8 +2591,8 @@ fn given_from_canonical(
                 .checked_mul(1_000_000_000)
                 .and_then(|seconds| seconds.checked_add(u64::from(nanosecond)))
                 .ok_or_else(|| {
-                    SdkExecutionDiagnostic::invalid_input(
-                        code("provider_duration_out_of_range"),
+                    SdkExecutionDiagnostic::new(
+                        ErrorCode::PROVIDER_DURATION_OUT_OF_RANGE,
                         message("Projected temporal scalar is outside the exact provider transport domain"),
                     )
                 })?;
@@ -3146,6 +2602,7 @@ fn given_from_canonical(
                 nanos,
             }
         }
+        CanonicalValue::Vector(value) => GivenValue::Vector(value.elements().collect()),
     })
 }
 
@@ -3164,8 +2621,8 @@ fn validate_reference_origins(
                     .is_some_and(|identity| identity != expected)
                 {
                     return Err(append_path(
-                        SdkExecutionDiagnostic::invalid_input(
-                            code("reference_database_mismatch"),
+                        SdkExecutionDiagnostic::new(
+                            ErrorCode::REFERENCE_DATABASE_MISMATCH,
                             message(
                                 "The projected reference belongs to a different database execution identity",
                             ),
@@ -3189,21 +2646,52 @@ fn validate_reference_origins(
     Ok(())
 }
 
-fn validate_provider_scalar_inputs(
+pub(crate) fn validate_provider_write_inputs(
     rows: &[(usize, &ProjectedBatchRow)],
 ) -> std::result::Result<(), SdkExecutionDiagnostic> {
     for (ordinal, row) in rows {
         let Some(create) = row_create(row) else {
             continue;
         };
-        for (field, values) in create.fields() {
-            for value in values {
+        validate_provider_create_input(create, *ordinal)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_provider_create_input(
+    create: &ProjectedCreate,
+    ordinal: usize,
+) -> std::result::Result<(), SdkExecutionDiagnostic> {
+    create.validate_native_write()?;
+    for (field, values) in create.fields() {
+        for value in values {
+            if let Err(error) = type_bridge_schema::validate_provider_temporal_value(value.value())
+            {
+                return Err(append_path(
+                    SdkExecutionDiagnostic::new(
+                        error.code(),
+                        message(
+                            "Projected temporal scalar is outside the exact provider transport domain",
+                        ),
+                    ),
+                    [
+                        SdkDiagnosticPathSegment::Argument(name("rows")),
+                        SdkDiagnosticPathSegment::Index(u64::try_from(ordinal).unwrap_or(u64::MAX)),
+                        SdkDiagnosticPathSegment::Field(field.clone()),
+                    ],
+                ));
+            }
+        }
+    }
+    for (role, references) in create.roles() {
+        for (reference_index, reference) in references.iter().enumerate() {
+            for (field, value) in reference.keys() {
                 if let Err(error) =
                     type_bridge_schema::validate_provider_temporal_value(value.value())
                 {
                     return Err(append_path(
-                        SdkExecutionDiagnostic::invalid_input(
-                            code(error.code().as_str()),
+                        SdkExecutionDiagnostic::new(
+                            error.code(),
                             message(
                                 "Projected temporal scalar is outside the exact provider transport domain",
                             ),
@@ -3211,41 +2699,16 @@ fn validate_provider_scalar_inputs(
                         [
                             SdkDiagnosticPathSegment::Argument(name("rows")),
                             SdkDiagnosticPathSegment::Index(
-                                u64::try_from(*ordinal).unwrap_or(u64::MAX),
+                                u64::try_from(ordinal).unwrap_or(u64::MAX),
                             ),
+                            SdkDiagnosticPathSegment::Role(role.clone()),
+                            SdkDiagnosticPathSegment::Index(
+                                u64::try_from(reference_index).unwrap_or(u64::MAX),
+                            ),
+                            SdkDiagnosticPathSegment::Type(reference.type_id().clone()),
                             SdkDiagnosticPathSegment::Field(field.clone()),
                         ],
                     ));
-                }
-            }
-        }
-        for (role, references) in create.roles() {
-            for (reference_index, reference) in references.iter().enumerate() {
-                for (field, value) in reference.keys() {
-                    if let Err(error) =
-                        type_bridge_schema::validate_provider_temporal_value(value.value())
-                    {
-                        return Err(append_path(
-                            SdkExecutionDiagnostic::invalid_input(
-                                code(error.code().as_str()),
-                                message(
-                                    "Projected temporal scalar is outside the exact provider transport domain",
-                                ),
-                            ),
-                            [
-                                SdkDiagnosticPathSegment::Argument(name("rows")),
-                                SdkDiagnosticPathSegment::Index(
-                                    u64::try_from(*ordinal).unwrap_or(u64::MAX),
-                                ),
-                                SdkDiagnosticPathSegment::Role(role.clone()),
-                                SdkDiagnosticPathSegment::Index(
-                                    u64::try_from(reference_index).unwrap_or(u64::MAX),
-                                ),
-                                SdkDiagnosticPathSegment::Type(reference.type_id().clone()),
-                                SdkDiagnosticPathSegment::Field(field.clone()),
-                            ],
-                        ));
-                    }
                 }
             }
         }
@@ -3288,8 +2751,8 @@ fn document_integer(
         .map(unwrap_scalar)
         .and_then(Value::as_i64)
         .ok_or_else(|| {
-            integrity(
-                "projected_batch_ordinal_invalid",
+            stored_value_diagnostic(
+                ErrorCode::PROJECTED_BATCH_ORDINAL_INVALID,
                 "Provider evidence omitted a required integer correlation value",
             )
         })
@@ -3302,14 +2765,14 @@ fn document_index(
 ) -> std::result::Result<usize, SdkExecutionDiagnostic> {
     let value = document_integer(document, key)?;
     let value = usize::try_from(value).map_err(|_| {
-        integrity(
-            "projected_batch_ordinal_invalid",
+        stored_value_diagnostic(
+            ErrorCode::PROJECTED_BATCH_ORDINAL_INVALID,
             "Provider evidence returned an out-of-range correlation ordinal",
         )
     })?;
     if value >= ceiling {
-        return Err(integrity(
-            "projected_batch_ordinal_invalid",
+        return Err(stored_value_diagnostic(
+            ErrorCode::PROJECTED_BATCH_ORDINAL_INVALID,
             "Provider evidence returned an out-of-range correlation ordinal",
         ));
     }
@@ -3327,8 +2790,8 @@ fn document_string(
         .and_then(Value::as_str)
         .map(str::to_owned)
         .ok_or_else(|| {
-            integrity(
-                "projected_batch_provider_value_invalid",
+            stored_value_diagnostic(
+                ErrorCode::PROJECTED_BATCH_PROVIDER_VALUE_INVALID,
                 "Provider evidence omitted a required scalar string",
             )
         })
@@ -3341,22 +2804,22 @@ fn exact_row_identity(
     requested_iid: &str,
 ) -> std::result::Result<String, SdkExecutionDiagnostic> {
     let mut iid = iid.ok_or_else(|| {
-        integrity_at_type(
-            "hydrated_iid_missing",
+        stored_value_at_type(
+            ErrorCode::HYDRATED_IID_MISSING,
             "The provider row omitted its canonical IID",
             type_id,
         )
     })?;
     if !iid.eq_ignore_ascii_case(requested_iid) || !is_canonical_thing_iid(&iid) {
-        return Err(integrity_at_type(
-            "hydrated_iid_mismatch",
+        return Err(stored_value_at_type(
+            ErrorCode::HYDRATED_IID_MISMATCH,
             "The provider row returned a different or noncanonical IID",
             type_id,
         ));
     }
     if concrete_type.as_deref() != Some(type_id.label().as_str()) {
-        return Err(integrity_at_type(
-            "hydrated_type_mismatch",
+        return Err(stored_value_at_type(
+            ErrorCode::HYDRATED_TYPE_MISMATCH,
             "The provider row returned a different exact concrete type",
             type_id,
         ));
@@ -3409,8 +2872,8 @@ fn normalize_scoped_role_labels(
             .filter(|candidate| candidate.role_name == local)
             .count();
         if projected_matches != 1 || descriptor_matches != 1 {
-            return Err(integrity_at_type(
-                "provider_hydration_failed",
+            return Err(stored_value_at_type(
+                ErrorCode::PROVIDER_HYDRATION_FAILED,
                 "Provider relation evidence returned an unknown scoped role",
                 model.id(),
             ));
@@ -3488,23 +2951,7 @@ fn runtime_projection_error(error: OrmError, type_id: &TypeId) -> SdkExecutionDi
 }
 
 fn provider_integrity(diagnostic: SdkExecutionDiagnostic) -> SdkExecutionDiagnostic {
-    if matches!(
-        diagnostic.category(),
-        SdkDiagnosticCategory::Integrity | SdkDiagnosticCategory::ResourceLimit
-    ) {
-        diagnostic
-    } else {
-        let mut lowered = SdkExecutionDiagnostic::integrity(
-            code(diagnostic.code().as_str()),
-            message("Provider evidence violates the installed projected model"),
-        );
-        lowered = append_path(lowered, diagnostic.path().iter().cloned());
-        lowered
-    }
-}
-
-fn code(value: impl Into<String>) -> SdkDiagnosticCode {
-    SdkDiagnosticCode::new(value).expect("executor diagnostic code is canonical")
+    diagnostic.stored_value()
 }
 
 fn message(value: &'static str) -> SdkDiagnosticMessage {
@@ -3534,37 +2981,40 @@ fn at_type(diagnostic: SdkExecutionDiagnostic, type_id: &TypeId) -> SdkExecution
     )
 }
 
-fn invalid_at_type(
-    code_value: &'static str,
+pub(crate) fn diagnostic_at_type(
+    code_value: ErrorCode,
     message_value: &'static str,
     type_id: &TypeId,
 ) -> SdkExecutionDiagnostic {
     at_type(
-        SdkExecutionDiagnostic::invalid_input(code(code_value), message(message_value)),
+        SdkExecutionDiagnostic::new(code_value, message(message_value)),
         type_id,
     )
 }
 
-fn integrity(code_value: &'static str, message_value: &'static str) -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::integrity(code(code_value), message(message_value))
+fn stored_value_diagnostic(
+    code_value: ErrorCode,
+    message_value: &'static str,
+) -> SdkExecutionDiagnostic {
+    SdkExecutionDiagnostic::new(code_value, message(message_value)).stored_value()
 }
 
-fn integrity_at_type(
-    code_value: &'static str,
+fn stored_value_at_type(
+    code_value: ErrorCode,
     message_value: &'static str,
     type_id: &TypeId,
 ) -> SdkExecutionDiagnostic {
-    at_type(integrity(code_value, message_value), type_id)
+    at_type(stored_value_diagnostic(code_value, message_value), type_id)
 }
 
-fn integrity_at_field(
-    code_value: &'static str,
+fn stored_value_at_field(
+    code_value: ErrorCode,
     message_value: &'static str,
     type_id: &TypeId,
     field: &OwnsFactId,
 ) -> SdkExecutionDiagnostic {
     append_path(
-        integrity(code_value, message_value),
+        stored_value_diagnostic(code_value, message_value),
         [
             SdkDiagnosticPathSegment::Type(type_id.clone()),
             SdkDiagnosticPathSegment::Field(field.clone()),
@@ -3572,14 +3022,14 @@ fn integrity_at_field(
     )
 }
 
-fn integrity_at_role(
-    code_value: &'static str,
+fn stored_value_at_role(
+    code_value: ErrorCode,
     message_value: &'static str,
     type_id: &TypeId,
     role: &RoleId,
 ) -> SdkExecutionDiagnostic {
     append_path(
-        integrity(code_value, message_value),
+        stored_value_diagnostic(code_value, message_value),
         [
             SdkDiagnosticPathSegment::Type(type_id.clone()),
             SdkDiagnosticPathSegment::Role(role.clone()),
@@ -3587,8 +3037,8 @@ fn integrity_at_role(
     )
 }
 
-fn integrity_at_role_with_indices(
-    code_value: &'static str,
+fn stored_value_at_role_with_indices(
+    code_value: ErrorCode,
     message_value: &'static str,
     type_id: &TypeId,
     role: &RoleId,
@@ -3596,7 +3046,7 @@ fn integrity_at_role_with_indices(
     duplicate: usize,
 ) -> SdkExecutionDiagnostic {
     append_path(
-        integrity_at_role(code_value, message_value, type_id, role),
+        stored_value_at_role(code_value, message_value, type_id, role),
         [SdkDiagnosticPathSegment::Index(
             u64::try_from(duplicate).unwrap_or(u64::MAX),
         )],
@@ -3608,14 +3058,14 @@ fn integrity_at_role_with_indices(
     .unwrap_or_else(|_| SdkExecutionDiagnostic::internal_failure())
 }
 
-fn integrity_at_row(
-    code_value: &'static str,
+pub(crate) fn stored_value_at_row(
+    code_value: ErrorCode,
     message_value: &'static str,
     type_id: &TypeId,
     ordinal: usize,
 ) -> SdkExecutionDiagnostic {
     append_path(
-        integrity(code_value, message_value),
+        stored_value_diagnostic(code_value, message_value),
         [
             SdkDiagnosticPathSegment::Argument(name("rows")),
             SdkDiagnosticPathSegment::Index(u64::try_from(ordinal).unwrap_or(u64::MAX)),
@@ -3624,24 +3074,9 @@ fn integrity_at_row(
     )
 }
 
-fn integrity_at_row_with_first(
-    code_value: &'static str,
-    message_value: &'static str,
-    type_id: &TypeId,
-    ordinal: usize,
-    first: usize,
-) -> SdkExecutionDiagnostic {
-    integrity_at_row(code_value, message_value, type_id, ordinal)
-        .try_with_detail(
-            name("first_conflicting_index"),
-            SdkDiagnosticDetailValue::Count(u64::try_from(first).unwrap_or(u64::MAX)),
-        )
-        .unwrap_or_else(|_| SdkExecutionDiagnostic::internal_failure())
-}
-
 #[allow(clippy::too_many_arguments)]
-fn integrity_at_reference(
-    code_value: &'static str,
+pub(crate) fn stored_value_at_reference(
+    code_value: ErrorCode,
     message_value: &'static str,
     relation_type: &TypeId,
     role: &RoleId,
@@ -3650,7 +3085,7 @@ fn integrity_at_reference(
     player_type: &TypeId,
 ) -> SdkExecutionDiagnostic {
     append_path(
-        integrity(code_value, message_value),
+        stored_value_diagnostic(code_value, message_value),
         [
             SdkDiagnosticPathSegment::Argument(name("rows")),
             SdkDiagnosticPathSegment::Index(u64::try_from(owner_ordinal).unwrap_or(u64::MAX)),
@@ -3662,20 +3097,48 @@ fn integrity_at_reference(
     )
 }
 
-fn resource_limit(
-    code_value: &'static str,
+pub(crate) fn resource_limit(
+    code_value: ErrorCode,
     message_value: &'static str,
     dimension: &'static str,
     actual: u64,
     maximum: u64,
 ) -> SdkExecutionDiagnostic {
     let diagnostic = append_path(
-        SdkExecutionDiagnostic::resource_limit(code(code_value), message(message_value)),
+        SdkExecutionDiagnostic::new(code_value, message(message_value)),
         [
             SdkDiagnosticPathSegment::Argument(name("limits")),
             SdkDiagnosticPathSegment::Argument(name(dimension)),
         ],
     );
+    if type_bridge_contract::execution_limits::message(diagnostic.code().as_str()).is_some() {
+        return type_bridge_contract::execution_limits::with_measurement(
+            diagnostic,
+            type_bridge_contract::execution_limits::scope::BATCH_EXECUTION,
+            actual,
+            maximum,
+        );
+    }
+    if code_value == type_bridge_contract::error_code::ErrorCode::STATEMENT_SIZE_LIMIT {
+        let value = if dimension == "plan_bytes" {
+            SdkDiagnosticDetailValue::ByteCount
+        } else {
+            SdkDiagnosticDetailValue::Count
+        };
+        return diagnostic
+            .try_with_detail(
+                name("scope"),
+                SdkDiagnosticDetailValue::QueryIdentity(
+                    type_bridge_contract::sdk_diagnostic::SdkQueryDiagnosticIdentity::new(
+                        type_bridge_contract::execution_limits::scope::STATEMENT_SPLIT,
+                    )
+                    .expect("static scope"),
+                ),
+            )
+            .and_then(|d| d.try_with_detail(name("actual"), value(actual)))
+            .and_then(|d| d.try_with_detail(name("maximum"), value(maximum)))
+            .expect("bounded statement split measurement");
+    }
     if dimension == "bytes" {
         diagnostic
             .try_with_detail(
@@ -3702,7 +3165,7 @@ fn resource_limit(
 
 fn allocation_failure() -> SdkExecutionDiagnostic {
     resource_limit(
-        "projected_batch_allocation_failed",
+        ErrorCode::PROJECTED_BATCH_ALLOCATION_FAILED,
         "Projected batch executor could not reserve bounded owned storage",
         "bytes",
         u64::MAX,
@@ -3712,7 +3175,7 @@ fn allocation_failure() -> SdkExecutionDiagnostic {
 
 fn complexity_overflow() -> SdkExecutionDiagnostic {
     resource_limit(
-        "projected_batch_compilation_complexity_limit",
+        ErrorCode::PROJECTED_BATCH_COMPILATION_COMPLEXITY_LIMIT,
         "Projected batch compiler complexity accounting overflowed",
         "variables",
         u64::MAX,
@@ -3727,7 +3190,8 @@ fn checked_add_u64(left: u64, right: u64) -> std::result::Result<u64, SdkExecuti
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Mutex;
+    use type_bridge_contract::error_code::ErrorCategory;
 
     use serde_json::json;
     use type_bridge_contract::fingerprint::SemanticProfileId;
@@ -3745,7 +3209,10 @@ mod tests {
 
     #[derive(Default)]
     struct AllocationState {
+        echo_failure: bool,
+        opens: usize,
         answers: VecDeque<Vec<Value>>,
+        statements: Vec<String>,
         calls: usize,
         commits: usize,
         rollbacks: usize,
@@ -3762,6 +3229,7 @@ mod tests {
             _tx_type: TxType,
         ) -> BoxFuture<'_, Result<Box<dyn TransactionOps>, OrmError>> {
             Box::pin(async move {
+                self.state.lock().unwrap().opens += 1;
                 Ok(Box::new(AllocationTransaction {
                     state: Arc::clone(&self.state),
                 }) as Box<dyn TransactionOps>)
@@ -3773,7 +3241,7 @@ mod tests {
         }
 
         fn server_version(&self) -> Option<Version> {
-            Some(Version::new(3, 12, 1))
+            Some(Version::new(3, 13, 6))
         }
 
         fn supports_given_rows(&self) -> bool {
@@ -3781,8 +3249,66 @@ mod tests {
         }
     }
 
+    pub(super) fn allocation_database(name: &str) -> Database {
+        Database::with_backend(
+            Box::new(AllocationBackend {
+                state: Arc::new(Mutex::new(AllocationState::default())),
+            }),
+            name,
+        )
+    }
+
     struct AllocationTransaction {
         state: Arc<Mutex<AllocationState>>,
+    }
+
+    impl AllocationTransaction {
+        fn fixture_answer(&mut self, typeql: &str) -> BoxFuture<'_, Result<QueryResult, OrmError>> {
+            let answer = {
+                let mut state = self.state.lock().unwrap();
+                state.calls += 1;
+                state.statements.push(typeql.to_owned());
+                if state.echo_failure {
+                    let message = format!("private-provider-marker {typeql} 0x20 0x10");
+                    return Box::pin(async move { Err(OrmError::QueryExecution(message)) });
+                }
+                state.answers.pop_front().expect("unexpected provider call")
+            };
+            let items = answer
+                .into_iter()
+                .map(|document| crate::native_batch_fixture::item(typeql, document))
+                .collect::<Vec<_>>();
+            let fetched = typeql.contains("fetch");
+            Box::pin(async move {
+                Ok(if fetched {
+                    QueryResult::Documents(
+                        items
+                            .into_iter()
+                            .map(|item| {
+                                if let crate::session::backend::AnswerItem::Document(value) = item {
+                                    value
+                                } else {
+                                    panic!("document")
+                                }
+                            })
+                            .collect(),
+                    )
+                } else {
+                    QueryResult::Rows(
+                        items
+                            .into_iter()
+                            .map(|item| {
+                                if let crate::session::backend::AnswerItem::Row(value) = item {
+                                    value
+                                } else {
+                                    panic!("row")
+                                }
+                            })
+                            .collect(),
+                    )
+                })
+            })
+        }
     }
 
     impl TransactionOps for AllocationTransaction {
@@ -3790,21 +3316,17 @@ mod tests {
             true
         }
 
-        fn query(&mut self, _typeql: &str) -> BoxFuture<'_, Result<QueryResult, OrmError>> {
-            Box::pin(async { panic!("batch allocation probe used an unbounded query") })
+        fn query(&mut self, typeql: &str) -> BoxFuture<'_, Result<QueryResult, OrmError>> {
+            assert!(typeql.contains(" iid 0x"), "unexpected row-free statement");
+            self.fixture_answer(typeql)
         }
 
         fn query_with_rows(
             &mut self,
-            _typeql: &str,
+            typeql: &str,
             _rows: GivenRowsSpec,
         ) -> BoxFuture<'_, Result<QueryResult, OrmError>> {
-            let answer = {
-                let mut state = self.state.lock().unwrap();
-                state.calls += 1;
-                state.answers.pop_front().expect("unexpected provider call")
-            };
-            Box::pin(async move { Ok(QueryResult::Documents(answer)) })
+            self.fixture_answer(typeql)
         }
 
         fn commit(&mut self) -> BoxFuture<'_, Result<(), OrmError>> {
@@ -3822,7 +3344,7 @@ mod tests {
         }
     }
 
-    fn allocation_installed() -> InstalledRuntimeProjection {
+    pub(super) fn allocation_installed() -> InstalledRuntimeProjection {
         let documents = SchemaDocumentSet::parse([(
             DocumentId::new("batch-executor-allocation.yaml").unwrap(),
             r#"format: typebridge.schema/v2
@@ -3846,7 +3368,7 @@ plays:
         .unwrap();
         let resolved = resolve(
             &normalize_documents(&documents).unwrap(),
-            &SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+            &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
         )
         .unwrap();
         InstalledRuntimeProjection::try_new(
@@ -3862,7 +3384,7 @@ plays:
         .unwrap()
     }
 
-    fn allocation_value(
+    pub(super) fn allocation_value(
         installed: &InstalledRuntimeProjection,
         value: &str,
     ) -> ProjectedAttributeValue {
@@ -3874,7 +3396,7 @@ plays:
         .unwrap()
     }
 
-    fn allocation_create(
+    pub(super) fn allocation_create(
         installed: &InstalledRuntimeProjection,
         kind: TypeKind,
     ) -> ProjectedCreate {
@@ -3912,19 +3434,6 @@ plays:
 
     fn allocation_answers(kind: TypeKind) -> VecDeque<Vec<Value>> {
         let mut answers = VecDeque::new();
-        if kind == TypeKind::Relation {
-            answers.push_back(vec![json!({
-                "kind": 1,
-                "ordinal": 0,
-                "reference_ordinal": 0,
-                "iid": "0x10",
-                "type": "person"
-            })]);
-        }
-        answers.push_back(vec![json!({
-            "ordinal": 0,
-            "iid": if kind == TypeKind::Entity { "0x20" } else { "0x30" }
-        })]);
         answers.push_back(vec![json!({
             "ordinal": 0,
             "_iid": if kind == TypeKind::Entity { "0x20" } else { "0x30" },
@@ -3933,6 +3442,724 @@ plays:
             "role_players": []
         })]);
         answers
+    }
+
+    #[test]
+    fn single_write_hydration_keeps_all_unique_roots_in_provider_order() {
+        let installed = allocation_installed();
+        for kind in [TypeKind::Entity, TypeKind::Relation] {
+            for count in 0..=2 {
+                let mut input = allocation_create(&installed, kind);
+                if kind == TypeKind::Relation {
+                    let role = RoleId::new("membership", "member").unwrap();
+                    let players = input.roles().get(&role).unwrap();
+                    input = ProjectedCreate::try_new(
+                        &installed,
+                        input.type_id().clone(),
+                        input
+                            .fields()
+                            .iter()
+                            .map(|(field, values)| (field.clone(), values.clone()))
+                            .collect(),
+                        vec![(role, vec![players[0].clone(), players[0].clone()])],
+                    )
+                    .unwrap();
+                }
+                let model = input.type_id().clone();
+                let control = ProjectedBatchInvocationControl::capture(
+                    QueryExecutionResourceLimits::default(),
+                    AnswerCancellation::default(),
+                );
+                let batch = crate::ProjectedCrudExecutor::new(&installed)
+                    .single_controlled_write_batch(
+                        &model,
+                        ProjectedBatchOperation::Insert,
+                        ProjectedBatchRow::Create(input),
+                        &control,
+                    )
+                    .unwrap();
+                let prepared =
+                    PreparedProjectedBatchInvocation::try_new(&installed, &batch, control).unwrap();
+                let identity = DatabaseExecutionIdentity::isolated("single-hydration");
+                let plan =
+                    BatchPlan::compile(&installed, &prepared, &identity, false, None).unwrap();
+                assert!(plan.single_input);
+                let executor = ProjectedBatchExecutor::new(&installed);
+                let mut consumer = HydrationConsumer::new(&executor, &plan, &identity).unwrap();
+                consumer.targets.push(String::new());
+                let expected = ["0x22", "0x20"];
+                for iid in expected.iter().take(count) {
+                    let mut document = json!({
+                        "ordinal": 0,
+                        "_iid": iid,
+                        "_type": model.label().as_str(),
+                        "attributes": {"identifier": "key"},
+                        "_role_0_iid": "0x10",
+                        "_role_0_type": "person",
+                        "_role_0_attributes": {"identifier": "key"}
+                    });
+                    if kind == TypeKind::Entity {
+                        document
+                            .as_object_mut()
+                            .unwrap()
+                            .retain(|key, _| !key.starts_with("_role_"));
+                    }
+                    consumer.accept_document(document.clone()).unwrap();
+                    consumer.accept_document(document).unwrap();
+                }
+                let roots = consumer.finish().unwrap();
+                assert_eq!(
+                    roots
+                        .items()
+                        .iter()
+                        .map(ProjectedThing::iid)
+                        .collect::<Vec<_>>(),
+                    expected[..count]
+                );
+                for thing in roots.items() {
+                    validate_written_role_identities(&installed, &plan, thing, 0, None).unwrap();
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn public_batch_explanation_never_opens_the_provider() {
+        let installed = allocation_installed();
+        let create = allocation_create(&installed, TypeKind::Entity);
+        let batch = ProjectedBatch::try_new(
+            &installed,
+            create.type_id().clone(),
+            ProjectedBatchOperation::Insert,
+            vec![ProjectedBatchRow::Create(create)],
+        )
+        .unwrap();
+        let state = Arc::new(Mutex::new(AllocationState::default()));
+        let database = Database::with_backend(
+            Box::new(AllocationBackend {
+                state: Arc::clone(&state),
+            }),
+            "explain-no-io",
+        );
+        let explanation = ProjectedBatchExecutor::new(&installed)
+            .explain_on_target(
+                crate::QueryTarget::Database(&database),
+                &batch,
+                ProjectedBatchInvocationControl::capture(Default::default(), Default::default()),
+            )
+            .unwrap();
+        assert!(!explanation.steps.is_empty());
+        let state = state.lock().unwrap();
+        assert_eq!(
+            (state.opens, state.calls, state.commits, state.rollbacks),
+            (0, 0, 0, 0)
+        );
+    }
+
+    fn explained_successful_statements(
+        steps: &[crate::execution_program::ExplainedStep],
+    ) -> Vec<String> {
+        use crate::execution_program::ExplainedStep;
+        steps
+            .iter()
+            .flat_map(|step| match step {
+                ExplainedStep::Bound { plan, .. }
+                | ExplainedStep::ProviderStatement { plan, .. } => plan.statements.clone(),
+                ExplainedStep::Scope { steps } => explained_successful_statements(steps),
+                ExplainedStep::Guard { step, .. } => {
+                    explained_successful_statements(std::slice::from_ref(step.as_ref()))
+                }
+                ExplainedStep::Conditional {
+                    condition,
+                    when_false,
+                    ..
+                } if condition["kind"] == "missing_update_output_ordinals"
+                    || condition["kind"] == "empty_mutation_documents" =>
+                {
+                    explained_successful_statements(when_false)
+                }
+                step => panic!("expected a statically bound CRUD body: {step:?}"),
+            })
+            .collect()
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn native_crud_explanations_equal_recorded_provider_statements() {
+        let installed = allocation_installed();
+        for kind in [TypeKind::Entity, TypeKind::Relation] {
+            for operation in [
+                ProjectedBatchOperation::Insert,
+                ProjectedBatchOperation::Put,
+                ProjectedBatchOperation::Update,
+                ProjectedBatchOperation::Delete,
+            ] {
+                let input = allocation_create(&installed, kind);
+                let model = input.type_id().clone();
+                let row = match operation {
+                    ProjectedBatchOperation::Insert | ProjectedBatchOperation::Put => {
+                        ProjectedBatchRow::Create(input)
+                    }
+                    ProjectedBatchOperation::Update => ProjectedBatchRow::Update {
+                        iid: "0x20".into(),
+                        replacement: input,
+                    },
+                    ProjectedBatchOperation::Delete => {
+                        ProjectedBatchRow::Delete { iid: "0x20".into() }
+                    }
+                };
+                let batch =
+                    ProjectedBatch::try_new(&installed, model.clone(), operation, vec![row])
+                        .unwrap();
+                let mut document = json!({"ordinal":0,"_iid":"0x20","_type":model.label().as_str(),"attributes":{"identifier":"key"}});
+                if kind == TypeKind::Relation {
+                    document["_role_0_players"] =
+                        json!([{"_iid":"0x10","_type":"person","attributes":{"identifier":"key"}}]);
+                }
+                let state = Arc::new(Mutex::new(AllocationState {
+                    answers: VecDeque::from([vec![document]]),
+                    ..Default::default()
+                }));
+                let database = Database::with_backend(
+                    Box::new(AllocationBackend {
+                        state: Arc::clone(&state),
+                    }),
+                    "crud-explain-recording",
+                );
+                let executor = ProjectedBatchExecutor::new(&installed);
+                let control = || {
+                    ProjectedBatchInvocationControl::capture(Default::default(), Default::default())
+                };
+                let (events, dispatch) = crate::debug::capture_events();
+                let explanation = tracing::dispatcher::with_default(&dispatch, || {
+                    executor
+                        .explain_on_target(
+                            crate::QueryTarget::Database(&database),
+                            &batch,
+                            control(),
+                        )
+                        .unwrap()
+                });
+                assert!(
+                    events.lock().unwrap().is_empty(),
+                    "inspection must be silent"
+                );
+                assert_eq!(state.lock().unwrap().opens, 0);
+                let expected = explained_successful_statements(&explanation.steps);
+                let prepared =
+                    PreparedProjectedBatchInvocation::try_new(&installed, &batch, control())
+                        .unwrap();
+                let compiled = BatchPlan::compile(
+                    &installed,
+                    &prepared,
+                    &database.execution_identity(),
+                    false,
+                    None,
+                )
+                .unwrap();
+                let plans = if let Some((program, _)) = &compiled.write_program {
+                    program
+                        .staged_entries(&compiled.authority)
+                        .unwrap()
+                        .unwrap()
+                        .iter()
+                        .map(|entry| entry.bound_plan(compiled.authority.declared()).unwrap())
+                        .collect::<Vec<_>>()
+                } else {
+                    vec![
+                        compiled
+                            .native_delete(compiled.delete_rows().unwrap())
+                            .unwrap()
+                            .local()
+                            .clone(),
+                    ]
+                };
+                let queries = plans
+                    .iter()
+                    .map(|plan| {
+                        crate::query_plan_exec::prepare_statement(
+                            plan,
+                            database.lower_options(),
+                            false,
+                        )
+                        .unwrap()
+                    })
+                    .collect::<Vec<_>>();
+                let wire = queries
+                    .iter()
+                    .map(|query| query.typeql.clone())
+                    .collect::<Vec<_>>();
+                let redacted = queries
+                    .iter()
+                    .map(|query| {
+                        query
+                            .redacted_typeql
+                            .clone()
+                            .expect("prepared statement display")
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(expected, redacted);
+                use tracing::instrument::WithSubscriber;
+                executor
+                    .execute(&database, &batch, control())
+                    .with_subscriber(dispatch)
+                    .await
+                    .unwrap_or_else(|error| panic!("{kind:?}/{operation:?}: {error:?}"));
+                let failed = Database::with_backend(
+                    Box::new(AllocationBackend {
+                        state: Arc::new(Mutex::new(AllocationState {
+                            echo_failure: true,
+                            ..Default::default()
+                        })),
+                    }),
+                    "crud-error-inspection",
+                );
+                let (failed_events, failure_dispatch) = crate::debug::capture_events();
+                let error = executor
+                    .execute(&failed, &batch, control())
+                    .with_subscriber(failure_dispatch)
+                    .await
+                    .unwrap_err();
+                let events_text = format!("{:?}", failed_events.lock().unwrap());
+                assert!(events_text.contains("type_bridge.io.provider.statement"));
+                let failure = format!("{error:?} {error}");
+                for marker in ["0x20", "0x10", "private-provider-marker"] {
+                    assert!(
+                        !failure.contains(marker) && !events_text.contains(marker),
+                        "{kind:?}/{operation:?} leaked {marker}"
+                    );
+                }
+                let state = state.lock().unwrap();
+                assert_eq!(wire, state.statements, "{kind:?}/{operation:?}");
+                let events = events.lock().unwrap();
+                let statements = events
+                    .iter()
+                    .filter(|event| event.name == "type_bridge.io.provider.statement")
+                    .map(|event| event.fields["statement"].as_str().unwrap().to_owned())
+                    .collect::<Vec<_>>();
+                assert_eq!(expected, statements, "{kind:?}/{operation:?}");
+                let programs = events
+                    .iter()
+                    .filter(|event| event.name == "type_bridge.plan.program")
+                    .collect::<Vec<_>>();
+                assert_eq!(programs.len(), 1, "{kind:?}/{operation:?}");
+                assert_eq!(
+                    programs[0].fields["program"],
+                    String::from_utf8(explanation.canonical_bytes().unwrap()).unwrap()
+                );
+                assert_eq!((state.opens, state.commits, state.rollbacks), (1, 1, 0));
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn native_single_write_explanations_equal_recorded_provider_statements() {
+        let installed = allocation_installed();
+        for kind in [TypeKind::Entity, TypeKind::Relation] {
+            for operation in [
+                ProjectedBatchOperation::Insert,
+                ProjectedBatchOperation::Put,
+                ProjectedBatchOperation::Update,
+            ] {
+                let input = allocation_create(&installed, kind);
+                let model = input.type_id().clone();
+                let row = match operation {
+                    ProjectedBatchOperation::Insert | ProjectedBatchOperation::Put => {
+                        ProjectedBatchRow::Create(input)
+                    }
+                    ProjectedBatchOperation::Update => ProjectedBatchRow::Update {
+                        iid: "0x20".into(),
+                        replacement: input,
+                    },
+                    ProjectedBatchOperation::Delete => {
+                        ProjectedBatchRow::Delete { iid: "0x20".into() }
+                    }
+                };
+                let crud = crate::ProjectedCrudExecutor::new(&installed);
+                let batch = crud
+                    .single_controlled_write_batch(
+                        &model,
+                        operation,
+                        row,
+                        &ProjectedBatchInvocationControl::capture(
+                            Default::default(),
+                            Default::default(),
+                        ),
+                    )
+                    .unwrap();
+                let mut document = json!({"_iid":"0x20","_type":model.label().as_str(),"attributes":{"identifier":"key"}});
+                if kind == TypeKind::Relation {
+                    document["_role_0_iid"] = json!("0x10");
+                    document["_role_0_type"] = json!("person");
+                    document["_role_0_attributes"] = json!({"identifier":"key"});
+                }
+                let state = Arc::new(Mutex::new(AllocationState {
+                    answers: VecDeque::from([vec![document]]),
+                    ..Default::default()
+                }));
+                let database = Database::with_backend(
+                    Box::new(AllocationBackend {
+                        state: Arc::clone(&state),
+                    }),
+                    "crud-explain-recording",
+                );
+                let executor = crate::ProjectedCrudExecutor::new(&installed);
+                let control = || {
+                    ProjectedBatchInvocationControl::capture(Default::default(), Default::default())
+                };
+                let explanation = executor
+                    .explain_single_write_on_target(
+                        crate::QueryTarget::Database(&database),
+                        &batch,
+                        control(),
+                    )
+                    .unwrap();
+                assert_eq!(state.lock().unwrap().opens, 0);
+                let expected = explained_successful_statements(&explanation.steps);
+                let single = executor
+                    .prepare_controlled_write(&batch, &database.execution_identity(), None)
+                    .unwrap()
+                    .unwrap();
+                let query = crate::query_plan_exec::prepare_statement(
+                    single.plan.local(),
+                    database.lower_options(),
+                    false,
+                )
+                .unwrap();
+                let wire = vec![query.typeql.clone()];
+                let redacted = vec![query.redacted_typeql.expect("prepared statement display")];
+                assert_eq!(expected, redacted);
+                let (traced, dispatch) = crate::debug::capture_statements();
+                use tracing::instrument::WithSubscriber;
+                executor
+                    .execute_single_write_on_target(
+                        crate::QueryTarget::Database(&database),
+                        &batch,
+                        control(),
+                        Ok,
+                    )
+                    .with_subscriber(dispatch)
+                    .await
+                    .unwrap_or_else(|error| panic!("{kind:?}/{operation:?}: {error:?}"));
+                let state = state.lock().unwrap();
+                assert_eq!(wire, state.statements, "{kind:?}/{operation:?}");
+                assert_eq!(expected, *traced.lock().unwrap(), "{kind:?}/{operation:?}");
+                assert_eq!((state.opens, state.commits, state.rollbacks), (1, 1, 0));
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn batch_writes_keep_zero_and_plural_input_roots_and_commit_once() {
+        let installed = allocation_installed();
+        for kind in [TypeKind::Entity, TypeKind::Relation] {
+            for operation in [
+                ProjectedBatchOperation::Insert,
+                ProjectedBatchOperation::Put,
+            ] {
+                for borrowed in [false, true] {
+                    let template = allocation_create(&installed, kind);
+                    let model = template.type_id().clone();
+                    let rows = ["absent", "present"].map(|key| {
+                        ProjectedBatchRow::Create(
+                            ProjectedCreate::try_new(
+                                &installed,
+                                model.clone(),
+                                vec![(
+                                    OwnsFactId::new(
+                                        model.clone(),
+                                        AttributeId::new("identifier").unwrap(),
+                                    )
+                                    .unwrap(),
+                                    vec![allocation_value(&installed, key)],
+                                )],
+                                template
+                                    .roles()
+                                    .iter()
+                                    .map(|(role, players)| (role.clone(), players.clone()))
+                                    .collect(),
+                            )
+                            .unwrap(),
+                        )
+                    });
+                    let batch =
+                        ProjectedBatch::try_new(&installed, model.clone(), operation, rows.into())
+                            .unwrap();
+                    let documents = ["0x22", "0x21"].map(|iid| {
+                        let mut document = json!({
+                            "ordinal":1, "_iid":iid, "_type":model.label().as_str(),
+                            "attributes":{"identifier":"present"},
+                        });
+                        if kind == TypeKind::Relation {
+                            document["_role_0_players"] = json!([{
+                                "_iid":"0x10", "_type":"person", "attributes":{"identifier":"player"}
+                            }]);
+                        }
+                        document
+                    });
+                    let state = Arc::new(Mutex::new(AllocationState {
+                        answers: VecDeque::from([documents.into()]),
+                        ..AllocationState::default()
+                    }));
+                    let database = Database::with_backend(
+                        Box::new(AllocationBackend {
+                            state: Arc::clone(&state),
+                        }),
+                        "batch-zero-plural",
+                    );
+                    let executor = ProjectedBatchExecutor::new(&installed);
+                    let control = ProjectedBatchInvocationControl::capture(
+                        Default::default(),
+                        Default::default(),
+                    );
+                    let transaction = if borrowed {
+                        Some(database.transaction_context(TxType::Write).await.unwrap())
+                    } else {
+                        None
+                    };
+                    let result = match &transaction {
+                        Some(transaction) => {
+                            executor
+                                .execute_in_transaction(transaction, &batch, control)
+                                .await
+                        }
+                        None => executor.execute(&database, &batch, control).await,
+                    }
+                    .unwrap_or_else(|error| panic!("{kind:?}/{operation:?}/{borrowed}: {error:?}"));
+                    let ProjectedBatchResult::Things(result) = result else {
+                        panic!("expected roots")
+                    };
+                    assert_eq!(result.count(), 2);
+                    assert_eq!(result.items().len(), result.input_indexes().len());
+                    assert_eq!(result.input_indexes(), &[1, 1]);
+                    assert_eq!(
+                        result
+                            .items()
+                            .iter()
+                            .map(ProjectedThing::iid)
+                            .collect::<Vec<_>>(),
+                        ["0x22", "0x21"]
+                    );
+                    if let Some(transaction) = transaction {
+                        assert_eq!(state.lock().unwrap().commits, 0);
+                        transaction.commit_sdk().await.unwrap();
+                    }
+                    let state = state.lock().unwrap();
+                    assert_eq!(state.calls, 1);
+                    assert_eq!((state.commits, state.rollbacks), (1, 0));
+                    assert!(state.answers.is_empty());
+                }
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn single_native_writes_that_match_nothing_answer_no_things() {
+        let installed = allocation_installed();
+        for kind in [TypeKind::Entity, TypeKind::Relation] {
+            for operation in [
+                ProjectedBatchOperation::Insert,
+                ProjectedBatchOperation::Update,
+            ] {
+                let input = allocation_create(&installed, kind);
+                let model = input.type_id().clone();
+                let row = if operation == ProjectedBatchOperation::Update {
+                    ProjectedBatchRow::Update {
+                        iid: "0x20".into(),
+                        replacement: input,
+                    }
+                } else {
+                    ProjectedBatchRow::Create(input)
+                };
+                let control = ProjectedBatchInvocationControl::capture(
+                    QueryExecutionResourceLimits::default(),
+                    AnswerCancellation::default(),
+                );
+                let batch = crate::ProjectedCrudExecutor::new(&installed)
+                    .single_controlled_write_batch(&model, operation, row, &control)
+                    .unwrap();
+                let state = Arc::new(Mutex::new(AllocationState {
+                    answers: VecDeque::from([vec![]]),
+                    ..AllocationState::default()
+                }));
+                let database = Database::with_backend(
+                    Box::new(AllocationBackend {
+                        state: Arc::clone(&state),
+                    }),
+                    "single-zero",
+                );
+                let result = ProjectedBatchExecutor::new(&installed)
+                    .execute(&database, &batch, control)
+                    .await
+                    .unwrap();
+                let ProjectedBatchResult::Things(things) = result else {
+                    panic!("expected things")
+                };
+                assert_eq!(things.count(), 0);
+                assert!(things.input_indexes().is_empty());
+                let state = state.lock().unwrap();
+                assert_eq!(state.calls, 1);
+                assert_eq!((state.commits, state.rollbacks), (1, 0));
+                assert!(state.answers.is_empty());
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn returning_delete_captures_existing_rows_before_mutation() {
+        let installed = allocation_installed();
+        for kind in [TypeKind::Entity, TypeKind::Relation] {
+            let label = if kind == TypeKind::Entity {
+                "person"
+            } else {
+                "membership"
+            };
+            let batch = ProjectedBatch::try_new(
+                &installed,
+                TypeId::new(kind, label).unwrap(),
+                ProjectedBatchOperation::Delete,
+                ["0x20", "0x21", "0x22"]
+                    .into_iter()
+                    .map(|iid| ProjectedBatchRow::Delete { iid: iid.into() })
+                    .collect(),
+            )
+            .unwrap();
+            let state = Arc::new(Mutex::new(AllocationState {
+                answers: VecDeque::from([
+                    vec![
+                        json!({"ordinal":2,"_iid":"0x22","_type":label,"attributes":{"identifier":"last"},"role_players":[]}),
+                        json!({"ordinal":0,"_iid":"0x20","_type":label,"attributes":{"identifier":"first"},"role_players":[]}),
+                    ],
+                    vec![
+                        json!({"ordinal":0}),
+                        json!({"ordinal":1}),
+                        json!({"ordinal":2}),
+                    ],
+                ]),
+                ..AllocationState::default()
+            }));
+            let database = Database::with_backend(
+                Box::new(AllocationBackend {
+                    state: Arc::clone(&state),
+                }),
+                "returning-delete",
+            );
+            let explanation = ProjectedBatchExecutor::new(&installed)
+                .returning_deleted()
+                .explain_on_target(
+                    crate::QueryTarget::Database(&database),
+                    &batch,
+                    ProjectedBatchInvocationControl::capture(
+                        Default::default(),
+                        Default::default(),
+                    ),
+                )
+                .unwrap();
+            let expected = explained_successful_statements(&explanation.steps);
+            let result = ProjectedBatchExecutor::new(&installed)
+                .returning_deleted()
+                .execute(
+                    &database,
+                    &batch,
+                    ProjectedBatchInvocationControl::capture(
+                        QueryExecutionResourceLimits::default(),
+                        AnswerCancellation::default(),
+                    ),
+                )
+                .await
+                .unwrap();
+            let ProjectedBatchResult::Things(things) = result else {
+                panic!("expected snapshots")
+            };
+            assert!(things.items().iter().all(ProjectedThing::is_deleted));
+            assert_eq!(things.input_indexes(), &[0, 2]);
+            assert_eq!(things.count(), 2);
+            assert_eq!(
+                things.items()[0]
+                    .try_to_reference(&installed)
+                    .unwrap_err()
+                    .code()
+                    .as_str(),
+                "thing_deleted"
+            );
+            assert_eq!(
+                things
+                    .items()
+                    .iter()
+                    .map(ProjectedThing::iid)
+                    .collect::<Vec<_>>(),
+                vec!["0x20", "0x22"]
+            );
+            let state = state.lock().unwrap();
+            let bound = expected
+                .iter()
+                .map(|statement| {
+                    statement.replace(
+                        "$root0 iid {root_iids};",
+                        "{ $root0 iid 0x20; } or { $root0 iid 0x21; } or { $root0 iid 0x22; };",
+                    )
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(bound, state.statements);
+            assert_eq!(state.calls, 2);
+            assert!(!state.statements[0].contains("delete"));
+            assert!(state.statements[1].contains("delete"));
+            assert_eq!(state.commits, 1);
+            assert_eq!(state.rollbacks, 0);
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn returning_delete_refuses_limits_and_bad_evidence_before_mutation() {
+        let installed = allocation_installed();
+        let batch = ProjectedBatch::try_new(
+            &installed,
+            TypeId::new(TypeKind::Entity, "person").unwrap(),
+            ProjectedBatchOperation::Delete,
+            vec![ProjectedBatchRow::Delete { iid: "0x20".into() }],
+        )
+        .unwrap();
+        for statement_limit in [1, 2] {
+            let state = Arc::new(Mutex::new(AllocationState {
+                answers: VecDeque::from([vec![json!({
+                    "ordinal":0,"_iid":"0x20","_type":"person","attributes":{}
+                })]]),
+                ..AllocationState::default()
+            }));
+            let database = Database::with_backend(
+                Box::new(AllocationBackend {
+                    state: Arc::clone(&state),
+                }),
+                "refused-delete",
+            );
+            let limits = QueryExecutionResourceLimits {
+                statements: Some(statement_limit),
+                ..QueryExecutionResourceLimits::default()
+            };
+            assert!(
+                ProjectedBatchExecutor::new(&installed)
+                    .returning_deleted()
+                    .execute(
+                        &database,
+                        &batch,
+                        ProjectedBatchInvocationControl::capture(
+                            limits,
+                            AnswerCancellation::default()
+                        ),
+                    )
+                    .await
+                    .is_err()
+            );
+            let state = state.lock().unwrap();
+            assert_eq!(state.calls, usize::from(statement_limit == 2));
+            assert!(
+                state
+                    .statements
+                    .iter()
+                    .all(|source| !source.contains("delete"))
+            );
+            assert_eq!(state.commits, 0);
+            assert_eq!(state.rollbacks, 1);
+        }
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -3985,9 +4212,108 @@ plays:
             );
             let state = state.lock().unwrap();
             assert!(state.answers.is_empty());
-            assert_eq!(state.calls, if kind == TypeKind::Entity { 2 } else { 3 });
+            assert_eq!(state.calls, 1);
             assert_eq!(state.rollbacks, 1);
             assert_eq!(state.commits, 0);
         }
+    }
+
+    #[test]
+    fn an_over_budget_keyless_batch_row_keeps_the_limit_error_not_pieces() {
+        use crate::{ProjectedAttributeValue, ProjectedCreate, ProjectedReference};
+        use type_bridge_contract::id::{RoleId, TypeId, TypeKind};
+        use type_bridge_contract::schema::OwnsFactId;
+        use type_bridge_contract::value::CanonicalValue;
+        let source = "format: typebridge.schema/v2\nattributes:\n  score: { value: integer }\nentities:\n  counter:\n    owns:\n      score: { card: 1 }\nrelations:\n  event:\n    relates:\n      member: { card: 1 }\n    owns:\n      score: { card: 1 }\nplays:\n  counter:\n    event: [member]\n";
+        let declared = normalize_documents(
+            &SchemaDocumentSet::parse([(DocumentId::new("keyless-budget.yaml").unwrap(), source)])
+                .unwrap(),
+        )
+        .unwrap();
+        let resolved = resolve(
+            &declared,
+            &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
+        )
+        .unwrap();
+        let installed = InstalledRuntimeProjection::try_new(
+            project(
+                &resolved,
+                BindingTarget::Python,
+                &ProjectionConfig::python(),
+                &[ProjectionHandler::python_v2()],
+                &[],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let model = TypeId::new(TypeKind::Relation, "event").unwrap();
+        let input = ProjectedCreate::try_new(
+            &installed,
+            model.clone(),
+            vec![(
+                OwnsFactId::new(model.clone(), AttributeId::new("score").unwrap()).unwrap(),
+                vec![
+                    ProjectedAttributeValue::try_new(
+                        &installed,
+                        TypeId::new(TypeKind::Attribute, "score").unwrap(),
+                        CanonicalValue::Long(11),
+                    )
+                    .unwrap(),
+                ],
+            )],
+            vec![(
+                RoleId::new("event", "member").unwrap(),
+                vec![
+                    ProjectedReference::try_new(
+                        &installed,
+                        TypeId::new(TypeKind::Entity, "counter").unwrap(),
+                        Some("0x01".into()),
+                        vec![],
+                    )
+                    .unwrap(),
+                ],
+            )],
+        )
+        .unwrap();
+        // The relation and its player need two bindings; allow one.
+        let mut limits = type_bridge_contract::limits::QueryLimits::PLAN;
+        limits.structural.bindings = 1;
+        limits.structural.selected_slots = 1;
+        let limits = Arc::new(limits);
+        let control = || {
+            ProjectedBatchInvocationControl::capture(
+                QueryExecutionResourceLimits::default(),
+                AnswerCancellation::default(),
+            )
+        };
+        let compile = |operation| {
+            let batch = ProjectedBatch::try_new(
+                &installed,
+                model.clone(),
+                operation,
+                vec![
+                    ProjectedBatchRow::Create(input.clone()),
+                    ProjectedBatchRow::Create(input.clone()),
+                ],
+            )
+            .unwrap();
+            let prepared =
+                PreparedProjectedBatchInvocation::try_new(&installed, &batch, control()).unwrap();
+            BatchPlan::compile(
+                &installed,
+                &prepared,
+                &DatabaseExecutionIdentity::isolated("keyless-budget"),
+                false,
+                Some(&limits),
+            )
+            .map(|plan| plan.statement_count)
+        };
+        // Each keyless put row stays one statement: refused with the plan
+        // limit (a resource limit), never compiled into dependency pieces.
+        let Err(error) = compile(ProjectedBatchOperation::Put) else {
+            panic!("an over-budget keyless row must be refused");
+        };
+        assert_eq!(error.code().as_str(), "query_plan_binding_limit");
+        assert_eq!(error.category(), ErrorCategory::ResourceLimit);
     }
 }

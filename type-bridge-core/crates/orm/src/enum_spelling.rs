@@ -78,8 +78,17 @@ impl EnumKind {
             Self::RowCardinality => value.parse().map(RowCardinality::spelling),
             Self::Reducer => value.parse().map(Reduction::spelling),
             Self::TransactionType => value.parse().map(TxType::spelling),
-            Self::ValueType => value.parse().map(ValueType::spelling),
-            Self::ScalarDomain => value.parse().map(ValueTypeTag::spelling),
+            // A vector value type is a family, not a closed spelling.
+            Self::ValueType => value.parse::<ValueType>().and_then(|parsed| {
+                parsed.scalar_spelling().ok_or_else(|| {
+                    UnknownEnumValue::new(ValueType::KIND, value, ValueType::ACCEPTED)
+                })
+            }),
+            Self::ScalarDomain => value.parse::<ValueTypeTag>().and_then(|parsed| {
+                parsed.scalar_spelling().ok_or_else(|| {
+                    UnknownEnumValue::new(ValueTypeTag::KIND, value, ValueTypeTag::ACCEPTED)
+                })
+            }),
             Self::ProjectedRecordKind => value.parse().map(ProjectedRecordKind::spelling),
             Self::ManagerLookup => value.parse().map(ManagerLookup::spelling),
             Self::ManagerComparison => value.parse().map(ProjectedManagerComparison::spelling),
@@ -162,7 +171,7 @@ mod tests {
         }
         for spelling in ValueTypeTag::ACCEPTED {
             let value: ValueTypeTag = spelling.parse().unwrap();
-            assert_eq!(serde_name(value), value.spelling());
+            assert_eq!(serde_name(value), value.as_str());
         }
         assert_eq!(serde_name(SortDirection::Descending), "descending");
         assert_eq!(serde_name(MissingOrder::First), "first");

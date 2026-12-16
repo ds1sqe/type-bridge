@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::capability::CapabilitySet;
 use crate::codec::{FormatVersion, ensure_format_version, from_canonical_json};
-use crate::diagnostic::{Diagnostic, DiagnosticCategory};
+use crate::diagnostic::Diagnostic;
 use crate::fingerprint::{
     CanonicalizationVersion, Fingerprint, FingerprintAlgorithm, FingerprintDigest,
     FingerprintDomain, SemanticProfileId,
@@ -12,7 +12,7 @@ use crate::fingerprint::{
 use crate::id::{AttributeId, RoleId, TypeId, TypeKind};
 use crate::migration_assertion::{
     AssertionBinding, AssertionExpectation, AssertionPattern, AssertionRolePlayer, BindingId,
-    MigrationAssertionPlan, QueryVariable, ValueComparator, ValueOperand, assertion_failure,
+    MigrationAssertionPlan, QueryVariable, ValueComparator, ValueOperand,
     encode_migration_assertion_plan,
 };
 use crate::schema_fingerprint::ManagedSemanticSchemaFingerprint;
@@ -24,9 +24,8 @@ pub(crate) fn decode_migration_assertion_plan(
     let wire = from_canonical_json::<MigrationAssertionPlanWire>(bytes)?;
     let trusted = wire.rebuild()?;
     if encode_migration_assertion_plan(&trusted)? != bytes {
-        return Err(assertion_failure(
-            DiagnosticCategory::Integrity,
-            "migration_assertion_wire_mismatch",
+        return Err(Diagnostic::new(
+            crate::error_code::ErrorCode::MIGRATION_ASSERTION_WIRE_MISMATCH,
             "assertion bytes normalize after trusted reconstruction",
         ));
     }
@@ -50,9 +49,8 @@ impl MigrationAssertionPlanWire {
     fn rebuild(self) -> Result<MigrationAssertionPlan, Diagnostic> {
         ensure_format_version(FormatVersion::from_raw(self.format), FormatVersion::V1)?;
         if self.expectation != "no_rows" {
-            return Err(assertion_failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_assertion_unknown_expectation",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::MIGRATION_ASSERTION_UNKNOWN_EXPECTATION,
                 "assertion expectation is not supported",
             ));
         }
@@ -77,9 +75,8 @@ impl MigrationAssertionPlanWire {
             AssertionExpectation::NoRows,
         )?;
         if self.required_capabilities != *trusted.required_capabilities() {
-            return Err(assertion_failure(
-                DiagnosticCategory::Integrity,
-                "migration_assertion_capability_mismatch",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::MIGRATION_ASSERTION_CAPABILITY_MISMATCH,
                 "assertion required capabilities are not syntax-derived",
             ));
         }
@@ -101,16 +98,14 @@ pub(crate) struct FingerprintWire {
 impl FingerprintWire {
     pub(crate) fn rebuild(self) -> Result<Fingerprint, Diagnostic> {
         serde_json::from_value(serde_json::to_value(self).map_err(|_| {
-            assertion_failure(
-                DiagnosticCategory::InvalidContract,
-                "invalid_migration_assertion_fingerprint",
+            Diagnostic::new(
+                crate::error_code::ErrorCode::INVALID_MIGRATION_ASSERTION_FINGERPRINT,
                 "migration assertion fingerprint cannot be represented as JSON",
             )
         })?)
         .map_err(|_| {
-            assertion_failure(
-                DiagnosticCategory::Integrity,
-                "invalid_migration_assertion_fingerprint",
+            Diagnostic::new(
+                crate::error_code::ErrorCode::INVALID_MIGRATION_ASSERTION_FINGERPRINT,
                 "migration assertion fingerprint metadata is malformed",
             )
         })
@@ -238,6 +233,10 @@ pub(crate) enum ValueComparatorWire {
     LessOrEqual,
     Greater,
     GreaterOrEqual,
+    Contains,
+    StartsWith,
+    EndsWith,
+    Like,
 }
 
 impl ValueComparatorWire {
@@ -249,6 +248,10 @@ impl ValueComparatorWire {
             Self::LessOrEqual => ValueComparator::LessOrEqual,
             Self::Greater => ValueComparator::Greater,
             Self::GreaterOrEqual => ValueComparator::GreaterOrEqual,
+            Self::Contains => ValueComparator::Contains,
+            Self::StartsWith => ValueComparator::StartsWith,
+            Self::EndsWith => ValueComparator::EndsWith,
+            Self::Like => ValueComparator::Like,
         }
     }
 }

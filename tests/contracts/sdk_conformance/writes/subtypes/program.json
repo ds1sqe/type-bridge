@@ -1,0 +1,29 @@
+{
+  "format": "typebridge.sdk-writes-program/v1",
+  "program": "subtypes",
+  "semantic_profile": "typedb-3.13.6/v1",
+  "workspace": "typebridge.yaml",
+  "seed": "the provider inserts accounts A1 and A2, purchase O1 bought by A1 and rush R1 (rush sub purchase) bought by A2",
+  "steps": [
+    {
+      "name": "read",
+      "kind": "read",
+      "plans": [
+        "bought",
+        "bought_by_a2",
+        "bought_exactly"
+      ]
+    }
+  ],
+  "plans": {
+    "bought": {
+      "note": "purchases and their subtypes linked to a buyer: O1 and the rush R1"
+    },
+    "bought_by_a2": {
+      "note": "the same, for buyer A2: the rush R1"
+    },
+    "bought_exactly": {
+      "note": "exact purchases linked to a buyer: O1 only"
+    }
+  }
+}

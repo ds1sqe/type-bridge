@@ -1,4 +1,4 @@
-"""Staged transactions over the proxy against a live TypeDB 3.13.6.
+"""Staged transactions over the proxy against a live TypeDB 3.16.
 
 The server crate's `sdk_staged_fixture_serves_until_stopped` test seeds the
 databases, serves three proxies (purchase, retry, refused) and writes
@@ -15,13 +15,15 @@ from typing import Any
 
 import pytest
 from type_bridge_core import (
+    CommitOutcomeUnknown,
     Count,
     Exists,
     Matched,
     Pending,
     ProxyConnection,
     Transaction,
-    query_v2_authority,
+    TypeBridgeError,
+    plan_authority,
 )
 
 FIXTURE_DIR = os.environ.get("TB_STAGED_FIXTURE_DIR")
@@ -45,9 +47,7 @@ def _transaction(
     live: dict[str, Any], role: str, headers: list[tuple[str, str]] | None = None
 ) -> Transaction:
     proxy = live["proxies"][role]
-    authority = query_v2_authority(
-        bytes.fromhex(live["declared_hex"]), proxy["scope"], live["profile"]
-    )
+    authority = plan_authority(bytes.fromhex(live["declared_hex"]), proxy["scope"], live["profile"])
     connection = ProxyConnection.connect(authority, proxy["endpoint"], headers=headers or [])
     return connection.transaction()
 
@@ -59,7 +59,7 @@ def _stage_program(live: dict[str, Any], tx: Transaction) -> list[Pending]:
 def test_staged_purchase_over_the_proxy_answers_like_direct(live: dict[str, Any]) -> None:
     tx = _transaction(live, "purchase")
     pending = _stage_program(live, tx)
-    with pytest.raises(RuntimeError):
+    with pytest.raises(TypeBridgeError, match="transaction_not_committed"):
         pending[0].result()
     tx.commit()
     answers = [answer.result() for answer in pending]
@@ -71,9 +71,10 @@ def test_staged_purchase_over_the_proxy_answers_like_direct(live: dict[str, Any]
 def test_a_lost_reply_is_unknown_and_the_database_tells(live: dict[str, Any]) -> None:
     tx = _transaction(live, "lost_reply", [("x-tb-drop-reply", "1")])
     tx.stage(bytes.fromhex(live["plans_hex"]["purchase"]))
-    with pytest.raises(Exception) as unknown:
+    with pytest.raises(CommitOutcomeUnknown) as unknown:
         tx.commit()
-    assert getattr(unknown.value, "code", None) == "commit_outcome_unknown"
+    assert unknown.value.code == "commit_outcome_unknown"
+    assert not unknown.value.retry_safe
     # The purchase is conditional on stock, so running it again is safe: it
     # matches nothing because the lost commit applied.
     again = _transaction(live, "lost_reply")
@@ -85,8 +86,8 @@ def test_a_lost_reply_is_unknown_and_the_database_tells(live: dict[str, Any]) ->
 def test_an_unauthenticated_write_is_refused_with_a_typed_error(live: dict[str, Any]) -> None:
     tx = _transaction(live, "refused")
     (purchase,) = [tx.stage(bytes.fromhex(live["plans_hex"]["purchase"]))]
-    with pytest.raises(Exception) as refused:
+    with pytest.raises(TypeBridgeError) as refused:
         tx.commit()
-    assert getattr(refused.value, "code", None) == "staged_write_not_authorized"
-    with pytest.raises(Exception):
+    assert refused.value.code == "staged_write_not_authorized"
+    with pytest.raises(TypeBridgeError):
         purchase.result()

@@ -57,9 +57,49 @@ def test_frozen_archive_layouts_match_artifact_implementation() -> None:
 
     assert runtime_layout == [path.as_posix() for path in ARTIFACT.RUNTIME_MEMBERS]
     assert package_layout == [path.as_posix() for path in ARTIFACT.PACKAGE_MEMBERS]
-    assert contract["abi"]["version"] == "1.7.0"
-    assert contract["abi"]["package_metadata_version"] == ARTIFACT.ABI_VERSION == "1.6.0"
+    assert len(ARTIFACT.PACKAGE_MEMBERS) == 7
+    assert [path.as_posix() for path in ARTIFACT.PAYLOAD_MEMBERS] == [
+        path for path in package_layout if not path.endswith("/package-manifest.json")
+    ]
+    assert contract["abi"]["version"] == "3.0.0"
+    assert contract["abi"]["package_metadata_version"] == ARTIFACT.ABI_VERSION == "3.0.0"
     assert contract["publication_disposition"] == ARTIFACT.PUBLICATION_DISPOSITION
+
+
+def test_abi_line_comes_from_the_runtime_header(tmp_path: Path) -> None:
+    assert ARTIFACT.runtime_abi() == (ARTIFACT.ABI_MAJOR, ARTIFACT.ABI_MINOR) == (3, 0)
+    assert (ARTIFACT.ABI_LINE, ARTIFACT.ABI_CEILING) == ("3.0", "4.0.0")
+    assert ARTIFACT.RUNTIME_ARCHIVE == f"type-bridge-c-runtime-abi-3.0-{ARTIFACT.TARGET}.tar.gz"
+    header = tmp_path / "type_bridge.h"
+    header.write_text("#define TYPE_BRIDGE_C_ABI_MAJOR 4u\n#define TYPE_BRIDGE_C_ABI_MINOR 1u\n")
+    assert ARTIFACT.runtime_abi(header) == (4, 1)
+    header.write_text("#define TYPE_BRIDGE_C_ABI_MAJOR 4u\n")
+    with pytest.raises(ARTIFACT.ArtifactError, match="declares no C ABI version"):
+        ARTIFACT.runtime_abi(header)
+
+
+def test_build_refuses_a_generated_archive_name_that_moved_from_its_pin() -> None:
+    ARTIFACT.require_pinned_generated(ARTIFACT.GENERATED_ARCHIVE)
+    moved = f"{ARTIFACT.PACKAGE_NAME}-c-{'0' * 64}.tar.gz"
+    with pytest.raises(ARTIFACT.ArtifactError) as refused:
+        ARTIFACT.require_pinned_generated(moved)
+    message = str(refused.value)
+    assert moved in message and ARTIFACT.GENERATED_ARCHIVE in message
+    assert "uv run python scripts/ci/c_release_policy.py" in message
+    # The suggested re-pin rewrites the literal pin and every CI consumer.
+    assert ARTIFACT.GENERATED_ARCHIVE.startswith(f"{ARTIFACT.PACKAGE_NAME}-c-")
+    for pinned in ("scripts/ci/c_package_artifacts.py", ".github/workflows/ci.yml"):
+        assert ARTIFACT.GENERATED_ARCHIVE in (ROOT / pinned).read_text(encoding="utf-8")
+
+
+def test_runtime_probes_configure_the_real_version_file() -> None:
+    template = ARTIFACT.RUNTIME_CONFIG_VERSION_TEMPLATE.read_text(encoding="utf-8")
+    assert ARTIFACT.RUNTIME_VERSION_PROBES == {"2.0.0": False, "3.1.0": True, "4.0.0": False}
+    configured = ARTIFACT.runtime_config_version(template, "3.1.0")
+    assert 'set(PACKAGE_VERSION "3.1.0")' in configured
+    assert 'PACKAGE_FIND_VERSION_MAJOR EQUAL "3"' in configured
+    assert 'VERSION_GREATER_EQUAL "3.0.0"' in configured
+    assert "@" not in configured
 
 
 def test_archive_encoding_is_byte_deterministic_and_exact(tmp_path: Path) -> None:
@@ -95,9 +135,9 @@ def test_generated_metadata_has_exact_runtime_fences_and_source_discovery() -> N
     config = ARTIFACT.generated_config().decode()
     package_config = ARTIFACT.generated_pc().decode()
 
-    assert "find_dependency(TypeBridge 1.7.0 EXACT CONFIG)" in config
+    assert "find_dependency(TypeBridge 3.0.0 EXACT CONFIG)" in config
     assert f"src/{ARTIFACT.PACKAGE_NAME}.c" in config
-    assert "type-bridge-abi >= 1.7.0" in package_config
+    assert "type-bridge-abi >= 3.0.0, type-bridge-abi < 4.0.0" in package_config
     assert f"generated_source=${{prefix}}/src/{ARTIFACT.PACKAGE_NAME}.c" in package_config
 
 

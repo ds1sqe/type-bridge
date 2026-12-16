@@ -317,7 +317,6 @@ def validate_observation(index: int, value: Any) -> None:
                 "round_trip",
                 "foreign_schema_code",
                 "direct_remote_equal",
-                "detached_mutation_code",
             },
             "canonical record/archive observation",
         )
@@ -332,7 +331,6 @@ def validate_observation(index: int, value: Any) -> None:
             "round_trip": True,
             "foreign_schema_code": "projected_record_schema_mismatch",
             "direct_remote_equal": True,
-            "detached_mutation_code": "projected_snapshot_detached",
         }:
             reject("invalid_observation_value", "canonical record/archive facts differ")
     elif index == 1:

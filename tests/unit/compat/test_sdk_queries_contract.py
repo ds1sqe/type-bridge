@@ -16,7 +16,7 @@ def _load(name: str) -> dict[str, Any]:
     return value
 
 
-def test_sdk_queries_report_schema_freezes_four_bindings_and_34_rows() -> None:
+def test_sdk_queries_report_schema_freezes_four_bindings_and_33_rows() -> None:
     schema = _load("report-schema.json")
 
     assert schema["$schema"] == "https://json-schema.org/draft/2020-12/schema"
@@ -31,8 +31,8 @@ def test_sdk_queries_report_schema_freezes_four_bindings_and_34_rows() -> None:
     ]
     assert schema["properties"]["format"] == {"const": "typebridge.sdk-queries-report/v1"}
     assert schema["properties"]["binding"] == {"enum": ["python", "node", "rust", "c"]}
-    assert schema["properties"]["results"]["minItems"] == 34
-    assert schema["properties"]["results"]["maxItems"] == 34
+    assert schema["properties"]["results"]["minItems"] == 33
+    assert schema["properties"]["results"]["maxItems"] == 33
     fixture = schema["$defs"]["fixture"]
     assert fixture["additionalProperties"] is False
     assert fixture["properties"]["id"] == {"const": "queries"}
@@ -59,7 +59,7 @@ def test_sdk_queries_proof_fragment_is_same_run_source_bound_and_closed() -> Non
     properties = schema["properties"]
     assert properties["format"] == {"const": "typebridge.sdk-queries-proof-fragment/v1"}
     assert properties["binding"] == {"enum": ["python", "node", "rust", "c"]}
-    assert properties["semantic_profile"] == {"const": "typedb-3.12.1/v1"}
+    assert properties["semantic_profile"] == {"const": "typedb-3.13.6/v1"}
     assert properties["run_nonce"]["pattern"] == "^[0-9a-f]{64}$"
     assert properties["results"]["minItems"] == 1
     assert properties["results"]["maxItems"] == 16
@@ -84,7 +84,7 @@ def test_sdk_queries_proof_fragment_is_same_run_source_bound_and_closed() -> Non
 
     allowlist = _load("proof-fragment-allowlist.json")
     assert allowlist["format"] == "typebridge.sdk-queries-proof-fragment-allowlist/v1"
-    assert allowlist["semantic_profile"] == "typedb-3.12.1/v1"
+    assert allowlist["semantic_profile"] == "typedb-3.13.6/v1"
     assert set(allowlist["bindings"]) == {"python", "node", "rust", "c"}
     expected_lanes = {
         ("cancellation_direct", "direct_runtime"),
@@ -95,10 +95,10 @@ def test_sdk_queries_proof_fragment_is_same_run_source_bound_and_closed() -> Non
         "python": {
             "python.generated_remote_acceptance": {
                 "sources": [
-                    "type-bridge-core/crates/python/src/match_runtime.rs",
-                    "type-bridge-core/crates/python/src/query_v2_model_remote_runtime.rs",
-                    "type-bridge-core/crates/schema-codegen/src/python/query.py",
+                    "type-bridge-core/crates/orm/src/session/staged.rs",
+                    "type-bridge-core/crates/python/src/proxy_connection_runtime.rs",
                     "type-bridge-core/crates/schema-codegen/tests/acceptance/runtime_check.py",
+                    "type_bridge/_step_connection.py",
                 ],
                 "results": {
                     ("cancellation_remote", "remote_runtime"): (
@@ -111,8 +111,10 @@ def test_sdk_queries_proof_fragment_is_same_run_source_bound_and_closed() -> Non
             },
             "python.native_direct_cancellation": {
                 "sources": [
-                    "type-bridge-core/crates/orm/src/match_request/selected_result_executor.rs",
                     "type-bridge-core/crates/python/src/match_runtime.rs",
+                    "type-bridge-core/crates/python/src/orm_runtime.rs",
+                    "type-bridge-core/crates/python/src/staged_transaction_runtime.rs",
+                    "type_bridge/_step_connection.py",
                 ],
                 "results": {
                     ("cancellation_direct", "direct_runtime"): ("python.native_direct_cancellation")
@@ -122,11 +124,9 @@ def test_sdk_queries_proof_fragment_is_same_run_source_bound_and_closed() -> Non
         "node": {
             "node.generated_remote_acceptance": {
                 "sources": [
-                    "type-bridge-core/crates/node/src/match_runtime.rs",
-                    "type-bridge-core/crates/node/src/query_v2_model_remote_runtime.rs",
-                    "type-bridge-core/crates/node/typescript/native.ts",
+                    "type-bridge-core/crates/node/src/proxy_connection_runtime.rs",
                     "type-bridge-core/crates/node/typescript/runtime-projection.ts",
-                    "type-bridge-core/crates/schema-codegen/src/typescript/runtime.ts",
+                    "type-bridge-core/crates/orm/src/session/staged.rs",
                     "type-bridge-core/crates/schema-codegen/tests/typescript_acceptance/runtime_check.mjs",
                 ],
                 "results": {
@@ -140,8 +140,10 @@ def test_sdk_queries_proof_fragment_is_same_run_source_bound_and_closed() -> Non
             },
             "node.native_direct_cancellation": {
                 "sources": [
+                    "type-bridge-core/crates/node/src/lib.rs",
                     "type-bridge-core/crates/node/src/match_runtime.rs",
-                    "type-bridge-core/crates/orm/src/match_request/selected_result_executor.rs",
+                    "type-bridge-core/crates/node/src/staged_transaction_runtime.rs",
+                    "type-bridge-core/crates/node/typescript/index.ts",
                 ],
                 "results": {
                     ("cancellation_direct", "direct_runtime"): ("node.native_direct_cancellation")
@@ -150,7 +152,11 @@ def test_sdk_queries_proof_fragment_is_same_run_source_bound_and_closed() -> Non
         },
         "rust": {
             "type-bridge-rust.generated-query-proof": {
-                "sources": ["type-bridge-core/crates/rust/src/remote.rs"],
+                "sources": [
+                    "type-bridge-core/crates/orm/src/session/staged.rs",
+                    "type-bridge-core/crates/rust/src/remote.rs",
+                    "type-bridge-core/crates/rust/src/step/fire.rs",
+                ],
                 "results": {
                     ("cancellation_direct", "direct_runtime"): (
                         "remote::tests::sdk_queries_rust_deterministic_proof_fragment"
@@ -168,18 +174,21 @@ def test_sdk_queries_proof_fragment_is_same_run_source_bound_and_closed() -> Non
             "type-bridge-c.query-native-proof": {
                 "sources": [
                     "type-bridge-core/crates/c/include/typebridge/type_bridge.h",
-                    "type-bridge-core/crates/c/src/lib.rs",
-                    "type-bridge-core/crates/c/src/query.rs",
+                    "type-bridge-core/crates/c/src/plan_builder/steps.rs",
+                    "type-bridge-core/crates/c/src/query/proxy_connection.rs",
+                    "type-bridge-core/crates/c/src/query/queries_proof.rs",
+                    "type-bridge-core/crates/c/src/runtime.rs",
+                    "type-bridge-core/crates/orm/src/session/staged.rs",
                 ],
                 "results": {
                     ("cancellation_direct", "direct_runtime"): (
-                        "query::tests::sdk_queries_c_deterministic_proof_fragment"
+                        "query::queries_proof::sdk_queries_c_deterministic_proof_fragment"
                     ),
                     ("cancellation_remote", "remote_runtime"): (
-                        "query::tests::sdk_queries_c_deterministic_proof_fragment"
+                        "query::queries_proof::sdk_queries_c_deterministic_proof_fragment"
                     ),
                     ("remote_structured_diagnostic", "diagnostic"): (
-                        "query::tests::sdk_queries_c_deterministic_proof_fragment"
+                        "query::queries_proof::sdk_queries_c_deterministic_proof_fragment"
                     ),
                 },
             }
@@ -209,7 +218,7 @@ def test_sdk_queries_authored_dataset_is_deterministic_and_cleanup_reversed() ->
     assert journey["format"] == "typebridge.sdk-queries-journey/v1"
     assert journey["fixture_id"] == "queries"
     assert journey["version"] == 2
-    assert journey["semantic_profile"] == "typedb-3.12.1/v1"
+    assert journey["semantic_profile"] == "typedb-3.13.6/v1"
     assert set(journey["records"]) == {
         "people",
         "employee",
@@ -240,7 +249,7 @@ def test_sdk_queries_authored_dataset_is_deterministic_and_cleanup_reversed() ->
     assert journey["cleanup_order"] == list(reversed(journey["create_order"]))
 
 
-def test_sdk_queries_freezes_21_normalized_observations_without_runtime_identity() -> None:
+def test_sdk_queries_freezes_20_normalized_observations_without_runtime_identity() -> None:
     journey = _load("journey.json")
     observations = journey["expected_observations"]
 
@@ -253,7 +262,6 @@ def test_sdk_queries_freezes_21_normalized_observations_without_runtime_identity
         "hydrated_result",
         "model_values_and_references",
         "owner_iid_set",
-        "query_resource_lifecycle",
         "relation_lifecycle",
         "remote_one_exchange",
         "remote_structured_diagnostic",
@@ -307,10 +315,8 @@ def test_sdk_queries_freezes_21_normalized_observations_without_runtime_identity
     assert observations["resource_limits"]["plus_one_kept_all"] is True
     assert observations["resource_limits"]["past_maximum_refused"] is True
     assert observations["resource_limits"]["zero_tightening_all"] is True
-    assert observations["query_resource_lifecycle"]["query"]["post_close_io_count"] == 0
-    assert (
-        "clone_usable_after_source_close" not in observations["query_resource_lifecycle"]["query"]
-    )
+    # Every SDK's steps answer every observation.
+    assert journey["binding_gaps"] == []
 
     serialized = json.dumps(journey, sort_keys=True)
     for forbidden in (

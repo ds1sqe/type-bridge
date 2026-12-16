@@ -1,7 +1,6 @@
-//! Offline proof that optional rustls termination preserves V1 response bytes.
+//! Offline proof that optional rustls termination preserves response bytes.
 
-mod support;
-
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Body;
@@ -10,9 +9,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use http_body_util::BodyExt;
 use tower::ServiceExt;
-use type_bridge_server::transport::http::create_router;
-
-use support::{MockExecutor, make_pipeline};
+use type_bridge_server::transport::http::create_health_router;
 
 #[tokio::test]
 async fn inbound_tls_serves_the_exact_plaintext_v1_health_body() {
@@ -26,10 +23,14 @@ async fn inbound_tls_serves_the_exact_plaintext_v1_health_body() {
     .await
     .expect("test identity is valid");
 
-    let router = create_router(std::sync::Arc::new(make_pipeline(
-        MockExecutor::new(),
-        false,
-    )));
+    let router = create_health_router(
+        true,
+        Arc::new(
+            type_bridge_server::pipeline::PipelineBuilder::new()
+                .build()
+                .unwrap(),
+        ),
+    );
     let expected = router
         .clone()
         .oneshot(
@@ -83,7 +84,7 @@ async fn custom_root_http_version_probe_succeeds_over_https() {
     .unwrap();
     let router = Router::new().route(
         "/v1/version",
-        get(|| async { Json(serde_json::json!({"version": "3.12.1"})) }),
+        get(|| async { Json(serde_json::json!({"version": "3.13.6"})) }),
     );
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let address = listener.local_addr().unwrap();
@@ -107,7 +108,7 @@ async fn custom_root_http_version_probe_succeeds_over_https() {
     .await
     .unwrap()
     .expect("custom-root HTTPS version probe succeeds");
-    assert_eq!(version.to_string(), "3.12.1");
+    assert_eq!(version.to_string(), "3.13.6");
 
     handle.graceful_shutdown(Some(Duration::from_secs(1)));
     task.await.unwrap().unwrap();

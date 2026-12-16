@@ -29,15 +29,17 @@ the standard library at import time, so the harness and its tests read
 """
 
 import argparse
-import importlib
 import json
 import os
+import runpy
 import sys
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
+
+load_models = runpy.run_path(str(Path(__file__).with_name("__init__.py")))["load_models"]
 
 FORMAT = "type-bridge-perf-release/v1"
 SEEDED_ITEMS = 1_000
@@ -79,8 +81,8 @@ class Shim:
       and ``migration apply``.
     - ``migration-typeql``: the harness runs ``migration make``; the workload
       runs the TypeQL it wrote in one schema transaction. 2.1.0's ``migration
-      apply`` requires a TypeDB server of exactly 3.12.1, and every version
-      here runs on one 3.12.3 server.
+      apply`` required a TypeDB server of exactly 3.12.1; every compared
+      version (2.3 on) runs on one TypeDB 3.14.0 server.
 
     Both model sources expose the same ``Item``, ``ItemId``, ``Stock`` and
     ``Price`` names and the same manager calls, so the ops are one code path.
@@ -141,12 +143,6 @@ def handwritten_models() -> Models:
         price: Price | None = None
 
     return Models(Item, ItemId, Stock, Price)
-
-
-def generated_models(directory: Path) -> Models:
-    sys.path.insert(0, str(directory))
-    package = importlib.import_module(MODELS_PACKAGE)
-    return Models(package.Item, package.ItemId, package.Stock, package.Price)
 
 
 def run(db: Any, models: Models, *, iterations: int, warmup: int) -> dict[str, list[int]]:
@@ -260,15 +256,30 @@ def main(argv: Sequence[str] | None = None) -> int:
         "password": os.environ.get("TYPEDB_PASSWORD", "password"),
         "http_port": int(os.environ.get("TYPEDB_HTTP_PORT", "8000")),
     }
-    db = Database(database=arguments.database, **options)
-    db.connect()
+    package = None
+    if selected.models == "handwritten":
+        models = handwritten_models()
+    else:
+        if arguments.models is None:
+            parser.error("a generated-model version needs --models")
+        package = load_models(arguments.models / MODELS_PACKAGE, MODELS_PACKAGE, arguments.version)
+        models = Models(package.Item, package.ItemId, package.Stock, package.Price)
+    managed_package = (
+        package if package is not None and package.__name__.endswith("._legacy") else None
+    )
+    if managed_package is not None:
+        policy = managed_package.DirectConnectionPolicy(
+            address,
+            arguments.database,
+            username=options["username"],
+            password=options["password"],
+            http_port=options["http_port"],
+        )
+        db = managed_package.connect(policy)
+    else:
+        db = Database(database=arguments.database, **options)
+        db.connect()
     try:
-        if selected.models == "handwritten":
-            models = handwritten_models()
-        else:
-            if arguments.models is None:
-                parser.error("a generated-model version needs --models")
-            models = generated_models(arguments.models)
         if selected.schema == "schema-manager":
             from type_bridge import SchemaManager
 
@@ -287,15 +298,24 @@ def main(argv: Sequence[str] | None = None) -> int:
                     tx.execute(query)
         samples = run(db, models, iterations=arguments.iterations, warmup=arguments.warmup)
     finally:
-        db.close()
-        for name in (arguments.database, f"{arguments.database}__tbv2_journal"):
-            cleanup = Database(database=name, **options)
-            cleanup.connect()
-            try:
-                if cleanup.database_exists():
-                    cleanup.delete_database()
-            finally:
-                cleanup.close()
+        try:
+            if managed_package is not None:
+                db.plan_database_delete().execute()
+        finally:
+            db.close()
+        if managed_package is None:
+            for name in (
+                arguments.database,
+                f"{arguments.database}__tb_journal",
+                f"{arguments.database}__tbv2_journal",
+            ):
+                cleanup = Database(database=name, **options)
+                cleanup.connect()
+                try:
+                    if cleanup.database_exists():
+                        cleanup.delete_database()
+                finally:
+                    cleanup.close()
 
     report = {
         "format": FORMAT,

@@ -4,15 +4,17 @@
 //! share their transition, annotation, and safety rules and differ only in
 //! identity: provider version, semantic profile, lowering profile id, and so
 //! the content fingerprint. The TypeDB 3.13.6 rules are the 3.12.1 rules;
-//! the connected migration live suites verify them against a 3.13.6 server.
+//! the connected migration live suites verify them against a 3.16 server.
+//! The 3.12.1 registry is retired: it only replays recorded history.
 
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
+use type_bridge_contract::error_code::ErrorCode;
 
 use serde::Serialize;
 use type_bridge_contract::capability::{CapabilityId, CapabilitySet};
 use type_bridge_contract::codec::to_canonical_json;
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::fingerprint::{
     CanonicalizationVersion, FingerprintDomain, SemanticProfileId,
 };
@@ -49,6 +51,12 @@ const CAP_REPLACE_SUB_ANNOTATION: &str = SCHEMA_TRANSITION_CAPABILITY_IDS[8];
 /// Closed binding-neutral capability vocabulary for generated migration catalogs.
 pub fn migration_runtime_capability_vocabulary() -> Result<CapabilitySet, Diagnostic> {
     let mut capabilities = schema_transition_capability_vocabulary();
+    for capability in type_bridge_contract::query_plan::query_plan_capability_vocabulary()
+        .iter()
+        .cloned()
+    {
+        capabilities.insert(capability);
+    }
     for capability in BUILTIN_SCHEMA_CAPABILITY_IDS {
         capabilities.insert(CapabilityId::new(*capability)?);
     }
@@ -682,6 +690,16 @@ fn classify_annotation(
     if annotation.id().kind() == &AnnotationKindId::Distinct {
         return unsupported(false);
     }
+    // A vector's index arrived after the v1 registry; it is classified here
+    // so the recorded profile bytes stay the same. A vector without an index
+    // is TypeDB's to refuse at commit.
+    if annotation.id().kind() == &AnnotationKindId::Index {
+        return match transition {
+            AnnotationTransition::Add => define(SafetyClass::Additive, false),
+            AnnotationTransition::Remove => undefine(SafetyClass::Additive, false),
+            AnnotationTransition::Change => unsupported(false),
+        };
+    }
     let subject = annotation_subject_kind(annotation.id().subject());
     let kind = annotation_kind(annotation.id().kind());
     let mut rule = annotation_transition_rule(subject, kind, transition);
@@ -722,8 +740,8 @@ fn annotation_kind(kind: &AnnotationKindId) -> AnnotationKind {
         AnnotationKindId::Independent => AnnotationKind::Independent,
         AnnotationKindId::Key => AnnotationKind::Key,
         AnnotationKindId::Unique => AnnotationKind::Unique,
-        AnnotationKindId::Distinct => {
-            unreachable!("distinct is classified as unsupported before the v1 annotation registry")
+        AnnotationKindId::Distinct | AnnotationKindId::Index => {
+            unreachable!("classified before the v1 annotation registry")
         }
         AnnotationKindId::Card => AnnotationKind::Card,
         AnnotationKindId::Regex => AnnotationKind::Regex,
@@ -761,7 +779,7 @@ fn cardinality_transition_safety(from: (u64, Option<u64>), to: (u64, Option<u64>
         SafetyClass::FormalOnly
     } else if interval_contains(to, from) {
         SafetyClass::Additive
-    } else if interval_contains(from, to) {
+    } else if interval_contains(from, to) && to.0 > from.0 {
         SafetyClass::BackfillRequired
     } else {
         SafetyClass::Conditional
@@ -1011,7 +1029,7 @@ fn safety_rule(scenario: SafetyScenario) -> SafetyScenarioRule {
 /// Declaration order defines it, so new lines are appended last.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum MigrationProfile {
-    /// Semantic profile `typedb-3.12.1/v1`.
+    /// Semantic profile `typedb-3.12.1/v1`, retired (see [`Self::is_retired`]).
     Typedb3_12_1,
     /// Semantic profile `typedb-3.13.6/v1`.
     Typedb3_13_6,
@@ -1020,6 +1038,29 @@ pub enum MigrationProfile {
 impl MigrationProfile {
     /// Every registry profile, oldest first.
     pub const ALL: [Self; 2] = [Self::Typedb3_12_1, Self::Typedb3_13_6];
+
+    /// Whether this registry only replays recorded history.
+    ///
+    /// TypeBridge 3.0 dropped TypeDB 3.12. Histories recorded on
+    /// `typedb-3.12.1/v1`, including ones bridged to 3.13.6 by 2.3.x
+    /// `migration upgrade-profile`, still verify and replay. No workspace,
+    /// server or new profile bridge starts from a retired registry.
+    pub const fn is_retired(self) -> bool {
+        self.retired_upgrade_hint().is_some()
+    }
+
+    /// For a retired registry, the hint naming the command that bridges a
+    /// history off it, in the last release that supports its TypeDB line.
+    /// The command is spelled so it runs when pasted into that release.
+    pub const fn retired_upgrade_hint(self) -> Option<&'static str> {
+        match self {
+            Self::Typedb3_12_1 => Some(
+                "run TypeBridge 2.3.x `migration upgrade-profile --environment <env> \
+                 --to typedb-3.13.6/v1` first",
+            ),
+            Self::Typedb3_13_6 => None,
+        }
+    }
 
     /// Select the registry for a workspace or context semantic profile.
     pub fn for_semantic_profile(semantic_profile: &SemanticProfileId) -> Option<Self> {
@@ -1143,33 +1184,9 @@ pub fn lowering_profile_binding(
     MigrationProfile::for_semantic_profile(semantic_profile)
         .ok_or_else(|| {
             Diagnostic::new(
-                DiagnosticCategory::UnsupportedCapability,
-                DiagnosticCode::new("schema_lowering_semantic_profile_unsupported")
-                    .expect("static profile diagnostic code is canonical"),
+                ErrorCode::SCHEMA_LOWERING_SEMANTIC_PROFILE_UNSUPPORTED,
                 "no schema-transition registry exists for the semantic profile",
             )
         })?
         .binding()
-}
-
-/// Return the immutable TypeDB 3.12.1 lowering profile.
-pub fn typedb_3_12_1_profile() -> &'static SchemaLoweringProfile {
-    MigrationProfile::Typedb3_12_1.profile()
-}
-
-/// Encode the TypeDB 3.12.1 lowering profile as canonical JSON bytes.
-///
-/// Workspace-driven callers select a registry with [`MigrationProfile`].
-pub fn canonical_profile_bytes() -> Vec<u8> {
-    MigrationProfile::Typedb3_12_1.canonical_bytes()
-}
-
-/// Compute the canonical fingerprint of the TypeDB 3.12.1 lowering profile.
-pub fn profile_fingerprint() -> SchemaLoweringProfileFingerprint {
-    MigrationProfile::Typedb3_12_1.fingerprint()
-}
-
-/// Resolve the TypeDB 3.12.1 registry's exact canonical profile binding.
-pub fn schema_lowering_profile_binding() -> Result<SchemaLoweringProfileBinding, Diagnostic> {
-    MigrationProfile::Typedb3_12_1.binding()
 }

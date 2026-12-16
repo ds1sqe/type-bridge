@@ -1,120 +1,115 @@
 # Queries and predicates
 
-Use a generated manager for a concise one-type filter. Use the generated
-package's immutable query session when predicates or results span fields,
-roles, or model types.
-
-## Single-type filters
+Use model fields in `where` and run the resulting binding with `db.read`.
+With the [quick-start schema](../getting-started/quickstart.md), this query
+returns a page ordered by the required person key:
 
 ```python
-people = Person.manager(db).filter(age__gte=18).all()
+from app_models import Person
+
+adults = Person.where(Person.age >= 18)
+page = db.read(adults.sort(Person.person_id).offset(0).limit(25))
 ```
 
-Manager suffixes are `eq`, `ne`, `gt`, `gte`, `lt`, and `lte`. Multiple keyword
-filters are combined with AND. See [CRUD](crud.md#filters) for double-underscore
-field names and the explicit `__eq` escape.
-
-For the binding-neutral exact subset, build a canonical manager filter with an
-issued field token and exact projected value. It is immutable and exposes only
-`all`, identity-strict `first`, `count`, and `exists`; joins, roles, ordering,
-pagination, and rich string predicates remain on the typed-query surface below.
-
-## Owner-aware fields
-
-```python
-session = Person.query(db)
-person = session.exact(Person)
-
-age = person.field(Person.age)
-name = person.field(Person.name)
-```
-
-`Person.age` is a generated field token. It can be bound only to a variable for
-its projected owner. Tokens from another model or generated package are
-rejected before query execution.
+A [sort key](../reference/query-plan.md#result-shapes) binds its field as
+TypeQL's `has` does: a person without an age is not a row after
+`.sort(Person.age)`. A multi-valued field as a sort key binds one row
+per value, as TypeQL's `has` does.
 
 ## Comparison and string predicates
 
-```python
-adult = age.gte(Age(18))
-not_retired = age.lt(Age(65))
-named_ada = name.eq(Name("Ada"))
-prefix = name.starts_with(Name("A"))
-substring = name.contains(Name("da"))
-pattern = name.regex(Name("^A.*"))
-```
-
-Generated fields provide scalar-appropriate predicates. Equality can also
-compare compatible bound fields:
-
-```python
-same_age = person.field(Person.age).eq_field(other.field(Person.age))
-```
-
-## Boolean composition
-
-Predicates are immutable and compose with methods or Python operators:
-
-```python
-working_age = adult & not_retired
-ada_or_grace = named_ada | name.eq(Name("Grace"))
-not_ada = ~named_ada
-
-rows = await session.query(person).where(working_age, not_ada).rows(limit=100)
-```
-
-Each `where(...)` argument is ANDed. `and_`, `or_`, and `not_` are available
-when operator syntax is inconvenient.
+Use `==`, `!=` and the ordering operators with compatible values. String fields
+also support `contains`, `starts_with`, `ends_with` and `like`. Use `present()`
+or `absent()` to test ownership. Combine conditions with `&`, `|` and `~`,
+parenthesizing comparisons. Multiple conditions passed to `where` must all match.
 
 ## Roles
 
-```python
-employment = session.exact(Employment)
-employee = employment.role(Employment.employee).connects(person)
-
-rows = await session.query(person, employment).where(employee).rows(limit=100)
-```
-
-The generated role token proves its relation owner, declaring role, and allowed
-player types.
-
-## Ordering and windows
+Constrain a relation's role to the player binding you want to select:
 
 ```python
-rows = await (
-    session.query(person)
-    .where(adult)
-    .rows(
-        limit=25,
-        offset=50,
-        order_by=(person.field(Person.person_id).asc(),),
-    )
-)
+from app_models import Employment, select
+
+jobs = Employment.where(Employment.employee == adults)
+rows = db.read(select(adults, jobs))
 ```
 
-Rows are bounded. Ordering uses generated bound fields and explicit missing-
-value policy where needed. `one`, `first`, `rows`, `page_by`, `count_by`, and
-`exists_by` share the same immutable query. Each terminal is awaited, on a
-direct or a proxy connection alike (see
-[Typed queries](typed-queries.md#start-a-session)).
+For one result per parent, including parents without matches, use
+`select(adults, collect(jobs))`. See [composing steps](models.md#composing-and-explaining-python-steps)
+for grouped reductions and explicit cross joins.
 
-## Raw compatibility builder
+## Raw TypeQL execution
 
-The package-root `Query`/`QueryBuilder` facade remains a raw TypeQL builder
-separate from generated immutable queries. Its model helpers accept exact
-installed generated classes:
+TypeBridge 3.0 supports only TypeDB 3.16 from `3.16.0-rc0` and refuses
+older servers at connect. This check also applies to raw queries.
+
+Never compare an attribute variable with itself in raw TypeQL, such as
+`$x == $x`. TypeBridge rejects attribute self-comparisons in typed plans.
+Raw text bypasses this check. Bind two independent attribute witnesses or
+remove the redundant comparison.
+The upstream report is
+[typedb/typedb#7725](https://github.com/typedb/typedb/issues/7725).
+
+Raw TypeQL also bypasses the plan builder's duration range check.
+Use equality or compare a derived numeric value.
+
+Raw, unchecked TypeQL: the escape hatch. The TypeQL text is sent
+to TypeDB as written, and TypeDB's output comes back as it
+answered, in this SDK's native data types. TypeBridge adds no
+validation, rewriting, hydration, hooks, limits or extra
+queries. It runs in read, write and schema transactions and
+accepts any TypeQL, schema-breaking changes included. The caller
+owns its correctness; TypeBridge makes no promise about its
+effects. On a proxy connection it posts to the server's opt-in
+`/v3/raw` endpoint, which is off by default.
+
+Every SDK has the same pair, spelled:
+
+| SDK | Open a raw context | Execute TypeQL |
+| --- | --- | --- |
+| Python generated direct connection | `raw_transaction` | `execute_query` |
+| TypeScript | `rawTransaction` | `executeQuery` |
+| Rust | `raw_transaction` | `execute_query` |
+| C | `type_bridge_database_raw_transaction` or `type_bridge_proxy_connection_raw_transaction` | `type_bridge_raw_transaction_execute_query` |
+
+Direct contexts support several statements in one provider transaction.
+In Python, use generated model steps for typed reads and writes over HTTP.
+
+The result is the complete HTTP query-answer dictionary; `answers` contains
+its rows or documents. Python integers preserve the provider's full precision.
+Use an explicit raw context on a direct database handle to group writes.
+This example discards both inserts:
 
 ```python
-from type_bridge import Query, QueryBuilder
-
-raw = QueryBuilder.match_entity(
-    Person,
-    "$person",
-    person_id=PersonId("ada"),
-).fetch("$person")
-
-manual = Query().match("$person isa person").fetch("$person")
+with direct.raw_transaction("write") as tx:
+    tx.execute_query('insert $p isa person, has person-id "raw-ada";')
+    tx.execute_query('insert $p isa person, has person-id "raw-grace";')
+    tx.rollback()
 ```
 
-It produces query text; it does not recreate schema authority or provide typed
-hydration. Prefer the generated query session for new application queries.
+Clean exit commits unless `commit_on_exit=False` or the caller already completed
+the context. An exception escaping the `with` block closes without committing.
+After a query error, TypeBridge checks whether the provider transaction remains
+open. If it does, catching the error allows further queries and a normal commit.
+If the provider closed it, earlier writes cannot commit: further queries raise
+`raw_transaction_failed` and a clean exit's commit raises it as `CommitRejected`.
+Open a new transaction in that case. Call `rollback()` or set
+`commit_on_exit=False` to discard pending writes.
+
+On a proxy connection a raw
+transaction holds one query, because `/v3/raw` runs each request as its own
+transaction. A second query raises `RawQueryError` with code
+`raw_transaction_single_query`; rollback after a proxy write raises
+`raw_transaction_already_committed`. A disabled host raises `raw_disabled`.
+Raw byte-limit errors expose optional `details` with snake_case keys. `scope` identifies `http_request` or `raw_reply`, `actual` counts observed bytes, `maximum` reports the byte budget, and `actual_is_lower_bound` indicates that collection stopped early.
+
+A provider refusal keeps TypeDB's text as `message`, verbatim; its `details`
+hold `status` and TypeDB's code as `provider_code`. A failed raw commit raises
+`CommitRejected` or `CommitOutcomeUnknown`; `CommitOutcomeUnknown` means
+durability must be checked. Raw errors carry no typed failure, so a raw commit that loses a race
+(`STC2`) raises `CommitRejected` with code `commit_definitely_aborted`, not
+`CommitConflict`; its `provider_code` detail is `STC2`. A proxy reports the
+same outcome for a commit TypeDB rejected. After a commit whose outcome is
+unknown, a later query or rollback raises `RawQueryError` with code
+`raw_transaction_closed`, not retry-safe, with detail `commit_outcome`
+`unknown`.

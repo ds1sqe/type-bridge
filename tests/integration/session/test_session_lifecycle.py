@@ -6,7 +6,7 @@ import pytest
 from typedb.driver import TransactionType
 
 from tests.utils.typeql import define_schema
-from type_bridge import Database
+from type_bridge import Database, TypeBridgeError
 
 
 def _install_session_schema(database: Database) -> None:
@@ -59,31 +59,36 @@ class TestDatabaseLifecycle:
     def test_connect_creates_rust_handle(self, clean_db):
         """connect() should create a Rust database handle."""
         # clean_db is already connected
-        assert getattr(clean_db, "_rust_backend_database", None) is not None
+        assert getattr(clean_db, "_native_database", None) is not None
 
     def test_close_destroys_rust_handle(self, test_database):
         """close() should terminate and clear the Rust database handle."""
-        from tests.integration.conftest import TEST_DB_ADDRESS
+        from tests.integration.conftest import TEST_DB_ADDRESS, TEST_DB_HTTP_PORT
 
-        db = Database(address=TEST_DB_ADDRESS, database=test_database)
+        db = Database(address=TEST_DB_ADDRESS, database=test_database, http_port=TEST_DB_HTTP_PORT)
         db.connect()
-        rust_database = getattr(db, "_rust_backend_database", None)
+        rust_database = getattr(db, "_native_database", None)
         assert rust_database is not None
         assert rust_database.is_connected() is True
         db.close()
         db.close()
-        assert getattr(db, "_rust_backend_database", None) is None
+        assert getattr(db, "_native_database", None) is None
         assert rust_database.is_connected() is False
-        with pytest.raises(RuntimeError, match="TypeDB driver connection is closed"):
+        # A closed handle refuses before reaching the server; Python sees the
+        # provider failure every connection error lowers to.
+        with pytest.raises(TypeBridgeError) as caught:
             rust_database.database_exists()
+        assert caught.value.code == "provider_operation_failed"
 
     def test_context_manager_connect_close(self, test_database):
         """Database as context manager should connect and close."""
-        from tests.integration.conftest import TEST_DB_ADDRESS
+        from tests.integration.conftest import TEST_DB_ADDRESS, TEST_DB_HTTP_PORT
 
-        with Database(address=TEST_DB_ADDRESS, database=test_database) as db:
-            assert getattr(db, "_rust_backend_database", None) is not None
-        assert getattr(db, "_rust_backend_database", None) is None
+        with Database(
+            address=TEST_DB_ADDRESS, database=test_database, http_port=TEST_DB_HTTP_PORT
+        ) as db:
+            assert getattr(db, "_native_database", None) is not None
+        assert getattr(db, "_native_database", None) is None
 
     def test_database_exists_true(self, clean_db, test_database):
         """database_exists() should return True for existing database."""
@@ -91,9 +96,11 @@ class TestDatabaseLifecycle:
 
     def test_database_exists_false(self):
         """database_exists() should return False for non-existing database."""
-        from tests.integration.conftest import TEST_DB_ADDRESS
+        from tests.integration.conftest import TEST_DB_ADDRESS, TEST_DB_HTTP_PORT
 
-        db = Database(address=TEST_DB_ADDRESS, database="nonexistent_db_xyz")
+        db = Database(
+            address=TEST_DB_ADDRESS, database="nonexistent_db_xyz", http_port=TEST_DB_HTTP_PORT
+        )
         db.connect()
         try:
             assert db.database_exists() is False
@@ -108,11 +115,11 @@ class TestDatabaseOperations:
 
     def test_create_database_when_not_exists(self):
         """create_database() should create a new database."""
-        from tests.integration.conftest import TEST_DB_ADDRESS
+        from tests.integration.conftest import TEST_DB_ADDRESS, TEST_DB_HTTP_PORT
 
         db_name = "test_create_new_db"
 
-        db = Database(address=TEST_DB_ADDRESS, database=db_name)
+        db = Database(address=TEST_DB_ADDRESS, database=db_name, http_port=TEST_DB_HTTP_PORT)
         db.connect()
         try:
             if db.database_exists():
@@ -134,11 +141,11 @@ class TestDatabaseOperations:
 
     def test_delete_database_when_exists(self):
         """delete_database() should delete an existing database."""
-        from tests.integration.conftest import TEST_DB_ADDRESS
+        from tests.integration.conftest import TEST_DB_ADDRESS, TEST_DB_HTTP_PORT
 
         db_name = "test_delete_db"
 
-        db = Database(address=TEST_DB_ADDRESS, database=db_name)
+        db = Database(address=TEST_DB_ADDRESS, database=db_name, http_port=TEST_DB_HTTP_PORT)
         db.connect()
         try:
             db.create_database()
@@ -150,11 +157,11 @@ class TestDatabaseOperations:
 
     def test_delete_database_idempotent(self):
         """delete_database() should be idempotent (not error on non-existing)."""
-        from tests.integration.conftest import TEST_DB_ADDRESS
+        from tests.integration.conftest import TEST_DB_ADDRESS, TEST_DB_HTTP_PORT
 
         db_name = "test_delete_nonexistent"
 
-        db = Database(address=TEST_DB_ADDRESS, database=db_name)
+        db = Database(address=TEST_DB_ADDRESS, database=db_name, http_port=TEST_DB_HTTP_PORT)
         db.connect()
         try:
             if db.database_exists():
@@ -175,28 +182,28 @@ class TestTransactionTypes:
         """Read transaction should allow queries."""
         _install_session_schema(clean_db)
 
-        with clean_db.transaction(TransactionType.READ) as tx:
+        with clean_db.raw_transaction("read") as tx:
             # Should be able to read (even if empty)
-            results = tx.execute("match $p isa session_test_person; fetch { $p.* };")
-            assert results == []
+            results = tx.execute_query("match $p isa session_test_person; fetch { $p.* };")
+            assert results["answers"] == []
 
     def test_write_transaction(self, clean_db):
         """Write transaction should allow inserts."""
         _install_session_schema(clean_db)
 
-        with clean_db.transaction(TransactionType.WRITE) as tx:
-            tx.execute('insert $p isa session_test_person, has SessionName "Alice";')
+        with clean_db.raw_transaction("write") as tx:
+            tx.execute_query('insert $p isa session_test_person, has SessionName "Alice";')
             # Commit happens automatically on exit
 
         # Verify insert persisted
-        with clean_db.transaction(TransactionType.READ) as tx:
-            results = tx.execute("match $p isa session_test_person; fetch { $p.* };")
-            assert len(results) == 1
+        with clean_db.raw_transaction("read") as tx:
+            results = tx.execute_query("match $p isa session_test_person; fetch { $p.* };")
+            assert len(results["answers"]) == 1
 
     def test_schema_transaction(self, clean_db):
         """Schema transaction should allow schema changes."""
-        with clean_db.transaction(TransactionType.SCHEMA) as tx:
-            tx.execute("define attribute lifecycle_test_attr, value string;")
+        with clean_db.raw_transaction("schema") as tx:
+            tx.execute_query("define attribute lifecycle_test_attr, value string;")
             # Commit happens automatically on exit
 
         # Verify schema change persisted
@@ -210,19 +217,19 @@ class TestTransactionOperations:
     """Tests for transaction operations."""
 
     def test_execute_returns_results(self, clean_db):
-        """execute() should return query results."""
+        """execute_query() should return the provider answer."""
         _install_session_schema(clean_db)
 
         # Insert test data
-        with clean_db.transaction(TransactionType.WRITE) as tx:
-            tx.execute('insert $p isa session_test_person, has SessionName "Bob";')
+        with clean_db.raw_transaction("write") as tx:
+            tx.execute_query('insert $p isa session_test_person, has SessionName "Bob";')
 
         # Execute read query
-        with clean_db.transaction(TransactionType.READ) as tx:
-            results = tx.execute("match $p isa session_test_person; fetch { $p.* };")
-            assert len(results) == 1
+        with clean_db.raw_transaction("read") as tx:
+            results = tx.execute_query("match $p isa session_test_person; fetch { $p.* };")
+            assert len(results["answers"]) == 1
             # Result should contain the person data
-            assert any("Bob" in str(r) for r in results)
+            assert any("Bob" in str(r) for r in results["answers"])
 
     def test_is_open_property(self, clean_db):
         """is_open should reflect transaction state."""
@@ -235,14 +242,14 @@ class TestTransactionOperations:
         """Explicit commit should persist changes."""
         _install_session_schema(clean_db)
 
-        with clean_db.transaction(TransactionType.WRITE) as tx:
-            tx.execute('insert $p isa session_test_person, has SessionName "Charlie";')
+        with clean_db.raw_transaction("write") as tx:
+            tx.execute_query('insert $p isa session_test_person, has SessionName "Charlie";')
             tx.commit()
 
         # Verify persisted
-        with clean_db.transaction(TransactionType.READ) as tx:
-            results = tx.execute("match $p isa session_test_person; fetch { $p.* };")
-            assert len(results) == 1
+        with clean_db.raw_transaction("read") as tx:
+            results = tx.execute_query("match $p isa session_test_person; fetch { $p.* };")
+            assert len(results["answers"]) == 1
 
 
 @pytest.mark.integration
@@ -257,7 +264,7 @@ class TestExecuteQuery:
         results = clean_db.execute_query(
             "match $p isa session_test_person; fetch { $p.* };", transaction_type="read"
         )
-        assert results == []
+        assert results["answers"] == []
 
     def test_execute_query_write_commits(self, clean_db):
         """execute_query with write type should commit changes."""
@@ -271,7 +278,7 @@ class TestExecuteQuery:
         results = clean_db.execute_query(
             "match $p isa session_test_person; fetch { $p.* };", transaction_type="read"
         )
-        assert len(results) == 1
+        assert len(results["answers"]) == 1
 
     def test_execute_query_schema_commits(self, clean_db):
         """execute_query with schema type should commit changes."""
@@ -301,3 +308,32 @@ class TestGetSchema:
         schema = clean_db.get_schema()
         assert "session_test_person" in schema
         assert "SessionName" in schema
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("path", ["native", "driver"])
+@pytest.mark.parametrize(("username", "password"), [("alice", ""), ("", ""), ("alice", None)])
+def test_partial_credentials_never_substitute_admin_live(
+    clean_db: Database,
+    path: str,
+    username: str,
+    password: str | None,
+) -> None:
+    assert clean_db.database_exists()
+    database = Database(
+        address=clean_db.address,
+        database=clean_db.database_name,
+        http_port=clean_db.http_port,
+        username=username,
+        password=password,
+    )
+    try:
+        with pytest.raises(ValueError, match="username and password"):
+            if path == "native":
+                database.connect()
+            else:
+                _ = database.driver
+        assert getattr(database, "_native_database", None) is None
+        assert database._driver is None
+    finally:
+        database.close()

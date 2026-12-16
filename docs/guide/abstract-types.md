@@ -30,6 +30,12 @@ relations:
     sub: participation
     relates:
       employee: {as: participant}
+
+plays:
+  party:
+    participation: [participant]
+  person:
+    employment: [employee]
 ```
 
 Generation emits type-safe tokens for abstract query roots and constructors only
@@ -38,17 +44,16 @@ for valid concrete model forms.
 ## Exact versus subtype queries
 
 ```python
-session = Person.query(db)
-only_people = session.exact(Person)
-all_parties = session.subtypes(Party)
+from app_models import Party, Person
 
-people = await session.query(only_people).rows(limit=100)
-parties = await session.query(all_parties).rows(limit=100)
+people = db.read(Person.exact())
+parties = db.read(Party.all())
 ```
 
-`exact` matches exactly the selected schema type. `subtypes` includes concrete
-descendants and hydrates each result as its exact generated class. The same
-distinction is available in generated Node and Rust queries.
+`Party.all()` includes concrete descendants and hydrates each as its generated
+class. Use `Person.exact()` for instances of just that concrete type.
+
+In TypeScript, `Party.all()` and `Party.where(...)` match concrete descendants.
 
 Inherited ownership and roles are resolved by the Rust schema engine before
 projection. Generated code does not recompute a hierarchy by inspecting target-

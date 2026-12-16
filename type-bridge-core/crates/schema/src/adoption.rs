@@ -3,7 +3,8 @@
 use std::collections::BTreeSet;
 
 use type_bridge_contract::capability::CapabilitySet;
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::schema::{
     DeclaredSchema, ManagedDeclaredIdentityFingerprint, ManagedFactSelection, ManagedSchemaState,
@@ -81,7 +82,7 @@ pub fn adopt_observed_schema(
     SemanticProfile::resolve(semantic_profile).map_err(no_source)?;
     if observed.semantic_profile() != semantic_profile {
         return Err(adoption_failure(
-            "adoption_semantic_profile_mismatch",
+            ErrorCode::ADOPTION_SEMANTIC_PROFILE_MISMATCH,
             "the adoption profile differs from the profile used to canonicalize observation",
         ));
     }
@@ -96,7 +97,7 @@ pub fn adopt_observed_schema(
     for id in &selected {
         let fact = observed.direct_schema().fact(id).ok_or_else(|| {
             adoption_failure(
-                "adoption_scope_fact_mismatch",
+                ErrorCode::ADOPTION_SCOPE_FACT_MISMATCH,
                 "the canonical managed selection references an absent direct fact",
             )
         })?;
@@ -106,7 +107,7 @@ pub fn adopt_observed_schema(
             .cloned()
             .ok_or_else(|| {
                 adoption_failure(
-                    "adoption_scope_source_mismatch",
+                    ErrorCode::ADOPTION_SCOPE_SOURCE_MISMATCH,
                     "the canonical managed selection references a fact without provenance",
                 )
             })?;
@@ -121,7 +122,7 @@ pub fn adopt_observed_schema(
     let rebuilt_ids: BTreeSet<_> = declared_schema.facts().map(|fact| fact.id()).collect();
     if rebuilt_ids != selected {
         return Err(adoption_failure(
-            "adoption_scope_selection_mismatch",
+            ErrorCode::ADOPTION_SCOPE_SELECTION_MISMATCH,
             "the rebuilt declaration is not exactly the canonical managed direct selection",
         ));
     }
@@ -130,7 +131,7 @@ pub fn adopt_observed_schema(
     if bound_scope.binding().id() != &scope_id || bound_scope.selection().iter().ne(selected.iter())
     {
         return Err(adoption_failure(
-            "adoption_exclusive_scope_mismatch",
+            ErrorCode::ADOPTION_EXCLUSIVE_SCOPE_MISMATCH,
             "the fixed exclusive scope does not exactly bind the requested direct selection",
         ));
     }
@@ -167,12 +168,8 @@ pub fn adopt_observed_schema(
     })
 }
 
-fn adoption_failure(code: &'static str, message: &'static str) -> SchemaDiagnostics {
-    no_source(Diagnostic::new(
-        DiagnosticCategory::InvalidContract,
-        DiagnosticCode::new(code).expect("static adoption diagnostic code is canonical"),
-        message,
-    ))
+fn adoption_failure(code: ErrorCode, message: &'static str) -> SchemaDiagnostics {
+    no_source(Diagnostic::new(code, message))
 }
 
 fn no_source(diagnostic: Diagnostic) -> SchemaDiagnostics {

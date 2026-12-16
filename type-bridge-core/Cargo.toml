@@ -12,19 +12,14 @@ members = [
     "crates/cli",
     "crates/c",
     "crates/core",
-    "crates/migration",
     "crates/python",
     "crates/server",
     "crates/typedb-runtime",
     "crates/orm",
-    "crates/orm-derive",
     "crates/node",
     "crates/rust",
-    "crates/toml-transpiler",
     "crates/perf",
     "crates/perf-stages",
-    "vendor/typedb-protocol-b8",
-    "vendor/typedb-driver-b8",
 ]
 exclude = [
     "vendor/typedb-protocol-b9",
@@ -38,7 +33,7 @@ repository = "https://github.com/ds1sqe/type-bridge"
 authors = ["ds1sqe"]
 
 [workspace.dependencies]
-typeql = "=3.14.0"
+typeql = "=3.16.0-rc0"
 
 [workspace.lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(coverage_nightly)', 'cfg(coverage)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(coverage_nightly)', 'cfg(coverage)', 'cfg(type_bridge_test_plan_capture)'] }

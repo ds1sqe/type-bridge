@@ -1,21 +1,23 @@
 """Python half of ``tests/contracts/diagnostic-json.json``.
 
-A native exception carries one attribute per key of the core's diagnostic
-JSON form, so the attributes rebuild that JSON exactly as Node's native
-error message and the C diagnostics JSON give it. The one marshalling step:
-``count``, ``byte_count``, and ``signed`` detail values are Python ``int``
-on the exception and decimal strings in the JSON form.
+A ``TypeBridgeError`` carries one attribute per key of the core's error
+form, so the attributes rebuild that form (each case's ``error``) exactly as
+Node's native error message gives it. Two marshalling steps: integer detail
+values (``count``, ``byte_count``, ``signed``, ``long``) are Python ``int``
+on the exception and decimal strings in the JSON form, and ``failure`` is a
+``Failure`` instance.
 """
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
 from type_bridge_core import (
-    MatchRequestError,
+    JsonValue,
     MatchSessionHandle,
-    QueryV2Authority,
-    QueryV2Error,
+    PlanAuthority,
+    TypeBridgeError,
     canonical_enum_spelling,
 )
 
@@ -24,29 +26,18 @@ from tests.unit.typed_query.test_diagnostic_golden import _registry
 GOLDEN = json.loads(
     (Path(__file__).parents[3] / "tests" / "contracts" / "diagnostic-json.json").read_text()
 )
-SDK_KEYS = (
-    "version",
-    "category",
-    "sdk_category",
-    "query_category",
-    "code",
-    "message",
-    "path",
-    "details",
-)
-CONTRACT_KEYS = ("category", "code", "message", "path", "details")
+ERROR_KEYS = ("category", "code", "message", "path", "details", "failure", "retry_safe")
+INTEGER_DETAIL_KINDS = frozenset({"count", "byte_count", "signed", "long"})
 
 
 def _expected(case_id: str) -> dict[str, object]:
-    return next(case["diagnostic"] for case in GOLDEN["cases"] if case["id"] == case_id)
+    case = next(case for case in GOLDEN["cases"] if case["id"] == case_id)
+    return {key: case["error"][key] for key in ERROR_KEYS}
 
 
-INTEGER_DETAIL_KINDS = frozenset({"count", "byte_count", "signed"})
-
-
-def _json_details(details: dict[str, dict[str, object]]) -> dict[str, dict[str, object]]:
+def _json_details(details: Mapping[str, Mapping[str, JsonValue]]) -> dict[str, object]:
     """Rebuild the JSON form of exception ``details``: integers become decimal strings."""
-    form = {}
+    form: dict[str, object] = {}
     for name, detail in details.items():
         if detail["kind"] in INTEGER_DETAIL_KINDS:
             assert type(detail["value"]) is int, (name, detail)
@@ -55,29 +46,29 @@ def _json_details(details: dict[str, dict[str, object]]) -> dict[str, dict[str, 
     return form
 
 
-def _form(error: BaseException, keys: tuple[str, ...]) -> dict[str, object]:
-    form = {key: getattr(error, key) for key in keys}
-    if isinstance(error, MatchRequestError):
-        form["details"] = _json_details(form["details"])
+def _form(error: TypeBridgeError) -> dict[str, object]:
+    form: dict[str, object] = {key: getattr(error, key) for key in ERROR_KEYS}
+    form["details"] = _json_details(error.details)
+    form["failure"] = None if error.failure is None else error.failure._asdict()
     return form
 
 
-def test_group_key_cap_is_the_golden_sdk_json() -> None:
+def test_group_key_cap_is_the_golden_error_form() -> None:
     session = MatchSessionHandle(_registry())
     person = session.exact("person")
     query = session.query(session.positional([person.one()]))
-    with pytest.raises(MatchRequestError) as raised:
+    with pytest.raises(TypeBridgeError) as raised:
         query.check_group_fields([person.field("name")] * 17)
-    assert _form(raised.value, SDK_KEYS) == _expected("group_keys.seventeen")
+    assert _form(raised.value) == _expected("group_keys.seventeen")
 
 
-def test_unknown_enum_value_is_the_golden_sdk_json() -> None:
-    with pytest.raises(MatchRequestError) as raised:
+def test_unknown_enum_value_is_the_golden_error_form() -> None:
+    with pytest.raises(TypeBridgeError) as raised:
         canonical_enum_spelling("sort_direction", "sideways")
-    assert _form(raised.value, SDK_KEYS) == _expected("unknown_enum_value.sort_direction")
+    assert _form(raised.value) == _expected("unknown_enum_value.sort_direction")
 
 
-def test_malformed_schema_authority_is_the_golden_contract_json() -> None:
-    with pytest.raises(QueryV2Error) as raised:
-        QueryV2Authority(b"{", "scope", "profile")
-    assert _form(raised.value, CONTRACT_KEYS) == _expected("contract.malformed_canonical_json")
+def test_malformed_schema_authority_is_the_golden_error_form() -> None:
+    with pytest.raises(TypeBridgeError) as raised:
+        PlanAuthority(b"{", "scope", "profile")
+    assert _form(raised.value) == _expected("contract.malformed_canonical_json")

@@ -3,8 +3,9 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use tracing::Instrument as _;
+use type_bridge_contract::error_code::ErrorCode;
 
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::migration::MigrationId;
 use type_bridge_schema::{ManagedDeltaContext, SafetyClass, VerifiedSchemaAuthority};
 use type_bridge_schema_migration::{
@@ -15,7 +16,6 @@ use type_bridge_schema_migration::{
     require_authorized_rollback_plan,
 };
 
-use crate::diagnostic::stable;
 use crate::runtime::TypeBridgeDatabase;
 
 /// Bound administration owner retaining the exact managed database and scope.
@@ -160,9 +160,8 @@ impl DatabaseDeletionPlanState {
     ) -> Result<type_bridge_schema_migration_typedb::ManagedDatabasePairDeleteOutcome, Diagnostic>
     {
         let plan = self.plan.take().ok_or_else(|| {
-            stable(
-                DiagnosticCategory::InvalidContract,
-                "c_database_deletion_plan_closed",
+            Diagnostic::new(
+                ErrorCode::C_DATABASE_DELETION_PLAN_CLOSED,
                 "The database deletion plan is already closed or consumed",
             )
         })?;
@@ -183,9 +182,8 @@ impl DatabaseDeletionPlanState {
     ) -> Result<type_bridge_schema_migration_typedb::ManagedDatabasePairDeleteOutcome, Diagnostic>
     {
         let plan = self.plan.take().ok_or_else(|| {
-            stable(
-                DiagnosticCategory::InvalidContract,
-                "c_database_deletion_plan_closed",
+            Diagnostic::new(
+                ErrorCode::C_DATABASE_DELETION_PLAN_CLOSED,
                 "The database deletion plan is already closed or consumed",
             )
         })?;
@@ -204,6 +202,7 @@ impl DatabaseDeletionPlanState {
 pub(crate) struct MigrationCatalogState {
     catalog: MigrationCatalog,
     fingerprint_json: Vec<u8>,
+    pub(crate) user_steps: std::sync::Mutex<crate::migration_user_steps::UserSteps>,
 }
 
 impl MigrationCatalogState {
@@ -222,6 +221,7 @@ impl MigrationCatalogState {
         Arc::new(Self {
             catalog,
             fingerprint_json,
+            user_steps: Default::default(),
         })
     }
 
@@ -238,15 +238,15 @@ impl MigrationCatalogState {
         );
         let catalog = MigrationCatalog::open(history_bundle, &context)?;
         let fingerprint_json = serde_json::to_vec(catalog.fingerprint()).map_err(|_| {
-            stable(
-                DiagnosticCategory::Integrity,
-                "c_migration_catalog_fingerprint_encoding_failed",
+            Diagnostic::new(
+                ErrorCode::C_MIGRATION_CATALOG_FINGERPRINT_ENCODING_FAILED,
                 "The verified migration catalog fingerprint could not be encoded",
             )
         })?;
         Ok(Arc::new(Self {
             catalog,
             fingerprint_json,
+            user_steps: Default::default(),
         }))
     }
 
@@ -295,6 +295,11 @@ impl MigrationCatalogState {
             .map(|plan| {
                 Arc::new(MigrationPlanState {
                     catalog: Arc::clone(self),
+                    user_steps: self
+                        .user_steps
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .clone(),
                     plan: MigrationPlanKind::Apply(plan),
                 })
             })
@@ -312,6 +317,11 @@ impl MigrationCatalogState {
             .map(|plan| {
                 Arc::new(MigrationPlanState {
                     catalog: Arc::clone(self),
+                    user_steps: self
+                        .user_steps
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .clone(),
                     plan: MigrationPlanKind::Rollback(plan),
                 })
             })
@@ -468,6 +478,7 @@ enum MigrationPlanKind {
 pub(crate) struct MigrationPlanState {
     catalog: Arc<MigrationCatalogState>,
     plan: MigrationPlanKind,
+    user_steps: crate::migration_user_steps::UserSteps,
 }
 
 impl MigrationPlanState {
@@ -518,29 +529,18 @@ impl MigrationPlanState {
         approvals: &MigrationApprovalSetState,
     ) -> Result<Arc<Self>, Diagnostic> {
         if !Arc::ptr_eq(self, &approvals.preview) {
-            return Err(stable(
-                DiagnosticCategory::InvalidContract,
-                "c_migration_approval_plan_mismatch",
+            return Err(Diagnostic::new(
+                ErrorCode::C_MIGRATION_APPROVAL_PLAN_MISMATCH,
                 "Migration approvals belong to a different preview owner",
             ));
         }
         let policy = MigrationSafetyPolicy::default_policy();
+        let catalog = &self.catalog.catalog;
         let plan = match &self.plan {
-            MigrationPlanKind::Apply(plan) => self
-                .catalog
-                .catalog
-                .authorize_apply(
-                    &plan.applied_migrations().iter().cloned().collect(),
-                    &MigrationApplyTarget::Explicit(
-                        plan.target_frontier().iter().cloned().collect(),
-                    ),
-                    &policy,
-                    &approvals.approvals,
-                )
+            MigrationPlanKind::Apply(plan) => catalog
+                .authorize_apply_preview(plan, &policy, &approvals.approvals)
                 .map(MigrationPlanKind::Apply),
-            MigrationPlanKind::Rollback(plan) => self
-                .catalog
-                .catalog
+            MigrationPlanKind::Rollback(plan) => catalog
                 .authorize_rollback(
                     &plan.applied_basis(),
                     &plan
@@ -556,6 +556,7 @@ impl MigrationPlanState {
         .map_err(plan_diagnostic)?;
         Ok(Arc::new(Self {
             catalog: Arc::clone(&self.catalog),
+            user_steps: self.user_steps.clone(),
             plan,
         }))
     }
@@ -572,15 +573,17 @@ impl MigrationPlanState {
         self.require_execution_authorized()?;
         let holder = LeaseHolderId::new(holder)?;
         let managed_database = database.orm_database_arc();
+        let user_steps = self.user_steps.bind(database)?;
         match &self.plan {
             MigrationPlanKind::Apply(plan) => database
                 .block_on(
-                    type_bridge_schema_migration_typedb::execute_catalog_apply_plan_controlled(
+                    type_bridge_schema_migration_typedb::execute_catalog_apply_plan_controlled_with_user_steps(
                         managed_database,
                         &self.catalog.catalog,
                         &holder,
                         plan,
                         control,
+                        &user_steps.steps,
                     )
                     .instrument(entry.clone()),
                 )
@@ -588,12 +591,13 @@ impl MigrationPlanState {
                 .map(|report| MigrationPlanExecutionState { report }),
             MigrationPlanKind::Rollback(plan) => database
                 .block_on(
-                    type_bridge_schema_migration_typedb::execute_catalog_rollback_plan_controlled(
+                    type_bridge_schema_migration_typedb::execute_catalog_rollback_plan_controlled_with_user_steps(
                         managed_database,
                         &self.catalog.catalog,
                         &holder,
                         plan,
                         control,
+                        &user_steps.steps,
                     )
                     .instrument(entry.clone()),
                 )
@@ -633,9 +637,8 @@ impl MigrationApprovalBuilderState {
     /// Add one exact preview entry whose safety requires explicit approval.
     pub(crate) fn approve(&mut self, index: usize) -> Result<(), Diagnostic> {
         let entry = self.preview.entry(index).ok_or_else(|| {
-            stable(
-                DiagnosticCategory::InvalidContract,
-                "c_migration_approval_index_invalid",
+            Diagnostic::new(
+                ErrorCode::C_MIGRATION_APPROVAL_INDEX_INVALID,
                 "Migration approval index is outside the preview",
             )
         })?;
@@ -644,14 +647,12 @@ impl MigrationApprovalBuilderState {
                 self.selected.insert(index);
                 Ok(())
             }
-            SafetyPolicyDecision::Allow => Err(stable(
-                DiagnosticCategory::InvalidContract,
-                "c_migration_approval_not_required",
+            SafetyPolicyDecision::Allow => Err(Diagnostic::new(
+                ErrorCode::C_MIGRATION_APPROVAL_NOT_REQUIRED,
                 "Migration preview entry does not require explicit approval",
             )),
-            SafetyPolicyDecision::Reject => Err(stable(
-                DiagnosticCategory::InvalidContract,
-                "c_migration_approval_policy_rejected",
+            SafetyPolicyDecision::Reject => Err(Diagnostic::new(
+                ErrorCode::C_MIGRATION_APPROVAL_POLICY_REJECTED,
                 "Migration preview entry cannot be admitted by approval",
             )),
         }
@@ -751,9 +752,8 @@ fn identity_set(
 }
 
 fn identity_encoding_failed() -> Diagnostic {
-    stable(
-        DiagnosticCategory::Integrity,
-        "c_migration_identity_encoding_invalid",
+    Diagnostic::new(
+        ErrorCode::C_MIGRATION_IDENTITY_ENCODING_INVALID,
         "A retained migration identity is not valid UTF-8",
     )
 }
@@ -761,16 +761,13 @@ fn identity_encoding_failed() -> Diagnostic {
 fn plan_diagnostic(error: MigrationApplyPlanError) -> Diagnostic {
     match error {
         MigrationApplyPlanError::Contract(diagnostic) => diagnostic,
-        MigrationApplyPlanError::Schema(_) => stable(
-            DiagnosticCategory::Integrity,
-            "c_migration_preview_schema_replay_failed",
+        MigrationApplyPlanError::Schema(_) => Diagnostic::new(
+            ErrorCode::C_MIGRATION_PREVIEW_SCHEMA_REPLAY_FAILED,
             "Migration preview schema replay failed",
         ),
-        MigrationApplyPlanError::Lowering(diagnostic) => Diagnostic::new(
-            DiagnosticCategory::InvalidContract,
-            DiagnosticCode::new(diagnostic.code()).expect("lowering diagnostic code is canonical"),
-            "Migration preview lowering was rejected",
-        ),
+        MigrationApplyPlanError::Lowering(diagnostic) => {
+            Diagnostic::new(diagnostic.code(), "Migration preview lowering was rejected")
+        }
     }
 }
 
@@ -959,6 +956,7 @@ mod tests {
         let owner = std::sync::Arc::new(MigrationCatalogState {
             catalog,
             fingerprint_json,
+            user_steps: Default::default(),
         });
 
         assert_eq!(owner.len(), 0);
@@ -1037,5 +1035,20 @@ mod tests {
         let executable = preview.authorize(&approvals).unwrap();
         assert!(executable.execution_authorized());
         assert_eq!(executable.len(), 1);
+        let held = graph.heads().iter().cloned().collect();
+        let applied = graph.manifest(&graph.heads()[0]).unwrap();
+        let report = type_bridge_schema_migration::verify_migration_state(
+            &graph,
+            &held,
+            &source,
+            Some(&target),
+            Some(applied.target_state()),
+            &context,
+        )
+        .unwrap();
+        assert!(report.is_clean());
+        let rollback = catalog.catalog.preview_rollback(&held, &held).unwrap();
+        assert!(rollback.remaining_applied().is_empty());
+        assert_eq!(rollback.target_state(), applied.source_state());
     }
 }

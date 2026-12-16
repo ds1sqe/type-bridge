@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # Local source-tree CI checks. Release-artifact acceptance is workflow-only:
 # this script neither builds/installs Python wheels nor claims publication parity.
-# Run from repo root: ./scripts/check.sh [rust|python|node|c|projected-parity|projected-live|all]
+# Run from repo root. Use all or an SDK scope for sequential checks.
+# For parallel execution, run stable-docs, msrv-docs, rust-tests and remaining-source
+# with separate Cargo targets and writable worktrees.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
+source scripts/ci/test_build_target.sh
 
 # PyO3 0.29 supports the declared CPython matrix and abi3-py312 directly.
 # Do not opt unverified future Python versions into source builds by default.
@@ -34,8 +37,29 @@ run_step() {
 }
 
 # ── Rust checks (matching ci.yml rust-check job) ────────────────────────────
+run_stable_docs() {
+    run_step "first-party public Cargo docs" \
+        python scripts/ci/validate_cargo_rustdoc.py
+}
+
+run_msrv_docs() {
+    run_step "first-party public Cargo docs on MSRV 1.88" \
+        python scripts/ci/validate_cargo_rustdoc.py --toolchain 1.88.0
+}
+
+run_rust_tests() {
+    run_step "cargo test --all-targets" \
+        cargo test --manifest-path type-bridge-core/Cargo.toml --all-targets --no-fail-fast
+}
+
 run_rust() {
     printf "${BOLD}━━━ Rust ━━━${RESET}\n\n"
+
+    run_step "Rust workspace formatting" \
+        cargo "+${RUST_STABLE_TOOLCHAIN:-1.94.1}" fmt --manifest-path type-bridge-core/Cargo.toml --all -- --check
+
+    run_step "Standalone rule-wire formatting" \
+        cargo "+${RUST_STABLE_TOOLCHAIN:-1.94.1}" fmt --manifest-path type-bridge-core/crates/core/tests/fixtures/rule-wire-standalone/Cargo.toml -- --check
 
     run_step "internal eager dependency boundary" python3 scripts/ci/check_internal_eager.py
     run_step "TypeQL text construction boundary" \
@@ -47,24 +71,24 @@ run_rust() {
     run_step "cargo audit (all maintained lockfiles)" \
         bash scripts/ci/check_dependency_security.sh
 
+    run_step "frozen Rust consumer locks" \
+        python scripts/ci/refresh_rust_consumer_locks.py --check
+
     run_step "cargo check --all-targets" \
         cargo check --manifest-path type-bridge-core/Cargo.toml --all-targets
 
-    run_step "first-party public Cargo docs" \
-        python scripts/ci/validate_cargo_rustdoc.py
-
-    run_step "first-party public Cargo docs on MSRV 1.88" \
-        python scripts/ci/validate_cargo_rustdoc.py --toolchain 1.88.0
-
-    run_step "cargo test --all-targets" \
-        cargo test --manifest-path type-bridge-core/Cargo.toml --all-targets --no-fail-fast
+    if [[ "${1:-all}" == all ]]; then
+        run_stable_docs
+        run_msrv_docs
+        run_rust_tests
+    fi
 
     run_step "contract alternate serde_json backend conformance" \
         cargo test --manifest-path type-bridge-core/Cargo.toml \
         -p type-bridge-contract --features serde-backend-conformance
 
     run_step "released validation-rule wire without feature unification" \
-        env CARGO_TARGET_DIR=type-bridge-core/target/rule-wire-standalone \
+        env CARGO_TARGET_DIR="$(test_build_target rule-wire-standalone)" \
         cargo test --locked \
         --manifest-path type-bridge-core/crates/core/tests/fixtures/rule-wire-standalone/Cargo.toml
 
@@ -72,11 +96,21 @@ run_rust() {
         cargo test --manifest-path type-bridge-core/Cargo.toml \
         -p type-bridge-schema-codegen --test rust_acceptance
 
+    # The live Rust consumer otherwise compiles only in TypeDB-backed runs.
+    run_step "generated Rust live consumer check without TypeDB" \
+        env TYPE_BRIDGE_RUST_PROJECTION_PREFLIGHT_ONLY=1 \
+        ACCEPTANCE_TARGET_DIR="$(test_build_target rust-projection-live-preflight)" \
+        cargo test --locked --manifest-path type-bridge-core/Cargo.toml \
+        -p type-bridge-schema-codegen --test rust_projection_live \
+        generated_rust_projection_round_trips_exact_live_models -- --exact --ignored
+
+    # Cargo 1.88 can keep the mutate lock when its cleanup probe finds the download lock busy.
+    # --frozen skips the probe so nested Cargo can read the cache (fixed in rust-lang/cargo#15698).
     run_step "generated Rust projection acceptance on MSRV 1.88" \
-        cargo +1.88.0 test --locked \
+        cargo +1.88.0 test --frozen \
         --manifest-path type-bridge-core/Cargo.toml \
-        -p type-bridge-schema-codegen --test rust_acceptance \
-        generated_rust_crate_compiles_rejects_invalid_types_and_runs -- --exact
+        -p type-bridge-schema-codegen --test rust_acceptance -- --exact \
+        generated_step_layer_types_plans_and_refuses_misuse
 
     run_step "cargo clippy --all-targets -- -D warnings" \
         cargo clippy --manifest-path type-bridge-core/Cargo.toml --all-targets -- -D warnings
@@ -85,6 +119,10 @@ run_rust() {
 # ── Python checks (matching ci.yml lint + typecheck + test-unit jobs) ────────
 run_python() {
     printf "${BOLD}━━━ Python ━━━${RESET}\n\n"
+
+    run_step "3.0 upgrade guide coverage" python scripts/ci/check_upgrade_guide.py
+
+    run_step "public Python Any inventory" uv run python scripts/ci/check_public_any.py
 
     run_step "ruff check ." \
         uv run ruff check .
@@ -97,9 +135,6 @@ run_python() {
 
     run_step "pyright tests/" \
         uv run pyright tests/
-
-    run_step "query-v2 authoring negative Pyright contract" \
-        uv run python tests/unit/typed_query/check_query_negative.py
 
     run_step "schema-codegen Python projection acceptance" \
         uv run python type-bridge-core/crates/schema-codegen/tests/acceptance/check.py
@@ -137,9 +172,9 @@ run_node() {
     popd >/dev/null
 }
 
-# ── C foundation checks (matching ci.yml rust-check C steps) ──────────────
+# ── C SDK and runtime checks (matching ci.yml rust-check C steps) ─────────
 run_c() {
-    printf "${BOLD}━━━ C foundation (internal) ━━━${RESET}\n\n"
+    printf "${BOLD}━━━ C SDK and runtime ━━━${RESET}\n\n"
 
     run_step "C distribution contract" \
         python scripts/ci/validate_c_distribution_contract.py
@@ -193,19 +228,16 @@ run_c() {
         cargo test --locked --manifest-path type-bridge-core/Cargo.toml \
         -p type-bridge-c --lib --test execution_abi
 
-    run_step "C typed-query, diagnostic, function, remote ABI, and parity corpus" \
+    run_step "C diagnostic ABI and typed-query corpus" \
         cargo test --locked --manifest-path type-bridge-core/Cargo.toml \
         -p type-bridge-c \
-        --test query_abi \
         --test query_diagnostic_abi \
-        --test query_function_abi \
-        --test query_remote_abi \
         --test typed_query_corpus
 
-    run_step "build the isolated C ABI shared library" \
+    run_step "build the isolated C ABI shared library as shipped" \
         env CARGO_TARGET_DIR="$c_shared_target" \
         cargo build --locked --manifest-path type-bridge-core/Cargo.toml \
-        -p type-bridge-c --lib
+        -p type-bridge-c --lib --no-default-features
 
     run_step "C ABI header, exports, and package" \
         env TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER=1 \
@@ -213,17 +245,17 @@ run_c() {
         cargo test --locked --manifest-path type-bridge-core/Cargo.toml \
         -p type-bridge-c --test abi
 
-    run_step "C provider-free Projected parity producer" \
-        env TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER=1 \
-        TYPE_BRIDGE_C_SHARED_LIBRARY="$c_shared_library" \
-        cargo test --locked --manifest-path type-bridge-core/Cargo.toml \
-        -p type-bridge-c --test projected_parity
-
     run_step "C schema-package ABI and standalone consumer" \
         env TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER=1 \
         TYPE_BRIDGE_C_SHARED_LIBRARY="$c_shared_library" \
         cargo test --locked --manifest-path type-bridge-core/Cargo.toml \
-        -p type-bridge-c --test schema_package_abi
+        -p type-bridge-c --no-default-features --test schema_package_abi
+
+    run_step "C provider-free Projected parity producer" \
+        env TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER=1 \
+        TYPE_BRIDGE_C_SHARED_LIBRARY="$c_shared_library" \
+        cargo test --locked --manifest-path type-bridge-core/Cargo.toml \
+        -p type-bridge-c --no-default-features --test projected_parity
 
     run_step "C foundation on MSRV 1.88" \
         cargo +1.88.0 check --locked --manifest-path type-bridge-core/Cargo.toml \
@@ -246,26 +278,40 @@ run_projected_parity() {
 }
 
 run_projected_live() {
-    printf "${BOLD}━━━ Exact-TypeDB-3.12.3 Projected live parity ━━━${RESET}\n\n"
-    run_step "four-binding exact-TypeDB-3.12.3 Projected live fan-in" \
+    printf "${BOLD}━━━ Exact-TypeDB-3.16 Projected live parity ━━━${RESET}\n\n"
+    run_step "four-binding exact-TypeDB-3.16 Projected live fan-in" \
         uv run python scripts/ci/run_generated_live.py projected
 }
 
 # ── Dispatch ─────────────────────────────────────────────────────────────────
-target="${1:-all}"
-case "$target" in
-    rust)   run_rust   ;;
-    python) run_python ;;
-    node)   run_node   ;;
-    c)      run_c      ;;
-    projected-parity) run_projected_parity ;;
-    projected-live) run_projected_live ;;
-    all)    run_rust; run_python; run_node; run_c; run_projected_parity; run_generated_examples ;;
-    *)
-        echo "Usage: $0 [rust|python|node|c|projected-parity|projected-live|all]"
-        exit 1
-        ;;
-esac
+run_scope() {
+    local target="$1" rust_scope=all
+    if [[ "$target" == remaining-source ]]; then
+        rust_scope=remaining-source
+        target=all
+    fi
+    case "$target" in
+        stable-docs) run_stable_docs ;;
+        msrv-docs) run_msrv_docs ;;
+        rust-tests) run_rust_tests ;;
+        rust)   run_rust   ;;
+        python) run_python ;;
+        node)   run_node   ;;
+        c)      run_c      ;;
+        projected-parity) run_projected_parity ;;
+        projected-live) run_projected_live ;;
+        all)    run_rust "$rust_scope"; run_python; run_node; run_c; run_projected_parity; run_generated_examples ;;
+        *)
+            echo "Usage: $0 [rust|python|node|c|projected-parity|projected-live|all|stable-docs|msrv-docs|rust-tests|remaining-source]"
+            return 1
+            ;;
+    esac
+}
+
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
+    return
+fi
+run_scope "${1:-all}"
 
 # ── Summary ──────────────────────────────────────────────────────────────────
 printf "${BOLD}━━━ Summary ━━━${RESET}\n"

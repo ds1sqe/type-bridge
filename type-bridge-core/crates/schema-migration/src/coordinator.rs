@@ -1,5 +1,10 @@
 //! Provider-neutral fenced execution of verified migration apply plans.
 
+mod data;
+use crate::{DataStepDirection, VerifiedSchemaMigrationManifest};
+use type_bridge_contract::error_code::ErrorCode;
+use type_bridge_contract::migration_data::DataStep;
+
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::pin::Pin;
@@ -8,7 +13,7 @@ use std::time::Instant;
 use futures_timer::Delay;
 use futures_util::future::{Either, select};
 use type_bridge_contract::capability::CapabilitySet;
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::migration::MigrationId;
 use type_bridge_contract::migration_backfill::AttributeBackfillPlan;
 use type_bridge_contract::schema::ManagedSchemaState;
@@ -56,9 +61,8 @@ where
         None => match select(operation, cancellation).await {
             Either::Left((result, _)) => result,
             Either::Right(((), _)) => control.check().and_then(|()| {
-                Err(failure(
-                    DiagnosticCategory::Cancelled,
-                    "migration_execution_cancelled",
+                Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_EXECUTION_CANCELLED,
                     "migration execution was cancelled while awaiting a safe provider operation",
                 ))
             }),
@@ -71,17 +75,9 @@ where
             match select(operation, interruption).await {
                 Either::Left((result, _)) => result,
                 Either::Right((Either::Left(((), _)), _)) => control.check().and_then(|()| {
-                    Err(failure(
-                        DiagnosticCategory::Cancelled,
-                        "migration_execution_cancelled",
-                        "migration execution was cancelled while awaiting a safe provider operation",
-                    ))
+                    Err(Diagnostic::new(ErrorCode::MIGRATION_EXECUTION_CANCELLED, "migration execution was cancelled while awaiting a safe provider operation"))
                 }),
-                Either::Right((Either::Right(((), _)), _)) => Err(failure(
-                    DiagnosticCategory::ResourceLimit,
-                    "migration_execution_deadline_exceeded",
-                    "migration execution reached its absolute deadline while awaiting a safe provider operation",
-                )),
+                Either::Right((Either::Right(((), _)), _)) => Err(Diagnostic::new(ErrorCode::MIGRATION_EXECUTION_DEADLINE_EXCEEDED, "migration execution reached its absolute deadline while awaiting a safe provider operation")),
             }
         }
     }
@@ -148,6 +144,52 @@ pub trait PreparedMigrationGroup: Send {
 
 /// Provider seam for exact managed-state observation and group transactions.
 pub trait MigrationExecutionProvider: Send + Sync {
+    /// Validate all callback registrations and programs before any write lease.
+    fn validate_data_step(
+        &self,
+        _step: &DataStep,
+        _direction: DataStepDirection,
+    ) -> Result<(), Diagnostic> {
+        Err(Diagnostic::new(
+            ErrorCode::MIGRATION_DATA_PROVIDER_REQUIRED,
+            "provider does not support atomic data steps",
+        ))
+    }
+    /// Observe whether the marker proves this direction is complete.
+    fn observe_data_step<'a>(
+        &'a self,
+        _lease: &'a MigrationLease,
+        _manifest: &'a VerifiedSchemaMigrationManifest,
+        _step: &'a DataStep,
+        _direction: DataStepDirection,
+    ) -> ExecutionFuture<'a, bool> {
+        Box::pin(async {
+            Err(Diagnostic::new(
+                ErrorCode::MIGRATION_DATA_PROVIDER_REQUIRED,
+                "provider does not support atomic data markers",
+            ))
+        })
+    }
+    /// Execute one program and its marker change in the same fenced transaction.
+    fn execute_data_step<'a>(
+        &'a self,
+        _lease: &'a MigrationLease,
+        _manifest: &'a VerifiedSchemaMigrationManifest,
+        _step: &'a DataStep,
+        _direction: DataStepDirection,
+        _control: &'a MigrationExecutionControl,
+    ) -> GroupCommitFuture<'a> {
+        Box::pin(async {
+            Err(GroupCommitFailure::new(
+                GroupCommitCertainty::DefinitelyAborted,
+                Diagnostic::new(
+                    ErrorCode::MIGRATION_DATA_PROVIDER_REQUIRED,
+                    "provider does not support atomic data steps",
+                ),
+            ))
+        })
+    }
+
     /// Return the exact capabilities negotiated by this execution provider.
     fn available_capabilities(&self) -> &CapabilitySet;
 
@@ -185,9 +227,8 @@ pub trait MigrationExecutionProvider: Send + Sync {
     ) -> ExecutionFuture<'a, BackfillRecoveryObservation> {
         let _ = (lease, plan, direction);
         Box::pin(async {
-            Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_execution_backfill_provider_required",
+            Err(Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_BACKFILL_PROVIDER_REQUIRED,
                 "backfill execution requires the closed provider backfill transaction seam",
             ))
         })
@@ -210,9 +251,8 @@ pub trait MigrationExecutionProvider: Send + Sync {
         Box::pin(async {
             Err(GroupCommitFailure::new(
                 GroupCommitCertainty::DefinitelyAborted,
-                failure(
-                    DiagnosticCategory::InvalidContract,
-                    "migration_execution_backfill_provider_required",
+                Diagnostic::new(
+                    ErrorCode::MIGRATION_EXECUTION_BACKFILL_PROVIDER_REQUIRED,
                     "backfill execution requires the closed provider backfill transaction seam",
                 ),
             ))
@@ -559,16 +599,14 @@ where
     plan.required_capabilities()
         .ensure_supported_by(provider.available_capabilities())?;
     let source = plan.source_state().ok_or_else(|| {
-        failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_execution_empty_plan",
+        Diagnostic::new(
+            ErrorCode::MIGRATION_EXECUTION_EMPTY_PLAN,
             "an executable migration plan requires a source state",
         )
     })?;
     if plan.migrations().is_empty() {
-        return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_execution_empty_plan",
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_EXECUTION_EMPTY_PLAN,
             "an executable migration plan requires at least one manifest",
         ));
     }
@@ -578,17 +616,27 @@ where
             .iter()
             .any(|migration| !migration.backfill_step_indices().is_empty())
     {
-        return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_execution_backfill_provider_required",
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_EXECUTION_BACKFILL_PROVIDER_REQUIRED,
             "backfill execution requires the closed provider backfill transaction seam",
         ));
+    }
+    for migration in plan.migrations() {
+        for step in migration
+            .steps()
+            .iter()
+            .filter_map(|step| step.step().as_data())
+        {
+            provider.validate_data_step(step, DataStepDirection::Forward)?;
+        }
     }
     let transaction_groups = plan
         .migrations()
         .iter()
         .try_fold(0usize, |count, migration| {
-            count.checked_add(migration.transaction_groups().len())
+            count.checked_add(
+                migration.transaction_groups().len() + migration.data_step_indices().len(),
+            )
         })
         .ok_or_else(execution_group_limit)?;
     if transaction_groups > control.resources().transaction_groups() {
@@ -623,6 +671,21 @@ where
     let mut backfill_observations = Vec::new();
 
     if open.is_none() {
+        if plan
+            .migrations()
+            .iter()
+            .flat_map(|migration| migration.steps())
+            .any(|step| {
+                step.step()
+                    .as_backfill()
+                    .is_some_and(|(_, backfill)| backfill.format().get() == 1)
+            })
+        {
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_BACKFILL_HISTORICAL_EXECUTION_REQUIRES_OPEN_PLAN,
+                "format-1 backfill execution requires an exact interrupted open plan; regenerate new work with explicit isa or isa! mode (format 2)",
+            ));
+        }
         let source = plan
             .source_state()
             .expect("non-empty plan has source state");
@@ -643,7 +706,14 @@ where
             continue;
         }
         let snapshot = open.as_ref();
-        let mut backfills = migration.backfill_step_indices().iter().copied().peekable();
+        let mut data_positions: Vec<_> = migration
+            .backfill_step_indices()
+            .iter()
+            .chain(migration.data_step_indices())
+            .copied()
+            .collect();
+        data_positions.sort_unstable();
+        let mut backfills = data_positions.into_iter().peekable();
         for group in migration.transaction_groups() {
             control.check()?;
             while backfills
@@ -651,6 +721,21 @@ where
                 .is_some_and(|step_index| *step_index < group.first_step_index())
             {
                 let step_index = backfills.next().expect("peeked backfill position");
+                if let Some(step) = migration.steps()[step_index].step().as_data() {
+                    data::execute(
+                        store,
+                        provider,
+                        lease,
+                        migration.manifest(),
+                        step,
+                        DataStepDirection::Forward,
+                        snapshot.map_or(&[], |open| open.data_events()),
+                        control,
+                    )
+                    .await?;
+                    continue;
+                }
+
                 match execute_apply_backfill(
                     store, provider, lease, migration, step_index, snapshot, control,
                 )
@@ -695,9 +780,8 @@ where
                     return Ok(explicit_recovery(
                         migration,
                         group,
-                        failure(
-                            DiagnosticCategory::Integrity,
-                            "migration_execution_ambiguous_group_state",
+                        Diagnostic::new(
+                            ErrorCode::MIGRATION_EXECUTION_AMBIGUOUS_GROUP_STATE,
                             "live managed state cannot prove whether the group may replay",
                         ),
                     ));
@@ -745,9 +829,8 @@ where
             let steps = &migration.steps()[group.first_step_index()..group.end_step_index()];
             for step in &steps[..group.assertion_count()] {
                 let validated = step.validated_assertion().ok_or_else(|| {
-                    failure(
-                        DiagnosticCategory::Integrity,
-                        "migration_execution_group_assertion_missing",
+                    Diagnostic::new(
+                        ErrorCode::MIGRATION_EXECUTION_GROUP_ASSERTION_MISSING,
                         "stored transaction group lost validated assertion evidence",
                     )
                 })?;
@@ -800,9 +883,8 @@ where
                             return Ok(explicit_recovery(
                                 migration,
                                 group,
-                                failure(
-                                    DiagnosticCategory::Integrity,
-                                    "migration_execution_commit_target_mismatch",
+                                Diagnostic::new(
+                                    ErrorCode::MIGRATION_EXECUTION_COMMIT_TARGET_MISMATCH,
                                     "commit succeeded but exact target state was not observed",
                                 ),
                             ));
@@ -883,6 +965,21 @@ where
         }
         for step_index in backfills {
             control.check()?;
+            if let Some(step) = migration.steps()[step_index].step().as_data() {
+                data::execute(
+                    store,
+                    provider,
+                    lease,
+                    migration.manifest(),
+                    step,
+                    DataStepDirection::Forward,
+                    snapshot.map_or(&[], |open| open.data_events()),
+                    control,
+                )
+                .await?;
+                continue;
+            }
+
             match execute_apply_backfill(
                 store, provider, lease, migration, step_index, snapshot, control,
             )
@@ -912,9 +1009,8 @@ where
             return Ok(MigrationExecutionOutcome::RequiresExplicitRecovery {
                 migration_id: migration.manifest().id().clone(),
                 position: MigrationExecutionPosition::ManifestCheckpoint,
-                diagnostic: failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_execution_manifest_target_mismatch",
+                diagnostic: Diagnostic::new(
+                    ErrorCode::MIGRATION_EXECUTION_MANIFEST_TARGET_MISMATCH,
                     "completed groups do not have the exact manifest target state",
                 ),
             });
@@ -934,9 +1030,8 @@ where
 }
 
 fn execution_group_limit() -> Diagnostic {
-    failure(
-        DiagnosticCategory::ResourceLimit,
-        "migration_execution_group_limit",
+    Diagnostic::new(
+        ErrorCode::MIGRATION_EXECUTION_GROUP_LIMIT,
         "migration plan exceeds the caller-tightened transaction-group limit",
     )
 }
@@ -947,9 +1042,8 @@ fn retain_backfill_observation(
     control: &MigrationExecutionControl,
 ) -> Result<(), Diagnostic> {
     if observations.len() >= control.resources().backfill_observations() {
-        return Err(failure(
-            DiagnosticCategory::ResourceLimit,
-            "migration_execution_backfill_observation_limit",
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_EXECUTION_BACKFILL_OBSERVATION_LIMIT,
             "migration execution exceeds the caller-tightened backfill-observation limit",
         ));
     }
@@ -980,9 +1074,8 @@ where
         .get(step_index)
         .and_then(|step| step.step().as_backfill())
         .ok_or_else(|| {
-            failure(
-                DiagnosticCategory::Integrity,
-                "migration_execution_backfill_step_position",
+            Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_BACKFILL_STEP_POSITION,
                 "verified backfill position does not contain a backfill step",
             )
         })?;
@@ -1010,9 +1103,8 @@ where
             .and_then(|event| event.completion())
             .cloned()
             .ok_or_else(|| {
-                failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_execution_backfill_completion_missing",
+                Diagnostic::new(
+                    ErrorCode::MIGRATION_EXECUTION_BACKFILL_COMPLETION_MISSING,
                     "completed backfill checkpoint lost its terminal evidence",
                 )
             })?;
@@ -1041,18 +1133,16 @@ where
             return Ok(ApplyBackfillResult::Terminal(backfill_explicit_recovery(
                 migration,
                 step_index,
-                failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_execution_ambiguous_backfill_state",
+                Diagnostic::new(
+                    ErrorCode::MIGRATION_EXECUTION_AMBIGUOUS_BACKFILL_STATE,
                     "data state cannot prove whether the backfill may replay",
                 ),
             )));
         }
         GroupRecoveryDecision::RepairCheckpoint => {
             let BackfillRecoveryObservation::Complete(completion) = observation else {
-                return Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_execution_backfill_observation_mismatch",
+                return Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_EXECUTION_BACKFILL_OBSERVATION_MISMATCH,
                     "checkpoint repair requires exact terminal backfill evidence",
                 ));
             };
@@ -1242,9 +1332,8 @@ where
     control.check()?;
     require_authorized_rollback_plan(plan)?;
     if plan.rollbacks().is_empty() {
-        return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_execution_empty_plan",
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_EXECUTION_EMPTY_PLAN,
             "an executable rollback plan requires at least one manifest",
         ));
     }
@@ -1254,13 +1343,15 @@ where
             .iter()
             .any(|rollback| !rollback.backfills().is_empty())
     {
-        return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_execution_backfill_provider_required",
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_EXECUTION_BACKFILL_PROVIDER_REQUIRED,
             "backfill rollback requires the closed provider backfill transaction seam",
         ));
     }
     for rollback in plan.rollbacks() {
+        for step in rollback.data_steps() {
+            provider.validate_data_step(step, DataStepDirection::Reverse)?;
+        }
         for step in rollback.steps() {
             rollback
                 .reverse_delta(step)?
@@ -1269,9 +1360,8 @@ where
         }
         for backfill in rollback.backfills() {
             let (_, data_plan) = backfill.forward_step().as_backfill().ok_or_else(|| {
-                failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_execution_backfill_step_position",
+                Diagnostic::new(
+                    ErrorCode::MIGRATION_EXECUTION_BACKFILL_STEP_POSITION,
                     "verified rollback backfill does not contain a backfill step",
                 )
             })?;
@@ -1302,9 +1392,8 @@ pub fn require_authorized_apply_plan(plan: &VerifiedMigrationApplyPlan) -> Resul
     if plan.execution_authorized() {
         Ok(())
     } else {
-        Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_apply_preview_not_executable",
+        Err(Diagnostic::new(
+            ErrorCode::MIGRATION_APPLY_PREVIEW_NOT_EXECUTABLE,
             "a provider-free forward preview carries no execution authority",
         ))
     }
@@ -1317,9 +1406,8 @@ pub fn require_authorized_rollback_plan(
     if plan.execution_authorized() {
         Ok(())
     } else {
-        Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_rollback_preview_not_executable",
+        Err(Diagnostic::new(
+            ErrorCode::MIGRATION_ROLLBACK_PREVIEW_NOT_EXECUTABLE,
             "a provider-free rollback preview carries no execution authority",
         ))
     }
@@ -1373,6 +1461,21 @@ where
         for (operation_index, operation) in rollback.operations().iter().enumerate() {
             control.check()?;
             let step_index = match operation {
+                crate::VerifiedMigrationRollbackOperation::Data(index) => {
+                    data::execute(
+                        store,
+                        provider,
+                        lease,
+                        rollback.manifest(),
+                        &rollback.data_steps()[*index],
+                        DataStepDirection::Reverse,
+                        snapshot.map_or(&[], |open| open.data_events()),
+                        control,
+                    )
+                    .await?;
+                    continue;
+                }
+
                 crate::VerifiedMigrationRollbackOperation::Backfill(_) => {
                     match execute_rollback_backfill(
                         store,
@@ -1399,9 +1502,8 @@ where
                 crate::VerifiedMigrationRollbackOperation::SchemaDelta(step_index) => *step_index,
             };
             let step = rollback.steps().get(step_index).ok_or_else(|| {
-                failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_execution_rollback_step_position",
+                Diagnostic::new(
+                    ErrorCode::MIGRATION_EXECUTION_ROLLBACK_STEP_POSITION,
                     "rollback operation references a missing schema step",
                 )
             })?;
@@ -1434,9 +1536,8 @@ where
                     return Ok(rollback_explicit_recovery(
                         rollback,
                         step_index,
-                        failure(
-                            DiagnosticCategory::Integrity,
-                            "migration_execution_ambiguous_group_state",
+                        Diagnostic::new(
+                            ErrorCode::MIGRATION_EXECUTION_AMBIGUOUS_GROUP_STATE,
                             "live managed state cannot prove whether the step may replay",
                         ),
                     ));
@@ -1517,9 +1618,8 @@ where
                             return Ok(rollback_explicit_recovery(
                                 rollback,
                                 step_index,
-                                failure(
-                                    DiagnosticCategory::Integrity,
-                                    "migration_execution_commit_target_mismatch",
+                                Diagnostic::new(
+                                    ErrorCode::MIGRATION_EXECUTION_COMMIT_TARGET_MISMATCH,
                                     "commit succeeded but exact target state was not observed",
                                 ),
                             ));
@@ -1616,9 +1716,8 @@ where
             return Ok(MigrationRollbackOutcome::RequiresExplicitRecovery {
                 migration_id: rollback.manifest().id().clone(),
                 step_ordinal: last_step,
-                diagnostic: failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_execution_manifest_target_mismatch",
+                diagnostic: Diagnostic::new(
+                    ErrorCode::MIGRATION_EXECUTION_MANIFEST_TARGET_MISMATCH,
                     "completed rollback steps do not restore the exact manifest source state",
                 ),
             });
@@ -1658,9 +1757,8 @@ where
     let backfill_index = match rollback.operations().get(operation_index) {
         Some(crate::VerifiedMigrationRollbackOperation::Backfill(index)) => *index,
         _ => {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_execution_backfill_step_position",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_BACKFILL_STEP_POSITION,
                 "rollback operation does not contain a backfill step",
             ));
         }
@@ -1670,9 +1768,8 @@ where
         .get(backfill_index)
         .and_then(|backfill| backfill.forward_step().as_backfill())
         .ok_or_else(|| {
-            failure(
-                DiagnosticCategory::Integrity,
-                "migration_execution_backfill_step_position",
+            Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_BACKFILL_STEP_POSITION,
                 "verified rollback backfill does not contain a backfill step",
             )
         })?;
@@ -1698,9 +1795,8 @@ where
             .and_then(|event| event.completion())
             .cloned()
             .ok_or_else(|| {
-                failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_execution_backfill_completion_missing",
+                Diagnostic::new(
+                    ErrorCode::MIGRATION_EXECUTION_BACKFILL_COMPLETION_MISSING,
                     "completed reverse-backfill checkpoint lost its terminal evidence",
                 )
             })?;
@@ -1730,9 +1826,8 @@ where
                 rollback_backfill_explicit_recovery(
                     rollback,
                     operation_index,
-                    failure(
-                        DiagnosticCategory::Integrity,
-                        "migration_execution_ambiguous_backfill_state",
+                    Diagnostic::new(
+                        ErrorCode::MIGRATION_EXECUTION_AMBIGUOUS_BACKFILL_STATE,
                         "data state cannot prove whether the reverse backfill may replay",
                     ),
                 ),
@@ -1740,9 +1835,8 @@ where
         }
         GroupRecoveryDecision::RepairCheckpoint => {
             let BackfillRecoveryObservation::Complete(completion) = observation else {
-                return Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_execution_backfill_observation_mismatch",
+                return Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_EXECUTION_BACKFILL_OBSERVATION_MISMATCH,
                     "checkpoint repair requires exact terminal backfill evidence",
                 ));
             };
@@ -1910,17 +2004,15 @@ fn validate_open_rollback_plan(
         plan.source_state(),
     )?;
     if &expected != open.plan().record() {
-        return Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_execution_open_plan_identity_mismatch",
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_EXECUTION_OPEN_PLAN_IDENTITY_MISMATCH,
             "open journal rollback plan differs from the freshly verified rollback plan",
         ));
     }
     if open.plan().record().scope() != lease.scope() || open.plan().record().fence() > lease.fence()
     {
-        return Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_execution_open_plan_fence_mismatch",
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_EXECUTION_OPEN_PLAN_FENCE_MISMATCH,
             "open rollback plan is not owned by this scope or predates no active fence",
         ));
     }
@@ -1929,9 +2021,8 @@ fn validate_open_rollback_plan(
     let mut previous_sequence = None;
     for entry in rolled_back {
         if previous_sequence.is_some_and(|previous| previous >= entry.sequence()) {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_execution_applied_order_mismatch",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_APPLIED_ORDER_MISMATCH,
                 "retirement ledger entries are not strictly ordered",
             ));
         }
@@ -1946,9 +2037,8 @@ fn validate_open_rollback_plan(
                 && *rollback.digest() == entry.record().manifest_digest()
         });
         let Some(position) = position else {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_execution_foreign_applied_progress",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_FOREIGN_APPLIED_PROGRESS,
                 "a retirement outside the open rollback plan was appended during execution",
             ));
         };
@@ -1960,9 +2050,8 @@ fn validate_open_rollback_plan(
         let expected =
             RolledBackRecord::from_verified_rollback(&entry_lease, &plan.rollbacks()[position])?;
         if completed_flags[position] || &expected != entry.record() {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_execution_applied_evidence_mismatch",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_APPLIED_EVIDENCE_MISMATCH,
                 "retirement progress differs from the exact open rollback plan",
             ));
         }
@@ -1970,13 +2059,18 @@ fn validate_open_rollback_plan(
     }
     let completed = completed_flags.iter().take_while(|value| **value).count();
     if completed_flags[completed..].iter().any(|value| *value) {
-        return Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_execution_non_prefix_applied_progress",
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_EXECUTION_NON_PREFIX_APPLIED_PROGRESS,
             "open-plan rollbacks are not retired as an ordered prefix",
         ));
     }
 
+    data::validate(
+        lease,
+        open.data_events(),
+        plan.rollbacks().iter().map(|rollback| rollback.manifest()),
+        DataStepDirection::Reverse,
+    )?;
     for event in open.events() {
         let record = event.record();
         let manifest_index = plan
@@ -1987,17 +2081,15 @@ fn validate_open_rollback_plan(
                     && rollback.manifest().id() == record.migration_id()
             })
             .ok_or_else(|| {
-                failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_execution_foreign_group_event",
+                Diagnostic::new(
+                    ErrorCode::MIGRATION_EXECUTION_FOREIGN_GROUP_EVENT,
                     "open-rollback event has no exact verified manifest",
                 )
             })?;
         let rollback = &plan.rollbacks()[manifest_index];
         let step_index = usize::try_from(record.step_ordinal()).map_err(|_| {
-            failure(
-                DiagnosticCategory::ResourceLimit,
-                "migration_execution_group_position_limit",
+            Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_GROUP_POSITION_LIMIT,
                 "journal step position exceeds this platform",
             )
         })?;
@@ -2014,9 +2106,8 @@ fn validate_open_rollback_plan(
             record.observed_target().cloned(),
         )?;
         if &expected != record {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_execution_group_event_mismatch",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_GROUP_EVENT_MISMATCH,
                 "journal event differs from exact verified rollback evidence",
             ));
         }
@@ -2031,17 +2122,15 @@ fn validate_open_rollback_plan(
                     && rollback.manifest().id() == record.migration_id()
             })
             .ok_or_else(|| {
-                failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_execution_foreign_group_event",
+                Diagnostic::new(
+                    ErrorCode::MIGRATION_EXECUTION_FOREIGN_GROUP_EVENT,
                     "open-rollback backfill event has no exact verified manifest",
                 )
             })?;
         let rollback = &plan.rollbacks()[manifest_index];
         let operation_index = usize::try_from(record.operation_ordinal()).map_err(|_| {
-            failure(
-                DiagnosticCategory::ResourceLimit,
-                "migration_execution_group_position_limit",
+            Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_GROUP_POSITION_LIMIT,
                 "journal backfill position exceeds this platform",
             )
         })?;
@@ -2058,9 +2147,8 @@ fn validate_open_rollback_plan(
             record.completion().cloned(),
         )?;
         if &expected != record {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_execution_group_event_mismatch",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_GROUP_EVENT_MISMATCH,
                 "journal event differs from exact verified rollback backfill evidence",
             ));
         }
@@ -2071,6 +2159,16 @@ fn validate_open_rollback_plan(
         let mut all_complete = true;
         for (operation_index, operation) in rollback.operations().iter().enumerate() {
             let transitions: Vec<(GroupJournalEventKind, ExecutionFence)> = match operation {
+                crate::VerifiedMigrationRollbackOperation::Data(index) => data::events(
+                    open.data_events(),
+                    rollback.manifest(),
+                    &rollback.data_steps()[*index],
+                    DataStepDirection::Reverse,
+                )
+                .iter()
+                .map(|event| (event.kind(), event.fence()))
+                .collect(),
+
                 crate::VerifiedMigrationRollbackOperation::SchemaDelta(step_index) => {
                     rollback_step_events(open, rollback, *step_index)
                         .iter()
@@ -2091,9 +2189,8 @@ fn validate_open_rollback_plan(
                 continue;
             }
             if progress_closed {
-                return Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_execution_non_prefix_group_progress",
+                return Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_EXECUTION_NON_PREFIX_GROUP_PROGRESS,
                     "rollback-step journal progress is not a prefix",
                 ));
             }
@@ -2106,9 +2203,8 @@ fn validate_open_rollback_plan(
             }
         }
         if completed_flags[manifest_index] && !all_complete {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_execution_applied_group_mismatch",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_APPLIED_GROUP_MISMATCH,
                 "retirement record and step completion evidence disagree",
             ));
         }
@@ -2118,6 +2214,14 @@ fn validate_open_rollback_plan(
                 .iter()
                 .enumerate()
                 .any(|(operation_index, operation)| match operation {
+                    crate::VerifiedMigrationRollbackOperation::Data(index) => !data::events(
+                        open.data_events(),
+                        rollback.manifest(),
+                        &rollback.data_steps()[*index],
+                        DataStepDirection::Reverse,
+                    )
+                    .is_empty(),
+
                     crate::VerifiedMigrationRollbackOperation::SchemaDelta(step_index) => {
                         !rollback_step_events(open, rollback, *step_index).is_empty()
                     }
@@ -2126,9 +2230,8 @@ fn validate_open_rollback_plan(
                     }
                 })
         {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_execution_future_manifest_progress",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_FUTURE_MANIFEST_PROGRESS,
                 "a later rollback has journal progress before its predecessor",
             ));
         }
@@ -2210,9 +2313,8 @@ fn validate_open_plan(
     validate_plan_identity(open.plan().record(), plan)?;
     if open.plan().record().scope() != lease.scope() || open.plan().record().fence() > lease.fence()
     {
-        return Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_execution_open_plan_fence_mismatch",
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_EXECUTION_OPEN_PLAN_FENCE_MISMATCH,
             "open plan is not owned by this scope or predates no active fence",
         ));
     }
@@ -2221,9 +2323,8 @@ fn validate_open_plan(
     let mut previous_sequence = None;
     for entry in applied {
         if previous_sequence.is_some_and(|previous| previous >= entry.sequence()) {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_execution_applied_order_mismatch",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_APPLIED_ORDER_MISMATCH,
                 "applied ledger entries are not strictly ordered",
             ));
         }
@@ -2234,9 +2335,8 @@ fn validate_open_plan(
             .position(|migration| migration.manifest().id() == entry.record().migration_id());
         let Some(position) = position else {
             if entry.sequence() > open.plan().sequence() {
-                return Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_execution_foreign_applied_progress",
+                return Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_EXECUTION_FOREIGN_APPLIED_PROGRESS,
                     "an applied record outside the open plan was appended during execution",
                 ));
             }
@@ -2246,9 +2346,8 @@ fn validate_open_plan(
             || applied_flags[position]
             || !applied_matches(entry.record(), &plan.migrations()[position])
         {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_execution_applied_evidence_mismatch",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_APPLIED_EVIDENCE_MISMATCH,
                 "applied progress differs from the exact open plan",
             ));
         }
@@ -2256,13 +2355,20 @@ fn validate_open_plan(
     }
     let completed = applied_flags.iter().take_while(|value| **value).count();
     if applied_flags[completed..].iter().any(|value| *value) {
-        return Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_execution_non_prefix_applied_progress",
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_EXECUTION_NON_PREFIX_APPLIED_PROGRESS,
             "open-plan migrations are not applied as an ordered prefix",
         ));
     }
 
+    data::validate(
+        lease,
+        open.data_events(),
+        plan.migrations()
+            .iter()
+            .map(|migration| migration.manifest()),
+        DataStepDirection::Forward,
+    )?;
     for event in open.events() {
         let record = event.record();
         let migration_index = plan
@@ -2273,17 +2379,15 @@ fn validate_open_plan(
                     && migration.manifest().id() == record.migration_id()
             })
             .ok_or_else(|| {
-                failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_execution_foreign_group_event",
+                Diagnostic::new(
+                    ErrorCode::MIGRATION_EXECUTION_FOREIGN_GROUP_EVENT,
                     "open-plan event has no exact verified manifest",
                 )
             })?;
         let migration = &plan.migrations()[migration_index];
         let group_index = usize::try_from(record.group_ordinal()).map_err(|_| {
-            failure(
-                DiagnosticCategory::ResourceLimit,
-                "migration_execution_group_position_limit",
+            Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_GROUP_POSITION_LIMIT,
                 "journal group position exceeds this platform",
             )
         })?;
@@ -2291,9 +2395,8 @@ fn validate_open_plan(
             .transaction_groups()
             .get(group_index)
             .ok_or_else(|| {
-                failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_execution_group_position_mismatch",
+                Diagnostic::new(
+                    ErrorCode::MIGRATION_EXECUTION_GROUP_POSITION_MISMATCH,
                     "journal event group is absent from the verified manifest",
                 )
             })?;
@@ -2310,9 +2413,8 @@ fn validate_open_plan(
             record.observed_target().cloned(),
         )?;
         if &expected != record {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_execution_group_event_mismatch",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_GROUP_EVENT_MISMATCH,
                 "journal event differs from exact verified group evidence",
             ));
         }
@@ -2327,17 +2429,15 @@ fn validate_open_plan(
                     && migration.manifest().id() == record.migration_id()
             })
             .ok_or_else(|| {
-                failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_execution_foreign_group_event",
+                Diagnostic::new(
+                    ErrorCode::MIGRATION_EXECUTION_FOREIGN_GROUP_EVENT,
                     "open-plan backfill event has no exact verified manifest",
                 )
             })?;
         let migration = &plan.migrations()[migration_index];
         let step_index = usize::try_from(record.operation_ordinal()).map_err(|_| {
-            failure(
-                DiagnosticCategory::ResourceLimit,
-                "migration_execution_group_position_limit",
+            Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_GROUP_POSITION_LIMIT,
                 "journal backfill position exceeds this platform",
             )
         })?;
@@ -2354,9 +2454,8 @@ fn validate_open_plan(
             record.completion().cloned(),
         )?;
         if &expected != record {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_execution_group_event_mismatch",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_GROUP_EVENT_MISMATCH,
                 "journal event differs from exact verified backfill evidence",
             ));
         }
@@ -2386,6 +2485,23 @@ fn validate_open_plan(
                         .collect(),
                 )
             }))
+            .chain(migration.data_step_indices().iter().map(|index| {
+                (
+                    *index,
+                    data::events(
+                        open.data_events(),
+                        migration.manifest(),
+                        migration.steps()[*index]
+                            .step()
+                            .as_data()
+                            .expect("verified data step"),
+                        DataStepDirection::Forward,
+                    )
+                    .iter()
+                    .map(|event| (event.kind(), event.fence()))
+                    .collect(),
+                )
+            }))
             .collect();
         operations.sort_by_key(|(position, _)| *position);
         for (_, transitions) in operations {
@@ -2396,9 +2512,8 @@ fn validate_open_plan(
                 continue;
             }
             if progress_closed {
-                return Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_execution_non_prefix_group_progress",
+                return Err(Diagnostic::new(
+                    ErrorCode::MIGRATION_EXECUTION_NON_PREFIX_GROUP_PROGRESS,
                     "transaction-group journal progress is not a prefix",
                 ));
             }
@@ -2413,9 +2528,8 @@ fn validate_open_plan(
         if applied_flags[migration_index] != all_complete
             && (applied_flags[migration_index] || migration_index < completed)
         {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_execution_applied_group_mismatch",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_APPLIED_GROUP_MISMATCH,
                 "applied record and group completion evidence disagree",
             ));
         }
@@ -2426,11 +2540,14 @@ fn validate_open_plan(
                 .any(|group| !group_events(open, migration, group).is_empty())
                 || migration.backfill_step_indices().iter().any(|step_index| {
                     !apply_backfill_events(open, migration, *step_index).is_empty()
-                }))
+                })
+                || open
+                    .data_events()
+                    .iter()
+                    .any(|entry| entry.record().migration_id() == migration.manifest().id()))
         {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_execution_future_manifest_progress",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_FUTURE_MANIFEST_PROGRESS,
                 "a later manifest has journal progress before its predecessor",
             ));
         }
@@ -2460,23 +2577,20 @@ fn validate_plan_identity(
     plan: &VerifiedMigrationApplyPlan,
 ) -> Result<(), Diagnostic> {
     let source = plan.source_state().ok_or_else(|| {
-        failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_execution_empty_plan",
+        Diagnostic::new(
+            ErrorCode::MIGRATION_EXECUTION_EMPTY_PLAN,
             "an executable migration plan requires a source state",
         )
     })?;
     let target = plan.target_state().ok_or_else(|| {
-        failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_execution_empty_plan",
+        Diagnostic::new(
+            ErrorCode::MIGRATION_EXECUTION_EMPTY_PLAN,
             "an executable migration plan requires a target state",
         )
     })?;
     let first = plan.migrations().first().ok_or_else(|| {
-        failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_execution_empty_plan",
+        Diagnostic::new(
+            ErrorCode::MIGRATION_EXECUTION_EMPTY_PLAN,
             "an executable migration plan requires at least one manifest",
         )
     })?;
@@ -2511,9 +2625,8 @@ fn validate_plan_identity(
         && record.semantic_profile() == first.manifest().semantic_profile().fingerprint()
         && record.lowering_profile() == first.manifest().lowering_profile().fingerprint();
     if !matches {
-        return Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_execution_open_plan_identity_mismatch",
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_EXECUTION_OPEN_PLAN_IDENTITY_MISMATCH,
             "open journal plan differs from the freshly verified apply plan",
         ));
     }
@@ -2587,9 +2700,8 @@ fn validate_commit_transitions(
             },
         };
         if !valid {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_execution_invalid_event_transition",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_INVALID_EVENT_TRANSITION,
                 "group journal event order is not a valid commit state machine",
             ));
         }
@@ -2613,9 +2725,8 @@ fn group_evidence<'a>(
         .steps()
         .get(group.schema_delta_step_index())
         .ok_or_else(|| {
-            failure(
-                DiagnosticCategory::Integrity,
-                "migration_execution_group_position_mismatch",
+            Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_GROUP_POSITION_MISMATCH,
                 "transaction group delta is outside the verified manifest",
             )
         })?;
@@ -2623,17 +2734,15 @@ fn group_evidence<'a>(
         .step()
         .as_schema_delta()
         .ok_or_else(|| {
-            failure(
-                DiagnosticCategory::Integrity,
-                "migration_execution_group_step_kind_mismatch",
+            Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_GROUP_STEP_KIND_MISMATCH,
                 "transaction group does not terminate in a schema delta",
             )
         })?
         .delta();
     let lowering = step.lowering().ok_or_else(|| {
-        failure(
-            DiagnosticCategory::Integrity,
-            "migration_execution_group_lowering_missing",
+        Diagnostic::new(
+            ErrorCode::MIGRATION_EXECUTION_GROUP_LOWERING_MISSING,
             "transaction group delta has no verified lowering",
         )
     })?;
@@ -2661,9 +2770,8 @@ fn loaded_applied_migrations(
         if previous_sequence.is_some_and(|previous| previous >= entry.sequence())
             || !identities.insert(entry.record().migration_id().clone())
         {
-            return Err(failure(
-                DiagnosticCategory::Integrity,
-                "migration_execution_applied_ledger_mismatch",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_EXECUTION_APPLIED_LEDGER_MISMATCH,
                 "applied ledger identities are duplicated or not strictly ordered",
             ));
         }
@@ -2786,9 +2894,8 @@ fn lease_release_uncertainty(
     primary: Option<&Diagnostic>,
     cleanup: &Diagnostic,
 ) -> Diagnostic {
-    let mut diagnostic = failure(
-        DiagnosticCategory::Integrity,
-        "migration_execution_lease_release_uncertain",
+    let mut diagnostic = Diagnostic::new(
+        ErrorCode::MIGRATION_EXECUTION_LEASE_RELEASE_UNCERTAIN,
         "migration execution lease release was not acknowledged; lease ownership is uncertain",
     )
     .with_detail("operation", operation)
@@ -2818,11 +2925,7 @@ fn finish_prepared_group_rollback(
 ) -> Diagnostic {
     match cleanup {
         Ok(()) => primary,
-        Err(cleanup) => failure(
-            DiagnosticCategory::Integrity,
-            "migration_execution_rollback_cleanup_uncertain",
-            "prepared migration transaction rollback was not acknowledged; live state requires fresh observation",
-        )
+        Err(cleanup) => Diagnostic::new(ErrorCode::MIGRATION_EXECUTION_ROLLBACK_CLEANUP_UNCERTAIN, "prepared migration transaction rollback was not acknowledged; live state requires fresh observation")
         .with_detail("operation", operation)
         .with_detail("primary_code", primary.code().as_str().to_owned())
         .with_detail("primary", primary.to_string())
@@ -2855,14 +2958,6 @@ fn explicit_recovery(
     }
 }
 
-fn failure(category: DiagnosticCategory, code: &'static str, message: &'static str) -> Diagnostic {
-    Diagnostic::new(
-        category,
-        DiagnosticCode::new(code).expect("static migration coordinator diagnostic code"),
-        message,
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use type_bridge_contract::diagnostic::DiagnosticDetailValue;
@@ -2888,7 +2983,10 @@ mod tests {
         ))
         .expect_err("cancellation wakes a pending safe wait");
         canceller.join().expect("canceller thread");
-        assert_eq!(diagnostic.category(), DiagnosticCategory::Cancelled);
+        assert_eq!(
+            diagnostic.category(),
+            type_bridge_contract::error_code::ErrorCategory::Cancelled
+        );
         assert_eq!(diagnostic.code().as_str(), "migration_execution_cancelled");
     }
 
@@ -2904,7 +3002,10 @@ mod tests {
             std::future::pending::<Result<(), Diagnostic>>(),
         ))
         .expect_err("deadline wakes a pending safe wait");
-        assert_eq!(diagnostic.category(), DiagnosticCategory::ResourceLimit);
+        assert_eq!(
+            diagnostic.category(),
+            type_bridge_contract::error_code::ErrorCategory::ResourceLimit
+        );
         assert_eq!(
             diagnostic.code().as_str(),
             "migration_execution_deadline_exceeded"
@@ -2925,7 +3026,10 @@ mod tests {
         primary: Option<&Diagnostic>,
         cleanup: &Diagnostic,
     ) {
-        assert_eq!(diagnostic.category(), DiagnosticCategory::Integrity);
+        assert_eq!(
+            diagnostic.category(),
+            type_bridge_contract::error_code::ErrorCategory::Integrity
+        );
         assert_eq!(
             diagnostic.code().as_str(),
             "migration_execution_lease_release_uncertain"
@@ -2968,14 +3072,12 @@ mod tests {
     #[test]
     fn apply_retry_safe_outcome_retains_its_position_when_lease_release_fails() {
         let migration_id = test_migration_id();
-        let primary = failure(
-            DiagnosticCategory::InvalidContract,
-            "coordinator_test_primary",
+        let primary = Diagnostic::new(
+            ErrorCode::MIGRATION_EXECUTION_STALE_FENCE,
             "primary failure",
         );
-        let cleanup = failure(
-            DiagnosticCategory::Integrity,
-            "coordinator_test_release",
+        let cleanup = Diagnostic::new(
+            ErrorCode::MIGRATION_EXECUTION_LEASE_RELEASE_UNCERTAIN,
             "lease release failure",
         );
 
@@ -3011,14 +3113,12 @@ mod tests {
     #[test]
     fn rollback_explicit_recovery_retains_its_step_when_lease_release_fails() {
         let migration_id = test_migration_id();
-        let primary = failure(
-            DiagnosticCategory::Integrity,
-            "coordinator_test_ambiguous",
+        let primary = Diagnostic::new(
+            ErrorCode::MIGRATION_EXECUTION_AMBIGUOUS_GROUP_STATE,
             "ambiguous rollback state",
         );
-        let cleanup = failure(
-            DiagnosticCategory::Integrity,
-            "coordinator_test_release",
+        let cleanup = Diagnostic::new(
+            ErrorCode::MIGRATION_EXECUTION_LEASE_RELEASE_UNCERTAIN,
             "lease release failure",
         );
 
@@ -3053,14 +3153,12 @@ mod tests {
 
     #[test]
     fn primary_execution_error_and_lease_release_failure_are_both_retained() {
-        let primary = failure(
-            DiagnosticCategory::InvalidContract,
-            "coordinator_test_primary",
+        let primary = Diagnostic::new(
+            ErrorCode::MIGRATION_EXECUTION_STALE_FENCE,
             "primary failure",
         );
-        let cleanup = failure(
-            DiagnosticCategory::Integrity,
-            "coordinator_test_release",
+        let cleanup = Diagnostic::new(
+            ErrorCode::MIGRATION_EXECUTION_LEASE_RELEASE_UNCERTAIN,
             "lease release failure",
         );
 
@@ -3072,9 +3170,8 @@ mod tests {
 
     #[test]
     fn completed_outcome_still_surfaces_an_unacknowledged_lease_release() {
-        let cleanup = failure(
-            DiagnosticCategory::Integrity,
-            "coordinator_test_release",
+        let cleanup = Diagnostic::new(
+            ErrorCode::MIGRATION_EXECUTION_LEASE_RELEASE_UNCERTAIN,
             "lease release failure",
         );
 
@@ -3091,9 +3188,8 @@ mod tests {
 
     #[test]
     fn acknowledged_prepared_group_rollback_preserves_the_primary_diagnostic() {
-        let primary = failure(
-            DiagnosticCategory::InvalidContract,
-            "coordinator_test_primary",
+        let primary = Diagnostic::new(
+            ErrorCode::MIGRATION_EXECUTION_STALE_FENCE,
             "primary failure",
         )
         .with_detail("primary_detail", "retained");
@@ -3106,14 +3202,12 @@ mod tests {
 
     #[test]
     fn failed_prepared_group_rollback_combines_primary_and_cleanup_evidence() {
-        let primary = failure(
-            DiagnosticCategory::InvalidContract,
-            "coordinator_test_primary",
+        let primary = Diagnostic::new(
+            ErrorCode::MIGRATION_EXECUTION_STALE_FENCE,
             "primary failure",
         );
-        let cleanup = failure(
-            DiagnosticCategory::Integrity,
-            "coordinator_test_cleanup",
+        let cleanup = Diagnostic::new(
+            ErrorCode::MIGRATION_EXECUTION_ROLLBACK_CLEANUP_UNCERTAIN,
             "rollback failure",
         );
 
@@ -3123,7 +3217,10 @@ mod tests {
             "rollback before-commit journal checkpoint",
         );
 
-        assert_eq!(diagnostic.category(), DiagnosticCategory::Integrity);
+        assert_eq!(
+            diagnostic.category(),
+            type_bridge_contract::error_code::ErrorCategory::Integrity
+        );
         assert_eq!(
             diagnostic.code().as_str(),
             "migration_execution_rollback_cleanup_uncertain"
@@ -3137,7 +3234,7 @@ mod tests {
         assert_eq!(
             diagnostic.details().get("primary_code"),
             Some(&DiagnosticDetailValue::Text(
-                "coordinator_test_primary".to_owned()
+                "migration_execution_stale_fence".to_owned()
             ))
         );
         assert_eq!(
@@ -3147,7 +3244,7 @@ mod tests {
         assert_eq!(
             diagnostic.details().get("cleanup_code"),
             Some(&DiagnosticDetailValue::Text(
-                "coordinator_test_cleanup".to_owned()
+                "migration_execution_rollback_cleanup_uncertain".to_owned()
             ))
         );
         assert_eq!(
@@ -3159,11 +3256,7 @@ mod tests {
     #[test]
     fn bounded_execution_report_preserves_recovery_position_and_diagnostic() {
         let migration_id = MigrationId::new("example", "0001_expand").unwrap();
-        let diagnostic = failure(
-            DiagnosticCategory::Integrity,
-            "coordinator_test_unknown_commit",
-            "unknown commit",
-        );
+        let diagnostic = Diagnostic::new(ErrorCode::COMMIT_OUTCOME_UNKNOWN, "unknown commit");
         let report = MigrationExecutionReport::from_apply(
             MigrationExecutionOutcome::RequiresExplicitRecovery {
                 migration_id: migration_id.clone(),

@@ -2,7 +2,7 @@
   "format": "typebridge.sdk-models-journey/v1",
   "fixture_id": "models",
   "version": 3,
-  "semantic_profile": "typedb-3.12.1/v1",
+  "semantic_profile": "typedb-3.13.6/v1",
   "records": {
     "people": [
       {
@@ -437,7 +437,7 @@
       ],
       "common_authority_identity": {
         "schema_source_equal": true,
-        "semantic_profile": "typedb-3.12.1/v1",
+        "semantic_profile": "typedb-3.13.6/v1",
         "semantic_fingerprint_equal": true,
         "resource_ledger_equal": true
       },
@@ -456,65 +456,37 @@
       }
     },
     "borrowed_transaction_lifecycle": {
-      "read": {
-        "reusable_after_success": true,
-        "sibling_filter_usable": true,
-        "terminal_sequence": [
-          "all",
-          "count",
-          "exists",
-          "first"
-        ],
-        "state_after_terminals": "active",
-        "close_idempotent": true
-      },
       "commit_visibility": {
         "before_commit": {
           "same_transaction_visible": true,
           "outside_transaction_visible": false
         },
         "after_commit": {
-          "outside_transaction_visible": true,
-          "state": "committed"
+          "outside_transaction_visible": true
         }
       },
       "rollback_visibility": {
         "before_rollback": {
-          "same_transaction_visible": true,
           "outside_transaction_visible": false
         },
         "after_rollback": {
-          "outside_transaction_visible": false,
-          "state": "rolled_back"
+          "outside_transaction_visible": false
+        },
+        "staged_result": {
+          "category": "transaction",
+          "code": "transaction_rolled_back"
         }
       },
       "poison": {
-        "state": "rollback_only",
         "first_cause": {
           "category": "provider",
           "code": "provider_operation_failed"
         },
-        "later_cause": {
-          "category": "resource_limit",
-          "code": "batch_item_limit"
-        },
-        "retained_cause": {
+        "later_result": {
           "category": "provider",
           "code": "provider_operation_failed"
         },
-        "commit_rejection": {
-          "category": "transaction",
-          "code": "transaction_rollback_only",
-          "provider_commit_calls": 0
-        }
-      },
-      "post_rollback": {
-        "state": "rolled_back",
-        "rollback_idempotent": true,
-        "commit_rejected": false,
-        "mutation_rejected": false,
-        "close_state": "committed",
-        "close_idempotent": true
+        "later_persisted": false
       }
     },
     "complete_connection_policy": {
@@ -539,7 +511,7 @@
       "http_probe": {
         "authoritative": true,
         "probe_port_source": "connection_policy",
-        "provider_version": "3.12.1",
+        "provider_version": "3.16.0-rc0",
         "caller_version_surface_present": false
       },
       "trust": {
@@ -554,9 +526,9 @@
         "snapshot_before_credentials": true
       },
       "compatibility": {
-        "semantic_profile": "typedb-3.12.1/v1",
+        "semantic_profile": "typedb-3.13.6/v1",
         "policy_source": "generated_package",
-        "detected_provider_required": "3.12.1"
+        "detected_provider_required": "3.16.0-rc0"
       },
       "deadline_clock": "monotonic_absolute",
       "resources_tighten_only": true,
@@ -703,7 +675,11 @@
           "path": [
             {
               "kind": "type",
-              "value": "attribute:val_constrained"
+              "value": "entity:person"
+            },
+            {
+              "kind": "field",
+              "value": "person:val_constrained"
             }
           ],
           "details": {
@@ -796,50 +772,9 @@
       "secrets_exposed": false,
       "deterministic_field_order": true
     },
-    "data_resource_lifecycle": {
-      "resources": [
-        "database",
-        "read_transaction",
-        "write_transaction",
-        "cancellation",
-        "batch_builder",
-        "batch_input",
-        "filter",
-        "result",
-        "projected_value",
-        "projected_thing",
-        "diagnostic"
-      ],
-      "close_contract": {
-        "idempotent": true,
-        "post_close_rejected": true,
-        "post_close_provider_calls": 0
-      },
-      "parent_child": {
-        "runtime_close_with_database": "in_use",
-        "database_close_with_transaction": "in_use",
-        "parent_handle_retained_on_rejection": true,
-        "child_remains_usable": true,
-        "parent_closes_after_children": true
-      },
-      "session_rules": {
-        "borrowed_read_not_consumed": true,
-        "sibling_filter_usable": true,
-        "write_recovery_after_cancellation": true
-      },
-      "result_survival": {
-        "result_survives_filter_close": true,
-        "result_survives_transaction_close": true,
-        "owned_thing_survives_result_close": true
-      },
-      "cancellation_close_idempotent": true,
-      "projected_value_close_idempotent": true,
-      "projected_thing_close_idempotent": true
-    },
     "entity_batch_insert_put": {
       "empty": {
         "result_count": 0,
-        "transaction_opened": false,
         "provider_calls": 0
       },
       "insert": {
@@ -858,29 +793,9 @@
       },
       "duplicate_key": {
         "key": "data-ada",
-        "category": "invalid_input",
-        "code": "duplicate_batch_key",
-        "path": [
-          {
-            "kind": "argument",
-            "value": "rows"
-          },
-          {
-            "kind": "index",
-            "value": 1
-          },
-          {
-            "kind": "field",
-            "value": "person:identifier"
-          }
-        ],
-        "details": {
-          "first_conflicting_index": {
-            "kind": "count",
-            "value": "0"
-          }
-        },
-        "rejected_before_provider_io": true
+        "category": "provider",
+        "code": "provider_operation_failed",
+        "persisted_keys": []
       },
       "put": {
         "input_order": [
@@ -891,79 +806,38 @@
           "data-ada",
           "data-dana"
         ],
-        "replaced_keys": [
-          "data-ada"
-        ],
-        "inserted_keys": [
+        "stored_keys": [
+          "data-ada",
           "data-dana"
-        ]
+        ],
+        "existing_iid_kept": true
       },
       "late_failure": {
-        "rollback_completed": true,
-        "committed_prefix": false,
-        "persisted_keys": [],
-        "published_results": 0
+        "persisted_keys": []
       }
     },
     "entity_batch_update_delete_atomic": {
       "update": {
         "identity_kind": "iid",
-        "input_order": [
-          "counter-left",
-          "counter-right"
-        ],
-        "result_order": [
-          "counter-left",
-          "counter-right"
-        ],
-        "identity_preserved": [
-          true,
-          true
-        ],
-        "replacement_complete": true
-      },
-      "duplicate_target": {
-        "category": "invalid_input",
-        "code": "duplicate_batch_target",
-        "path": [
-          {
-            "kind": "argument",
-            "value": "rows"
-          },
-          {
-            "kind": "index",
-            "value": 1
-          },
-          {
-            "kind": "argument",
-            "value": "iid"
-          }
-        ],
-        "details": {
-          "first_conflicting_index": {
-            "kind": "count",
-            "value": "0"
-          }
-        },
-        "rejected_before_provider_io": true
-      },
-      "delete_failure": {
         "requested": [
           "counter-left",
           "counter-right"
         ],
-        "outcome_published": false,
-        "all_targets_remain": true,
-        "rollback_completed": true,
-        "committed_prefix": false
+        "answered": [
+          "counter-left",
+          "counter-right"
+        ],
+        "replacement_complete": true
       },
       "delete_success": {
         "requested": [
           "counter-left",
           "counter-right"
         ],
-        "outcome": "unit",
-        "affected_count_exposed": false,
+        "answered": [
+          "counter-left",
+          "counter-right"
+        ],
         "all_targets_absent": true,
         "missing_identity_noop": true
       }
@@ -1066,110 +940,6 @@
         "owner_model": "container",
         "role": "item",
         "preserved": true
-      }
-    },
-    "manager_field_token_filter": {
-      "model": "person",
-      "field_token": {
-        "owner": "entity:person",
-        "attribute": "attribute:foo__bar",
-        "binding_name": "foo__bar"
-      },
-      "operator_literal": {
-        "kind": "long",
-        "value": "7"
-      },
-      "operator_outcomes": [
-        {
-          "operator": "eq",
-          "normalized_keys": [
-            "data-ada"
-          ]
-        },
-        {
-          "operator": "ne",
-          "normalized_keys": [
-            "data-dana"
-          ]
-        },
-        {
-          "operator": "gt",
-          "normalized_keys": [
-            "data-dana"
-          ]
-        },
-        {
-          "operator": "gte",
-          "normalized_keys": [
-            "data-ada",
-            "data-dana"
-          ]
-        },
-        {
-          "operator": "lt",
-          "normalized_keys": []
-        },
-        {
-          "operator": "lte",
-          "normalized_keys": [
-            "data-ada"
-          ]
-        }
-      ],
-      "conjunction": {
-        "authored_order": [
-          "foo__bar:gte:7",
-          "score:gt:40"
-        ],
-        "normalized_keys": [
-          "data-dana"
-        ]
-      },
-      "terminals": {
-        "all_normalization": "reference_key_ascending",
-        "count": 2,
-        "exists": true
-      },
-      "first": {
-        "identity_predicate": "identifier:eq:data-ada",
-        "strict_singular": true,
-        "result": "data-ada",
-        "nonsingular_rejection": {
-          "category": "invalid_input",
-          "code": "manager_first_requires_identity",
-          "rejected_before_provider_io": true
-        }
-      },
-      "rejections": [
-        {
-          "kind": "wrong_field_owner",
-          "category": "integrity",
-          "code": "field_owner_mismatch",
-          "rejected_before_provider_io": true
-        },
-        {
-          "kind": "wrong_scalar_domain",
-          "category": "invalid_input",
-          "code": "wrong_scalar_domain",
-          "rejected_before_provider_io": true
-        },
-        {
-          "kind": "wrong_package",
-          "category": "integrity",
-          "code": "generated_token_package_mismatch",
-          "rejected_before_provider_io": true
-        },
-        {
-          "kind": "boolean_ordering",
-          "category": "invalid_input",
-          "code": "invalid_operator_for_type",
-          "rejected_before_provider_io": true
-        }
-      ],
-      "borrowed_read": {
-        "reusable_after_each_terminal": true,
-        "sibling_filter_usable": true,
-        "final_state": "active"
       }
     },
     "ordered_distinct_collections": {
@@ -1346,7 +1116,11 @@
         "path": [
           {
             "kind": "type",
-            "value": "attribute:val_constrained"
+            "value": "entity:person"
+          },
+          {
+            "kind": "field",
+            "value": "person:val_constrained"
           }
         ],
         "details": {
@@ -1413,7 +1187,6 @@
     "relation_batch_insert_put": {
       "empty": {
         "result_count": 0,
-        "transaction_opened": false,
         "provider_calls": 0
       },
       "insert": {
@@ -1432,29 +1205,9 @@
       },
       "duplicate_key": {
         "key": "data-link-forward",
-        "category": "invalid_input",
-        "code": "duplicate_batch_key",
-        "path": [
-          {
-            "kind": "argument",
-            "value": "rows"
-          },
-          {
-            "kind": "index",
-            "value": 1
-          },
-          {
-            "kind": "field",
-            "value": "network-link:identifier"
-          }
-        ],
-        "details": {
-          "first_conflicting_index": {
-            "kind": "count",
-            "value": "0"
-          }
-        },
-        "rejected_before_provider_io": true
+        "category": "provider",
+        "code": "provider_operation_failed",
+        "persisted_keys": []
       },
       "put": {
         "input_order": [
@@ -1465,81 +1218,40 @@
           "link-forward",
           "link-return"
         ],
-        "replaced_keys": [
-          "data-link-forward"
-        ],
-        "inserted_keys": [
+        "stored_keys": [
+          "data-link-forward",
           "data-link-return"
         ],
+        "existing_iid_kept": true,
         "roles_preserved": true
       },
       "late_failure": {
-        "rollback_completed": true,
-        "committed_prefix": false,
-        "persisted_keys": [],
-        "published_results": 0
+        "persisted_keys": []
       }
     },
     "relation_batch_update_delete_atomic": {
       "update": {
         "identity_kind": "iid",
-        "input_order": [
-          "membership-ada",
-          "membership-robot"
-        ],
-        "result_order": [
-          "membership-ada",
-          "membership-robot"
-        ],
-        "identity_preserved": [
-          true,
-          true
-        ],
-        "roles_preserved": true,
-        "replacement_complete": true
-      },
-      "duplicate_target": {
-        "category": "invalid_input",
-        "code": "duplicate_batch_target",
-        "path": [
-          {
-            "kind": "argument",
-            "value": "rows"
-          },
-          {
-            "kind": "index",
-            "value": 1
-          },
-          {
-            "kind": "argument",
-            "value": "iid"
-          }
-        ],
-        "details": {
-          "first_conflicting_index": {
-            "kind": "count",
-            "value": "0"
-          }
-        },
-        "rejected_before_provider_io": true
-      },
-      "delete_failure": {
         "requested": [
-          "membership-ada",
-          "membership-robot"
+          "link-forward",
+          "link-return"
         ],
-        "outcome_published": false,
-        "all_targets_remain": true,
-        "rollback_completed": true,
-        "committed_prefix": false
+        "answered": [
+          "link-forward",
+          "link-return"
+        ],
+        "replacement_complete": true,
+        "roles_preserved": true
       },
       "delete_success": {
         "requested": [
-          "membership-ada",
-          "membership-robot"
+          "link-forward",
+          "link-return"
         ],
-        "outcome": "unit",
-        "affected_count_exposed": false,
+        "answered": [
+          "link-forward",
+          "link-return"
+        ],
         "all_targets_absent": true,
         "missing_identity_noop": true
       }
@@ -1568,8 +1280,8 @@
           "rejected_before_provider_io": true
         },
         "hydration": {
-          "category": "integrity",
-          "code": "generated_token_package_mismatch",
+          "category": "invalid_input",
+          "code": "projected_record_schema_mismatch",
           "public_result_published": false
         }
       },
@@ -1584,10 +1296,6 @@
     "unkeyed_entity_iid_lifecycle": {
       "model": "counter",
       "identity_kind": "iid",
-      "surface": {
-        "key_present": false,
-        "put_present": false
-      },
       "insert": {
         "refs": [
           "counter-left",
@@ -1620,10 +1328,6 @@
     "unkeyed_relation_iid_lifecycle": {
       "model": "membership",
       "identity_kind": "iid",
-      "surface": {
-        "key_present": false,
-        "put_present": false
-      },
       "insert": {
         "refs": [
           "membership-ada",
@@ -1665,5 +1369,39 @@
       },
       "count_after_cleanup": 0
     }
-  }
+  },
+  "binding_gaps": [
+    {
+      "observation_ref": "borrowed_transaction_lifecycle",
+      "path": "/rollback_visibility/staged_result",
+      "bindings": [
+        "node"
+      ],
+      "reason": "Node stages inside a synchronous block and resolves the block's results only after its commit. A block that throws, or whose commit fails, rejects with that cause, so no staged result exists to read."
+    },
+    {
+      "observation_ref": "borrowed_transaction_lifecycle",
+      "path": "/poison/later_result",
+      "bindings": [
+        "node"
+      ],
+      "reason": "Node stages inside a synchronous block and resolves the block's results only after its commit. A block that throws, or whose commit fails, rejects with that cause, so no staged result exists to read."
+    },
+    {
+      "observation_ref": "entity_batch_insert_put",
+      "path": "/empty/provider_calls",
+      "bindings": [
+        "rust"
+      ],
+      "reason": "The Rust consumer is a program on the public API without a tracing subscriber of its own, so it has no listener to count the statements a write sends."
+    },
+    {
+      "observation_ref": "relation_batch_insert_put",
+      "path": "/empty/provider_calls",
+      "bindings": [
+        "rust"
+      ],
+      "reason": "The Rust consumer is a program on the public API without a tracing subscriber of its own, so it has no listener to count the statements a write sends."
+    }
+  ]
 }

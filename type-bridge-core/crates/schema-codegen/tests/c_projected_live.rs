@@ -26,7 +26,7 @@ use type_bridge_schema_codegen::{CEmitter, GeneratedPackage};
 
 const SOURCE: &str = include_str!("../../../../tests/contracts/sdk_conformance/models/schema.yaml");
 const PROVIDER_SCHEMA: &str =
-    include_str!("../../../../tests/contracts/sdk_conformance/models/provider-3.12.1.tql");
+    include_str!("../../../../tests/contracts/sdk_conformance/models/provider.tql");
 const CONSUMER: &str = include_str!("c_projected_live/consumer.c");
 
 const REPORT_FORMAT: &str = "typebridge.projected-live-report/v1";
@@ -48,11 +48,11 @@ const AUTHORITIES: [(&str, &str, &str); 3] = [
     (
         "journey",
         "tests/contracts/sdk_conformance/models/journey.json",
-        "f05bce76c200f7425a39ed844e8ac520424185650bb95285d7e86d00b95a4e5f",
+        "e58da433dedfd46f6e76fa7f5ad3f8d090637242acc781afbdfbaff4c356c86f",
     ),
     (
         "provider",
-        "tests/contracts/sdk_conformance/models/provider-3.12.1.tql",
+        "tests/contracts/sdk_conformance/models/provider.tql",
         "af61aaece22d666e19d2c1357f8ebc39b8cbcf4bff7b98a19a56daf171a1faba",
     ),
     (
@@ -400,7 +400,7 @@ fn strict_c17_projected_live_consumer_compiles_with_both_available_compilers() {
 
 #[test]
 #[ignore = "requires an isolated TypeDB server of the requested SDK profile and C shared library"]
-fn generated_c17_projected_live_subset_round_trips_exact_3_12_1() {
+fn generated_c17_projected_live_subset_round_trips() {
     let root = repository_root();
     let profile = sdk_profile_matrix::requested("models");
     let report = report_destination();

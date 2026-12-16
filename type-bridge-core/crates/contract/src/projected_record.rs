@@ -1,9 +1,10 @@
 //! Target-independent canonical generated-model records and ordered archives.
 
+use crate::error_code::ErrorCode;
 use serde::{Deserialize, Serialize};
 
 use crate::codec::{from_canonical_json_with_limits, to_canonical_json_with_limits};
-use crate::diagnostic::{Diagnostic, DiagnosticCategory};
+use crate::diagnostic::Diagnostic;
 use crate::fingerprint::{
     CanonicalizationVersion, Fingerprint, FingerprintDomain, SemanticProfileId,
 };
@@ -80,7 +81,7 @@ impl<T: Ord> ProjectedMemberValues<T> {
         let Self::Present { collection, values } = self else {
             return Ok(1);
         };
-        ensure_count(values.len(), "projected_record_value_limit")?;
+        ensure_count(values.len(), ErrorCode::PROJECTED_RECORD_VALUE_LIMIT)?;
         if *collection == ProjectedCollectionMode::Unordered {
             values.sort_unstable();
         }
@@ -99,8 +100,8 @@ impl ProjectedFieldId {
     /// Construct a canonical entity/relation ownership identity.
     pub fn new(owner: TypeId, attribute: AttributeId) -> Result<Self, Diagnostic> {
         if !matches!(owner.kind(), TypeKind::Entity | TypeKind::Relation) {
-            return Err(invalid(
-                "projected_record_invalid_field_owner",
+            return Err(Diagnostic::new(
+                ErrorCode::PROJECTED_RECORD_INVALID_FIELD_OWNER,
                 "projected field owners must be entity or relation types",
             ));
         }
@@ -148,8 +149,8 @@ impl ProjectedField {
     fn normalize(&mut self, owner: &TypeId) -> Result<usize, Diagnostic> {
         self.identity.validate()?;
         if self.identity.owner() != owner {
-            return Err(invalid(
-                "projected_record_field_owner_mismatch",
+            return Err(Diagnostic::new(
+                ErrorCode::PROJECTED_RECORD_FIELD_OWNER_MISMATCH,
                 "projected field identity belongs to a different owner type",
             ));
         }
@@ -231,8 +232,8 @@ impl ProjectedRecordReference {
         mut keys: Vec<ProjectedReferenceKey>,
     ) -> Result<Self, Diagnostic> {
         if !matches!(r#type.kind(), TypeKind::Entity | TypeKind::Relation) {
-            return Err(invalid(
-                "projected_record_invalid_reference_type",
+            return Err(Diagnostic::new(
+                ErrorCode::PROJECTED_RECORD_INVALID_REFERENCE_TYPE,
                 "projected references require entity or relation types",
             ));
         }
@@ -240,17 +241,17 @@ impl ProjectedRecordReference {
             .as_deref()
             .is_some_and(|value| !is_canonical_thing_iid(value))
         {
-            return Err(invalid(
-                "projected_record_noncanonical_iid",
+            return Err(Diagnostic::new(
+                ErrorCode::PROJECTED_RECORD_NONCANONICAL_IID,
                 "projected record IID is not canonical",
             ));
         }
-        ensure_count(keys.len(), "projected_record_key_limit")?;
+        ensure_count(keys.len(), ErrorCode::PROJECTED_RECORD_KEY_LIMIT)?;
         for key in &keys {
             key.identity.validate()?;
             if key.identity.owner() != &r#type {
-                return Err(invalid(
-                    "projected_record_reference_key_owner_mismatch",
+                return Err(Diagnostic::new(
+                    ErrorCode::PROJECTED_RECORD_REFERENCE_KEY_OWNER_MISMATCH,
                     "projected reference key belongs to a different thing type",
                 ));
             }
@@ -260,14 +261,14 @@ impl ProjectedRecordReference {
             .windows(2)
             .any(|pair| pair[0].identity == pair[1].identity)
         {
-            return Err(invalid(
-                "projected_record_duplicate_reference_key",
+            return Err(Diagnostic::new(
+                ErrorCode::PROJECTED_RECORD_DUPLICATE_REFERENCE_KEY,
                 "projected reference keys must be unique",
             ));
         }
         if iid.is_none() && keys.len() != 1 {
-            return Err(invalid(
-                "projected_record_missing_reference_identity",
+            return Err(Diagnostic::new(
+                ErrorCode::PROJECTED_RECORD_MISSING_REFERENCE_IDENTITY,
                 "a key-backed projected reference requires exactly one key",
             ));
         }
@@ -350,19 +351,14 @@ impl ProjectedRole {
         &self.member
     }
 
-    fn normalize(&mut self, relation: &TypeId) -> Result<usize, Diagnostic> {
-        if relation.kind() != TypeKind::Relation
-            || relation.label() != self.identity.declaring_relation()
-        {
-            return Err(invalid(
-                "projected_record_role_owner_mismatch",
-                "projected role identity belongs to a different relation type",
-            ));
-        }
+    // A role is named by the relation that declares it, which may be an
+    // ancestor of the record's relation; the projection decides whether
+    // the relation has it.
+    fn normalize(&mut self) -> Result<usize, Diagnostic> {
         let ProjectedMemberValues::Present { collection, values } = &mut self.member else {
             return Ok(1);
         };
-        ensure_count(values.len(), "projected_record_role_player_limit")?;
+        ensure_count(values.len(), ErrorCode::PROJECTED_RECORD_ROLE_PLAYER_LIMIT)?;
         let mut weight = 1;
         for value in values.iter_mut() {
             weight = checked_weight(weight, value.normalize()?)?;
@@ -487,12 +483,12 @@ impl ProjectedRecordContent {
             Self::AttributeValue { r#type, .. } => require_kind(r#type, TypeKind::Attribute),
             Self::StructValue { r#type, members } => {
                 require_kind(r#type, TypeKind::Struct)?;
-                ensure_count(members.len(), "projected_record_member_limit")?;
+                ensure_count(members.len(), ErrorCode::PROJECTED_RECORD_MEMBER_LIMIT)?;
                 let mut names = std::collections::BTreeSet::new();
                 for member in members.iter() {
                     if !names.insert(member.name.clone()) {
-                        return Err(invalid(
-                            "projected_record_duplicate_struct_member",
+                        return Err(Diagnostic::new(
+                            ErrorCode::PROJECTED_RECORD_DUPLICATE_STRUCT_MEMBER,
                             "projected struct members must be unique",
                         ));
                     }
@@ -511,7 +507,7 @@ impl ProjectedRecordContent {
             } => {
                 require_kind(r#type, TypeKind::Relation)?;
                 normalize_fields(fields, r#type, &mut weight)?;
-                normalize_roles(roles, r#type, &mut weight)
+                normalize_roles(roles, &mut weight)
             }
             Self::EntitySnapshot {
                 r#type,
@@ -531,7 +527,7 @@ impl ProjectedRecordContent {
                 require_kind(r#type, TypeKind::Relation)?;
                 require_iid(iid)?;
                 normalize_fields(fields, r#type, &mut weight)?;
-                normalize_roles(roles, r#type, &mut weight)
+                normalize_roles(roles, &mut weight)
             }
             Self::Reference { reference } => {
                 weight = checked_weight(weight, reference.normalize()?)?;
@@ -668,16 +664,16 @@ struct RecordWire {
 impl RecordWire {
     fn rebuild(self) -> Result<ProjectedRecord, Diagnostic> {
         if self.format != PROJECTED_RECORD_V1 {
-            return Err(invalid(
-                "unsupported_projected_record_format",
+            return Err(Diagnostic::new(
+                ErrorCode::UNSUPPORTED_PROJECTED_RECORD_FORMAT,
                 "projected record format is not supported",
             ));
         }
         let declared = DeclaredIdentityFingerprint::from_wire(self.declared_schema_identity)?;
         let rebuilt = ProjectedRecord::try_new(self.semantic_profile, declared, self.record)?;
         if rebuilt.fingerprint != self.fingerprint {
-            return Err(integrity(
-                "projected_record_fingerprint_mismatch",
+            return Err(Diagnostic::new(
+                ErrorCode::PROJECTED_RECORD_FINGERPRINT_MISMATCH,
                 "projected record content differs from its fingerprint",
             ));
         }
@@ -698,8 +694,8 @@ impl ProjectedArchive {
     /// Validate and fingerprint one complete ordered archive.
     pub fn try_new(records: Vec<ProjectedRecord>) -> Result<Self, Diagnostic> {
         if records.is_empty() || records.len() > MAX_PROJECTED_ARCHIVE_RECORDS {
-            return Err(resource(
-                "projected_archive_record_limit",
+            return Err(Diagnostic::new(
+                ErrorCode::PROJECTED_ARCHIVE_RECORD_LIMIT,
                 "projected archive record count is outside the supported range",
             ));
         }
@@ -710,8 +706,8 @@ impl ProjectedArchive {
             if record.semantic_profile != semantic_profile
                 || record.declared_schema_identity != declared_schema_identity
             {
-                return Err(invalid(
-                    "projected_archive_schema_mismatch",
+                return Err(Diagnostic::new(
+                    ErrorCode::PROJECTED_ARCHIVE_SCHEMA_MISMATCH,
                     "every projected archive record must use one schema and semantic profile",
                 ));
             }
@@ -774,8 +770,8 @@ impl ProjectedArchive {
     pub fn decode_with_limits(bytes: &[u8], limits: CodecLimits) -> Result<Self, Diagnostic> {
         let wire: ArchiveWire = from_canonical_json_with_limits(bytes, limits)?;
         if wire.format != PROJECTED_ARCHIVE_V1 {
-            return Err(invalid(
-                "unsupported_projected_archive_format",
+            return Err(Diagnostic::new(
+                ErrorCode::UNSUPPORTED_PROJECTED_ARCHIVE_FORMAT,
                 "projected archive format is not supported",
             ));
         }
@@ -790,8 +786,8 @@ impl ProjectedArchive {
             || rebuilt.declared_schema_identity != declared
             || rebuilt.fingerprint != wire.fingerprint
         {
-            return Err(integrity(
-                "projected_archive_fingerprint_mismatch",
+            return Err(Diagnostic::new(
+                ErrorCode::PROJECTED_ARCHIVE_FINGERPRINT_MISMATCH,
                 "projected archive content differs from its envelope or fingerprint",
             ));
         }
@@ -838,7 +834,7 @@ fn normalize_fields(
     owner: &TypeId,
     weight: &mut usize,
 ) -> Result<(), Diagnostic> {
-    ensure_count(fields.len(), "projected_record_member_limit")?;
+    ensure_count(fields.len(), ErrorCode::PROJECTED_RECORD_MEMBER_LIMIT)?;
     for field in fields.iter_mut() {
         *weight = checked_weight(*weight, field.normalize(owner)?)?;
     }
@@ -847,30 +843,26 @@ fn normalize_fields(
         .windows(2)
         .any(|pair| pair[0].identity == pair[1].identity)
     {
-        return Err(invalid(
-            "projected_record_duplicate_field",
+        return Err(Diagnostic::new(
+            ErrorCode::PROJECTED_RECORD_DUPLICATE_FIELD,
             "projected record fields must be unique",
         ));
     }
     Ok(())
 }
 
-fn normalize_roles(
-    roles: &mut [ProjectedRole],
-    relation: &TypeId,
-    weight: &mut usize,
-) -> Result<(), Diagnostic> {
-    ensure_count(roles.len(), "projected_record_member_limit")?;
+fn normalize_roles(roles: &mut [ProjectedRole], weight: &mut usize) -> Result<(), Diagnostic> {
+    ensure_count(roles.len(), ErrorCode::PROJECTED_RECORD_MEMBER_LIMIT)?;
     for role in roles.iter_mut() {
-        *weight = checked_weight(*weight, role.normalize(relation)?)?;
+        *weight = checked_weight(*weight, role.normalize()?)?;
     }
     roles.sort_unstable_by(|left, right| left.identity.cmp(&right.identity));
     if roles
         .windows(2)
         .any(|pair| pair[0].identity == pair[1].identity)
     {
-        return Err(invalid(
-            "projected_record_duplicate_role",
+        return Err(Diagnostic::new(
+            ErrorCode::PROJECTED_RECORD_DUPLICATE_ROLE,
             "projected record roles must be unique",
         ));
     }
@@ -881,8 +873,8 @@ fn require_kind(type_id: &TypeId, expected: TypeKind) -> Result<(), Diagnostic> 
     if type_id.kind() == expected {
         Ok(())
     } else {
-        Err(invalid(
-            "projected_record_type_kind_mismatch",
+        Err(Diagnostic::new(
+            ErrorCode::PROJECTED_RECORD_TYPE_KIND_MISMATCH,
             "projected record type kind does not match its record kind",
         ))
     }
@@ -892,18 +884,18 @@ fn require_iid(iid: &str) -> Result<(), Diagnostic> {
     if is_canonical_thing_iid(iid) {
         Ok(())
     } else {
-        Err(invalid(
-            "projected_record_noncanonical_iid",
+        Err(Diagnostic::new(
+            ErrorCode::PROJECTED_RECORD_NONCANONICAL_IID,
             "projected record IID is not canonical",
         ))
     }
 }
 
-fn ensure_count(actual: usize, code: &'static str) -> Result<(), Diagnostic> {
+fn ensure_count(actual: usize, code: ErrorCode) -> Result<(), Diagnostic> {
     if actual <= MAX_CANONICAL_COLLECTION_LEN {
         Ok(())
     } else {
-        Err(resource(
+        Err(Diagnostic::new(
             code,
             "projected record collection exceeds its member ceiling",
         ))
@@ -913,23 +905,11 @@ fn ensure_count(actual: usize, code: &'static str) -> Result<(), Diagnostic> {
 fn checked_weight(current: usize, addition: usize) -> Result<usize, Diagnostic> {
     match current.checked_add(addition) {
         Some(total) if total <= MAX_PROJECTED_DECODED_WEIGHT => Ok(total),
-        _ => Err(resource(
-            "projected_record_decoded_weight_limit",
+        _ => Err(Diagnostic::new(
+            ErrorCode::PROJECTED_RECORD_DECODED_WEIGHT_LIMIT,
             "projected record decoded object weight exceeds its ceiling",
         )),
     }
-}
-
-fn invalid(code: &'static str, message: &'static str) -> Diagnostic {
-    Diagnostic::stable(DiagnosticCategory::InvalidContract, code, message)
-}
-
-fn integrity(code: &'static str, message: &'static str) -> Diagnostic {
-    Diagnostic::stable(DiagnosticCategory::Integrity, code, message)
-}
-
-fn resource(code: &'static str, message: &'static str) -> Diagnostic {
-    Diagnostic::stable(DiagnosticCategory::ResourceLimit, code, message)
 }
 
 #[cfg(test)]
@@ -939,7 +919,7 @@ mod tests {
     use crate::value::CanonicalString;
 
     fn authority() -> (SemanticProfileId, DeclaredIdentityFingerprint) {
-        let profile = SemanticProfileId::new("typedb-3.12.1/v1").unwrap();
+        let profile = SemanticProfileId::new("typedb-3.13.6/v1").unwrap();
         let fingerprint = Fingerprint::compute(
             FingerprintDomain::new("typebridge.schema.declared-identity").unwrap(),
             CanonicalizationVersion::new("typebridge.schema-canonical-json/v1").unwrap(),
@@ -972,7 +952,7 @@ mod tests {
         let bytes = first.encode().unwrap();
         assert_eq!(
             String::from_utf8(bytes.clone()).unwrap(),
-            r#"{"declared_schema_identity":{"algorithm":"sha256","canonicalization":"typebridge.schema-canonical-json/v1","digest":"91e73cdb0d280f4bb3e99b4a4e55cb2163fa61b65932af290080fc3454df4f42","domain":"typebridge.schema.declared-identity"},"fingerprint":{"algorithm":"sha256","canonicalization":"typebridge.projected-record/v1","digest":"b4edad5ed3be801098157855b88433845463c1b638503ff79674640432a63197","domain":"typebridge.projected-record","semantic_profile":"typedb-3.12.1/v1"},"format":"typebridge.projected-record/v1","record":{"kind":"attribute_value","type":{"kind":"attribute","label":"display-name"},"value":{"kind":"string","value":"Ada"}},"semantic_profile":"typedb-3.12.1/v1"}"#
+            r#"{"declared_schema_identity":{"algorithm":"sha256","canonicalization":"typebridge.schema-canonical-json/v1","digest":"91e73cdb0d280f4bb3e99b4a4e55cb2163fa61b65932af290080fc3454df4f42","domain":"typebridge.schema.declared-identity"},"fingerprint":{"algorithm":"sha256","canonicalization":"typebridge.projected-record/v1","digest":"ebd63d390c6685bbec30adf86a9a00b6a879e692b73d873f8d4b7b676f4495c3","domain":"typebridge.projected-record","semantic_profile":"typedb-3.13.6/v1"},"format":"typebridge.projected-record/v1","record":{"kind":"attribute_value","type":{"kind":"attribute","label":"display-name"},"value":{"kind":"string","value":"Ada"}},"semantic_profile":"typedb-3.13.6/v1"}"#
         );
         assert_eq!(ProjectedRecord::decode(&bytes).unwrap(), first);
         assert_eq!(
@@ -984,7 +964,7 @@ mod tests {
         let archive_bytes = archive.encode().unwrap();
         assert_eq!(
             String::from_utf8(archive_bytes.clone()).unwrap(),
-            r#"{"declared_schema_identity":{"algorithm":"sha256","canonicalization":"typebridge.schema-canonical-json/v1","digest":"91e73cdb0d280f4bb3e99b4a4e55cb2163fa61b65932af290080fc3454df4f42","domain":"typebridge.schema.declared-identity"},"fingerprint":{"algorithm":"sha256","canonicalization":"typebridge.projected-archive/v1","digest":"aedad93aad3bb1677ecce30c0df4497839baf1338e08f182ffa908704846175d","domain":"typebridge.projected-archive","semantic_profile":"typedb-3.12.1/v1"},"format":"typebridge.projected-archive/v1","records":[{"declared_schema_identity":{"algorithm":"sha256","canonicalization":"typebridge.schema-canonical-json/v1","digest":"91e73cdb0d280f4bb3e99b4a4e55cb2163fa61b65932af290080fc3454df4f42","domain":"typebridge.schema.declared-identity"},"fingerprint":{"algorithm":"sha256","canonicalization":"typebridge.projected-record/v1","digest":"b4edad5ed3be801098157855b88433845463c1b638503ff79674640432a63197","domain":"typebridge.projected-record","semantic_profile":"typedb-3.12.1/v1"},"format":"typebridge.projected-record/v1","record":{"kind":"attribute_value","type":{"kind":"attribute","label":"display-name"},"value":{"kind":"string","value":"Ada"}},"semantic_profile":"typedb-3.12.1/v1"},{"declared_schema_identity":{"algorithm":"sha256","canonicalization":"typebridge.schema-canonical-json/v1","digest":"91e73cdb0d280f4bb3e99b4a4e55cb2163fa61b65932af290080fc3454df4f42","domain":"typebridge.schema.declared-identity"},"fingerprint":{"algorithm":"sha256","canonicalization":"typebridge.projected-record/v1","digest":"d63020f95b2f4c18c95bb5d184afcf4183083f03b778321dc392f8fd8709b784","domain":"typebridge.projected-record","semantic_profile":"typedb-3.12.1/v1"},"format":"typebridge.projected-record/v1","record":{"kind":"attribute_value","type":{"kind":"attribute","label":"display-name"},"value":{"kind":"string","value":"Grace"}},"semantic_profile":"typedb-3.12.1/v1"}],"semantic_profile":"typedb-3.12.1/v1"}"#
+            r#"{"declared_schema_identity":{"algorithm":"sha256","canonicalization":"typebridge.schema-canonical-json/v1","digest":"91e73cdb0d280f4bb3e99b4a4e55cb2163fa61b65932af290080fc3454df4f42","domain":"typebridge.schema.declared-identity"},"fingerprint":{"algorithm":"sha256","canonicalization":"typebridge.projected-archive/v1","digest":"032d02d83a980917964236724feb32284d6d811629fbd84842e0eeaf881b7c8c","domain":"typebridge.projected-archive","semantic_profile":"typedb-3.13.6/v1"},"format":"typebridge.projected-archive/v1","records":[{"declared_schema_identity":{"algorithm":"sha256","canonicalization":"typebridge.schema-canonical-json/v1","digest":"91e73cdb0d280f4bb3e99b4a4e55cb2163fa61b65932af290080fc3454df4f42","domain":"typebridge.schema.declared-identity"},"fingerprint":{"algorithm":"sha256","canonicalization":"typebridge.projected-record/v1","digest":"ebd63d390c6685bbec30adf86a9a00b6a879e692b73d873f8d4b7b676f4495c3","domain":"typebridge.projected-record","semantic_profile":"typedb-3.13.6/v1"},"format":"typebridge.projected-record/v1","record":{"kind":"attribute_value","type":{"kind":"attribute","label":"display-name"},"value":{"kind":"string","value":"Ada"}},"semantic_profile":"typedb-3.13.6/v1"},{"declared_schema_identity":{"algorithm":"sha256","canonicalization":"typebridge.schema-canonical-json/v1","digest":"91e73cdb0d280f4bb3e99b4a4e55cb2163fa61b65932af290080fc3454df4f42","domain":"typebridge.schema.declared-identity"},"fingerprint":{"algorithm":"sha256","canonicalization":"typebridge.projected-record/v1","digest":"fe23f41681faae741f7885d2082b0f1b048982586f90ab32af90d010e026efb6","domain":"typebridge.projected-record","semantic_profile":"typedb-3.13.6/v1"},"format":"typebridge.projected-record/v1","record":{"kind":"attribute_value","type":{"kind":"attribute","label":"display-name"},"value":{"kind":"string","value":"Grace"}},"semantic_profile":"typedb-3.13.6/v1"}],"semantic_profile":"typedb-3.13.6/v1"}"#
         );
         assert_eq!(ProjectedArchive::decode(&archive_bytes).unwrap(), archive);
         assert_eq!(
@@ -1025,6 +1005,30 @@ mod tests {
                 .any(|bytes| bytes == b"origin")
         );
         assert_eq!(ProjectedRecord::decode(&bytes).unwrap(), record);
+    }
+
+    #[test]
+    fn a_relation_names_a_role_its_ancestor_declares() {
+        // plain-activity sub base-activity inherits `relates participant`,
+        // whose identity stays base-activity:participant, as in TypeDB.
+        let (profile, declared) = authority();
+        let record = ProjectedRecord::try_new(
+            profile,
+            declared,
+            ProjectedRecordContent::RelationCreate {
+                r#type: TypeId::new(TypeKind::Relation, "plain-activity").unwrap(),
+                fields: Vec::new(),
+                roles: vec![ProjectedRole::new(
+                    RoleId::new("base-activity", "participant").unwrap(),
+                    ProjectedMemberValues::Absent,
+                )],
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            ProjectedRecord::decode(&record.encode().unwrap()).unwrap(),
+            record
+        );
     }
 
     #[test]

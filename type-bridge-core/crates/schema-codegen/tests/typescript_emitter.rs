@@ -30,7 +30,7 @@ fn projected_with_config(
         SchemaDocumentSet::parse([(DocumentId::new("typescript-emitter.yaml").unwrap(), source)])
             .unwrap();
     let declared = normalize_documents(&documents).unwrap();
-    let profile = SemanticProfileId::new("typedb-3.12.1/v1").unwrap();
+    let profile = SemanticProfileId::new("typedb-3.13.6/v1").unwrap();
     let resolved = resolve(&declared, &profile).unwrap();
     let projection = project(
         &resolved,
@@ -66,9 +66,12 @@ fn emits_exact_deterministic_es_module_package() {
             "src/node-fs.d.ts",
             "src/runtime.ts",
             "src/schema.ts",
+            "src/steps.ts",
             "src/structs.ts",
             "tsconfig.json",
             "typebridge/migration-history.json",
+            "typebridge/runtime-projection.json",
+            "typebridge/authority.json",
         ])
     );
     let models = String::from_utf8(first.get("src/models.ts").unwrap().to_vec()).unwrap();
@@ -83,20 +86,48 @@ fn emits_exact_deterministic_es_module_package() {
     let runtime = String::from_utf8(first.get("src/runtime.ts").unwrap().to_vec()).unwrap();
     assert!(runtime.contains("readonly iid: string | null;"));
     assert!(runtime.contains("HYDRATE_COMPLETE_BRAND"));
-    assert!(runtime.contains("ProjectedModelManager"));
+    assert!(!runtime.contains("ProjectedModelManager"));
     let index = String::from_utf8(first.get("src/index.ts").unwrap().to_vec()).unwrap();
-    assert!(index.contains("__installRuntimeProjectionPackage"));
+    assert!(index.contains("__installOrderedRuntimeProjectionPackage"));
+    // Models register themselves: a token list here costs `tsc` a union of
+    // every token type, about 36 s at 50 ten-field models.
+    assert!(index.contains("import \"./models.js\";"));
+    assert!(!index.contains("Person,"));
     assert!(index.contains("export function openMigrationCatalog(): MigrationCatalog"));
     assert!(index.contains("../${MIGRATION_HISTORY_RESOURCE}"));
     assert!(index.contains("RUNTIME_PROJECTION_JSON"));
     assert!(runtime.contains("schemaAuthorityJson,"));
     assert!(!index.contains("export * from \"./authority.js\""));
+    // The root is the step surface; no 2.x entry is generated.
+    assert!(index.contains("export * from \"./steps.js\";"));
+    assert!(!index.contains("export * from \"./models.js\";"));
+    assert!(!index.contains("export * from \"./runtime.js\";"));
+    assert!(!index.contains("ExchangeConnection"));
+    assert!(!index.contains("@type-bridge/node/runtime-projection"));
     let authority_source =
         String::from_utf8(first.get("src/authority.ts").unwrap().to_vec()).unwrap();
-    assert!(authority_source.contains("typebridge.schema-authority/v1"));
-    assert!(!authority_source.contains("DECLARED_SCHEMA_JSON"));
-    assert!(!authority_source.contains("MANAGED_SCOPE_ID"));
-    assert!(!authority_source.contains("SEMANTIC_PROFILE_ID"));
+    assert!(authority_source.contains("../typebridge/authority.json"));
+    let authority_resource =
+        String::from_utf8(first.get("typebridge/authority.json").unwrap().to_vec()).unwrap();
+    assert!(authority_resource.contains("typebridge.schema-authority/v1"));
+    assert!(!authority_resource.contains("DECLARED_SCHEMA_JSON"));
+    assert!(!authority_resource.contains("MANAGED_SCOPE_ID"));
+    assert!(!authority_resource.contains("SEMANTIC_PROFILE_ID"));
+    let steps = String::from_utf8(first.get("src/steps.ts").unwrap().to_vec()).unwrap();
+    assert!(steps.contains(
+        "export const Person: _Steps.Model<Person, PersonFields, \"identifier\", _Models.Person, true> & _ModelCodecs<typeof _Models.Person, Person> = __stepModel(_Models.Person, {\n  type: \"{\\\"kind\\\":\\\"entity\\\",\\\"label\\\":\\\"person\\\"}\",\n  key: \"identifier\",\n  concrete: true,\n  fields: {\n"
+    ));
+    // The generator writes each field's step spec; no model token is read for it.
+    assert!(steps.contains(
+        "    identifier: { attribute: \"identifier\", owns: \"{\\\"attribute\\\":\\\"identifier\\\",\\\"owner\\\":{\\\"kind\\\":\\\"entity\\\",\\\"label\\\":\\\"person\\\"}}\", field: \"{\\\"owner\\\":{\\\"kind\\\":\\\"entity\\\",\\\"label\\\":\\\"person\\\"},\\\"attribute\\\":\\\"identifier\\\"}\", kind: \"string\", attributeType: \"{\\\"kind\\\":\\\"attribute\\\",\\\"label\\\":\\\"identifier\\\"}\" },"
+    ));
+    assert!(steps.contains(
+        "readonly identifier: _Steps.Key<_Models.Identifier, _Models.IdentifierCreate>;"
+    ));
+    assert!(steps.contains(
+        "export type Identifier = _Models.Identifier;\nexport const Identifier: _AttributeCodecs<typeof _Models.Identifier> = __stepAttribute(_Models.Identifier);"
+    ));
+    assert!(steps.contains("import type * as _Steps from \"@type-bridge/node\";"));
     let schema = String::from_utf8(first.get("src/schema.ts").unwrap().to_vec()).unwrap();
     assert!(schema.contains("export const playsPersonMembershipMember"));
     assert!(schema.contains("export const playsRobotMembershipMember"));
@@ -106,7 +137,7 @@ fn emits_exact_deterministic_es_module_package() {
     );
     let package_json = String::from_utf8(first.get("package.json").unwrap().to_vec()).unwrap();
     assert!(package_json.contains("\"type\": \"module\""));
-    assert!(package_json.contains("\"@type-bridge/node\": \"^2.3.4\""));
+    assert!(package_json.contains("\"@type-bridge/node\": \"^3.0.0\""));
     assert!(
         String::from_utf8(first.get("tsconfig.json").unwrap().to_vec())
             .unwrap()
@@ -124,7 +155,7 @@ fn emits_canonical_struct_type_identity() {
     let declared = normalize_documents(&documents).unwrap();
     let resolved = resolve(
         &declared,
-        &SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
     )
     .unwrap();
     let resources = emitter.code_resources_for(&resolved).unwrap();
@@ -189,20 +220,25 @@ fn rejects_projection_without_exact_resource_evidence() {
 }
 
 #[test]
-fn rejects_schema_name_colliding_with_runtime_export() {
+fn escapes_schema_name_colliding_with_runtime_export() {
     let emitter = TypeScriptEmitter::new();
     let resources = emitter.code_resources().unwrap();
-    let (projection, authority) = projected(
-        "format: typebridge.schema/v2\nentities:\n  cardinality: {}\n",
-        &resources,
-    );
-    let error = emitter.emit(&projection, &authority).unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("typescript_emitter_name_collision")
-    );
-    assert!(error.to_string().contains("Cardinality"));
+    for (label, name) in [
+        ("cardinality", "Cardinality"),
+        ("write-result", "WriteResult"),
+    ] {
+        let (projection, authority) = projected(
+            &format!("format: typebridge.schema/v2\nentities:\n  {label}: {{}}\n"),
+            &resources,
+        );
+        assert!(
+            projection
+                .models()
+                .values()
+                .any(|model| model.target_name().as_str() == format!("{name}_"))
+        );
+        emitter.emit(&projection, &authority).unwrap();
+    }
 }
 
 #[test]
@@ -271,4 +307,92 @@ fn emits_type_name_overrides_without_changing_database_tokens() {
     assert!(models.contains("PowertrainRef"));
     assert!(models.contains("powertrain_ref"));
     assert_eq!(emitter.emit(&projection, &authority).unwrap(), package);
+}
+
+#[test]
+fn refuses_abstract_attribute_ownership_with_a_source_diagnostic() {
+    support::assert_abstract_attribute_ownership_refused(
+        type_bridge_contract::projection::BindingTarget::TypeScript,
+    );
+}
+
+const REDUCER_NAMED_FUNCTIONS: &str = r#"format: typebridge.schema/v2
+attributes:
+  score: { value: integer }
+entities:
+  person:
+    owns:
+      score: { card: 1 }
+functions:
+  count:
+    parameters: []
+    returns: { scalar: integer }
+    body:
+      typeql: |-
+        match
+          $p isa person;
+        reduce $n = count;
+        return first $n;
+  sum:
+    parameters: []
+    returns: { scalar: integer }
+    body:
+      typeql: |-
+        match
+          $p isa person;
+        reduce $n = count;
+        return first $n;
+"#;
+
+#[test]
+fn schema_functions_named_like_package_exports_are_escaped() {
+    let emitter = TypeScriptEmitter::new();
+    let resources = emitter.code_resources().unwrap();
+    for (label, expected) in [
+        ("collect", "collect_"),
+        ("sum", "sum_"),
+        ("select", "select_"),
+        ("open-migration-catalog", "openMigrationCatalog_"),
+    ] {
+        let schema = REDUCER_NAMED_FUNCTIONS.replace("  sum:", &format!("  {label}:"));
+        let (projection, authority) = projected(&schema, &resources);
+        let names = projection
+            .functions()
+            .values()
+            .map(|function| function.target_name().as_str())
+            .collect::<BTreeSet<_>>();
+        assert_eq!(names, BTreeSet::from(["count_", expected]));
+        emitter.emit(&projection, &authority).unwrap();
+    }
+}
+
+/// The projection and authority grow with the schema; as resources they are
+/// not held to the canonical string ceiling (1 MiB) of one JS literal.
+#[test]
+fn a_schema_past_the_string_ceiling_still_emits() {
+    let mut attributes = String::from("attributes:\n");
+    let mut entities = String::from("entities:\n");
+    for model in 0..120 {
+        entities.push_str(&format!("  m{model}:\n    owns:\n"));
+        for field in 0..10 {
+            let value = if field % 2 == 0 { "string" } else { "integer" };
+            attributes.push_str(&format!("  m{model}-f{field}: {{ value: {value} }}\n"));
+            let card = if field == 0 {
+                "{ key: true }"
+            } else {
+                "{ card: { min: 0, max: 1 } }"
+            };
+            entities.push_str(&format!("      m{model}-f{field}: {card}\n"));
+        }
+    }
+    let source = format!("format: typebridge.schema/v2\n{attributes}{entities}");
+    let emitter = TypeScriptEmitter::new();
+    let resources = emitter.code_resources().unwrap();
+    let (projection, authority) = projected(&source, &resources);
+    let package = emitter.emit(&projection, &authority).unwrap();
+    let resource = package.get("typebridge/runtime-projection.json").unwrap();
+    assert!(
+        resource.len() > 1024 * 1024,
+        "the projection is past one string's ceiling"
+    );
 }

@@ -110,7 +110,18 @@ jobs:
         run: >-
           cargo +1.88.0 test --locked
           -p type-bridge-schema-codegen --test rust_acceptance
-          generated_rust_crate_compiles_rejects_invalid_types_and_runs -- --exact
+          generated_step_layer_types_plans_and_refuses_misuse -- --exact
+
+      # The live Rust consumer otherwise compiles only in TypeDB-backed runs.
+      - name: Check the generated Rust live consumer without TypeDB
+        working-directory: type-bridge-core
+        env:
+          TYPE_BRIDGE_RUST_PROJECTION_PREFLIGHT_ONLY: "1"
+          ACCEPTANCE_TARGET_DIR: ${{ github.workspace }}/type-bridge-core/target/rust-projection-live-preflight
+        run: >-
+          cargo test --locked
+          -p type-bridge-schema-codegen --test rust_projection_live
+          generated_rust_projection_round_trips_exact_live_models -- --exact --ignored
 
   rust-check:
     name: Rust ${{ matrix.os }}
@@ -132,7 +143,15 @@ jobs:
         uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
         with:
           toolchain: ${{ env.RUST_STABLE_TOOLCHAIN }}
-          components: clippy
+          components: clippy, rustfmt
+
+      - name: Check Rust workspace formatting
+        working-directory: type-bridge-core
+        run: cargo fmt --all -- --check
+
+      - name: Check standalone rule-wire formatting
+        working-directory: type-bridge-core
+        run: cargo fmt --manifest-path crates/core/tests/fixtures/rule-wire-standalone/Cargo.toml -- --check
 
       - name: Initialize MSVC and require clang-cl for every Windows C evidence step
         if: runner.os == 'Windows'
@@ -226,6 +245,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --no-run --workspace --exclude type-bridge-schema-codegen --benches
 
+      # Windows has no system zone database; zoneinfo reads this package.
+      - name: Install IANA zone data for Python
+        if: runner.os == 'Windows'
+        run: python -m pip install tzdata==2026.6
+
       - name: Run Rust tests
         working-directory: type-bridge-core
         shell: pwsh
@@ -292,41 +316,38 @@ jobs:
         working-directory: type-bridge-core
         run: cargo test --locked -p type-bridge-c --lib --test execution_abi
 
-      - name: Check C typed-query, diagnostic, function, and remote ABI
+      - name: Check C diagnostic ABI
         if: runner.os != 'Windows'
         working-directory: type-bridge-core
         run: >-
           cargo test --locked -p type-bridge-c
-          --test query_abi
           --test query_diagnostic_abi
-          --test query_function_abi
-          --test query_remote_abi
 
-      - name: Build C ABI shared library
+      - name: Build C ABI shared library as shipped
         if: runner.os != 'Windows'
         working-directory: type-bridge-core
-        run: cargo build --locked -p type-bridge-c --lib
+        run: cargo build --locked -p type-bridge-c --no-default-features --lib
 
       - name: Check C provider-free Projected parity producer
         if: runner.os != 'Windows'
         working-directory: type-bridge-core
         env:
           TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER: "1"
-        run: cargo test --locked -p type-bridge-c --test projected_parity
+        run: cargo test --locked -p type-bridge-c --no-default-features --test projected_parity
 
       - name: Check C ABI header, exports, and package
         if: runner.os != 'Windows'
         working-directory: type-bridge-core
         env:
           TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER: "1"
-        run: cargo test --locked -p type-bridge-c --test abi
+        run: cargo test --locked -p type-bridge-c --no-default-features --test abi
 
       - name: Check C ABI and standalone consumer
         if: runner.os != 'Windows'
         working-directory: type-bridge-core
         env:
           TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER: "1"
-        run: cargo test --locked -p type-bridge-c --test schema_package_abi
+        run: cargo test --locked -p type-bridge-c --no-default-features --test schema_package_abi
 
       - name: cargo clippy
         working-directory: type-bridge-core
@@ -401,14 +422,11 @@ jobs:
         working-directory: type-bridge-core
         run: cargo test --locked -p type-bridge-c --lib --test execution_abi
 
-      - name: Check C typed-query, diagnostic, function, and remote ABI
+      - name: Check C diagnostic ABI
         working-directory: type-bridge-core
         run: >-
           cargo test --locked -p type-bridge-c
-          --test query_abi
           --test query_diagnostic_abi
-          --test query_function_abi
-          --test query_remote_abi
 
       - name: Build C ABI and check strict headers and consumer on Windows
         if: runner.os == 'Windows'
@@ -425,17 +443,17 @@ jobs:
           if errorlevel 1 exit /b 1
           cmake --version
           if errorlevel 1 exit /b 1
-          cargo build --locked -p type-bridge-c --lib
+          cargo build --locked -p type-bridge-c --no-default-features --lib
           if errorlevel 1 exit /b 1
           set "TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER=1"
-          cargo test --locked -p type-bridge-c --test abi
+          cargo test --locked -p type-bridge-c --no-default-features --test abi
           if errorlevel 1 exit /b 1
-          cargo test --locked -p type-bridge-c --test schema_package_abi
+          cargo test --locked -p type-bridge-c --no-default-features --test schema_package_abi
 
   # Rust ORM live-TypeDB integration. The ordinary rust-check job deliberately
   # leaves `integration-tests` disabled so it remains an offline gate. This job
-  # selects the non-ignored real-provider target explicitly. The 3.12 leg pins
-  # current provider baseline.
+  # selects the non-ignored real-provider target explicitly, on the tested
+  # TypeDB server.
   rust-integration:
     name: Rust integration (${{ matrix.typedb-server }})
     runs-on: ubuntu-24.04
@@ -444,13 +462,10 @@ jobs:
       fail-fast: false
       matrix:
         typedb-server:
-          - "typedb/typedb:3.11.5"
-          - "typedb/typedb:3.12.3"
+          - "typedb/typedb:3.16.0-rc1"
         include:
-          - typedb-server: "typedb/typedb:3.11.5"
-            semantic-profile: "typedb-3.11.5/v1"
-          - typedb-server: "typedb/typedb:3.12.3"
-            semantic-profile: "typedb-3.12.1/v1"
+          - typedb-server: "typedb/typedb:3.16.0-rc1"
+            semantic-profile: "typedb-3.13.6/v1"
 
     services:
       typedb:
@@ -469,13 +484,11 @@ jobs:
           toolchain: ${{ env.RUST_STABLE_TOOLCHAIN }}
 
       - name: Set up Python for shipped converter lifecycle
-        if: matrix.typedb-server == 'typedb/typedb:3.12.3'
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.13.5"
 
       - name: Install uv for shipped converter lifecycle
-        if: matrix.typedb-server == 'typedb/typedb:3.12.3'
         uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with:
           enable-cache: true
@@ -496,7 +509,6 @@ jobs:
         run: cargo fetch --locked --manifest-path type-bridge-core/Cargo.toml
 
       - name: Install the source-tree Python product
-        if: matrix.typedb-server == 'typedb/typedb:3.12.3'
         # A dev-profile build links the dependencies rust-check compiled and
         # master cached; the release profile would compile all of them.
         env:
@@ -529,7 +541,7 @@ jobs:
           --test integration -- --nocapture --test-threads=1
 
       # Integers beyond 2^53 stay exact in rows and fetch documents on every
-      # supported server, including the band-8 3.11.5 leg.
+      # supported server.
       - name: Run exact integer round trip
         env:
           TYPE_BRIDGE_TRANSACTION_LIVE_ADDRESS: localhost:1729
@@ -538,55 +550,48 @@ jobs:
           cargo test --manifest-path type-bridge-core/Cargo.toml
           -p type-bridge-typedb-runtime --test exact_integer_live
 
-      - name: Run production V1 + V2 server live smoke
-        if: matrix.typedb-server == 'typedb/typedb:3.12.3'
+      # A vector embedding is written, read as a row and a fetch document,
+      # found by a search with a given query vector, replaced and deleted.
+      - name: Run vector round trip
         env:
-          TYPEDB_ADDRESS: localhost:1729
+          TYPE_BRIDGE_TRANSACTION_LIVE_ADDRESS: localhost:1729
           TYPEDB_HTTP_PORT: "8000"
-        run: |
-          set -euo pipefail
-          test_name=production_binary_serves_v1_health_and_v2_query
-          selection="$(
-            cargo test --manifest-path type-bridge-core/Cargo.toml \
-              -p type-bridge-server --no-default-features \
-              --features band9,v2-query \
-              --test v2_query_integration_tests "$test_name" \
-              -- --ignored --exact --list
-          )"
-          printf '%s\n' "$selection"
-          test "$(grep -Fxc "$test_name: test" <<<"$selection")" -eq 1
-          timeout --foreground 10m \
-            cargo test --manifest-path type-bridge-core/Cargo.toml \
-              -p type-bridge-server --no-default-features \
-              --features band9,v2-query \
-              --test v2_query_integration_tests "$test_name" \
-              -- --ignored --exact --nocapture
+        run: >-
+          cargo test --manifest-path type-bridge-core/Cargo.toml
+          -p type-bridge-typedb-runtime --test vector_live
 
-      - name: Run fetch write commit failure regression
-        if: matrix.typedb-server == 'typedb/typedb:3.12.3'
+      - name: Run production staged server live smoke
         env:
           TYPEDB_ADDRESS: localhost:1729
           TYPEDB_HTTP_PORT: "8000"
         run: >-
           bash scripts/ci/run_exact_ignored_rust_test.sh
-          fetch_write_commit_failure_reaches_driver_and_v1_query
-          --manifest-path type-bridge-core/Cargo.toml
-          -p type-bridge-server --features v2-query --test v2_query_integration_tests
+          production_binary_serves_staged_and_removed_routes
+          --manifest-path type-bridge-core/Cargo.toml --locked
+          -p type-bridge-server --test raw_integration_tests
 
-      - name: Run classified commit isolation conflict regression
-        if: matrix.typedb-server == 'typedb/typedb:3.12.3'
+      - name: Run negated given role IID regression
         env:
-          TYPEDB_ADDRESS: localhost:1729
+          TYPE_BRIDGE_TRANSACTION_LIVE_ADDRESS: localhost:1729
+          TYPE_BRIDGE_TRANSACTION_LIVE_VERSION: "3.16.0-rc1"
+          TYPEDB_HTTP_PORT: "8000"
+        run: >-
+          cargo test --manifest-path type-bridge-core/Cargo.toml --locked
+          -p type-bridge-orm --test plan_execute_live
+          negated_given_role_iid_preserves_the_provider_connection -- --exact
+
+      - name: Run specialized relation manager role matching regression
+        env:
+          TYPE_BRIDGE_TRANSACTION_LIVE_ADDRESS: localhost:1729
           TYPEDB_HTTP_PORT: "8000"
         run: >-
           bash scripts/ci/run_exact_ignored_rust_test.sh
-          typedb::client::tests::integration_classified_commit_isolation_conflict
-          --manifest-path type-bridge-core/Cargo.toml
-          -p type-bridge-server --features v2-query --lib
+          plan_builders::manager::tests::specialized_role_manager_callers_preserve_exact_and_inclusive_mutations
+          --manifest-path type-bridge-core/Cargo.toml --locked
+          -p type-bridge-orm --lib
 
       - name: Prepare Rust queries evidence outputs
         id: prepare-rust-queries
-        if: matrix.typedb-server == 'typedb/typedb:3.12.3'
         run: |
           set -euo pipefail
           evidence_dir="$RUNNER_TEMP/typebridge-sdk-queries"
@@ -604,7 +609,6 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Emit Rust queries deterministic proof fragment
-        if: matrix.typedb-server == 'typedb/typedb:3.12.3'
         env:
           TYPE_BRIDGE_SDK_QUERIES_PROOF_FRAGMENT: ${{ steps.prepare-rust-queries.outputs.fragment }}
           TYPE_BRIDGE_SDK_QUERIES_PROOF_RUN_NONCE: ${{ steps.prepare-rust-queries.outputs.run_nonce }}
@@ -640,7 +644,6 @@ jobs:
               -p type-bridge-schema-codegen --test rust_projection_live
 
       - name: Run compiled C runtime transaction live smoke
-        if: matrix.typedb-server == 'typedb/typedb:3.12.3'
         env:
           TYPEDB_ADDRESS: localhost:1729
           TYPEDB_HTTP_PORT: "8000"
@@ -648,15 +651,14 @@ jobs:
           TYPE_BRIDGE_C_INTG_DATABASE: type_bridge_c_runtime_live
         run: |
           cargo build --locked --manifest-path type-bridge-core/Cargo.toml \
-            -p type-bridge-c --lib
+            -p type-bridge-c --no-default-features --lib
           bash scripts/ci/run_exact_ignored_rust_test.sh \
             live_c17_consumer_exercises_profile_server_transaction_lifecycle \
             --locked --manifest-path type-bridge-core/Cargo.toml \
-            -p type-bridge-c --test schema_package_abi
+            -p type-bridge-c --no-default-features --test schema_package_abi
 
       - name: Prepare C queries evidence outputs
         id: prepare-c-queries
-        if: matrix.typedb-server == 'typedb/typedb:3.12.3'
         run: |
           set -euo pipefail
           evidence_dir="$RUNNER_TEMP/typebridge-sdk-queries"
@@ -675,18 +677,16 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Emit C queries deterministic proof fragment
-        if: matrix.typedb-server == 'typedb/typedb:3.12.3'
         env:
           TYPE_BRIDGE_SDK_QUERIES_PROOF_FRAGMENT: ${{ steps.prepare-c-queries.outputs.fragment }}
           TYPE_BRIDGE_SDK_QUERIES_PROOF_RUN_NONCE: ${{ steps.prepare-c-queries.outputs.run_nonce }}
         run: >-
           cargo test --locked --manifest-path type-bridge-core/Cargo.toml
           -p type-bridge-c --lib
-          query::tests::sdk_queries_c_deterministic_proof_fragment
+          query::queries_proof::sdk_queries_c_deterministic_proof_fragment
           -- --exact
 
       - name: Run generated C entity and relation CRUD live smoke
-        if: matrix.typedb-server == 'typedb/typedb:3.12.3'
         env:
           TYPEDB_ADDRESS: localhost:1729
           TYPEDB_HTTP_PORT: "8000"
@@ -702,7 +702,6 @@ jobs:
           -p type-bridge-schema-codegen --test c_projection_live
 
       - name: Run generated C17 and C++17 ordered live smoke
-        if: matrix.typedb-server == 'typedb/typedb:3.12.3'
         env:
           TYPEDB_ADDRESS: localhost:1729
           TYPEDB_HTTP_PORT: "8000"
@@ -715,7 +714,6 @@ jobs:
           -p type-bridge-schema-codegen --test c_projection_live
 
       - name: Upload Rust queries report
-        if: matrix.typedb-server == 'typedb/typedb:3.12.3'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: sdk-queries-rust
@@ -724,7 +722,6 @@ jobs:
           retention-days: 7
 
       - name: Upload C queries report
-        if: matrix.typedb-server == 'typedb/typedb:3.12.3'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: sdk-queries-c
@@ -732,19 +729,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      - name: Prove unsupported migration apply creates no databases
-        if: matrix.typedb-server == 'typedb/typedb:3.11.5'
-        env:
-          TYPEDB_ADDRESS: localhost:1729
-          TYPEDB_HTTP_PORT: "8000"
-        run: >-
-          bash scripts/ci/run_exact_ignored_rust_test.sh
-          unsupported_server_apply_creates_neither_database_live
-          --manifest-path type-bridge-core/Cargo.toml
-          -p type-bridge-cli --test e2e_workspace_live
-
       - name: Run CLI empty-workspace replay lifecycle
-        if: matrix.typedb-server == 'typedb/typedb:3.12.3'
         env:
           TYPEDB_ADDRESS: localhost:1729
           TYPEDB_HTTP_PORT: "8000"
@@ -754,8 +739,17 @@ jobs:
           --manifest-path type-bridge-core/Cargo.toml
           -p type-bridge-cli --test e2e_workspace_live
 
+      - name: Run CLI completed legacy history then evolve lifecycle
+        env:
+          TYPEDB_ADDRESS: localhost:1729
+          TYPEDB_HTTP_PORT: "8000"
+        run: >-
+          bash scripts/ci/run_exact_ignored_rust_test.sh
+          completed_legacy_history_then_evolve_live
+          --manifest-path type-bridge-core/Cargo.toml
+          -p type-bridge-cli --test e2e_workspace_live
+
       - name: Prove verify does not create databases
-        if: matrix.typedb-server == 'typedb/typedb:3.12.3'
         env:
           TYPEDB_ADDRESS: localhost:1729
           TYPEDB_HTTP_PORT: "8000"
@@ -765,68 +759,248 @@ jobs:
           --manifest-path type-bridge-core/Cargo.toml
           -p type-bridge-cli --test e2e_workspace_live
 
-      - name: Run legacy adoption and evolution lifecycle
-        if: matrix.typedb-server == 'typedb/typedb:3.12.3'
+      - name: Run CLI divergent-history merge lifecycle
         env:
           TYPEDB_ADDRESS: localhost:1729
           TYPEDB_HTTP_PORT: "8000"
         run: >-
           bash scripts/ci/run_exact_ignored_rust_test.sh
-          adopt_legacy_history_then_evolve_live
+          divergent_histories_merge_then_apply_and_verify_live
           --manifest-path type-bridge-core/Cargo.toml
           -p type-bridge-cli --test e2e_workspace_live
 
-      - name: Run shipped Python converter to native adoption lifecycle
-        if: matrix.typedb-server == 'typedb/typedb:3.12.3'
+      - name: Run CLI independent merge lifecycle
         env:
           TYPEDB_ADDRESS: localhost:1729
           TYPEDB_HTTP_PORT: "8000"
-          TYPE_BRIDGE_TEST_PYTHON: ${{ github.workspace }}/.venv/bin/python
         run: >-
           bash scripts/ci/run_exact_ignored_rust_test.sh
-          shipped_python_converter_to_native_adoption_live
+          independently_merged_environments_converge_and_rollback_live
+          --manifest-path type-bridge-core/Cargo.toml
+          -p type-bridge-cli --test e2e_workspace_live
+
+      - name: Run CLI unpublished-branch rebase lifecycle
+        env:
+          TYPEDB_ADDRESS: localhost:1729
+          TYPEDB_HTTP_PORT: "8000"
+        run: >-
+          bash scripts/ci/run_exact_ignored_rust_test.sh
+          unpublished_branch_rebase_then_apply_and_verify_live
           --manifest-path type-bridge-core/Cargo.toml
           -p type-bridge-cli --test e2e_workspace_live
 
       - name: Run connected migration rollback and reapply lifecycle
-        if: matrix.typedb-server == 'typedb/typedb:3.12.3'
         env:
           TYPEDB_ADDRESS: localhost:1729
           TYPEDB_HTTP_PORT: "8000"
           TYPE_BRIDGE_SCHEMA_MIGRATION_TYPEDB_DATABASE: type_bridge_ci_rollback
         run: >-
           bash scripts/ci/run_exact_ignored_rust_test.sh
-          runner_rolls_back_the_applied_head_and_reapplies_on_3_12_3
+          runner_rolls_back_the_applied_head_and_reapplies
+          --manifest-path type-bridge-core/Cargo.toml --locked
+          -p type-bridge-schema-migration-typedb --test live_runner
+
+      - name: Run joined-history apply and rollback from both heads
+        env:
+          TYPEDB_ADDRESS: localhost:1729
+          TYPEDB_HTTP_PORT: "8000"
+          TYPE_BRIDGE_SCHEMA_MIGRATION_TYPEDB_DATABASE: type_bridge_ci_join
+        run: >-
+          bash scripts/ci/run_exact_ignored_rust_test.sh
+          databases_at_two_heads_apply_the_join_and_roll_back_to_their_own_head
+          --manifest-path type-bridge-core/Cargo.toml --locked
+          -p type-bridge-schema-migration-typedb --test live_runner
+
+      - name: Run independent merges on opposite database routes
+        env:
+          TYPEDB_ADDRESS: localhost:1729
+          TYPEDB_HTTP_PORT: "8000"
+          TYPE_BRIDGE_SCHEMA_MIGRATION_TYPEDB_DATABASE: type_bridge_ci_join
+        run: >-
+          bash scripts/ci/run_exact_ignored_rust_test.sh
+          independent_merges_apply_each_origin_once_and_restore_each_head
+          --manifest-path type-bridge-core/Cargo.toml --locked
+          -p type-bridge-schema-migration-typedb --test live_runner
+
+      - name: Run merge with both input heads already applied
+        env:
+          TYPEDB_ADDRESS: localhost:1729
+          TYPEDB_HTTP_PORT: "8000"
+          TYPE_BRIDGE_SCHEMA_MIGRATION_TYPEDB_DATABASE: type_bridge_ci_join
+        run: >-
+          bash scripts/ci/run_exact_ignored_rust_test.sh
+          joined_heads_preserve_the_applied_bonus_and_backfill
+          --manifest-path type-bridge-core/Cargo.toml --locked
+          -p type-bridge-schema-migration-typedb --test live_runner
+
+      - name: Run legacy v1 arms on both heads
+        env:
+          TYPEDB_ADDRESS: localhost:1729
+          TYPEDB_HTTP_PORT: "8000"
+          TYPE_BRIDGE_SCHEMA_MIGRATION_TYPEDB_DATABASE: type_bridge_ci_join
+        run: >-
+          bash scripts/ci/run_exact_ignored_rust_test.sh
+          legacy_v1_arms_apply_and_roll_back_from_both_heads
           --manifest-path type-bridge-core/Cargo.toml --locked
           -p type-bridge-schema-migration-typedb --test live_runner
 
       - name: Run interrupted-plan fenced recovery lifecycle
-        if: matrix.typedb-server == 'typedb/typedb:3.12.3'
         env:
           TYPEDB_ADDRESS: localhost:1729
           TYPEDB_HTTP_PORT: "8000"
           TYPE_BRIDGE_SCHEMA_MIGRATION_TYPEDB_DATABASE: type_bridge_ci_recovery
         run: >-
           bash scripts/ci/run_exact_ignored_rust_test.sh
-          control_schema_and_fenced_lease_round_trip_on_3_12_3
+          control_schema_and_fenced_lease_round_trip
           --manifest-path type-bridge-core/Cargo.toml --locked
           -p type-bridge-schema-migration-typedb --test live_store
 
-  # Every server of the default profile typedb-3.13.6/v1 (3.13.6, 3.14.0):
-  # the live steps test.sh's lanes on that profile run and no 3.11/3.12 leg
-  # can (staged query-plan/v3 programs, the ABI 1.7 C plans, the
-  # four-language writes suites, the profile's migration probes; the
-  # concurrency guide's pinned outcomes on 3.13.6 only). Commands and env
+      - name: Replay a 2.3.x-bridged TypeDB 3.12 history from empty
+        env:
+          TYPEDB_ADDRESS: localhost:1729
+          TYPEDB_HTTP_PORT: "8000"
+        run: >-
+          bash scripts/ci/run_exact_ignored_rust_test.sh
+          a_history_bridged_from_3_12_replays_from_empty_on_the_paired_server
+          --manifest-path type-bridge-core/Cargo.toml --locked
+          -p type-bridge-schema-migration-typedb --test live_profile_upgrade
+
+      - name: Record a 2.3.x profile bridge in a moved environment
+        env:
+          TYPEDB_ADDRESS: localhost:1729
+          TYPEDB_HTTP_PORT: "8000"
+        run: >-
+          bash scripts/ci/run_exact_ignored_rust_test.sh
+          a_moved_environment_at_the_bridge_parent_records_the_bridge_once
+          --manifest-path type-bridge-core/Cargo.toml --locked
+          -p type-bridge-schema-migration-typedb --test live_profile_upgrade
+
+  walkthrough:
+    name: Four-SDK walkthrough (TypeDB ${{ matrix.typedb }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        typedb: ["3.16.0-rc1"]
+    services:
+      typedb:
+        image: typedb/typedb:${{ matrix.typedb }}
+        ports:
+          - 1729:1729
+          - 8000:8000
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/type-bridge-core/target
+      CARGO_BUILD_JOBS: "4"
+      TMPDIR: ${{ github.workspace }}/../walkthrough-tmp
+      TYPEDB_ADDRESS: localhost:1729
+      TYPEDB_HTTP_PORT: "8000"
+      TYPEDB_USERNAME: admin
+      TYPEDB_PASSWORD: password
+      TYPE_BRIDGE_WALKTHROUGH_DATABASE_PREFIX: walkthrough_ci_
+    steps:
+      - name: Prepare temporary directory
+        run: mkdir -p "$TMPDIR"
+
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.13.5"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: ${{ env.RUST_STABLE_TOOLCHAIN }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
+        with:
+          enable-cache: true
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: type-bridge-core/crates/node/package-lock.json
+
+      - name: Restore cargo build cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: type-bridge-core/target
+          key: rust-${{ runner.os }}-main-${{ hashFiles('type-bridge-core/Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            rust-${{ runner.os }}-main-${{ hashFiles('type-bridge-core/Cargo.lock') }}-
+            rust-${{ runner.os }}-main-
+
+      # The walkthrough's Rust program resolves `--offline` from a copy of
+      # the workspace lockfile, so the whole locked graph must be present.
+      - name: Fetch the locked Rust graph
+        run: cargo fetch --locked --manifest-path type-bridge-core/Cargo.toml
+
+      - name: Install the source-tree Python product
+        # A dev-profile build links the dependencies rust-check compiled and
+        # master cached; the release profile would compile all of them.
+        env:
+          MATURIN_PEP517_ARGS: --profile dev
+        run: uv sync --extra dev
+
+      - name: Install Node dependencies
+        working-directory: type-bridge-core/crates/node
+        run: npm ci
+
+      - name: Wait for TypeDB ${{ matrix.typedb }}
+        run: |
+          for i in {1..30}; do
+            body="$(curl --fail --silent --max-time 3 http://localhost:8000/v1/version || true)"
+            version="$(python3 -c '
+          import json, sys
+          try:
+              print(json.loads(sys.argv[1])["version"])
+          except (ValueError, KeyError, TypeError):
+              pass
+          ' "$body")"
+            if nc -z localhost 1729 2>/dev/null && [ -n "$version" ]; then
+              echo "Detected TypeDB $version"
+              test "$version" = "${{ matrix.typedb }}"
+              exit 0
+            fi
+            echo "Waiting for TypeDB... ($i/30)"
+            sleep 2
+          done
+          docker logs ${{ job.services.typedb.id }} 2>&1 || true
+          exit 1
+
+      - name: Compare all SDKs, page blocks and captured statements
+        run: bash scripts/walkthrough.sh --output tmp/walkthrough
+
+      - name: Upload walkthrough transcripts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: walkthrough-${{ matrix.typedb }}
+          path: |
+            tmp/walkthrough/*.jsonl
+            tmp/walkthrough/*.log
+          if-no-files-found: warn
+
+  # The tested TypeDB server with profile typedb-3.13.6/v1: the live steps
+  # test.sh's lane runs (staged query-plan/v3 programs, the ABI 3.0 C plans,
+  # the four-language writes suites, the profile's migration probes, the
+  # concurrency guide's pinned outcomes). Commands and env
   # mirror run_live_lane. The races run last: their paused-server case
   # `docker pause`s this job's own service container mid-commit.
-  live-3-13-6:
+  staged-live:
     name: Staged plans live (typedb/typedb:${{ matrix.typedb }})
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        typedb: ["3.13.6", "3.14.0"]
+        typedb: ["3.16.0-rc1"]
 
     services:
       typedb:
@@ -879,6 +1053,9 @@ jobs:
       # the workspace lockfile, so the whole locked graph must be present.
       - name: Fetch the locked Rust graph
         run: cargo fetch --locked --manifest-path type-bridge-core/Cargo.toml
+
+      - name: Fetch locked Rust consumer dependencies
+        run: python scripts/ci/refresh_rust_consumer_locks.py --fetch offline live
 
       - name: Install the source-tree Python product
         # A dev-profile build links the dependencies rust-check compiled and
@@ -939,9 +1116,8 @@ jobs:
           cargo test --manifest-path type-bridge-core/Cargo.toml --locked
           -p type-bridge-typedb-runtime --test exact_integer_live
 
-      # The guide's snippets and race outcomes are pinned to TypeDB 3.13.6.
+      # The guide's snippets and race outcomes are pinned to the tested server.
       - name: Run concurrency guide TypeQL snippets
-        if: matrix.typedb == '3.13.6'
         env:
           TYPE_BRIDGE_CONCURRENCY_LIVE_ADDRESS: localhost:1729
           TYPEDB_HTTP_PORT: "8000"
@@ -949,13 +1125,12 @@ jobs:
           TYPEDB_PASSWORD: password
         run: >-
           bash scripts/ci/run_exact_ignored_rust_test.sh
-          concurrency_guide_snippets_run_on_3_13_6
+          concurrency_guide_snippets_run_as_documented
           --manifest-path type-bridge-core/Cargo.toml --locked
           -p type-bridge-typedb-runtime --test concurrency_documentation_live
 
-      # The guide's snippets and race outcomes are pinned to TypeDB 3.13.6.
+      # The guide's snippets and race outcomes are pinned to the tested server.
       - name: Run concurrency guide races as staged plans
-        if: matrix.typedb == '3.13.6'
         env:
           TYPEDB_ADDRESS: localhost:1729
           TYPEDB_HTTP_PORT: "8000"
@@ -963,54 +1138,34 @@ jobs:
           TYPEDB_PASSWORD: password
         run: >-
           bash scripts/ci/run_exact_ignored_rust_test.sh
-          staged_plans_race_like_the_concurrency_guide_on_3_13_6
+          staged_plans_race_like_the_concurrency_guide
           --manifest-path type-bridge-core/Cargo.toml --locked
           -p type-bridge-orm --test plan_race_live
 
-      # The C staged plans and the four-language writes emit SDK conformance
-      # reports, which the profile matrix pairs with TypeDB 3.13.6 only.
-      - name: Run C ABI 1.7 staged contract plans
-        if: matrix.typedb == '3.13.6'
-        env:
-          TYPEDB_ADDRESS: localhost:1729
-          TYPEDB_HTTP_PORT: "8000"
-          TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER: "1"
-          TYPE_BRIDGE_C_INTG_DATABASE: type_bridge_c_staged_live
-        run: |
-          cargo build --locked --manifest-path type-bridge-core/Cargo.toml \
-            -p type-bridge-c --lib
-          bash scripts/ci/run_exact_ignored_rust_test.sh \
-            live_c17_consumer_stages_and_commits_contract_v3_plans \
-            --manifest-path type-bridge-core/Cargo.toml --locked \
-            -p type-bridge-c --test schema_package_abi
-
-      - name: Run C ABI 1.7 builder purchase race
-        if: matrix.typedb == '3.13.6'
+      - name: Run C ABI 3.0 builder purchase race
         env:
           TYPEDB_ADDRESS: localhost:1729
           TYPEDB_HTTP_PORT: "8000"
           TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER: "1"
           TYPE_BRIDGE_C_INTG_DATABASE: type_bridge_c_builder_live
-        run: >-
-          bash scripts/ci/run_exact_ignored_rust_test.sh
-          live_c17_consumer_builds_stages_and_races_the_purchase
-          --manifest-path type-bridge-core/Cargo.toml --locked
-          -p type-bridge-c --test schema_package_abi
+        run: |
+          cargo build --locked --manifest-path type-bridge-core/Cargo.toml \
+            -p type-bridge-c --no-default-features --lib
+          bash scripts/ci/run_exact_ignored_rust_test.sh \
+            live_c17_consumer_builds_stages_and_races_the_purchase \
+            --manifest-path type-bridge-core/Cargo.toml --locked \
+            -p type-bridge-c --no-default-features --test schema_package_abi
 
-      # The writes suites (purchase, constraints) in Python, TypeScript, Rust
-      # and C: identical plan bytes, and identical answers, typed failures and
-      # state directly and over the proxy.
       - name: Run SDK writes in four languages
-        if: matrix.typedb == '3.13.6'
         timeout-minutes: 45
         run: >-
           uv run python scripts/ci/run_sdk_conformance.py writes
           --semantic-profile typedb-3.13.6/v1
+          --expected-server-version ${{ matrix.typedb }}
           --address localhost:1729 --http-port 8000
           --output "$RUNNER_TEMP/typebridge-sdk-writes"
 
       - name: Upload SDK writes reports
-        if: matrix.typedb == '3.13.6'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: sdk-writes-typedb-${{ matrix.typedb }}
@@ -1018,22 +1173,81 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      - name: Run V3 staged server live acceptance
-        env:
-          TYPEDB_ADDRESS: localhost:1729
-          TYPEDB_HTTP_PORT: "8000"
+      # Python, TypeScript, Rust and C encode identical canonical records and
+      # archives offline, then round-trip snapshots on this server.
+      - name: Run SDK serialization in four languages
+        timeout-minutes: 45
         run: >-
-          cargo test --manifest-path type-bridge-core/Cargo.toml
-          -p type-bridge-server --features v2-query
-          --test v3_staged_integration_tests -- --ignored
+          uv run python scripts/ci/run_sdk_conformance.py serialization
+          --semantic-profile typedb-3.13.6/v1
+          --expected-server-version ${{ matrix.typedb }}
+          --address localhost:1729 --http-port 8000
+          --output "$RUNNER_TEMP/typebridge-sdk-serialization"
 
-      - name: Run Rust SDK plan builder over the V3 staged proxy
+      - name: Upload SDK serialization reports
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sdk-serialization-typedb-${{ matrix.typedb }}
+          path: ${{ runner.temp }}/typebridge-sdk-serialization
+          if-no-files-found: error
+          retention-days: 7
+
+      # The administration suite starts its own compose container of the
+      # expected server on ephemeral ports, so databases it creates and
+      # deletes never touch this job's service.
+      - name: Run SDK administration in four languages
+        timeout-minutes: 30
+        run: >-
+          uv run python scripts/ci/run_sdk_conformance.py administration
+          --semantic-profile typedb-3.13.6/v1
+          --expected-server-version ${{ matrix.typedb }}
+          --output "$RUNNER_TEMP/typebridge-sdk-administration"
+
+      - name: Upload SDK administration reports
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sdk-administration-typedb-${{ matrix.typedb }}
+          path: ${{ runner.temp }}/typebridge-sdk-administration
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Run raw TypeQL HTTP parity and host policy
+        env:
+          TYPEDB_ADDRESS: localhost:1729
+          TYPEDB_HTTP_PORT: "8000"
+        run: >-
+          bash scripts/ci/run_exact_ignored_rust_test.sh
+          raw_answers_match_typedb_http_and_host_refusal_writes_nothing
+          --manifest-path type-bridge-core/Cargo.toml --locked
+          -p type-bridge-server --test raw_integration_tests
+
+      - name: Run staged server live acceptance
         env:
           TYPEDB_ADDRESS: localhost:1729
           TYPEDB_HTTP_PORT: "8000"
         run: >-
           cargo test --manifest-path type-bridge-core/Cargo.toml
-          -p type-bridge --test plan_builder_live -- --ignored
+          -p type-bridge-server
+          --test staged_integration_tests -- --ignored
+
+      - name: Compare staged writes with the oracle
+        env:
+          TYPEDB_ADDRESS: localhost:1729
+          TYPEDB_HTTP_PORT: "8000"
+          STEP_DIFF_N: "3"
+          STEP_DIFF_REPORT: ${{ runner.temp }}/step-differential.jsonl
+        run: >-
+          bash scripts/ci/run_exact_ignored_rust_test.sh step_differential
+          --manifest-path type-bridge-core/Cargo.toml --locked
+          -p type-bridge-server --test step_differential
+
+      - name: Run Rust SDK step plans over the staged proxy
+        env:
+          TYPEDB_ADDRESS: localhost:1729
+          TYPEDB_HTTP_PORT: "8000"
+        run: >-
+          cargo test --manifest-path type-bridge-core/Cargo.toml
+          -p type-bridge --test step_live -- --ignored
 
       - name: Apply and verify the unchanged documented initial constraints
         env:
@@ -1136,6 +1350,9 @@ jobs:
       - name: Fetch every locked crate
         working-directory: type-bridge-core
         run: cargo fetch --locked
+
+      - name: Fetch locked Rust consumer dependencies
+        run: python scripts/ci/refresh_rust_consumer_locks.py --fetch offline live
 
       - name: Install pinned cargo-nextest
         if: matrix.shard == 'rest'
@@ -1292,12 +1509,12 @@ jobs:
           npm run smoke:packed-package -- --artifact-directory tmp/packed-node
 
   projected-live:
-    name: Exact-TypeDB-3.12.3 Projected live parity
+    name: Exact-TypeDB-3.16.0-rc1 Projected live parity
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     services:
       typedb:
-        image: typedb/typedb:3.12.3
+        image: typedb/typedb:3.16.0-rc1
         ports:
           - 1729:1729
           - 8000:8000
@@ -1329,6 +1546,9 @@ jobs:
             rust-${{ runner.os }}-main-${{ hashFiles('type-bridge-core/Cargo.lock') }}-
             rust-${{ runner.os }}-main-
 
+      - name: Fetch locked Rust consumer dependencies
+        run: python scripts/ci/refresh_rust_consumer_locks.py --fetch live
+
       - name: Set up Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -1358,7 +1578,7 @@ jobs:
               http://localhost:8000/v1/version 2>/dev/null || true)"
             if nc -z localhost 1729 2>/dev/null \
               && python3 -c \
-                'import json,sys; value=json.loads(sys.argv[1]); raise SystemExit(0 if isinstance(value,dict) and value.get("version")=="3.12.3" else 1)' \
+                'import json,sys; value=json.loads(sys.argv[1]); raise SystemExit(0 if isinstance(value,dict) and value.get("version")=="3.16.0-rc1" else 1)' \
                 "$version"; then
               exit 0
             fi
@@ -1408,6 +1628,9 @@ jobs:
             rust-${{ runner.os }}-main-${{ hashFiles('type-bridge-core/Cargo.lock') }}-
             rust-${{ runner.os }}-main-
 
+      - name: Fetch locked Rust consumer dependencies
+        run: python scripts/ci/refresh_rust_consumer_locks.py --fetch offline
+
       - name: Set up Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -1443,24 +1666,15 @@ jobs:
         # Generated CRUD and generation coverage now lives in the schema suite;
         # parity and proxy retain dedicated jobs because they need extra runtimes.
         test-group:
-          [queries, schema, expressions, session]
-        # Fan across the retained server lines: band 8 (3.11.5) and the
-        # dual-band 3.12 line. The 3.12 leg prefers the
-        # embedded band-9 driver after safe discovery, with band-8 retained as
-        # the compatibility fallback. Keep in sync with compose default and
-        # version SSOT in crates/core.
+          [queries, schema, session]
+        # Exercise the retained provider on the tested server.
         typedb-server:
-          - "typedb/typedb:3.11.5"
-          - "typedb/typedb:3.12.3"
+          - "typedb/typedb:3.16.0-rc1"
         include:
-          - typedb-server: "typedb/typedb:3.11.5"
-            python-driver: "3.11.5"
-            semantic-profile: "typedb-3.11.5/v1"
-          # The 3.12 leg pairs the band-9 installed driver a 3.12 user has;
-          # server 3.12 accepts it natively.
-          - typedb-server: "typedb/typedb:3.12.3"
-            python-driver: "3.12.3"
-            semantic-profile: "typedb-3.12.1/v1"
+          # The band-10 installed driver a user of this server has.
+          - typedb-server: "typedb/typedb:3.16.0-rc1"
+            python-driver: "3.16.0rc0"
+            semantic-profile: "typedb-3.13.6/v1"
 
     # Start TypeDB as a service container (runs first, before steps)
     services:
@@ -1471,7 +1685,7 @@ jobs:
           # TypeDB HTTP API; the connect-time version gate probes /v1/version.
           - 8000:8000
 
-    # Generated packages default to typedb-3.13.6/v1; pin each lane's
+    # Generated packages default to typedb-3.13.6/v1; pin the lane's
     # profile as test.sh's LANE_PROFILES does.
     env:
       TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE: ${{ matrix.semantic-profile }}
@@ -1511,6 +1725,21 @@ jobs:
           MATURIN_PEP517_ARGS: --profile dev
         run: uv sync --extra dev
 
+      - name: Set up Node for the four-SDK complex query fixture
+        if: matrix.test-group == 'schema'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: type-bridge-core/crates/node/package-lock.json
+
+      - name: Prepare the four-SDK complex query fixture
+        if: matrix.test-group == 'schema'
+        run: |
+          npm --prefix type-bridge-core/crates/node ci
+          cargo fetch --locked --manifest-path type-bridge-core/Cargo.toml
+          python scripts/ci/refresh_rust_consumer_locks.py --fetch offline
+
       - name: Install the band's Python driver
         run: uv pip install "typedb-driver==${{ matrix.python-driver }}"
 
@@ -1545,9 +1774,7 @@ jobs:
 
       - name: Prepare Python queries evidence outputs
         id: prepare-python-queries
-        if: >-
-          matrix.test-group == 'schema' &&
-          matrix.typedb-server == 'typedb/typedb:3.12.3'
+        if: matrix.test-group == 'schema'
         run: |
           set -euo pipefail
           evidence_dir="$RUNNER_TEMP/typebridge-sdk-queries"
@@ -1569,9 +1796,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Emit Python direct-cancellation queries proof fragment
-        if: >-
-          matrix.test-group == 'schema' &&
-          matrix.typedb-server == 'typedb/typedb:3.12.3'
+        if: matrix.test-group == 'schema'
         env:
           TYPE_BRIDGE_SDK_QUERIES_PROOF_FRAGMENT: ${{ steps.prepare-python-queries.outputs.direct_fragment }}
           TYPE_BRIDGE_SDK_QUERIES_PROOF_RUN_NONCE: ${{ steps.prepare-python-queries.outputs.run_nonce }}
@@ -1582,9 +1807,7 @@ jobs:
           -- --exact
 
       - name: Emit Python generated-remote queries proof fragment
-        if: >-
-          matrix.test-group == 'schema' &&
-          matrix.typedb-server == 'typedb/typedb:3.12.3'
+        if: matrix.test-group == 'schema'
         env:
           TYPE_BRIDGE_SDK_QUERIES_PROOF_FRAGMENT: ${{ steps.prepare-python-queries.outputs.remote_fragment }}
           TYPE_BRIDGE_SDK_QUERIES_PROOF_RUN_NONCE: ${{ steps.prepare-python-queries.outputs.run_nonce }}
@@ -1614,9 +1837,7 @@ jobs:
               -m integration -v --tb=short
 
       - name: Upload Python queries report
-        if: >-
-          matrix.test-group == 'schema' &&
-          matrix.typedb-server == 'typedb/typedb:3.12.3'
+        if: matrix.test-group == 'schema'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: sdk-queries-python
@@ -1635,15 +1856,11 @@ jobs:
     strategy:
       matrix:
         typedb-server:
-          - "typedb/typedb:3.11.5"
-          - "typedb/typedb:3.12.3"
+          - "typedb/typedb:3.16.0-rc1"
         include:
-          - typedb-server: "typedb/typedb:3.11.5"
-            typedb-version: "3.11.5"
-            semantic-profile: "typedb-3.11.5/v1"
-          - typedb-server: "typedb/typedb:3.12.3"
-            typedb-version: "3.12.3"
-            semantic-profile: "typedb-3.12.1/v1"
+          - typedb-server: "typedb/typedb:3.16.0-rc1"
+            typedb-version: "3.16.0-rc1"
+            semantic-profile: "typedb-3.13.6/v1"
 
     services:
       typedb:
@@ -1658,7 +1875,6 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up Python for the Node queries validator
-        if: matrix.typedb-server == 'typedb/typedb:3.12.3'
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.13.5"
@@ -1721,7 +1937,6 @@ jobs:
 
       - name: Prepare Node queries evidence outputs
         id: prepare-node-queries
-        if: matrix.typedb-server == 'typedb/typedb:3.12.3'
         run: |
           set -euo pipefail
           evidence_dir="$RUNNER_TEMP/typebridge-sdk-queries"
@@ -1747,7 +1962,6 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Emit Node direct-cancellation queries proof fragment
-        if: matrix.typedb-server == 'typedb/typedb:3.12.3'
         working-directory: ${{ github.workspace }}
         env:
           TYPE_BRIDGE_SDK_QUERIES_PROOF_FRAGMENT: ${{ steps.prepare-node-queries.outputs.direct_fragment }}
@@ -1759,12 +1973,15 @@ jobs:
           -- --exact
 
       - name: Emit Node generated-remote queries proof fragment
-        if: matrix.typedb-server == 'typedb/typedb:3.12.3'
         working-directory: ${{ github.workspace }}
         env:
           TYPE_BRIDGE_SDK_QUERIES_PROOF_FRAGMENT: ${{ steps.prepare-node-queries.outputs.remote_fragment }}
           TYPE_BRIDGE_SDK_QUERIES_PROOF_RUN_NONCE: ${{ steps.prepare-node-queries.outputs.run_nonce }}
         run: node type-bridge-core/crates/schema-codegen/tests/typescript_acceptance/check.mjs
+
+      # The raw-pair test compares against the official Python driver.
+      - name: Install the raw-pair oracle driver
+        run: python -m pip install "typedb-driver==3.16.0rc0"
 
       - name: Run generated projection live smoke
         env:
@@ -1778,6 +1995,7 @@ jobs:
           SDK_QUERIES_FRAGMENT_OUTPUTS: ${{ steps.prepare-node-queries.outputs.fragments }}
           SDK_QUERIES_RUN_NONCE_OUTPUT: ${{ steps.prepare-node-queries.outputs.run_nonce }}
           SDK_QUERIES_VALIDATOR_PYTHON_OUTPUT: ${{ steps.prepare-node-queries.outputs.validator_python }}
+          TYPE_BRIDGE_RAW_ORACLE_PYTHON: python
         run: |
           set -euo pipefail
           sdk_env=()
@@ -1792,7 +2010,6 @@ jobs:
           env "${sdk_env[@]}" npm run test:projection-integration
 
       - name: Upload Node queries report
-        if: matrix.typedb-server == 'typedb/typedb:3.12.3'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: sdk-queries-node
@@ -1802,11 +2019,9 @@ jobs:
 
   # Version-gate cells: each cell boots a server and checks either a positive
   # connect path or the expected rejection class.
-  #   POS-grpc-fallback-band8: wrong HTTP port still connects through gRPC band 8.
+  #   NEG-http-discovery: unavailable HTTP discovery refuses before gRPC.
   #   NEG-window: Database.connect() rejects unsupported servers.
-  #   NEG-driver-window: Database.driver rejects retired installed Python drivers.
-  #   NEG-driver-band9: the asymmetric 3.12 pair — a band-9 driver against a
-  #     3.11 server is rejected, while band-8 against 3.12 is served.
+  #   NEG-driver-window: Database.driver rejects retired installed drivers.
   # Retired 3.10 servers are rejected before data work. Cell versions mirror
   # the version SSOT in crates/core and the compatibility table.
   version-gate-cells:
@@ -1816,33 +2031,24 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - cell: POS-grpc-fallback-band8
-            typedb-server: "typedb/typedb:3.11.5"
-            python-driver: "3.11.5"
+          - cell: NEG-http-discovery
+            typedb-server: "typedb/typedb:3.16.0-rc1"
+            python-driver: "3.16.0rc0"
             probe: connect
             http-port: 1
-            expect: ok
+            expect: discovery
           - cell: NEG-window
             typedb-server: "typedb/typedb:3.10.4"
-            python-driver: "3.11.5"
+            python-driver: "3.16.0rc0"
             probe: connect
             http-port: 8000
             expect: window
           - cell: NEG-driver-window
-            typedb-server: "typedb/typedb:3.11.5"
+            typedb-server: "typedb/typedb:3.16.0-rc1"
             python-driver: "3.10.0"
             probe: driver
             http-port: 8000
             expect: window
-          # Asymmetric band acceptance (measured live): a band-9 (3.12) driver
-          # is refused by a 3.11 server even though the reverse pair —
-          # band-8 driver against a 3.12 server — is served.
-          - cell: NEG-driver-band9
-            typedb-server: "typedb/typedb:3.11.5"
-            python-driver: "3.12.3"
-            probe: driver
-            http-port: 8000
-            expect: installed
 
     services:
       typedb:
@@ -1907,8 +2113,7 @@ jobs:
   # Required, bounded TLS proof over one server per supported protocol band.
   # This intentionally runs only typedb-runtime's focused live target: the
   # broader plaintext, binding, CLI, and remote-envelope suites have separate
-  # gates. Band 8 consumes the namespaced compatibility package; band 9
-  # consumes the official upstream 3.12.3 driver against the current server.
+  # gates. The retained provider consumes the official upstream driver.
   tls-transport-matrix:
     name: TLS transport (${{ matrix.lane }})
     runs-on: ubuntu-24.04
@@ -1917,18 +2122,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - lane: band8-packaging
-            typedb-server: "typedb/typedb:3.11.5"
-            server-version: "3.11.5"
-            semantic-profile: "typedb-3.11.5/v1"
-            driver-band: "8"
-            driver-version: "3.11.5"
-          - lane: band9-upstream
-            typedb-server: "typedb/typedb:3.12.3"
-            server-version: "3.12.3"
-            semantic-profile: "typedb-3.12.1/v1"
-            driver-band: "9"
-            driver-version: "3.14.0"
+          - lane: band10-upstream
+            typedb-server: "typedb/typedb:3.16.0-rc1"
+            server-version: "3.16.0-rc1"
+            semantic-profile: "typedb-3.13.6/v1"
+            driver-band: "10"
+            driver-version: "3.16.0-rc0"
 
     steps:
       - name: Checkout code
@@ -2067,7 +2266,7 @@ jobs:
           docker compose -f docker-compose.yml -p type-bridge-tls-ci
           down -v --remove-orphans
 
-  # I6 single-band V2 legs: verify neither supported driver selection pulls the other band.
+  # Verify the retained provider does not pull retired namespaced drivers.
   # These are compile-only checks (no live server, no tests) plus an exact dependency proof.
   band-feature-check:
     name: Band feature check (${{ matrix.band }})
@@ -2076,14 +2275,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - band: band8
-            features: band8,v2-query
-            required_driver: type-bridge-typedb-driver-b8 v3.11.5
-            forbidden_driver: typedb-driver v3.14.0
-          - band: band9
-            features: band9,v2-query
-            required_driver: typedb-driver v3.14.0
-            forbidden_driver: type-bridge-typedb-driver-b8 v3.11.5
+          - band: band10
+            features: band10,axum-transport
+            required_driver: typedb-driver v3.16.0-rc0
+            forbidden_driver: type-bridge-typedb-driver-
     steps:
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -2179,9 +2374,10 @@ jobs:
           cargo test --locked --manifest-path type-bridge-core/Cargo.toml
           -p type-bridge-schema-codegen --test cross_binding
 
-  # Fan in the three exact 3.12.3 generated-application reports. The producer
-  # jobs already own their live TypeDB journeys; this job performs no provider
-  # I/O and cannot turn uncovered or known-gap proofs into accepted support.
+  # Fan in the three generated-application reports of the tested server. The
+  # producer jobs already own their live TypeDB journeys; this job performs no
+  # provider I/O and cannot turn uncovered or known-gap proofs into accepted
+  # support.
   sdk-queries:
     name: Shared queries conformance
     runs-on: ubuntu-24.04
@@ -2424,12 +2620,22 @@ jobs:
         if: matrix.target == 'examples'
         run: uv run type-bridge --manifest examples/typebridge.yaml schema generate
 
+      - name: Generate walkthrough Python package
+        if: matrix.target == 'examples'
+        run: >-
+          uv run python examples/walkthrough/run.py
+          --output "$RUNNER_TEMP/walkthrough"
+          --python-models examples/generated/python/walkthrough_models
+
+      - name: Generate shop scenario Python package
+        if: matrix.target == 'examples'
+        run: |
+          cp -R tests/contracts/sdk_conformance/writes/scenarios "$RUNNER_TEMP/shop-scenarios"
+          uv run type-bridge --manifest "$RUNNER_TEMP/shop-scenarios/typebridge.yaml" schema generate
+          cp -R "$RUNNER_TEMP/shop-scenarios/generated/python" examples/generated/python/shop_models
+
       - name: Run pyright on ${{ matrix.target }}
         run: uv run pyright ${{ matrix.target }}/
-
-      - name: Check intentional typed Query API diagnostics
-        if: matrix.target == 'tests'
-        run: uv run python tests/unit/typed_query/check_query_negative.py
 
       - name: Check generated Python projection package
         if: matrix.target == 'tests'
@@ -2479,7 +2685,9 @@ jobs:
 
       - name: Run ruff lint check
         if: matrix.check == 'ruff-lint'
-        run: uv run ruff check .
+        run: |
+          uv run ruff check .
+          uv run python scripts/ci/check_public_any.py
 
       - name: Run ruff format check
         if: matrix.check == 'ruff-format'
@@ -2604,7 +2812,7 @@ jobs:
     timeout-minutes: 60
     services:
       typedb:
-        image: typedb/typedb:3.12.3
+        image: typedb/typedb:3.16.0-rc1
         ports:
           - 1729:1729
           - 8000:8000
@@ -2670,7 +2878,7 @@ jobs:
               http://localhost:8000/v1/version 2>/dev/null || true)"
             if nc -z localhost 1729 2>/dev/null \
               && python3 -c \
-                'import json,sys; value=json.loads(sys.argv[1]); raise SystemExit(0 if isinstance(value,dict) and value.get("version")=="3.12.3" else 1)' \
+                'import json,sys; value=json.loads(sys.argv[1]); raise SystemExit(0 if isinstance(value,dict) and value.get("version")=="3.16.0-rc1" else 1)' \
                 "$version"; then
               exit 0
             fi
@@ -2764,16 +2972,16 @@ jobs:
       - name: Consume relocated CMake and pkg-config packages
         run: >-
           python scripts/ci/c_package_artifacts.py smoke
-          tmp/c-package-artifacts/type-bridge-c-runtime-abi-1.6-x86_64-unknown-linux-gnu.tar.gz
-          tmp/c-package-artifacts/tb_sdkv3-c-3a39d320fb1a36cb8bf348b37f9be5db9b8b49f4f8ee698e4d86c38d99155bfb.tar.gz
+          tmp/c-package-artifacts/type-bridge-c-runtime-abi-3.0-x86_64-unknown-linux-gnu.tar.gz
+          tmp/c-package-artifacts/tb_sdk-c-59f83a285234e7865efcdcc3453072521f6dcdcc713b1072fa30c685dde1d144.tar.gz
 
       - name: Upload immutable non-publishing C artifact evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: c-package-artifacts-linux-x86_64-gnu
           path: |
-            tmp/c-package-artifacts/type-bridge-c-runtime-abi-1.6-x86_64-unknown-linux-gnu.tar.gz
-            tmp/c-package-artifacts/tb_sdkv3-c-3a39d320fb1a36cb8bf348b37f9be5db9b8b49f4f8ee698e4d86c38d99155bfb.tar.gz
+            tmp/c-package-artifacts/type-bridge-c-runtime-abi-3.0-x86_64-unknown-linux-gnu.tar.gz
+            tmp/c-package-artifacts/tb_sdk-c-59f83a285234e7865efcdcc3453072521f6dcdcc713b1072fa30c685dde1d144.tar.gz
           if-no-files-found: error
           retention-days: 7
 
@@ -2841,8 +3049,8 @@ jobs:
         run: >-
           python scripts/ci/c_distribution_security.py assemble
           --cli tmp/c-distribution-input/cli/type-bridge-cli-artifact-x86_64-unknown-linux-gnu.tar.gz
-          --runtime tmp/c-distribution-input/c/type-bridge-c-runtime-abi-1.6-x86_64-unknown-linux-gnu.tar.gz
-          --generated tmp/c-distribution-input/c/tb_sdkv3-c-3a39d320fb1a36cb8bf348b37f9be5db9b8b49f4f8ee698e4d86c38d99155bfb.tar.gz
+          --runtime tmp/c-distribution-input/c/type-bridge-c-runtime-abi-3.0-x86_64-unknown-linux-gnu.tar.gz
+          --generated tmp/c-distribution-input/c/tb_sdk-c-59f83a285234e7865efcdcc3453072521f6dcdcc713b1072fa30c685dde1d144.tar.gz
           --audit-report tmp/c-distribution-input/rustsec-report.json
           --output tmp/c-distribution-evidence
 
@@ -2896,8 +3104,8 @@ jobs:
         run: >-
           python scripts/ci/c_artifact_journey.py provider-free
           tmp/c-artifact-input/cli/type-bridge-cli-artifact-x86_64-unknown-linux-gnu.tar.gz
-          tmp/c-artifact-input/c/type-bridge-c-runtime-abi-1.6-x86_64-unknown-linux-gnu.tar.gz
-          tmp/c-artifact-input/c/tb_sdkv3-c-3a39d320fb1a36cb8bf348b37f9be5db9b8b49f4f8ee698e4d86c38d99155bfb.tar.gz
+          tmp/c-artifact-input/c/type-bridge-c-runtime-abi-3.0-x86_64-unknown-linux-gnu.tar.gz
+          tmp/c-artifact-input/c/tb_sdk-c-59f83a285234e7865efcdcc3453072521f6dcdcc713b1072fa30c685dde1d144.tar.gz
           > tmp/c-artifact-clean-consumer.json
 
       - name: Independently revalidate the exact artifact-bound report
@@ -2905,8 +3113,8 @@ jobs:
           python scripts/ci/c_artifact_journey.py validate-report
           tmp/c-artifact-clean-consumer.json
           tmp/c-artifact-input/cli/type-bridge-cli-artifact-x86_64-unknown-linux-gnu.tar.gz
-          tmp/c-artifact-input/c/type-bridge-c-runtime-abi-1.6-x86_64-unknown-linux-gnu.tar.gz
-          tmp/c-artifact-input/c/tb_sdkv3-c-3a39d320fb1a36cb8bf348b37f9be5db9b8b49f4f8ee698e4d86c38d99155bfb.tar.gz
+          tmp/c-artifact-input/c/type-bridge-c-runtime-abi-3.0-x86_64-unknown-linux-gnu.tar.gz
+          tmp/c-artifact-input/c/tb_sdk-c-59f83a285234e7865efcdcc3453072521f6dcdcc713b1072fa30c685dde1d144.tar.gz
 
       - name: Upload immutable non-publishing clean-consumer evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -2966,7 +3174,7 @@ jobs:
 
       - name: Start isolated plaintext and TLS TypeDB fixture
         env:
-          TYPEDB_IMAGE: typedb/typedb:3.12.3
+          TYPEDB_IMAGE: typedb/typedb:3.16.0-rc1
           TYPEDB_PORT: "1729"
           TYPEDB_HTTP_PORT: "8000"
           TYPEDB_TLS_PORT: "1730"
@@ -2983,7 +3191,7 @@ jobs:
               --cacert tests/fixtures/tls/root-ca.pem \
               https://localhost:8001/v1/version || true)"
             if python3 -c \
-              'import json,sys; values=[json.loads(value) for value in sys.argv[1:]]; raise SystemExit(0 if all(value.get("version")=="3.12.3" for value in values) else 1)' \
+              'import json,sys; values=[json.loads(value) for value in sys.argv[1:]]; raise SystemExit(0 if all(value.get("version")=="3.16.0-rc1" for value in values) else 1)' \
               "$version" "$tls_version"; then
               exit 0
             fi
@@ -2995,8 +3203,8 @@ jobs:
         run: >-
           python scripts/ci/c_artifact_journey.py live
           tmp/c-artifact-live-input/cli/type-bridge-cli-artifact-x86_64-unknown-linux-gnu.tar.gz
-          tmp/c-artifact-live-input/c/type-bridge-c-runtime-abi-1.6-x86_64-unknown-linux-gnu.tar.gz
-          tmp/c-artifact-live-input/c/tb_sdkv3-c-3a39d320fb1a36cb8bf348b37f9be5db9b8b49f4f8ee698e4d86c38d99155bfb.tar.gz
+          tmp/c-artifact-live-input/c/type-bridge-c-runtime-abi-3.0-x86_64-unknown-linux-gnu.tar.gz
+          tmp/c-artifact-live-input/c/tb_sdk-c-59f83a285234e7865efcdcc3453072521f6dcdcc713b1072fa30c685dde1d144.tar.gz
           --database c_artifact_data_${{ github.run_id }}_${{ github.run_attempt }}
           --migration-database c_artifact_migration_${{ github.run_id }}_${{ github.run_attempt }}
           --infra-target ${{ runner.temp }}/typebridge-c-artifact-infra
@@ -3010,8 +3218,8 @@ jobs:
           python scripts/ci/c_artifact_journey.py validate-live
           tmp/c-artifact-live-journey.json
           tmp/c-artifact-live-input/cli/type-bridge-cli-artifact-x86_64-unknown-linux-gnu.tar.gz
-          tmp/c-artifact-live-input/c/type-bridge-c-runtime-abi-1.6-x86_64-unknown-linux-gnu.tar.gz
-          tmp/c-artifact-live-input/c/tb_sdkv3-c-3a39d320fb1a36cb8bf348b37f9be5db9b8b49f4f8ee698e4d86c38d99155bfb.tar.gz
+          tmp/c-artifact-live-input/c/type-bridge-c-runtime-abi-3.0-x86_64-unknown-linux-gnu.tar.gz
+          tmp/c-artifact-live-input/c/tb_sdk-c-59f83a285234e7865efcdcc3453072521f6dcdcc713b1072fa30c685dde1d144.tar.gz
 
       - name: Assemble and independently validate all 14 canonical steps
         run: |
@@ -3019,16 +3227,16 @@ jobs:
             tmp/c-artifact-live-input/provider-free/c-artifact-clean-consumer.json \
             tmp/c-artifact-live-journey.json \
             tmp/c-artifact-live-input/cli/type-bridge-cli-artifact-x86_64-unknown-linux-gnu.tar.gz \
-            tmp/c-artifact-live-input/c/type-bridge-c-runtime-abi-1.6-x86_64-unknown-linux-gnu.tar.gz \
-            tmp/c-artifact-live-input/c/tb_sdkv3-c-3a39d320fb1a36cb8bf348b37f9be5db9b8b49f4f8ee698e4d86c38d99155bfb.tar.gz \
+            tmp/c-artifact-live-input/c/type-bridge-c-runtime-abi-3.0-x86_64-unknown-linux-gnu.tar.gz \
+            tmp/c-artifact-live-input/c/tb_sdk-c-59f83a285234e7865efcdcc3453072521f6dcdcc713b1072fa30c685dde1d144.tar.gz \
             > tmp/c-artifact-acceptance-report.json
           python scripts/ci/c_artifact_journey.py validate-acceptance \
             tmp/c-artifact-acceptance-report.json \
             tmp/c-artifact-live-input/provider-free/c-artifact-clean-consumer.json \
             tmp/c-artifact-live-journey.json \
             tmp/c-artifact-live-input/cli/type-bridge-cli-artifact-x86_64-unknown-linux-gnu.tar.gz \
-            tmp/c-artifact-live-input/c/type-bridge-c-runtime-abi-1.6-x86_64-unknown-linux-gnu.tar.gz \
-            tmp/c-artifact-live-input/c/tb_sdkv3-c-3a39d320fb1a36cb8bf348b37f9be5db9b8b49f4f8ee698e4d86c38d99155bfb.tar.gz
+            tmp/c-artifact-live-input/c/type-bridge-c-runtime-abi-3.0-x86_64-unknown-linux-gnu.tar.gz \
+            tmp/c-artifact-live-input/c/tb_sdk-c-59f83a285234e7865efcdcc3453072521f6dcdcc713b1072fa30c685dde1d144.tar.gz
 
       - name: Upload immutable non-publishing live artifact evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

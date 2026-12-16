@@ -5,10 +5,6 @@ mod builders;
 mod schema_builders;
 mod schema_projection;
 pub use schema_builders::*;
-mod legacy;
-mod legacy_projection;
-pub use legacy::*;
-pub use legacy_projection::project_legacy;
 mod render_guard;
 pub use builders::*;
 
@@ -56,16 +52,23 @@ impl std::error::Error for TqlError {}
 #[derive(Debug)]
 pub struct Query {
     inner: typeql::Query,
+    pattern_nodes: usize,
     render_problem: Option<UnsupportedConstruct>,
     function_bodies: Vec<(usize, String)>,
 }
 
 impl Query {
+    /// Number of physical pattern nodes, including nested fetches and functions.
+    pub fn pattern_nodes(&self) -> usize {
+        self.pattern_nodes
+    }
+
     fn from_ast(mut inner: typeql::Query) -> Self {
-        let render_problem = render_guard::prepare(&mut inner);
+        let (render_problem, pattern_nodes) = render_guard::prepare(&mut inner);
         Self {
             inner,
             render_problem,
+            pattern_nodes,
             function_bodies: vec![],
         }
     }
@@ -102,6 +105,15 @@ pub fn render(query: &Query) -> Result<String, TqlError> {
     // Pretty renders Optional as negation in typeql 3.13.4; plain Display is correct.
     let source = query.inner.to_string();
     schema_builders::restore_function_bodies(source, &query.function_bodies)
+}
+
+/// Inspection-only display of a staged data pipeline with positional parameters
+/// for every literal and IID, including values from an unmarked remote client.
+pub fn render_remote_inspection(mut query: Query) -> Result<String, TqlError> {
+    if let Some(construct) = query.render_problem {
+        return Err(TqlError::Unsupported { construct });
+    }
+    render_guard::inspection(&mut query.inner).ok_or(TqlError::InvalidSchemaShape)
 }
 
 pub use crate::parser::parse_schema;

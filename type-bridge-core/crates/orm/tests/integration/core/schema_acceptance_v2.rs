@@ -1,4 +1,4 @@
-//! Live Schema V2 acceptance probes against TypeDB 3.12.1.
+//! Live Schema V2 acceptance probes against TypeDB.
 
 use crate::common::dynamic_crud::unique_schema_suffix;
 use crate::common::rust_binding::setup_db;
@@ -41,7 +41,7 @@ async fn exact_zero_cardinality_is_rejected_for_every_interface() {
         let error = match db.execute_raw(&query, TxType::Schema).await {
             Ok(_) => {
                 panic!(
-                    "TypeDB 3.12.1 unexpectedly accepted exact-zero \
+                    "TypeDB unexpectedly accepted exact-zero \
                      cardinality on {interface}: {query}"
                 )
             }
@@ -58,10 +58,6 @@ async fn exact_zero_cardinality_is_rejected_for_every_interface() {
 async fn function_and_sub_annotations_preserve_multiple_meta_keys() {
     let _guard = crate::common::integration_test_guard().await;
     let db = setup_db().await;
-    if !crate::common::rust_binding::server_supports_v2_conformance(&db) {
-        eprintln!("skipping: sub/function @doc/@meta require a proven TypeDB 3.12+ server");
-        return;
-    }
     let suffix = unique_schema_suffix("rust", "schema-v2-doc-meta");
     let base = format!("{suffix}-base");
     let child = format!("{suffix}-child");
@@ -92,12 +88,12 @@ async fn function_and_sub_annotations_preserve_multiple_meta_keys() {
         TxType::Schema,
     )
     .await
-    .expect("TypeDB 3.12.1 must accept doc/meta on sub definitions and functions");
+    .expect("TypeDB must accept doc/meta on sub definitions and functions");
 
     let exported = db
         .schema_text()
         .await
-        .expect("TypeDB 3.12.1 must export the documented schema");
+        .expect("TypeDB must export the documented schema");
     for expected in [
         format!("@doc(\"{sub_doc}\")"),
         format!("@meta(\"owner\", \"{sub_owner}\")"),
@@ -132,7 +128,7 @@ async fn relation_instances_are_accepted_as_role_players() {
         TxType::Schema,
     )
     .await
-    .expect("TypeDB 3.12.1 must accept a relation type as a role player");
+    .expect("TypeDB must accept a relation type as a role player");
 
     db.execute_raw(
         &format!(
@@ -144,7 +140,7 @@ async fn relation_instances_are_accepted_as_role_players() {
         TxType::Write,
     )
     .await
-    .expect("TypeDB 3.12.1 must accept a relation instance as a role player");
+    .expect("TypeDB must accept a relation instance as a role player");
 }
 
 #[tokio::test]
@@ -178,12 +174,12 @@ async fn schema_export_distinguishes_explicit_defaults_from_omission() {
         TxType::Schema,
     )
     .await
-    .expect("TypeDB 3.12.1 must accept explicit and omitted default cardinalities");
+    .expect("TypeDB must accept explicit and omitted default cardinalities");
 
     let exported = db
         .schema_text()
         .await
-        .expect("TypeDB 3.12.1 must export explicit default cardinalities");
+        .expect("TypeDB must export explicit default cardinalities");
 
     for clause in [
         format!("owns {explicit_attribute}"),
@@ -245,7 +241,7 @@ async fn value_constraints_are_enforced_on_value_and_ownership_subjects() {
         TxType::Schema,
     )
     .await
-    .expect("TypeDB 3.12.1 must accept values/range on attribute-value and ownership subjects");
+    .expect("TypeDB must accept values/range on attribute-value and ownership subjects");
 
     db.execute_raw(
         &format!(
@@ -297,7 +293,7 @@ async fn value_constraints_are_enforced_on_value_and_ownership_subjects() {
         let error = db
             .execute_raw(&query, TxType::Write)
             .await
-            .expect_err(&format!("TypeDB 3.12.1 must reject {case}: {query}"));
+            .expect_err(&format!("TypeDB must reject {case}: {query}"));
         let message = error.to_string();
         assert!(
             !message.is_empty(),

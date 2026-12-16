@@ -5,14 +5,16 @@
 //! structural limits, descriptor ownership, expression topology, result shape,
 //! stable ordering, and the request-relevant schema fingerprint.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
+use type_bridge_contract::error_code::ErrorCode;
 
 use sha2::{Digest, Sha256};
 use type_bridge_contract::id::is_canonical_thing_iid;
 use type_bridge_contract::id::{TypeId, TypeKind};
 use type_bridge_contract::projection::{FunctionReturnProjection, ProjectedTypeRef};
-use type_bridge_contract::value::ValueTypeTag;
+use type_bridge_contract::temporal::{CanonicalDate, CanonicalDateTime, CanonicalDateTimeTz};
+use type_bridge_contract::value::{CanonicalValue, ValueTypeTag};
 use type_bridge_core_lib::decimal::parse_decimal;
 
 use crate::_attribute::ValueType;
@@ -23,7 +25,7 @@ use crate::value::AttributeValue;
 
 use super::capability::{CapabilitySet, derive_required_capabilities};
 use super::diagnostic::UnvalidatedMatchRequest;
-use super::error::{MatchError, MatchErrorCategory, MatchErrorPath, MatchErrorPathSegment};
+use super::error::{MatchError, MatchErrorPath, MatchErrorPathSegment};
 use super::ids::{
     BindingId, BoundFieldId, DescriptorId, RequestToken, ResultShapeId, RoleEdgeId,
     SchemaFingerprint,
@@ -146,31 +148,14 @@ impl ValidatedMatchRequest {
         &self.required_capabilities
     }
 
-    /// Recompute the request-relevant fingerprint immediately before execution.
-    pub fn recheck_schema(&self, registry: &DescriptorRegistry) -> Result<(), MatchError> {
-        let actual = fingerprint_for_request(registry, &self.request)?;
-        if actual == self.schema_fingerprint {
-            return Ok(());
-        }
-        Err(match_error(
-            MatchErrorCategory::StaleSchema,
-            "stale_schema",
-            "request-relevant descriptors changed after request validation",
-        )
-        .at(MatchErrorPathSegment::Request)
-        .with_detail("expected", self.schema_fingerprint.as_str())
-        .with_detail("actual", actual.as_str()))
-    }
-
     /// Fail provider preflight if any canonically required capability is absent.
     pub fn require_capabilities(&self, available: &CapabilitySet) -> Result<(), MatchError> {
         let missing = self.required_capabilities.missing_from(available);
         if missing.is_empty() {
             return Ok(());
         }
-        Err(match_error(
-            MatchErrorCategory::UnsupportedCapability,
-            "missing_provider_capability",
+        Err(MatchError::new(
+            ErrorCode::MISSING_PROVIDER_CAPABILITY,
             "provider does not advertise every capability required by this request",
         )
         .at(MatchErrorPathSegment::Operation)
@@ -232,7 +217,6 @@ pub fn validate_match_request_with_limits(
     validate_version_and_structure(limits, &request)?;
     let bindings = resolve_bindings(registry, &request)?;
     validate_expression(registry, &request, &bindings)?;
-    validate_topology(&request)?;
     let (stable_order, collection_orders) = validate_operation(registry, &request, &bindings)?;
     let schema_fingerprint = fingerprint_for_request(registry, &request)?;
     let required_capabilities = derive_required_capabilities(&request);
@@ -255,8 +239,8 @@ fn validate_version_and_structure(
     request: &MatchRequest,
 ) -> Result<(), MatchError> {
     if request.version != MatchRequestVersion::V1 {
-        return Err(invalid(
-            "unsupported_request_version",
+        return Err(MatchError::new(
+            ErrorCode::UNSUPPORTED_REQUEST_VERSION,
             "unsupported match request version",
         )
         .at(MatchErrorPathSegment::Request)
@@ -266,8 +250,8 @@ fn validate_version_and_structure(
 
     let binding_count = request.plan.bindings.len();
     if binding_count == 0 {
-        return Err(invalid(
-            "empty_bindings",
+        return Err(MatchError::new(
+            ErrorCode::EMPTY_BINDINGS,
             "match plan must declare at least one binding",
         )
         .at(MatchErrorPathSegment::Plan));
@@ -287,14 +271,14 @@ fn validate_version_and_structure(
 
     for (index, binding) in request.plan.bindings.iter().enumerate() {
         let expected = u16::try_from(index).map_err(|_| {
-            resource(
-                "too_many_bindings",
+            MatchError::new(
+                ErrorCode::TOO_MANY_BINDINGS,
                 "binding ordinal exceeds the canonical ID range",
             )
         })?;
         if binding.id != BindingId::new(expected) {
-            return Err(invalid(
-                "non_canonical_binding_id",
+            return Err(MatchError::new(
+                ErrorCode::NON_CANONICAL_BINDING_ID,
                 "binding IDs must be contiguous in canonical plan order",
             )
             .at(MatchErrorPathSegment::Binding(binding.id))
@@ -306,8 +290,8 @@ fn validate_version_and_structure(
 
     for pair in &request.plan.allowed_cross_joins {
         if pair.left >= pair.right {
-            return Err(invalid(
-                "non_canonical_cross_join",
+            return Err(MatchError::new(
+                ErrorCode::NON_CANONICAL_CROSS_JOIN,
                 "cross-join pairs must contain two distinct bindings in ascending order",
             )
             .at(MatchErrorPathSegment::Plan));
@@ -335,8 +319,8 @@ fn validate_version_and_structure(
             .map(|index| RoleEdgeId::new(u16::try_from(index).unwrap_or(u16::MAX)))
             .collect();
         if stats.role_edge_ids != expected {
-            return Err(invalid(
-                "non_canonical_role_edge_ids",
+            return Err(MatchError::new(
+                ErrorCode::NON_CANONICAL_ROLE_EDGE_IDS,
                 "role-edge IDs must be unique and contiguous from zero",
             )
             .at(MatchErrorPathSegment::Predicate));
@@ -365,8 +349,8 @@ fn inspect_predicate_structure(
     stats.nodes = stats.nodes.saturating_add(1);
     stats.max_depth = stats.max_depth.max(depth);
     if stats.nodes > limits.predicate_nodes || depth > limits.predicate_depth {
-        return Err(resource(
-            "predicate_limit_exceeded",
+        return Err(MatchError::new(
+            ErrorCode::PREDICATE_LIMIT_EXCEEDED,
             "predicate tree exceeds canonical size or depth limits",
         )
         .at(MatchErrorPathSegment::Predicate));
@@ -374,10 +358,11 @@ fn inspect_predicate_structure(
     match expression {
         MatchExpr::RoleEdge { id, role, .. } => {
             if !stats.seen_role_edge_ids.insert(*id) {
-                return Err(
-                    invalid("duplicate_role_edge_id", "role-edge IDs must be unique")
-                        .at(MatchErrorPathSegment::RoleEdge(*id)),
-                );
+                return Err(MatchError::new(
+                    ErrorCode::DUPLICATE_ROLE_EDGE_ID,
+                    "role-edge IDs must be unique",
+                )
+                .at(MatchErrorPathSegment::RoleEdge(*id)));
             }
             stats.role_edge_ids.push(*id);
             validate_qualified_member(limits, "role", role.owner.as_str(), &role.name)?;
@@ -392,8 +377,8 @@ fn inspect_predicate_structure(
         }
         MatchExpr::ScalarComparison { left, right, .. } => {
             if !reachable_allowed {
-                return Err(invalid(
-                    "function_not_root",
+                return Err(MatchError::new(
+                    ErrorCode::FUNCTION_NOT_ROOT,
                     "schema-function calls are admitted only in the root conjunction",
                 )
                 .at(MatchErrorPathSegment::Predicate));
@@ -404,8 +389,8 @@ fn inspect_predicate_structure(
         MatchExpr::FieldPresence { field, .. } => validate_bound_field_id(limits, field)?,
         MatchExpr::BindingIid { iid, .. } => {
             if !is_canonical_thing_iid(iid) {
-                return Err(invalid(
-                    "invalid_iid",
+                return Err(MatchError::new(
+                    ErrorCode::INVALID_IID,
                     "IID predicates require a canonical TypeDB thing IID",
                 )
                 .at(MatchErrorPathSegment::Predicate));
@@ -420,8 +405,8 @@ fn inspect_predicate_structure(
             ..
         } => {
             if !reachable_allowed {
-                return Err(invalid(
-                    "reachable_not_root",
+                return Err(MatchError::new(
+                    ErrorCode::REACHABLE_NOT_ROOT,
                     "bounded reachability is admitted only in the root conjunction",
                 )
                 .at(MatchErrorPathSegment::Predicate));
@@ -430,15 +415,15 @@ fn inspect_predicate_structure(
             validate_qualified_member(limits, "role", role_from.owner.as_str(), &role_from.name)?;
             validate_qualified_member(limits, "role", role_to.owner.as_str(), &role_to.name)?;
             if min_depth > max_depth {
-                return Err(invalid(
-                    "reachable_bounds",
+                return Err(MatchError::new(
+                    ErrorCode::REACHABLE_BOUNDS,
                     "reachability minimum depth must not exceed its maximum depth",
                 )
                 .at(MatchErrorPathSegment::Predicate));
             }
             if usize::from(*max_depth) > limits.predicate_depth {
-                return Err(resource(
-                    "reachable_depth_limit",
+                return Err(MatchError::new(
+                    ErrorCode::REACHABLE_DEPTH_LIMIT,
                     "reachability maximum depth exceeds the canonical predicate-depth ceiling",
                 )
                 .at(MatchErrorPathSegment::Predicate));
@@ -453,8 +438,8 @@ fn inspect_predicate_structure(
             let expanded = expanded_hops.saturating_add(usize::from(*min_depth == 0));
             stats.nodes = stats.nodes.saturating_add(expanded.saturating_sub(1));
             if stats.nodes > limits.predicate_nodes {
-                return Err(resource(
-                    "reachable_expansion_limit",
+                return Err(MatchError::new(
+                    ErrorCode::REACHABLE_EXPANSION_LIMIT,
                     "reachability expansion exceeds the canonical predicate-node ceiling",
                 )
                 .at(MatchErrorPathSegment::Predicate));
@@ -462,8 +447,8 @@ fn inspect_predicate_structure(
         }
         MatchExpr::And { expressions } => {
             if expressions.is_empty() {
-                return Err(invalid(
-                    "empty_boolean_expression",
+                return Err(MatchError::new(
+                    ErrorCode::EMPTY_BOOLEAN_EXPRESSION,
                     "and/or expressions must contain at least one child",
                 )
                 .at(MatchErrorPathSegment::Predicate));
@@ -480,8 +465,8 @@ fn inspect_predicate_structure(
         }
         MatchExpr::Or { expressions } => {
             if expressions.is_empty() {
-                return Err(invalid(
-                    "empty_boolean_expression",
+                return Err(MatchError::new(
+                    ErrorCode::EMPTY_BOOLEAN_EXPRESSION,
                     "and/or expressions must contain at least one child",
                 )
                 .at(MatchErrorPathSegment::Predicate));
@@ -528,8 +513,8 @@ fn inspect_function_call_structure(
     stats.nodes = stats.nodes.saturating_add(1);
     stats.max_depth = stats.max_depth.max(depth.saturating_add(1));
     if stats.nodes > limits.predicate_nodes || depth >= limits.predicate_depth {
-        return Err(resource(
-            "function_call_limit_exceeded",
+        return Err(MatchError::new(
+            ErrorCode::FUNCTION_CALL_LIMIT_EXCEEDED,
             "schema-function call graph exceeds canonical size or depth limits",
         )
         .at(MatchErrorPathSegment::Predicate));
@@ -568,16 +553,16 @@ fn validate_operation_structure(
             if *cardinality == RowCardinality::ExactlyOne
                 && (window.offset != 0 || window.limit != 1)
             {
-                return Err(invalid(
-                    "invalid_exactly_one_window",
+                return Err(MatchError::new(
+                    ErrorCode::INVALID_EXACTLY_ONE_WINDOW,
                     "exactly-one fetches require offset zero and limit one",
                 )
                 .at(MatchErrorPathSegment::Operation));
             }
             if *cardinality == RowCardinality::Complete && (window.offset != 0 || !order.is_empty())
             {
-                return Err(invalid(
-                    "invalid_complete_rows",
+                return Err(MatchError::new(
+                    ErrorCode::INVALID_COMPLETE_ROWS,
                     "complete fetches require offset zero and no row order",
                 )
                 .at(MatchErrorPathSegment::Operation));
@@ -603,8 +588,8 @@ fn validate_operation_structure(
             if let Some(group) = group {
                 require_binding(request, *group)?;
                 if group == root {
-                    return Err(invalid(
-                        "reduce_group_is_root",
+                    return Err(MatchError::new(
+                        ErrorCode::REDUCE_GROUP_IS_ROOT,
                         "the reduction group binding must differ from the reduced root",
                     )
                     .at(MatchErrorPathSegment::Operation));
@@ -630,8 +615,8 @@ fn validate_operation_structure(
         } => {
             require_binding(request, *root)?;
             if groups.len() < 2 {
-                return Err(invalid(
-                    "field_group_tuple_too_short",
+                return Err(MatchError::new(
+                    ErrorCode::FIELD_GROUP_TUPLE_TOO_SHORT,
                     "tuple-field reductions require at least two group fields",
                 )
                 .at(MatchErrorPathSegment::Operation));
@@ -641,8 +626,8 @@ fn validate_operation_structure(
             for group in groups {
                 validate_bound_field_id(limits, group)?;
                 if !unique.insert(group) {
-                    return Err(invalid(
-                        "duplicate_field_group",
+                    return Err(MatchError::new(
+                        ErrorCode::DUPLICATE_FIELD_GROUP,
                         "tuple-field reductions require distinct group fields",
                     )
                     .at(MatchErrorPathSegment::Field(group.field.clone())));
@@ -655,14 +640,15 @@ fn validate_operation_structure(
 
     if let Some(window) = window {
         if window.limit == 0 {
-            return Err(
-                invalid("zero_window_limit", "row and page limits must be positive")
-                    .at(MatchErrorPathSegment::Operation),
-            );
+            return Err(MatchError::new(
+                ErrorCode::ZERO_WINDOW_LIMIT,
+                "row and page limits must be positive",
+            )
+            .at(MatchErrorPathSegment::Operation));
         }
         window.offset.checked_add(window.limit).ok_or_else(|| {
-            invalid(
-                "window_overflow",
+            MatchError::new(
+                ErrorCode::WINDOW_OVERFLOW,
                 "window offset plus limit exceeds the canonical unsigned range",
             )
             .at(MatchErrorPathSegment::Operation)
@@ -677,8 +663,8 @@ fn validate_operation_structure(
     if let Some(output) = output {
         let count = output.slot_count();
         if count == 0 {
-            return Err(invalid(
-                "empty_output",
+            return Err(MatchError::new(
+                ErrorCode::EMPTY_OUTPUT,
                 "fetch output must select at least one binding",
             )
             .at(MatchErrorPathSegment::Output));
@@ -689,8 +675,8 @@ fn validate_operation_structure(
             selected.insert(slot.binding());
         });
         if selected.len() != count {
-            return Err(invalid(
-                "duplicate_selection",
+            return Err(MatchError::new(
+                ErrorCode::DUPLICATE_SELECTION,
                 "one binding cannot occupy more than one output slot",
             )
             .at(MatchErrorPathSegment::Output));
@@ -723,15 +709,15 @@ fn validate_operation_structure(
                     || named.name.len() > limits.output_name_bytes
                     || named.name.chars().any(char::is_control)
                 {
-                    return Err(invalid(
-                        "invalid_output_name",
+                    return Err(MatchError::new(
+                        ErrorCode::INVALID_OUTPUT_NAME,
                         "named output members must be non-empty and within the byte ceiling",
                     )
                     .at(MatchErrorPathSegment::OutputSlot(index)));
                 }
                 if !names.insert(named.name.as_str()) {
-                    return Err(invalid(
-                        "duplicate_output_name",
+                    return Err(MatchError::new(
+                        ErrorCode::DUPLICATE_OUTPUT_NAME,
                         "named output members must be unique",
                     )
                     .at(MatchErrorPathSegment::OutputName(named.name.clone())));
@@ -750,22 +736,35 @@ fn validate_reducer_structure(
     for term in reducers {
         match (&term.input, term.reduction.requires_input()) {
             (Some(_), false) => {
-                return Err(invalid(
-                    "reduce_input_unexpected",
+                return Err(MatchError::new(
+                    ErrorCode::REDUCE_INPUT_UNEXPECTED,
                     "count reduces the distinct root stream and forbids a field input",
                 )
                 .at(MatchErrorPathSegment::Operation));
             }
             (Some(field), true) => validate_bound_field_id(limits, field)?,
             (None, true) => {
-                return Err(invalid(
-                    "reduce_input_required",
+                return Err(MatchError::new(
+                    ErrorCode::REDUCE_INPUT_REQUIRED,
                     "this reducer requires a bound scalar field input",
                 )
                 .at(MatchErrorPathSegment::Operation));
             }
             (None, false) => {}
         }
+    }
+    Ok(())
+}
+
+pub(super) fn validate_binding_mode(
+    descriptor: &TypeDescriptorRef,
+    mode: MatchMode,
+) -> Result<(), MatchError> {
+    if mode == MatchMode::Exact && descriptor.is_abstract() {
+        return Err(MatchError::new(
+            ErrorCode::QUERY_PLAN_ABSTRACT_EXACT_READ,
+            "an abstract type has no direct instances; use subtypes",
+        ));
     }
     Ok(())
 }
@@ -783,12 +782,14 @@ fn resolve_bindings(
                 .map_err(|error| error.at(MatchErrorPathSegment::Binding(binding.id)))?;
             let actual_kind = descriptor_kind(&descriptor);
             if actual_kind != binding.thing_kind {
-                return Err(invalid(
-                    "descriptor_kind_mismatch",
+                return Err(MatchError::new(
+                    ErrorCode::DESCRIPTOR_KIND_MISMATCH,
                     "binding kind does not match its registered descriptor",
                 )
                 .at(MatchErrorPathSegment::Binding(binding.id)));
             }
+            validate_binding_mode(&descriptor, binding.match_mode)
+                .map_err(|error| error.at(MatchErrorPathSegment::Binding(binding.id)))?;
             Ok((binding.id, descriptor))
         })
         .collect()
@@ -821,9 +822,9 @@ fn validate_expr_node(
         } => {
             let attribute = resolve_bound_field(registry, field, bindings)?;
             if attribute.value_type.as_str() != value.value_type_name() {
-                return Err(invalid(
-                    "literal_type_mismatch",
-                    "literal value type does not match the descriptor field",
+                return Err(MatchError::new(
+                    ErrorCode::LITERAL_TYPE_MISMATCH,
+                    "typed comparisons require the same scalar value type, including numeric types; use the generic Plan builder or raw TypeQL for TypeDB cross-numeric-type semantics",
                 )
                 .at(MatchErrorPathSegment::Field(field.field.clone())));
             }
@@ -834,8 +835,8 @@ fn validate_expr_node(
                     unreachable!("value-type validation requires a string regex literal")
                 };
                 regex::Regex::new(pattern).map_err(|error| {
-                    invalid(
-                        "invalid_regex",
+                    MatchError::new(
+                        ErrorCode::INVALID_REGEX,
                         "regex predicate must contain a syntactically valid regular expression",
                     )
                     .at(MatchErrorPathSegment::Field(field.field.clone()))
@@ -851,9 +852,9 @@ fn validate_expr_node(
             let left_attr = resolve_bound_field(registry, left, bindings)?;
             let right_attr = resolve_bound_field(registry, right, bindings)?;
             if left_attr.value_type != right_attr.value_type {
-                return Err(invalid(
-                    "field_type_mismatch",
-                    "field comparison requires identical descriptor value types",
+                return Err(MatchError::new(
+                    ErrorCode::FIELD_TYPE_MISMATCH,
+                    "typed comparisons require the same scalar value type, including numeric types; use the generic Plan builder or raw TypeQL for TypeDB cross-numeric-type semantics",
                 )
                 .at(MatchErrorPathSegment::Field(right.field.clone())));
             }
@@ -868,8 +869,8 @@ fn validate_expr_node(
             if !matches!(left, MatchScalarOperand::Function { .. })
                 && !matches!(right, MatchScalarOperand::Function { .. })
             {
-                return Err(invalid(
-                    "function_comparison_missing_call",
+                return Err(MatchError::new(
+                    ErrorCode::FUNCTION_COMPARISON_MISSING_CALL,
                     "schema-function scalar comparisons require at least one function result",
                 )
                 .at(MatchErrorPathSegment::Predicate));
@@ -881,8 +882,8 @@ fn validate_expr_node(
                     | ComparisonOp::EndsWith
                     | ComparisonOp::Regex
             ) {
-                return Err(invalid(
-                    "function_comparison_operator_unsupported",
+                return Err(MatchError::new(
+                    ErrorCode::FUNCTION_COMPARISON_OPERATOR_UNSUPPORTED,
                     "schema-function comparisons admit only equality and scalar ordering operators",
                 )
                 .at(MatchErrorPathSegment::Predicate));
@@ -890,8 +891,8 @@ fn validate_expr_node(
             let left_type = validate_scalar_operand(registry, left, bindings)?;
             let right_type = validate_scalar_operand(registry, right, bindings)?;
             if left_type != right_type {
-                return Err(invalid(
-                    "function_comparison_type_mismatch",
+                return Err(MatchError::new(
+                    ErrorCode::FUNCTION_COMPARISON_TYPE_MISMATCH,
                     "schema-function scalar comparison requires identical operand domains",
                 )
                 .at(MatchErrorPathSegment::Predicate));
@@ -904,15 +905,15 @@ fn validate_expr_node(
         }
         MatchExpr::BindingIid { binding, iid } => {
             if !bindings.contains_key(binding) {
-                return Err(invalid(
-                    "unknown_binding",
+                return Err(MatchError::new(
+                    ErrorCode::UNKNOWN_BINDING,
                     "IID predicate references an undeclared binding",
                 )
                 .at(MatchErrorPathSegment::Binding(*binding)));
             }
             if !is_canonical_thing_iid(iid) {
-                return Err(invalid(
-                    "invalid_iid",
+                return Err(MatchError::new(
+                    ErrorCode::INVALID_IID,
                     "IID predicates require a canonical TypeDB thing IID",
                 )
                 .at(MatchErrorPathSegment::Binding(*binding)));
@@ -925,15 +926,15 @@ fn validate_expr_node(
             player,
         } => {
             let relation_descriptor = bindings.get(relation).ok_or_else(|| {
-                invalid(
-                    "unknown_binding",
+                MatchError::new(
+                    ErrorCode::UNKNOWN_BINDING,
                     "role edge references an undeclared relation binding",
                 )
                 .at(MatchErrorPathSegment::RoleEdge(*id))
             })?;
             let TypeDescriptorRef::Relation(relation_descriptor) = relation_descriptor else {
-                return Err(invalid(
-                    "role_owner_not_relation",
+                return Err(MatchError::new(
+                    ErrorCode::ROLE_OWNER_NOT_RELATION,
                     "role-edge owner binding must target a relation",
                 )
                 .at(MatchErrorPathSegment::RoleEdge(*id)));
@@ -942,35 +943,36 @@ fn validate_expr_node(
                 .descriptor_id(&relation_descriptor.type_name)
                 .expect("resolved descriptor remains registered");
             if !registry.is_same_or_subtype(&relation_id, &role.owner) {
-                return Err(invalid(
-                    "cross_owner_role",
+                return Err(MatchError::new(
+                    ErrorCode::CROSS_OWNER_ROLE,
                     "role identity is not owned by the relation binding descriptor or one of its ancestors",
                 )
                 .at(MatchErrorPathSegment::Role(role.clone())));
             }
             let canonical_role = registry.role_id(&role.owner, &role.name).ok_or_else(|| {
-                invalid(
-                    "unknown_role",
+                MatchError::new(
+                    ErrorCode::UNKNOWN_ROLE,
                     "role is not present on the relation descriptor",
                 )
                 .at(MatchErrorPathSegment::Role(role.clone()))
             })?;
             if canonical_role != *role {
-                return Err(
-                    invalid("non_canonical_role", "role identity is not canonical")
-                        .at(MatchErrorPathSegment::Role(role.clone())),
-                );
+                return Err(MatchError::new(
+                    ErrorCode::NON_CANONICAL_ROLE,
+                    "role identity is not canonical",
+                )
+                .at(MatchErrorPathSegment::Role(role.clone())));
             }
             if !registry.role_reference_is_compatible(&relation_id, &role.owner, &role.name) {
-                return Err(invalid(
-                    "cross_owner_role",
+                return Err(MatchError::new(
+                    ErrorCode::CROSS_OWNER_ROLE,
                     "role identity does not denote an effective inherited role on the relation binding descriptor",
                 )
                 .at(MatchErrorPathSegment::Role(role.clone())));
             }
             let player_descriptor = bindings.get(player).ok_or_else(|| {
-                invalid(
-                    "unknown_binding",
+                MatchError::new(
+                    ErrorCode::UNKNOWN_BINDING,
                     "role edge references an undeclared player binding",
                 )
                 .at(MatchErrorPathSegment::RoleEdge(*id))
@@ -989,8 +991,8 @@ fn validate_expr_node(
                 player_binding.match_mode,
                 &descriptor_role.player_type_names,
             ) {
-                return Err(invalid(
-                    "incompatible_role_player",
+                return Err(MatchError::new(
+                    ErrorCode::INCOMPATIBLE_ROLE_PLAYER,
                     "player binding is not compatible with the relation role",
                 )
                 .at(MatchErrorPathSegment::RoleEdge(*id)));
@@ -1007,8 +1009,8 @@ fn validate_expr_node(
             let relation_descriptor = resolve_descriptor(registry, relation)
                 .map_err(|error| error.at(MatchErrorPathSegment::Predicate))?;
             let TypeDescriptorRef::Relation(relation_descriptor) = relation_descriptor else {
-                return Err(invalid(
-                    "reachable_relation_not_relation",
+                return Err(MatchError::new(
+                    ErrorCode::REACHABLE_RELATION_NOT_RELATION,
                     "bounded reachability requires an exact relation descriptor",
                 )
                 .at(MatchErrorPathSegment::Predicate));
@@ -1017,8 +1019,8 @@ fn validate_expr_node(
                 .descriptor_id(&relation_descriptor.type_name)
                 .expect("resolved descriptor remains registered");
             if canonical_relation != *relation {
-                return Err(invalid(
-                    "non_canonical_reachable_relation",
+                return Err(MatchError::new(
+                    ErrorCode::NON_CANONICAL_REACHABLE_RELATION,
                     "bounded reachability relation identity is not canonical",
                 )
                 .at(MatchErrorPathSegment::Predicate));
@@ -1027,28 +1029,29 @@ fn validate_expr_node(
                 [(role_from, source, "source"), (role_to, target, "target")]
             {
                 if role.owner != *relation {
-                    return Err(invalid(
-                        "reachable_role_owner_mismatch",
+                    return Err(MatchError::new(
+                        ErrorCode::REACHABLE_ROLE_OWNER_MISMATCH,
                         "bounded reachability roles must be owned by its exact relation descriptor",
                     )
                     .at(MatchErrorPathSegment::Role(role.clone())));
                 }
                 let canonical_role = registry.role_id(relation, &role.name).ok_or_else(|| {
-                    invalid(
-                        "unknown_role",
+                    MatchError::new(
+                        ErrorCode::UNKNOWN_ROLE,
                         "bounded reachability role is not present on the relation descriptor",
                     )
                     .at(MatchErrorPathSegment::Role(role.clone()))
                 })?;
                 if canonical_role != *role {
-                    return Err(
-                        invalid("non_canonical_role", "role identity is not canonical")
-                            .at(MatchErrorPathSegment::Role(role.clone())),
-                    );
+                    return Err(MatchError::new(
+                        ErrorCode::NON_CANONICAL_ROLE,
+                        "role identity is not canonical",
+                    )
+                    .at(MatchErrorPathSegment::Role(role.clone())));
                 }
                 let endpoint_descriptor = bindings.get(endpoint).ok_or_else(|| {
-                    invalid(
-                        "unknown_binding",
+                    MatchError::new(
+                        ErrorCode::UNKNOWN_BINDING,
                         "bounded reachability references an undeclared endpoint binding",
                     )
                     .at(MatchErrorPathSegment::Binding(*endpoint))
@@ -1068,8 +1071,8 @@ fn validate_expr_node(
                     endpoint_binding.match_mode,
                     &descriptor_role.player_type_names,
                 ) {
-                    return Err(invalid(
-                        "incompatible_reachable_endpoint",
+                    return Err(MatchError::new(
+                        ErrorCode::INCOMPATIBLE_REACHABLE_ENDPOINT,
                         "bounded reachability endpoint binding is not compatible with its relation role",
                     )
                     .at(MatchErrorPathSegment::Role(role.clone()))
@@ -1109,15 +1112,15 @@ fn validate_function_call(
     bindings: &BTreeMap<BindingId, TypeDescriptorRef>,
 ) -> Result<ValueTypeTag, MatchError> {
     let projection = registry.projected_function(&call.function).ok_or_else(|| {
-        invalid(
-            "unknown_projected_function",
+        MatchError::new(
+            ErrorCode::UNKNOWN_PROJECTED_FUNCTION,
             "function token is absent from the verified generated projection",
         )
         .at(MatchErrorPathSegment::Predicate)
     })?;
     if projection.parameters().len() != call.arguments.len() {
-        return Err(invalid(
-            "function_argument_arity",
+        return Err(MatchError::new(
+            ErrorCode::FUNCTION_ARGUMENT_ARITY,
             "function call argument count does not match the projected signature",
         )
         .at(MatchErrorPathSegment::Predicate));
@@ -1126,22 +1129,22 @@ fn validate_function_call(
         validate_function_argument(registry, parameter.type_ref(), argument, bindings)?;
     }
     let FunctionReturnProjection::Scalar(result) = projection.returns() else {
-        return Err(invalid(
-            "function_return_shape_unsupported",
+        return Err(MatchError::new(
+            ErrorCode::FUNCTION_RETURN_SHAPE_UNSUPPORTED,
             "generated match functions require one scalar return",
         )
         .at(MatchErrorPathSegment::Predicate));
     };
     if result.optional() {
-        return Err(invalid(
-            "optional_function_return_unsupported",
+        return Err(MatchError::new(
+            ErrorCode::OPTIONAL_FUNCTION_RETURN_UNSUPPORTED,
             "generated match functions require a non-optional scalar return",
         )
         .at(MatchErrorPathSegment::Predicate));
     }
     let ProjectedTypeRef::Scalar(value_type) = result.type_ref() else {
-        return Err(invalid(
-            "function_return_domain_unsupported",
+        return Err(MatchError::new(
+            ErrorCode::FUNCTION_RETURN_DOMAIN_UNSUPPORTED,
             "generated match functions require a built-in scalar return",
         )
         .at(MatchErrorPathSegment::Predicate));
@@ -1164,8 +1167,8 @@ fn validate_function_argument(
         }
         (ProjectedTypeRef::Model(expected), MatchFunctionArgument::Binding { binding }) => {
             let actual = bindings.get(binding).ok_or_else(|| {
-                invalid(
-                    "unknown_binding",
+                MatchError::new(
+                    ErrorCode::UNKNOWN_BINDING,
                     "function argument references an undeclared binding",
                 )
                 .at(MatchErrorPathSegment::Binding(*binding))
@@ -1181,8 +1184,8 @@ fn validate_function_argument(
     if valid {
         Ok(())
     } else {
-        Err(invalid(
-            "function_argument_type",
+        Err(MatchError::new(
+            ErrorCode::FUNCTION_ARGUMENT_TYPE,
             "function argument does not match the exact projected signature",
         )
         .at(MatchErrorPathSegment::Predicate))
@@ -1229,8 +1232,8 @@ fn validate_or_exports(expression: &MatchExpr) -> Result<BTreeSet<BindingId>, Ma
             for child in children {
                 let branch = validate_or_exports(child)?;
                 if branch != first {
-                    return Err(invalid(
-                        "partial_or_binding",
+                    return Err(MatchError::new(
+                        ErrorCode::PARTIAL_OR_BINDING,
                         "every OR branch must definitely bind the same variables",
                     )
                     .at(MatchErrorPathSegment::Predicate));
@@ -1242,108 +1245,6 @@ fn validate_or_exports(expression: &MatchExpr) -> Result<BTreeSet<BindingId>, Ma
             validate_or_exports(expression)?;
             Ok(BTreeSet::new())
         }
-    }
-}
-
-fn validate_topology(request: &MatchRequest) -> Result<(), MatchError> {
-    if request.plan.bindings.len() <= 1 {
-        return Ok(());
-    }
-    let mut adjacency: BTreeMap<BindingId, BTreeSet<BindingId>> = request
-        .plan
-        .bindings
-        .iter()
-        .map(|binding| (binding.id, BTreeSet::new()))
-        .collect();
-    if let Some(predicate) = &request.plan.predicate {
-        for (left, right) in definite_positive_edges(predicate, false) {
-            adjacency.entry(left).or_default().insert(right);
-            adjacency.entry(right).or_default().insert(left);
-        }
-    }
-    for pair in &request.plan.allowed_cross_joins {
-        adjacency.entry(pair.left).or_default().insert(pair.right);
-        adjacency.entry(pair.right).or_default().insert(pair.left);
-    }
-
-    let start = request.plan.bindings[0].id;
-    let mut visited = BTreeSet::new();
-    let mut queue = VecDeque::from([start]);
-    while let Some(binding) = queue.pop_front() {
-        if visited.insert(binding) {
-            queue.extend(adjacency[&binding].iter().copied());
-        }
-    }
-    if visited.len() != request.plan.bindings.len() {
-        return Err(invalid(
-            "disconnected_plan",
-            "positive match graph is disconnected without explicit cross-join permission",
-        )
-        .at(MatchErrorPathSegment::Plan)
-        .with_detail(
-            "unreachable_bindings",
-            request
-                .plan
-                .bindings
-                .iter()
-                .filter(|binding| !visited.contains(&binding.id))
-                .map(|binding| binding.id.to_string())
-                .collect::<Vec<_>>(),
-        ));
-    }
-    Ok(())
-}
-
-fn definite_positive_edges(
-    expression: &MatchExpr,
-    negated: bool,
-) -> BTreeSet<(BindingId, BindingId)> {
-    if negated {
-        return BTreeSet::new();
-    }
-    match expression {
-        MatchExpr::FieldValue { .. }
-        | MatchExpr::FieldPresence { .. }
-        | MatchExpr::BindingIid { .. } => BTreeSet::new(),
-        MatchExpr::FieldComparison { left, right, .. } => {
-            BTreeSet::from([canonical_edge(left.binding, right.binding)])
-        }
-        MatchExpr::ScalarComparison { left, right, .. } => {
-            let mut bindings = BTreeSet::new();
-            collect_scalar_operand_bindings(left, &mut bindings);
-            collect_scalar_operand_bindings(right, &mut bindings);
-            let bindings = bindings.into_iter().collect::<Vec<_>>();
-            let mut edges = BTreeSet::new();
-            for (index, left) in bindings.iter().enumerate() {
-                for right in &bindings[index + 1..] {
-                    edges.insert(canonical_edge(*left, *right));
-                }
-            }
-            edges
-        }
-        MatchExpr::RoleEdge {
-            relation, player, ..
-        } => BTreeSet::from([canonical_edge(*relation, *player)]),
-        MatchExpr::Reachable { source, target, .. } => {
-            BTreeSet::from([canonical_edge(*source, *target)])
-        }
-        MatchExpr::And { expressions } => expressions
-            .iter()
-            .flat_map(|child| definite_positive_edges(child, false))
-            .collect(),
-        MatchExpr::Or { expressions } => {
-            let mut children = expressions.iter();
-            let Some(first) = children.next() else {
-                return BTreeSet::new();
-            };
-            children.fold(definite_positive_edges(first, false), |common, child| {
-                common
-                    .intersection(&definite_positive_edges(child, false))
-                    .copied()
-                    .collect()
-            })
-        }
-        MatchExpr::Not { expression } => definite_positive_edges(expression, true),
     }
 }
 
@@ -1386,8 +1287,8 @@ fn validate_operation(
         } => {
             for (index, slot) in output_slots(output).enumerate() {
                 if slot.is_collection() {
-                    return Err(invalid(
-                        "collection_requires_page_root",
+                    return Err(MatchError::new(
+                        ErrorCode::COLLECTION_REQUIRES_PAGE_ROOT,
                         "collected output is valid only for distinct-root page operations",
                     )
                     .at(MatchErrorPathSegment::OutputSlot(index)));
@@ -1417,16 +1318,16 @@ fn validate_operation(
             for (index, slot) in output_slots(output).enumerate() {
                 if slot.binding() == *root {
                     if slot.is_collection() {
-                        return Err(invalid(
-                            "collected_page_root",
+                        return Err(MatchError::new(
+                            ErrorCode::COLLECTED_PAGE_ROOT,
                             "page root must be a singular output slot",
                         )
                         .at(MatchErrorPathSegment::OutputSlot(index)));
                     }
                     root_slots += 1;
                 } else if !slot.is_collection() {
-                    return Err(invalid(
-                        "singular_non_root_page_slot",
+                    return Err(MatchError::new(
+                        ErrorCode::SINGULAR_NON_ROOT_PAGE_SLOT,
                         "every non-root page output must be collected",
                     )
                     .at(MatchErrorPathSegment::OutputSlot(index)));
@@ -1446,8 +1347,8 @@ fn validate_operation(
                 }
             }
             if root_slots != 1 {
-                return Err(invalid(
-                    "missing_page_root",
+                return Err(MatchError::new(
+                    ErrorCode::MISSING_PAGE_ROOT,
                     "page root must appear exactly once as a singular output slot",
                 )
                 .at(MatchErrorPathSegment::Output));
@@ -1483,17 +1384,20 @@ fn validate_operation(
                         .cardinality()
                         .is_some_and(|(_, max)| max != Some(1))
                 {
-                    return Err(invalid(
-                        "non_scalar_reduce_field",
+                    return Err(MatchError::new(
+                        ErrorCode::NON_SCALAR_REDUCE_FIELD,
                         "reducer inputs must be scalar descriptor ownerships",
                     )
                     .at(MatchErrorPathSegment::Field(field.field.clone())));
                 }
                 if term.reduction.requires_input()
-                    && !matches!(attribute.value_type.as_str(), "long" | "integer" | "double")
+                    && !matches!(
+                        &*attribute.value_type.as_str(),
+                        "long" | "integer" | "double"
+                    )
                 {
-                    return Err(invalid(
-                        "reduce_input_domain",
+                    return Err(MatchError::new(
+                        ErrorCode::REDUCE_INPUT_DOMAIN,
                         "this reducer requires a uniform numeric scalar input",
                     )
                     .at(MatchErrorPathSegment::Field(field.field.clone())));
@@ -1514,8 +1418,8 @@ fn validate_order_scope(
     let mut fields = BTreeSet::new();
     for term in order {
         if !allowed.contains(&term.field.binding) {
-            return Err(invalid(
-                "order_scope_mismatch",
+            return Err(MatchError::new(
+                ErrorCode::ORDER_SCOPE_MISMATCH,
                 "order field is outside the operation's permitted binding scope",
             )
             .at(MatchErrorPathSegment::Field(term.field.field.clone()))
@@ -1527,15 +1431,15 @@ fn validate_order_scope(
                 .cardinality()
                 .is_some_and(|(_, max)| max != Some(1))
         {
-            return Err(invalid(
-                "non_scalar_order_field",
+            return Err(MatchError::new(
+                ErrorCode::NON_SCALAR_ORDER_FIELD,
                 "order fields must be scalar descriptor ownerships",
             )
             .at(MatchErrorPathSegment::Field(term.field.field.clone())));
         }
         if !fields.insert(term.field.clone()) {
-            return Err(invalid(
-                "duplicate_order_field",
+            return Err(MatchError::new(
+                ErrorCode::DUPLICATE_ORDER_FIELD,
                 "one order field cannot appear twice",
             )
             .at(MatchErrorPathSegment::Field(term.field.field.clone())));
@@ -1567,13 +1471,11 @@ fn derive_stable_order(
             .filter(|attribute| is_stable_unique_scalar(attribute))
             .collect();
         candidates.sort_by(|left, right| left.field_name.cmp(&right.field_name));
-        let candidate = candidates.first().ok_or_else(|| {
-            invalid(
-                "missing_stable_unique_key",
-                "bounded result identity requires a present unique scalar descriptor field",
-            )
-            .at(MatchErrorPathSegment::Binding(binding))
-        })?;
+        // The plan adapter appends selected concept IIDs unless this key
+        // already orders the binding totally (see `Draft::window`).
+        let Some(candidate) = candidates.first() else {
+            continue;
+        };
         let descriptor_id = registry
             .descriptor_id(descriptor.type_name())
             .expect("resolved descriptor remains registered");
@@ -1603,15 +1505,18 @@ fn resolve_bound_field<'a>(
     bindings: &'a BTreeMap<BindingId, TypeDescriptorRef>,
 ) -> Result<&'a OwnedAttributeDescriptor, MatchError> {
     let descriptor = bindings.get(&field.binding).ok_or_else(|| {
-        invalid("unknown_binding", "field references an undeclared binding")
-            .at(MatchErrorPathSegment::Field(field.field.clone()))
+        MatchError::new(
+            ErrorCode::UNKNOWN_BINDING,
+            "field references an undeclared binding",
+        )
+        .at(MatchErrorPathSegment::Field(field.field.clone()))
     })?;
     let descriptor_id = registry
         .descriptor_id(descriptor.type_name())
         .expect("resolved descriptor remains registered");
     if !registry.is_same_or_subtype(&descriptor_id, &field.field.owner) {
-        return Err(invalid(
-            "cross_owner_field",
+        return Err(MatchError::new(
+            ErrorCode::CROSS_OWNER_FIELD,
             "field identity is not owned by its bound descriptor or one of its ancestors",
         )
         .at(MatchErrorPathSegment::Field(field.field.clone())));
@@ -1619,25 +1524,26 @@ fn resolve_bound_field<'a>(
     let canonical = registry
         .field_id(&field.field.owner, &field.field.name)
         .ok_or_else(|| {
-            invalid(
-                "unknown_field",
+            MatchError::new(
+                ErrorCode::UNKNOWN_FIELD,
                 "field is not present on its reference owner descriptor",
             )
             .at(MatchErrorPathSegment::Field(field.field.clone()))
         })?;
     if canonical != field.field {
-        return Err(
-            invalid("non_canonical_field", "field identity is not canonical")
-                .at(MatchErrorPathSegment::Field(field.field.clone())),
-        );
+        return Err(MatchError::new(
+            ErrorCode::NON_CANONICAL_FIELD,
+            "field identity is not canonical",
+        )
+        .at(MatchErrorPathSegment::Field(field.field.clone())));
     }
     if !registry.field_reference_is_compatible(
         &descriptor_id,
         &field.field.owner,
         &field.field.name,
     ) {
-        return Err(invalid(
-            "cross_owner_field",
+        return Err(MatchError::new(
+            ErrorCode::CROSS_OWNER_FIELD,
             "field identity does not denote an effective inherited field on its bound descriptor",
         )
         .at(MatchErrorPathSegment::Field(field.field.clone())));
@@ -1645,7 +1551,12 @@ fn resolve_bound_field<'a>(
     descriptor_attributes(descriptor)
         .iter()
         .find(|attribute| attribute.field_name == field.field.name)
-        .ok_or_else(|| invalid("unknown_field", "canonical field lookup failed closed"))
+        .ok_or_else(|| {
+            MatchError::new(
+                ErrorCode::UNKNOWN_FIELD,
+                "canonical field lookup failed closed",
+            )
+        })
 }
 
 fn resolve_descriptor(
@@ -1653,27 +1564,27 @@ fn resolve_descriptor(
     id: &DescriptorId,
 ) -> Result<TypeDescriptorRef, MatchError> {
     let Some((kind, type_name)) = id.as_str().split_once(':') else {
-        return Err(invalid(
-            "malformed_descriptor_id",
+        return Err(MatchError::new(
+            ErrorCode::MALFORMED_DESCRIPTOR_ID,
             "descriptor identity must contain a kind-qualified type name",
         ));
     };
     if type_name.is_empty() || !matches!(kind, "entity" | "relation") {
-        return Err(invalid(
-            "malformed_descriptor_id",
+        return Err(MatchError::new(
+            ErrorCode::MALFORMED_DESCRIPTOR_ID,
             "descriptor identity has an unsupported kind or empty type name",
         ));
     }
     let descriptor = registry.get(type_name).ok_or_else(|| {
-        invalid(
-            "unknown_descriptor",
+        MatchError::new(
+            ErrorCode::UNKNOWN_DESCRIPTOR,
             "binding descriptor is not registered in the current schema",
         )
         .with_detail("descriptor", id.as_str())
     })?;
     if registry.descriptor_id(type_name).as_ref() != Some(id) {
-        return Err(invalid(
-            "descriptor_kind_mismatch",
+        return Err(MatchError::new(
+            ErrorCode::DESCRIPTOR_KIND_MISMATCH,
             "descriptor identity kind does not match the registered descriptor",
         ));
     }
@@ -1739,8 +1650,8 @@ fn validate_operator(
     if valid {
         Ok(())
     } else {
-        Err(invalid(
-            "invalid_operator_for_type",
+        Err(MatchError::new(
+            ErrorCode::INVALID_OPERATOR_FOR_TYPE,
             "comparison operator is not supported by the descriptor value type",
         ))
     }
@@ -1754,13 +1665,14 @@ fn validate_safe_value(value: &AttributeValue) -> Result<(), MatchError> {
         AttributeValue::DateTimeTZ(value) => valid_datetime(value, true),
         AttributeValue::Decimal(value) => parse_decimal(value).is_some(),
         AttributeValue::Duration(value) => valid_duration(value),
+        AttributeValue::Vector(elements) => elements.iter().all(|element| element.is_finite()),
         AttributeValue::String(_) | AttributeValue::Long(_) | AttributeValue::Boolean(_) => true,
     };
     if valid {
         Ok(())
     } else {
-        Err(invalid(
-            "unsafe_literal",
+        Err(MatchError::new(
+            ErrorCode::UNSAFE_LITERAL,
             "literal contains a non-finite number or malformed canonical temporal/decimal value",
         )
         .at(MatchErrorPathSegment::Predicate))
@@ -1768,6 +1680,13 @@ fn validate_safe_value(value: &AttributeValue) -> Result<(), MatchError> {
 }
 
 fn valid_date(value: &str) -> bool {
+    value
+        .parse::<CanonicalDate>()
+        .is_ok_and(|parsed| parsed.to_string() == value)
+        || released_valid_date(value)
+}
+
+fn released_valid_date(value: &str) -> bool {
     let bytes = value.as_bytes();
     if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
         return false;
@@ -1803,10 +1722,36 @@ fn valid_date(value: &str) -> bool {
 }
 
 fn valid_datetime(value: &str, timezone_required: bool) -> bool {
+    if timezone_required && value.ends_with(']') {
+        return type_bridge_schema::parse_provider_datetime_tz_evidence(value).is_ok_and(
+            |parsed| {
+                matches!(
+                    crate::runtime_projection::attribute_value_from_canonical(
+                        &CanonicalValue::DateTimeTz(parsed)
+                    ),
+                    AttributeValue::DateTimeTZ(canonical) if canonical == value
+                )
+            },
+        );
+    }
+    let canonical = if timezone_required {
+        value
+            .parse::<CanonicalDateTimeTz>()
+            .is_ok_and(|parsed| parsed.to_string() == value)
+    } else {
+        value
+            .parse::<CanonicalDateTime>()
+            .is_ok_and(|parsed| parsed.to_string() == value)
+    };
+    canonical || released_valid_datetime(value, timezone_required)
+}
+
+// Preserve the released four-digit lexical path; new forms must be canonical above.
+fn released_valid_datetime(value: &str, timezone_required: bool) -> bool {
     let Some((date, time)) = value.split_once('T') else {
         return false;
     };
-    if !valid_date(date) {
+    if !released_valid_date(date) {
         return false;
     }
     let (clock, has_timezone) = if let Some(clock) = time.strip_suffix('Z') {
@@ -1862,7 +1807,7 @@ fn valid_duration(value: &str) -> bool {
         && value.bytes().skip(1).any(|byte| byte.is_ascii_digit())
 }
 
-fn is_stable_unique_scalar(attribute: &OwnedAttributeDescriptor) -> bool {
+pub(super) fn is_stable_unique_scalar(attribute: &OwnedAttributeDescriptor) -> bool {
     let unique = attribute
         .annotations
         .iter()
@@ -1904,8 +1849,8 @@ fn fingerprint_for_request(
         registry
             .request_relevant_fingerprint(&roots)
             .map_err(|error| {
-                invalid(
-                    "schema_fingerprint_failed",
+                MatchError::new(
+                    ErrorCode::SCHEMA_FINGERPRINT_FAILED,
                     "request-relevant descriptor closure could not be fingerprinted",
                 )
                 .at(MatchErrorPathSegment::Request)
@@ -1922,8 +1867,8 @@ fn fingerprint_for_request(
     let semantic = registry
         .projected_function_schema_fingerprint()
         .ok_or_else(|| {
-            invalid(
-                "function_authority_unavailable",
+            MatchError::new(
+                ErrorCode::FUNCTION_AUTHORITY_UNAVAILABLE,
                 "schema-function request has no generated semantic authority",
             )
             .at(MatchErrorPathSegment::Request)
@@ -1983,8 +1928,8 @@ fn collect_reachability_descriptors(
 
 fn result_shape_id(request: &MatchRequest) -> Result<ResultShapeId, MatchError> {
     let encoded = serde_json::to_vec(&request.operation).map_err(|error| {
-        invalid(
-            "shape_encode_failed",
+        MatchError::new(
+            ErrorCode::SHAPE_ENCODE_FAILED,
             "validated result shape could not be canonically encoded",
         )
         .with_detail("cause", error.to_string())
@@ -2035,8 +1980,8 @@ fn validate_qualified_member(
         .and_then(|length| length.checked_add(member.len()))
         .unwrap_or(usize::MAX);
     if actual > limits.semantic_id_bytes {
-        return Err(invalid(
-            "invalid_semantic_id",
+        return Err(MatchError::new(
+            ErrorCode::INVALID_SEMANTIC_ID,
             "qualified semantic identity exceeds the canonical byte ceiling",
         )
         .with_detail("identity_kind", label)
@@ -2054,8 +1999,8 @@ fn validate_semantic_id(
         || value.len() > limits.semantic_id_bytes
         || value.chars().any(char::is_control)
     {
-        return Err(invalid(
-            "invalid_semantic_id",
+        return Err(MatchError::new(
+            ErrorCode::INVALID_SEMANTIC_ID,
             "semantic identities must be non-empty, bounded UTF-8 without control characters",
         )
         .with_detail("identity_kind", label)
@@ -2073,8 +2018,8 @@ fn require_binding(request: &MatchRequest, binding: BindingId) -> Result<(), Mat
     {
         Ok(())
     } else {
-        Err(invalid(
-            "unknown_binding",
+        Err(MatchError::new(
+            ErrorCode::UNKNOWN_BINDING,
             "request references an undeclared binding",
         )
         .at(MatchErrorPathSegment::Binding(binding)))
@@ -2085,14 +2030,6 @@ fn output_slots(output: &FetchShape) -> Box<dyn Iterator<Item = &FetchSlot> + '_
     match output {
         FetchShape::Positional { slots } => Box::new(slots.iter()),
         FetchShape::Named { slots } => Box::new(slots.iter().map(|named| &named.slot)),
-    }
-}
-
-fn canonical_edge(left: BindingId, right: BindingId) -> (BindingId, BindingId) {
-    if left <= right {
-        (left, right)
-    } else {
-        (right, left)
     }
 }
 
@@ -2148,7 +2085,7 @@ pub fn validate_selection_count(limits: StructuralLimits, count: usize) -> Resul
     selected_slot_cap(
         limits,
         count,
-        "selection_cap_exceeded",
+        ErrorCode::SELECTION_CAP_EXCEEDED,
         "fetch output exceeds the selected-slot ceiling",
         MatchErrorPathSegment::Output,
     )
@@ -2164,7 +2101,7 @@ pub fn validate_field_group_count(
     selected_slot_cap(
         limits,
         count,
-        "field_group_tuple_cap_exceeded",
+        ErrorCode::FIELD_GROUP_TUPLE_CAP_EXCEEDED,
         "tuple-field reductions exceed the selected-slot ceiling",
         MatchErrorPathSegment::Operation,
     )
@@ -2176,8 +2113,8 @@ pub fn validate_field_group_count(
 /// Request validation and the C terminal descriptor share this check.
 pub fn validate_reducer_count(limits: StructuralLimits, count: usize) -> Result<(), MatchError> {
     if count == 0 {
-        return Err(invalid(
-            "empty_reducers",
+        return Err(MatchError::new(
+            ErrorCode::EMPTY_REDUCERS,
             "typed reductions require at least one reducer term",
         )
         .at(MatchErrorPathSegment::Operation));
@@ -2185,7 +2122,7 @@ pub fn validate_reducer_count(limits: StructuralLimits, count: usize) -> Result<
     selected_slot_cap(
         limits,
         count,
-        "reducer_cap_exceeded",
+        ErrorCode::REDUCER_CAP_EXCEEDED,
         "typed reductions exceed the selected-slot ceiling",
         MatchErrorPathSegment::Operation,
     )
@@ -2194,22 +2131,22 @@ pub fn validate_reducer_count(limits: StructuralLimits, count: usize) -> Result<
 fn selected_slot_cap(
     limits: StructuralLimits,
     count: usize,
-    code: &'static str,
+    code: ErrorCode,
     message: &'static str,
     path: MatchErrorPathSegment,
 ) -> Result<(), MatchError> {
-    if count <= limits.selected_slots {
+    let maximum = limits
+        .selected_slots
+        .min(type_bridge_contract::limits::MAX_SELECTED_SLOTS);
+    if count <= maximum {
         return Ok(());
     }
-    Err(invalid(code, message)
+    Err(MatchError::new(code, message)
         .at(path)
         .with_detail("actual", usize_detail(count))
-        .with_detail("maximum", usize_detail(limits.selected_slots))
+        .with_detail("maximum", usize_detail(maximum))
         .with_detail("limit", "selected_slots")
-        .with_detail(
-            "source",
-            limit_source("selected_slots", limits.selected_slots),
-        ))
+        .with_detail("source", limit_source("selected_slots", maximum)))
 }
 
 fn check_limit(
@@ -2221,8 +2158,8 @@ fn check_limit(
     if actual <= maximum {
         return Ok(());
     }
-    Err(resource(
-        "structural_limit_exceeded",
+    Err(MatchError::new(
+        ErrorCode::STRUCTURAL_LIMIT_EXCEEDED,
         "request structure exceeds a canonical protocol ceiling",
     )
     .with_path(MatchErrorPath::from_segments([path]))
@@ -2247,22 +2184,6 @@ fn limit_source(label: &str, maximum: usize) -> &'static str {
     }
 }
 
-fn invalid(code: &'static str, message: &'static str) -> MatchError {
-    match_error(MatchErrorCategory::InvalidPlan, code, message)
-}
-
-fn resource(code: &'static str, message: &'static str) -> MatchError {
-    match_error(MatchErrorCategory::ResourceLimit, code, message)
-}
-
-fn match_error(
-    category: MatchErrorCategory,
-    code: &'static str,
-    message: &'static str,
-) -> MatchError {
-    MatchError::new(category, code, message)
-}
-
 fn usize_detail(value: usize) -> u64 {
     u64::try_from(value).unwrap_or(u64::MAX)
 }
@@ -2270,14 +2191,13 @@ fn usize_detail(value: usize) -> u64 {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
+    use type_bridge_contract::error_code::ErrorCategory;
 
-    use type_bridge_contract::query_plan::CompatibilityValueV2;
+    use type_bridge_contract::query_plan::ModelValue;
     use type_bridge_contract::temporal::{CanonicalDateTime, CanonicalDateTimeTz};
 
     use super::*;
-    use crate::_descriptor::{
-        EntityDescriptor, OwnedAttributeDescriptor, RelationDescriptor, RoleDescriptor,
-    };
+    use crate::_descriptor::{EntityDescriptor, OwnedAttributeDescriptor};
     use crate::_entity::Annotation;
     use crate::match_request::ids::FieldId;
     use crate::match_request::model::{FetchSlot, MissingOrder, Window};
@@ -2288,7 +2208,7 @@ mod tests {
             .expect("canonical maximum");
         let error = validate_public_order_term_count(StructuralLimits::CANONICAL.order_terms + 1)
             .expect_err("first excess term must fail before FFI materialization");
-        assert_eq!(error.category(), MatchErrorCategory::ResourceLimit);
+        assert_eq!(error.category(), ErrorCategory::ResourceLimit);
         assert_eq!(error.code().as_str(), "structural_limit_exceeded");
         assert_eq!(error.path().segments(), &[MatchErrorPathSegment::Operation]);
     }
@@ -2317,70 +2237,6 @@ mod tests {
         registry
     }
 
-    fn reachability_registry(role_cardinality: Option<(u32, Option<u32>)>) -> DescriptorRegistry {
-        let registry = person_registry();
-        registry
-            .register_relation(RelationDescriptor {
-                type_name: "directed-edge".into(),
-                is_abstract: false,
-                parent_type: None,
-                owned_attributes: vec![],
-                roles: vec![
-                    RoleDescriptor {
-                        role_name: "origin".into(),
-                        player_type_names: vec!["person".into()],
-                        cardinality: role_cardinality,
-                        ..Default::default()
-                    },
-                    RoleDescriptor {
-                        role_name: "destination".into(),
-                        player_type_names: vec!["person".into()],
-                        ..Default::default()
-                    },
-                ],
-                doc: None,
-                meta: Default::default(),
-            })
-            .unwrap();
-        registry
-    }
-
-    fn reachability_count_request(registry: &DescriptorRegistry) -> MatchRequest {
-        let person = registry.descriptor_id("person").unwrap();
-        let relation = registry.descriptor_id("directed-edge").unwrap();
-        MatchRequest::v1(
-            super::super::model::MatchPlan {
-                bindings: vec![
-                    super::super::model::MatchBinding {
-                        id: BindingId::new(0),
-                        descriptor: person.clone(),
-                        thing_kind: ThingKind::Entity,
-                        match_mode: MatchMode::Exact,
-                    },
-                    super::super::model::MatchBinding {
-                        id: BindingId::new(1),
-                        descriptor: person,
-                        thing_kind: ThingKind::Entity,
-                        match_mode: MatchMode::Exact,
-                    },
-                ],
-                predicate: Some(MatchExpr::Reachable {
-                    relation: relation.clone(),
-                    role_from: super::super::ids::RoleId::new(relation.clone(), "origin"),
-                    role_to: super::super::ids::RoleId::new(relation, "destination"),
-                    source: BindingId::new(0),
-                    target: BindingId::new(1),
-                    min_depth: 0,
-                    max_depth: 2,
-                }),
-                allowed_cross_joins: BTreeSet::new(),
-            },
-            MatchOperation::CountBy {
-                root: BindingId::new(0),
-            },
-        )
-    }
-
     fn one_person(
         operation: impl FnOnce(BindingId, BoundFieldId) -> MatchOperation,
     ) -> (DescriptorRegistry, MatchRequest) {
@@ -2407,10 +2263,61 @@ mod tests {
     fn v2_datetime_lexical_is_accepted(value: &str, timezone_required: bool) -> bool {
         if timezone_required {
             value.parse::<CanonicalDateTimeTz>().is_ok()
-                || CompatibilityValueV2::released_datetime_tz(value).is_ok()
+                || ModelValue::released_datetime_tz(value).is_ok()
         } else {
             value.parse::<CanonicalDateTime>().is_ok()
-                || CompatibilityValueV2::released_datetime(value).is_ok()
+                || ModelValue::released_datetime(value).is_ok()
+        }
+    }
+
+    #[test]
+    fn emitted_canonical_temporal_literals_are_safe_filter_values() {
+        for value in ["-0001-01-02", "+10000-01-02", "0000-02-29"] {
+            assert!(
+                validate_safe_value(&AttributeValue::Date(value.into())).is_ok(),
+                "{value}"
+            );
+        }
+        for value in ["-9999-01-02T03:04:05", "+10000-01-02T03:04:05.123456789"] {
+            assert!(
+                validate_safe_value(&AttributeValue::DateTime(value.into())).is_ok(),
+                "{value}"
+            );
+        }
+        for value in [
+            "2026-11-01T01:30:00-05:00[America/New_York]",
+            "2026-11-01T01:30:00-04:00[America/New_York]",
+            "1900-01-01T00:00:00+08:27:52[Asia/Seoul]",
+        ] {
+            assert!(
+                validate_safe_value(&AttributeValue::DateTimeTZ(value.into())).is_ok(),
+                "{value}"
+            );
+        }
+        for value in [
+            "+010000-01-02",
+            "-000001-01-02",
+            "-0001-01-02; match $x isa person;",
+        ] {
+            assert!(
+                validate_safe_value(&AttributeValue::Date(value.into())).is_err(),
+                "{value}"
+            );
+        }
+        for value in [
+            "2026-11-01T01:30:00-03:00[America/New_York]",
+            "2024-01-01T00:00:00Z[Not/AZone]",
+            "2024-01-01T00:00:00+09:00[Asia/Seoul]; match $x isa person;",
+            "2024-01-01T00:00:00+09:00[Asia/Seoul][UTC]",
+            "2024-01-01T00:00:00+09:00[Asia/Seoul\"]",
+            "2024-01-01T00:00:00+09:00[Asia/[Seoul]]",
+            "2024-01-01T00:00:00+09:00[Asia/Seoul\n]",
+            "2024-01-01T00:00:00 Asia/Seoul",
+        ] {
+            assert!(
+                validate_safe_value(&AttributeValue::DateTimeTZ(value.into())).is_err(),
+                "{value}"
+            );
         }
     }
 
@@ -2541,58 +2448,6 @@ mod tests {
     }
 
     #[test]
-    fn schema_recheck_ignores_unrelated_registration() {
-        let (registry, request) =
-            one_person(|binding, _| MatchOperation::CountBy { root: binding });
-        let validated = validate_match_request(&registry, request).unwrap();
-        registry
-            .register_entity(EntityDescriptor {
-                type_name: "skill".into(),
-                is_abstract: false,
-                parent_type: None,
-                owned_attributes: vec![],
-                doc: None,
-                meta: Default::default(),
-            })
-            .unwrap();
-        validated.recheck_schema(&registry).unwrap();
-    }
-
-    #[test]
-    fn relevant_subtype_stales_polymorphic_request() {
-        let (registry, mut request) =
-            one_person(|binding, _| MatchOperation::CountBy { root: binding });
-        request.plan.bindings[0].match_mode = MatchMode::Subtypes;
-        let validated = validate_match_request(&registry, request).unwrap();
-        registry
-            .register_entity(EntityDescriptor {
-                type_name: "employee".into(),
-                is_abstract: false,
-                parent_type: Some("person".into()),
-                owned_attributes: vec![],
-                doc: None,
-                meta: Default::default(),
-            })
-            .unwrap();
-
-        let error = validated.recheck_schema(&registry).unwrap_err();
-        assert_eq!(error.category(), MatchErrorCategory::StaleSchema);
-        assert_eq!(error.code().as_str(), "stale_schema");
-    }
-
-    #[test]
-    fn unbound_reachability_relation_participates_in_schema_staleness() {
-        let original = reachability_registry(None);
-        let request = reachability_count_request(&original);
-        let validated = validate_match_request(&original, request).unwrap();
-        let changed = reachability_registry(Some((1, Some(1))));
-
-        let error = validated.recheck_schema(&changed).unwrap_err();
-        assert_eq!(error.category(), MatchErrorCategory::StaleSchema);
-        assert_eq!(error.code().as_str(), "stale_schema");
-    }
-
-    #[test]
     fn wrong_owner_and_non_finite_literal_fail_before_validation() {
         let (registry, mut request) = one_person(|binding, field| MatchOperation::FetchRows {
             output: FetchShape::Positional {
@@ -2651,7 +2506,7 @@ mod tests {
         let error = validated
             .require_capabilities(&CapabilitySet::new())
             .unwrap_err();
-        assert_eq!(error.category(), MatchErrorCategory::UnsupportedCapability);
+        assert_eq!(error.category(), ErrorCategory::UnsupportedCapability);
         assert_eq!(error.code().as_str(), "missing_provider_capability");
     }
 }

@@ -1,4 +1,5 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { checkPublicTypes } from "./public-types.mjs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -6,14 +7,23 @@ import { fileURLToPath } from "node:url";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CORE = resolve(HERE, "../../../..");
 const ROOT = resolve(CORE, "..");
-const STAGE = resolve(CORE, "target/schema-codegen-typescript-acceptance");
-const GENERATED = resolve(STAGE, "generated_v2");
+const STAGE = resolve(ROOT, process.env.CARGO_TARGET_DIR ?? resolve(CORE, "target"), "schema-codegen-typescript-acceptance");
+const GENERATED = resolve(STAGE, "generated_package");
 const BLOCKERS = resolve(STAGE, "generated_blockers");
 const ORDERED = resolve(STAGE, "generated_ordered");
+const PLAN_IDIOMS = resolve(STAGE, "generated_plan_idioms");
+const SUBTYPES = resolve(STAGE, "generated_subtypes");
+const QUERY_COMPLEX = resolve(STAGE, "generated_query_complex");
+const PLAN_NAMES = resolve(STAGE, "generated_plan_names");
 const FOREIGN = resolve(STAGE, "generated_foreign");
 const PROJECTED = resolve(STAGE, "generated_projected");
 const PROJECTED_FOREIGN = resolve(STAGE, "generated_projected_foreign");
+const RESERVED = resolve(STAGE, "generated_reserved");
 const NODE_PACKAGE = resolve(CORE, "crates/node");
+const TSC = resolve(NODE_PACKAGE, "node_modules/.bin/tsc");
+if (!existsSync(TSC)) {
+  throw new Error(`required tsc is unavailable: ${TSC}; run npm ci in ${NODE_PACKAGE}`);
+}
 const DOCUMENTED_EXAMPLES = resolve(
   ROOT,
   "tests/contracts/typed_query/typescript/documented_examples.ts",
@@ -33,14 +43,76 @@ function command(program, args, cwd = ROOT, environment = process.env) {
   }
 }
 
+function checkGuideExamples() {
+  const markdown = page => readFileSync(resolve(ROOT, `docs/${page}.md`), "utf8");
+  const pages = [
+    "SKILL", "development/typed-query-contract", "development/typedb", "reference/query-plan",
+    ...("abstract-types attributes concurrency crud data debugging entities functions generator " +
+      "migrations models sdks typed-queries typescript upgrade-3.0 validation").split(" ").map(name => `guide/${name}`),
+  ];
+  const writes = "tests/contracts/sdk_conformance/writes";
+  const schemas = [
+    ["generated/typescript", `${writes}/shop/schema/fragments/shop.yaml`],
+    ["doc-purchase", `${writes}/purchase/schema/fragments/purchase.yaml`],
+    ["node_modules/app-models", "examples/schema/application.yaml"],
+    ["doc-migration", "type-bridge-core/crates/cli/tests/migration_user_steps_live/person.yaml"],
+    ["generated/embedding", "type-bridge-core/crates/schema-codegen/tests/acceptance/schema-shop-embedding.yaml"],
+  ];
+  for (const [page, output] of [["SKILL", "generated/app-models"], ["guide/attributes", "generated/models"], ["guide/entities", "doc-entities"]]) {
+    const schema = resolve(STAGE, `schema-${output.split("/").pop()}.yaml`);
+    writeFileSync(schema, markdown(page).match(/^```yaml\n(format: typebridge\.schema\/v2\n[\s\S]*?)^```/m)[1]);
+    schemas.push([output, schema]);
+  }
+  for (const [output, schema] of schemas) {
+    command("cargo", ["run", "--quiet", "--manifest-path", resolve(CORE, "Cargo.toml"), "-p", "type-bridge-schema-codegen",
+      "--example", "emit_typescript_acceptance", "--", resolve(ROOT, schema), resolve(STAGE, output)]);
+    command(TSC, ["-p", resolve(STAGE, output, "tsconfig.json")]);
+  }
+
+  const db = 'declare const db: import("@type-bridge/node").Database;';
+  const token = "declare const token: string;";
+  const migration = 'declare const plan: import("@type-bridge/node").MigrationPlan, database: import("@type-bridge/node").Database;';
+  const shop = 'import { Account, Item, Purchase } from "./doc-purchase/dist/index.js";';
+  const purchase = `${shop}\nconst purchase = Purchase.insert({orderId: "O1", buyer: Account.all(), item: Item.all()}).first();`;
+  const entity = 'import { Person } from "./doc-entities/dist/index.js";';
+  const preludes = {
+    attributes: db,
+    concurrency: 'import { Account, Item, Purchase, plan } from "./doc-purchase/dist/index.js";',
+    debugging: [db, entity, purchase].join("\n"),
+    entities: [db, entity].join("\n"),
+    generator: db,
+    migrations: [migration, 'import { Person, openMigrationCatalog } from "./doc-migration/dist/index.js";',
+      "const catalog = openMigrationCatalog();"].join("\n"),
+    "typed-queries": [db, token, 'import { Person, Employment, count, sum, select } from "app-models";', shop, 'import { plan } from "./doc-purchase/dist/index.js";'].join("\n"),
+    typescript: [token, 'declare const error: import("@type-bridge/node").RawQueryError;'].join("\n"),
+    "upgrade-3.0": [db, token, migration, purchase, 'import { Person, connectProxy, count, sum } from "app-models";',
+      'declare const advertisement: Uint8Array, error: unknown, retry: () => void, reconcile: () => void;',
+      'const options = { timeoutMilliseconds: 30_000n };'].join("\n"),
+    validation: 'import { Person } from "app-models";',
+  };
+  let checked = 0;
+  for (const page of pages) {
+    const blocks = [...markdown(page).matchAll(/^[ \t]*```(?:ts|typescript)\b[^\n]*\n([\s\S]*?)^[ \t]*```[ \t]*$/gm)];
+    const name = page.split("/").pop();
+    const examples = blocks.map(([, code]) => code.replace(/--8<-- "([^":]+):([\w-]+)"/g, (_, path, section) => {
+      const source = readFileSync(resolve(ROOT, path), "utf8");
+      return source.split(`// --8<-- [start:${section}]\n`)[1].split(`// --8<-- [end:${section}]`)[0];
+    }));
+    writeFileSync(resolve(STAGE, `doc-${name}.ts`), [preludes[name] ?? "", ...examples, "export {};"].join("\n"));
+    checked += blocks.length;
+  }
+  command(TSC, ["-p", resolve(STAGE, "tsconfig.json")]);
+  console.log(`Checked ${checked} TypeScript documentation blocks across ${pages.length} pages`);
+}
+
 for (const fixture of [
   "blockers_positive.ts",
   "positive.ts",
   "negative.ts",
-  "ordered_batch_positive.ts",
-  "ordered_batch_negative.ts",
+  "steps_check.ts",
   "blockers_check.mjs",
   "runtime_check.mjs",
+  "reserved_runtime_check.mjs",
   "projected_parity_check.mjs",
 ]) {
   const source = readFileSync(resolve(HERE, fixture), "utf8");
@@ -58,23 +130,22 @@ for (const forbidden of ["as unknown as", "@ts-ignore"]) {
 for (const fixture of [
   "blockers_positive.ts",
   "positive.ts",
-  "ordered_batch_positive.ts",
   "blockers_check.mjs",
   "runtime_check.mjs",
 ]) {
   const source = readFileSync(resolve(HERE, fixture), "utf8");
-  for (const forbidden of ["QueryV2Authority", "declared-schema.json", "readFileSync"]) {
+  for (const forbidden of ["PlanAuthority", "declared-schema.json", "readFileSync"]) {
     if (source.includes(forbidden)) {
       throw new Error(`${fixture} bypasses generated embedded authority with ${forbidden}`);
     }
   }
 }
-for (const forbidden of ["QueryV2Authority", "declared-schema.json", "readFileSync"]) {
+for (const forbidden of ["PlanAuthority", "declared-schema.json", "readFileSync"]) {
   if (readFileSync(DOCUMENTED_EXAMPLES, "utf8").includes(forbidden)) {
     throw new Error(`documented_examples.ts bypasses generated embedded authority with ${forbidden}`);
   }
 }
-for (const fixture of ["negative.ts", "ordered_batch_negative.ts"]) {
+for (const fixture of ["negative.ts", "steps_check.ts"]) {
   if (!readFileSync(resolve(HERE, fixture), "utf8").includes("@ts-expect-error")) {
     throw new Error(`${fixture} has no @ts-expect-error assertions`);
   }
@@ -109,6 +180,14 @@ command("cargo", [
   resolve(HERE, "schema-ordered.yaml"),
   ORDERED,
 ]);
+command("cargo", ["run", "--quiet", "--manifest-path", resolve(CORE, "Cargo.toml"), "--package", "type-bridge-schema-codegen", "--example", "emit_typescript_acceptance", "--", resolve(HERE, "../acceptance/schema-plan-idioms.yaml"), PLAN_IDIOMS]);
+command("cargo", ["run", "--quiet", "--manifest-path", resolve(CORE, "Cargo.toml"), "--package", "type-bridge-schema-codegen", "--example", "emit_typescript_acceptance", "--", resolve(NODE_PACKAGE, "tests/fixtures/step-subtypes/schema.yaml"), SUBTYPES]);
+command("cargo", ["run", "--quiet", "--manifest-path", resolve(CORE, "Cargo.toml"), "--package", "type-bridge-schema-codegen", "--example", "emit_typescript_acceptance", "--", resolve(ROOT, "tests/live/query_complex/schema.yaml"), QUERY_COMPLEX]);
+command("cargo", ["run", "--quiet", "--manifest-path", resolve(CORE, "Cargo.toml"), "--package", "type-bridge-schema-codegen", "--example", "emit_typescript_acceptance", "--", resolve(HERE, "../fixtures/reserved-member-names.yaml"), RESERVED]);
+command("cargo", ["run", "--quiet", "--manifest-path", resolve(CORE, "Cargo.toml"), "--package", "type-bridge-schema-codegen", "--example", "emit_typescript_acceptance", "--", resolve(HERE, "schema-plan-names.yaml"), PLAN_NAMES], ROOT, {
+  ...process.env,
+  TYPE_BRIDGE_ACCEPTANCE_TYPE_NAMES: JSON.stringify([[{ kind: "attribute", label: "set" }, "Setting"]]),
+});
 const schemaPath = resolve(HERE, "../acceptance/schema.yaml");
 const schemaSource = readFileSync(schemaPath, "utf8");
 const foreignSource = schemaSource.replace(
@@ -187,53 +266,54 @@ command("cargo", [
 });
 mkdirSync(resolve(STAGE, "node_modules/@type-bridge"), { recursive: true });
 symlinkSync(NODE_PACKAGE, resolve(STAGE, "node_modules/@type-bridge/node"), "dir");
-command("tsc", ["--project", resolve(BLOCKERS, "tsconfig.json")]);
-command("tsc", ["--project", resolve(GENERATED, "tsconfig.json")]);
-command("tsc", ["--project", resolve(ORDERED, "tsconfig.json")]);
-command("tsc", ["--project", resolve(FOREIGN, "tsconfig.json")]);
-command("tsc", ["--project", resolve(PROJECTED, "tsconfig.json")]);
-command("tsc", ["--project", resolve(PROJECTED_FOREIGN, "tsconfig.json")]);
+command(TSC, ["--project", resolve(BLOCKERS, "tsconfig.json")]);
+command(TSC, ["--project", resolve(GENERATED, "tsconfig.json")]);
+command(TSC, ["--project", resolve(ORDERED, "tsconfig.json")]);
+command(TSC, ["--project", resolve(PLAN_IDIOMS, "tsconfig.json")]);
+command(TSC, ["--project", resolve(PLAN_NAMES, "tsconfig.json")]);
+command(TSC, ["--project", resolve(FOREIGN, "tsconfig.json")]);
+command(TSC, ["--project", resolve(PROJECTED, "tsconfig.json")]);
+command(TSC, ["--project", resolve(PROJECTED_FOREIGN, "tsconfig.json")]);
+command(TSC, ["--project", resolve(RESERVED, "tsconfig.json")]);
 
 const unorderedRuntimeDts = readFileSync(resolve(GENERATED, "dist/runtime.d.ts"), "utf8");
 const unorderedModelsDts = readFileSync(resolve(GENERATED, "dist/models.d.ts"), "utf8");
 const orderedRuntimeDts = readFileSync(resolve(ORDERED, "dist/runtime.d.ts"), "utf8");
 const orderedModelsDts = readFileSync(resolve(ORDERED, "dist/models.d.ts"), "utf8");
-for (const successorName of [
-  "ProjectedBatchUpdate",
-  "OrderedProjectedModelManager",
-  "OrderedModelToken",
+for (const [kind, runtimeDts, modelsDts] of [
+  ["unordered", unorderedRuntimeDts, unorderedModelsDts],
+  ["ordered", orderedRuntimeDts, orderedModelsDts],
 ]) {
-  if (unorderedRuntimeDts.includes(successorName) || unorderedModelsDts.includes(successorName)) {
-    throw new Error(`unordered declarations expose ordered successor ${successorName}`);
+  // No 2.x surface is generated: managers, batch updates, the query session.
+  for (const legacyName of ["ProjectedBatchUpdate", "OrderedProjectedModelManager", "OrderedModelToken", "QuerySession", "updateMany(", "deleteMany("]) {
+    if (runtimeDts.includes(legacyName)) {
+      throw new Error(`${kind} runtime declaration keeps ${legacyName}`);
+    }
   }
-  if (!orderedRuntimeDts.includes(successorName)) {
-    throw new Error(`ordered runtime declaration omits ${successorName}`);
+  if (!modelsDts.includes("ModelToken<")) {
+    throw new Error(`${kind} model declarations lose the model token type`);
   }
-}
-for (const method of ["updateMany", "deleteMany"]) {
-  if (unorderedRuntimeDts.includes(`${method}(`)) {
-    throw new Error(`unordered declarations expose ordered successor ${method}`);
-  }
-  if (!orderedRuntimeDts.includes(`${method}(`)) {
-    throw new Error(`ordered runtime declaration omits ${method}`);
-  }
-}
-if (!orderedModelsDts.includes("OrderedModelToken as ModelToken")) {
-  throw new Error("ordered model declarations lose the successor token alias");
 }
 
 for (const fixture of [
   "blockers_positive.ts",
   "positive.ts",
   "negative.ts",
-  "ordered_batch_positive.ts",
-  "ordered_batch_negative.ts",
+  "steps_check.ts",
   "blockers_check.mjs",
   "runtime_check.mjs",
+  "reserved_runtime_check.mjs",
   "authority_rejection_check.mjs",
   "projected_parity_check.mjs",
 ]) {
   copyFileSync(resolve(HERE, fixture), resolve(STAGE, fixture));
+}
+for (const probe of JSON.parse(readFileSync(resolve(HERE, "../operator_parity.json"), "utf8"))) {
+  // A typing gap TypeScript cannot express; runtime_check.mjs holds its runtime refusal.
+  if (probe.typescript_gap !== undefined) continue;
+  const file = resolve(STAGE, probe.accept ? "positive.ts" : "negative.ts");
+  const marker = probe.accept ? "" : `// @ts-expect-error TS${probe.tsc} ${probe.id}\n`;
+  appendFileSync(file, `\n${marker}${probe.typescript};\n`);
 }
 copyFileSync(DOCUMENTED_EXAMPLES, resolve(STAGE, "documented_examples.ts"));
 writeFileSync(resolve(STAGE, "package.json"), "{\"type\":\"module\"}\n");
@@ -252,22 +332,25 @@ writeFileSync(
       skipLibCheck: false,
     },
     include: [
+      "doc-*.ts",
       "blockers_positive.ts",
       "positive.ts",
       "negative.ts",
-      "ordered_batch_positive.ts",
-      "ordered_batch_negative.ts",
+              "steps_check.ts",
       "documented_examples.ts",
-      "generated_v2/src/**/*.ts",
+              "generated_plan_names/src/**/*.ts",
+      "generated_package/src/**/*.ts",
       "generated_ordered/src/**/*.ts",
       "generated_foreign/src/**/*.ts",
     ],
   }, null, 2)}\n`,
 );
-command("tsc", ["--project", resolve(STAGE, "tsconfig.json")]);
+checkPublicTypes(STAGE, NODE_PACKAGE, [GENERATED, BLOCKERS, ORDERED, PLAN_IDIOMS, PLAN_NAMES, FOREIGN, PROJECTED, PROJECTED_FOREIGN]);
+checkGuideExamples();
 command("node", [resolve(STAGE, "authority_rejection_check.mjs")]);
 command("node", [resolve(STAGE, "blockers_check.mjs")]);
 command("node", [resolve(STAGE, "runtime_check.mjs")]);
+command("node", [resolve(STAGE, "reserved_runtime_check.mjs")]);
 const externalProjectedReport = process.env.TYPE_BRIDGE_PROJECTED_PARITY_REPORT;
 const projectedReport = externalProjectedReport ?? resolve(STAGE, "projected-node-report.json");
 if (externalProjectedReport !== undefined && (!isAbsolute(projectedReport) || existsSync(projectedReport))) {

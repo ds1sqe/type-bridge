@@ -1,12 +1,19 @@
 //! The committed SDK administration history remains replayable through the shipped CLI.
+//!
+//! The committed workspace is a 2.x authority on the retired
+//! `typedb-3.12.1/v1` profile. This release refuses to select that profile,
+//! so every generated or planned copy moves to `typedb-3.13.6/v1`: either
+//! with the bridge 2.3.x `migration upgrade-profile` authors, or natively
+//! regenerated.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use sha2::{Digest as _, Sha256};
-
 mod support;
+
+/// Semantic profiles with measured servers; the matrix keeps its shape for a later line.
+const MEASURED_PROFILES: &[&str] = &["typedb-3.13.6/v1"];
 
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -21,47 +28,47 @@ fn run(arguments: &[&str]) -> std::process::Output {
         .expect("the shipped CLI runs against SDK administration")
 }
 
-fn copy_tree(source: &Path, destination: &Path) {
-    fs::create_dir_all(destination).expect("fixture destination creates");
-    for entry in fs::read_dir(source).expect("fixture directory reads") {
-        let entry = entry.expect("fixture entry reads");
-        let target = destination.join(entry.file_name());
-        if entry.file_type().expect("fixture type reads").is_dir() {
-            copy_tree(&entry.path(), &target);
-        } else {
-            fs::copy(entry.path(), target).expect("fixture file copies");
+#[test]
+fn committed_retired_workspace_is_refused_but_its_history_replays_once_bridged() {
+    let check = run(&["schema", "check"]);
+    assert!(!check.status.success(), "the retired profile must refuse");
+    assert!(
+        String::from_utf8_lossy(&check.stderr)
+            .contains("workspace requires the frozen TypeDB 3.13.6 semantic profile"),
+        "{}",
+        String::from_utf8_lossy(&check.stderr),
+    );
+
+    let temporary = tempfile::tempdir().expect("isolated workspace creates");
+    support::prepare_administration_workspace_for(temporary.path(), "typedb-3.13.6/v1");
+    for arguments in [["schema", "check"], ["migration", "plan"]] {
+        let output = Command::new(env!("CARGO_BIN_EXE_type-bridge"))
+            .current_dir(temporary.path())
+            .args(arguments)
+            .output()
+            .expect("the shipped CLI runs");
+        assert!(
+            output.status.success(),
+            "{arguments:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr),
+        );
+        if arguments[1] == "plan" {
+            assert_eq!(
+                String::from_utf8(output.stdout).expect("plan output is UTF-8"),
+                "administration/0001_initial  safety=Conditional  reversible=true\n\
+                 administration/0002_expand-display-name  safety=Additive  reversible=true\n\
+                 administration/0003_backfill-display-name  safety=BackfillRequired  reversible=true\n\
+                 administration/0004_contract-legacy-name  safety=Destructive  reversible=true\n\
+                 administration/0005_profile_upgrade_typedb_3_13_6  safety=FormalOnly  reversible=false\n",
+            );
         }
     }
 }
 
 #[test]
-fn committed_expand_backfill_contract_history_replays_offline() {
-    let check = run(&["schema", "check"]);
-    assert!(
-        check.status.success(),
-        "schema check failed: {}",
-        String::from_utf8_lossy(&check.stderr),
-    );
-
-    let plan = run(&["migration", "plan"]);
-    assert!(
-        plan.status.success(),
-        "migration plan failed: {}",
-        String::from_utf8_lossy(&plan.stderr),
-    );
-    assert_eq!(
-        String::from_utf8(plan.stdout).expect("plan output is UTF-8"),
-        "administration/0001_initial  safety=Conditional  reversible=true\n\
-         administration/0002_expand-display-name  safety=Additive  reversible=true\n\
-         administration/0003_backfill-display-name  safety=BackfillRequired  reversible=true\n\
-         administration/0004_contract-legacy-name  safety=Destructive  reversible=true\n",
-    );
-}
-
-#[test]
 fn all_four_generated_packages_embed_identical_canonical_history() {
     let temporary = tempfile::tempdir().expect("isolated workspace creates");
-    copy_tree(&fixture(), temporary.path());
+    support::prepare_administration_native_workspace_for(temporary.path(), "typedb-3.13.6/v1");
     let output = Command::new(env!("CARGO_BIN_EXE_type-bridge"))
         .current_dir(temporary.path())
         .args(["schema", "generate"])
@@ -90,21 +97,18 @@ fn all_four_generated_packages_embed_identical_canonical_history() {
         }
     }
     let canonical = canonical.expect("one canonical history resource");
-    assert_eq!(canonical.len(), 48_958);
-    let digest = Sha256::digest(&canonical)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
+    let history: serde_json::Value =
+        serde_json::from_slice(&canonical).expect("history resource is JSON");
     assert_eq!(
-        digest,
-        "a087c2de09f1fd186321f97c05f43911fa99f1af3fc29383cc8f6536116f9b7f",
+        history["fingerprint"]["digest"],
+        support::format2_history_fingerprint("typedb-3.13.6/v1")
     );
 }
 
 #[test]
 fn generated_rust_public_facade_observes_the_administration_catalog() {
     let temporary = tempfile::tempdir().expect("isolated workspace creates");
-    copy_tree(&fixture(), temporary.path());
+    support::prepare_administration_native_workspace_for(temporary.path(), "typedb-3.13.6/v1");
     let generation = Command::new(env!("CARGO_BIN_EXE_type-bridge"))
         .current_dir(temporary.path())
         .args(["schema", "generate"])
@@ -122,7 +126,7 @@ fn generated_rust_public_facade_observes_the_administration_catalog() {
     fs::write(
         &manifest,
         source.replace(
-            "type-bridge = { version = \"=2.3.4\", default-features = false }",
+            "type-bridge = { version = \"=3.0.0\", default-features = false }",
             &format!(
                 "type-bridge = {{ path = {:?}, default-features = false }}",
                 runtime
@@ -193,7 +197,7 @@ fn main() {
     assert_eq!(fields[0], "4");
     assert_eq!(
         fields[1],
-        "a34672f796977f0b3e01e16540c1b33957c405ad76034f9e05849d4d35be3a59",
+        support::format2_history_fingerprint("typedb-3.13.6/v1")
     );
     assert_eq!(
         fields[2],
@@ -239,7 +243,7 @@ fn per_run_copy_on_a_newer_profile_bridges_the_committed_history() {
 #[test]
 fn native_profile_copies_keep_four_reversible_migrations() {
     let committed = fs::read(fixture().join("typebridge.yaml")).expect("committed manifest");
-    for profile in ["typedb-3.12.1/v1", "typedb-3.13.6/v1"] {
+    for profile in MEASURED_PROFILES.iter().copied() {
         let temporary = tempfile::tempdir().expect("native workspace");
         support::prepare_administration_native_workspace_for(temporary.path(), profile);
         let output = Command::new(env!("CARGO_BIN_EXE_type-bridge"))
@@ -268,31 +272,99 @@ fn native_profile_copies_keep_four_reversible_migrations() {
         }
         assert_eq!(
             history["fingerprint"]["digest"],
-            support::sdk_profile_matrix::select_from(
-                &support::sdk_profile_matrix::repository_root(),
-                "administration",
-                profile
-            )
-            .expected_history_fingerprint
-            .expect("profile history digest")
+            support::format2_history_fingerprint(profile)
         );
-        if profile == "typedb-3.12.1/v1" {
-            for name in [
-                "0001_initial",
-                "0002_expand-display-name",
-                "0003_backfill-display-name",
-                "0004_contract-legacy-name",
-            ] {
-                let relative = format!("migrations/v2/{name}.tbmigration.json");
-                assert_eq!(
-                    fs::read(temporary.path().join(&relative)).unwrap(),
-                    fs::read(fixture().join(relative)).unwrap()
-                );
-            }
-        }
+        let backfill = &entries[2]["manifest"]["steps"][0]["plan"];
+        assert_eq!(backfill["mode"], "isa");
+        assert_eq!(backfill["format"], 2);
     }
     assert_eq!(
         fs::read(fixture().join("typebridge.yaml")).unwrap(),
         committed
+    );
+}
+
+/// The committed native workspace the standalone CLI artifact smokes copy is
+/// exactly what the native move to typedb-3.13.6/v1 writes.
+#[test]
+fn committed_native_workspace_is_the_native_move() {
+    fn tree(root: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+        let mut files = std::collections::BTreeMap::new();
+        let mut pending = vec![root.to_path_buf()];
+        while let Some(directory) = pending.pop() {
+            for entry in fs::read_dir(&directory).expect("workspace directory reads") {
+                let path = entry.expect("workspace entry reads").path();
+                if path.is_dir() {
+                    pending.push(path);
+                } else {
+                    let relative = path.strip_prefix(root).unwrap().to_path_buf();
+                    files.insert(relative, fs::read(&path).expect("workspace file reads"));
+                }
+            }
+        }
+        files
+    }
+    let temporary = tempfile::tempdir().expect("isolated workspace creates");
+    let written = temporary.path().join("workspace");
+    support::prepare_administration_native_workspace_for(&written, "typedb-3.13.6/v1");
+    let committed = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../tests/contracts/sdk_conformance/administration/native-workspace");
+    assert_eq!(tree(&written), tree(&committed));
+}
+
+/// The merged history every SDK producer opens beside its package history
+/// plans, offline, exactly what `merged-history-oracle.json` freezes.
+#[test]
+fn the_merged_administration_history_matches_its_frozen_oracle() {
+    use std::collections::BTreeSet;
+    use type_bridge_contract::fingerprint::SemanticProfileId;
+    use type_bridge_contract::managed_scope::ManagedScopeId;
+    use type_bridge_contract::migration::MigrationId;
+    use type_bridge_schema::ManagedDeltaContext;
+    use type_bridge_schema_migration::{MigrationApplyTarget, MigrationCatalog};
+
+    let profile = support::sdk_profile_matrix::requested("administration").semantic_profile;
+    let oracles: serde_json::Value = serde_json::from_slice(
+        &fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join(
+            "../../../tests/contracts/sdk_conformance/administration/merged-history-oracle.json",
+        ))
+        .expect("merged-history oracle reads"),
+    )
+    .expect("merged-history oracle is JSON");
+    let oracle = &oracles[profile.as_str()];
+    let context = ManagedDeltaContext::new(
+        ManagedScopeId::new("administration").unwrap(),
+        SemanticProfileId::new(profile.as_str()).unwrap(),
+        type_bridge_schema_migration::migration_runtime_capability_vocabulary().unwrap(),
+    );
+    let catalog = MigrationCatalog::open(&support::merged_administration_history(), &context)
+        .expect("the merged bundle opens like a package history");
+    let text = |id: &MigrationId| format!("{}/{}", id.app_label().as_str(), id.name().as_str());
+    let order = |applied: &[&str]| {
+        let applied = applied
+            .iter()
+            .map(|name| MigrationId::new("administration", *name).unwrap())
+            .collect::<BTreeSet<_>>();
+        catalog
+            .preview_apply(&applied, &MigrationApplyTarget::DefaultHead)
+            .unwrap()
+            .migrations()
+            .iter()
+            .map(|migration| text(migration.manifest().id()))
+            .collect::<Vec<_>>()
+    };
+    let join_order = order(&["0001_site", "0002_south"]);
+    let observed = serde_json::json!({
+        "catalog_entries": catalog.entries().len(),
+        "catalog_fingerprint": catalog.fingerprint().digest().to_hex(),
+        "fresh_order": order(&[]),
+        "join_order": join_order,
+        "join_status": "applied",
+        "remaining": order(&["0001_site", "0002_south", "0003_sync-arm-2", "0003_sync"]).len(),
+    });
+    assert_eq!(&observed, oracle);
+    assert_eq!(
+        catalog.heads().iter().map(text).collect::<Vec<_>>(),
+        ["administration/0003_sync"]
     );
 }

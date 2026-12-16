@@ -1,5 +1,11 @@
 //! Generated-package-owned immutable migration catalog inspection.
 
+#[cfg(feature = "typedb")]
+mod user_steps;
+#[cfg(feature = "typedb")]
+pub use user_steps::MigrationTransaction;
+
+use crate::ErrorCode;
 use std::collections::BTreeSet;
 use std::marker::PhantomData;
 use std::sync::Arc;
@@ -16,11 +22,45 @@ use crate::session::Database;
 /// Immutable replay-verified migration catalog branded by one generated schema.
 #[derive(Clone, Debug)]
 pub struct MigrationCatalog<S: Schema> {
+    #[cfg(feature = "typedb")]
+    user_steps: user_steps::UserSteps<S>,
     inner: type_bridge_schema_migration::MigrationCatalog,
     marker: PhantomData<fn() -> S>,
 }
 
 impl<S: Schema> MigrationCatalog<S> {
+    /// Register a plain async function or closure before creating previews.
+    #[cfg(feature = "typedb")]
+    pub fn register<F, Fut>(&mut self, step_id: &str, forward: F) -> Result<()>
+    where
+        F: Fn(MigrationTransaction<S>) -> Fut + Send + Sync + 'static,
+        Fut: std::future::Future<Output = Result<()>> + Send + 'static,
+    {
+        self.user_steps
+            .insert(step_id, Arc::new(move |tx| Box::pin(forward(tx))), None)
+    }
+
+    /// Register explicit forward and reverse functions for one manifest id.
+    #[cfg(feature = "typedb")]
+    pub fn register_with_reverse<F, Fut, R, Rev>(
+        &mut self,
+        step_id: &str,
+        forward: F,
+        reverse: R,
+    ) -> Result<()>
+    where
+        F: Fn(MigrationTransaction<S>) -> Fut + Send + Sync + 'static,
+        Fut: std::future::Future<Output = Result<()>> + Send + 'static,
+        R: Fn(MigrationTransaction<S>) -> Rev + Send + Sync + 'static,
+        Rev: std::future::Future<Output = Result<()>> + Send + 'static,
+    {
+        self.user_steps.insert(
+            step_id,
+            Arc::new(move |tx| Box::pin(forward(tx))),
+            Some(Arc::new(move |tx| Box::pin(reverse(tx)))),
+        )
+    }
+
     /// Construct one validated portable compound identity for catalog planning.
     pub fn identity(&self, app_label: &str, name: &str) -> Result<MigrationId> {
         let _ = self;
@@ -76,6 +116,8 @@ impl<S: Schema> MigrationCatalog<S> {
         self.inner
             .preview_apply(&applied, &target)
             .map(|plan| MigrationPreview {
+                #[cfg(feature = "typedb")]
+                user_steps: self.user_steps.clone(),
                 inner: Arc::new(MigrationPreviewState {
                     catalog: self.inner.clone(),
                     plan: MigrationPreviewInner::Apply(plan),
@@ -97,6 +139,8 @@ impl<S: Schema> MigrationCatalog<S> {
                 &removals.into_iter().collect(),
             )
             .map(|plan| MigrationPreview {
+                #[cfg(feature = "typedb")]
+                user_steps: self.user_steps.clone(),
                 inner: Arc::new(MigrationPreviewState {
                     catalog: self.inner.clone(),
                     plan: MigrationPreviewInner::Rollback(plan),
@@ -148,6 +192,8 @@ struct MigrationPreviewState {
 /// Generated-schema-branded immutable provider-free migration preview.
 #[derive(Clone, Debug)]
 pub struct MigrationPreview<S: Schema> {
+    #[cfg(feature = "typedb")]
+    user_steps: user_steps::UserSteps<S>,
     inner: Arc<MigrationPreviewState>,
     marker: PhantomData<fn() -> S>,
 }
@@ -227,21 +273,14 @@ impl<S: Schema> MigrationPreview<S> {
     /// Rebuild a fresh executable plan from approvals owned by this preview.
     pub fn authorize(&self, approvals: &MigrationApprovalSet<S>) -> Result<MigrationPlan<S>> {
         if !Arc::ptr_eq(&self.inner, &approvals.preview) {
-            return Err(migration_error("migration_approval_plan_mismatch"));
+            return Err(migration_error(ErrorCode::MIGRATION_APPROVAL_PLAN_MISMATCH));
         }
         let policy = type_bridge_schema_migration::MigrationSafetyPolicy::default_policy();
         let plan = match &self.inner.plan {
             MigrationPreviewInner::Apply(plan) => self
                 .inner
                 .catalog
-                .authorize_apply(
-                    &plan.applied_migrations().iter().cloned().collect(),
-                    &type_bridge_schema_migration::MigrationApplyTarget::Explicit(
-                        plan.target_frontier().iter().cloned().collect(),
-                    ),
-                    &policy,
-                    &approvals.approvals,
-                )
+                .authorize_apply_preview(plan, &policy, &approvals.approvals)
                 .map(MigrationPreviewInner::Apply),
             MigrationPreviewInner::Rollback(plan) => self
                 .inner
@@ -260,6 +299,8 @@ impl<S: Schema> MigrationPreview<S> {
         }
         .map_err(plan_error)?;
         Ok(MigrationPlan {
+            #[cfg(feature = "typedb")]
+            user_steps: self.user_steps.clone(),
             catalog: self.inner.catalog.clone(),
             plan,
             marker: PhantomData,
@@ -279,7 +320,7 @@ impl<S: Schema> MigrationApprovalBuilder<S> {
     /// Approve one preview entry when the default policy requires approval.
     pub fn approve(&mut self, index: usize) -> Result<()> {
         let safety = preview_entry(&self.preview.plan, index)
-            .ok_or_else(|| migration_error("migration_approval_index_invalid"))?
+            .ok_or_else(|| migration_error(ErrorCode::MIGRATION_APPROVAL_INDEX_INVALID))?
             .safety();
         match type_bridge_schema_migration::MigrationSafetyPolicy::default_policy().decision(safety)
         {
@@ -288,11 +329,11 @@ impl<S: Schema> MigrationApprovalBuilder<S> {
                 Ok(())
             }
             type_bridge_schema_migration::SafetyPolicyDecision::Allow => {
-                Err(migration_error("migration_approval_not_required"))
+                Err(migration_error(ErrorCode::MIGRATION_APPROVAL_NOT_REQUIRED))
             }
-            type_bridge_schema_migration::SafetyPolicyDecision::Reject => {
-                Err(migration_error("migration_approval_policy_rejected"))
-            }
+            type_bridge_schema_migration::SafetyPolicyDecision::Reject => Err(migration_error(
+                ErrorCode::MIGRATION_APPROVAL_POLICY_REJECTED,
+            )),
         }
     }
 
@@ -349,6 +390,8 @@ impl<S: Schema> MigrationApprovalSet<S> {
 /// Generated-schema-branded executable migration plan.
 #[derive(Clone, Debug)]
 pub struct MigrationPlan<S: Schema> {
+    #[cfg(feature = "typedb")]
+    user_steps: user_steps::UserSteps<S>,
     #[cfg_attr(not(feature = "typedb"), allow(dead_code))]
     catalog: type_bridge_schema_migration::MigrationCatalog,
     plan: MigrationPreviewInner,
@@ -390,27 +433,30 @@ impl<S: Schema> MigrationPlan<S> {
     ) -> Result<type_bridge_schema_migration::MigrationExecutionReport> {
         let holder = type_bridge_schema_migration::LeaseHolderId::new(holder)
             .map_err(migration_diagnostic)?;
+        let user_steps = self.user_steps.bind()?;
         let database = Arc::new(database.inner_orm().clone());
         match &self.plan {
             MigrationPreviewInner::Apply(plan) => {
-                type_bridge_schema_migration_typedb::execute_catalog_apply_plan_controlled(
+                type_bridge_schema_migration_typedb::execute_catalog_apply_plan_controlled_with_user_steps(
                     database,
                     &self.catalog,
                     &holder,
                     plan,
                     control,
+                    &user_steps,
                 )
                 .await
                 .map(type_bridge_schema_migration::MigrationExecutionReport::from_apply)
                 .map_err(migration_diagnostic)
             }
             MigrationPreviewInner::Rollback(plan) => {
-                type_bridge_schema_migration_typedb::execute_catalog_rollback_plan_controlled(
+                type_bridge_schema_migration_typedb::execute_catalog_rollback_plan_controlled_with_user_steps(
                     database,
                     &self.catalog,
                     &holder,
                     plan,
                     control,
+                    &user_steps,
                 )
                 .await
                 .map(type_bridge_schema_migration::MigrationExecutionReport::from_rollback)
@@ -547,33 +593,25 @@ impl<S: Schema> SchemaPackage<S> {
     /// connection, database, transaction, journal, or provider I/O.
     pub fn open_migration_catalog(&self, bytes: &[u8]) -> Result<MigrationCatalog<S>> {
         let (_projection, authority) = self.verify_and_install_with_authority()?;
-        let authority = authority.ok_or_else(|| Error::SchemaVerification {
-            message: "migration catalogs require generated schema authority".to_owned(),
-            source: None,
+        let authority = authority.ok_or_else(|| {
+            Error::coded(
+                ErrorCode::SCHEMA_AUTHORITY_REQUIRED,
+                Vec::new(),
+                "migration catalogs require generated schema authority",
+                None,
+            )
         })?;
         let context = ManagedDeltaContext::new(
             authority.managed_scope().id().clone(),
             authority.semantic_profile().id().clone(),
-            type_bridge_schema_migration::migration_runtime_capability_vocabulary().map_err(
-                |error| Error::SchemaVerification {
-                    message: format!(
-                        "migration runtime capability vocabulary is invalid [{}]",
-                        error.code().as_str()
-                    ),
-                    source: Some(Box::new(error)),
-                },
-            )?,
+            type_bridge_schema_migration::migration_runtime_capability_vocabulary()
+                .map_err(Error::from_contract_diagnostic)?,
         );
-        let inner = type_bridge_schema_migration::MigrationCatalog::open(bytes, &context).map_err(
-            |error| Error::SchemaVerification {
-                message: format!(
-                    "generated migration catalog was rejected [{}]",
-                    error.code().as_str()
-                ),
-                source: Some(Box::new(error)),
-            },
-        )?;
+        let inner = type_bridge_schema_migration::MigrationCatalog::open(bytes, &context)
+            .map_err(Error::from_contract_diagnostic)?;
         Ok(MigrationCatalog {
+            #[cfg(feature = "typedb")]
+            user_steps: user_steps::UserSteps::default(),
             inner,
             marker: PhantomData,
         })
@@ -587,29 +625,67 @@ fn plan_error(error: type_bridge_schema_migration::MigrationApplyPlanError) -> E
         }
         error => error,
     };
-    let message = match &error {
+    match &error {
         type_bridge_schema_migration::MigrationApplyPlanError::Contract(_) => unreachable!(),
-        type_bridge_schema_migration::MigrationApplyPlanError::Schema(_) => {
-            "generated migration preview schema replay failed".to_owned()
-        }
-        type_bridge_schema_migration::MigrationApplyPlanError::Lowering(diagnostic) => format!(
-            "generated migration preview lowering was rejected [{}]",
-            diagnostic.code()
+        type_bridge_schema_migration::MigrationApplyPlanError::Schema(_) => Error::coded(
+            ErrorCode::MIGRATION_PREVIEW_SCHEMA_REPLAY_FAILED,
+            Vec::new(),
+            "generated migration preview schema replay failed",
+            Some(Box::new(error)),
         ),
-    };
-    Error::SchemaVerification {
-        message,
-        source: Some(Box::new(error)),
+        type_bridge_schema_migration::MigrationApplyPlanError::Lowering(diagnostic) => {
+            Error::coded(
+                diagnostic.code(),
+                Vec::new(),
+                "generated migration preview lowering was rejected",
+                Some(Box::new(error)),
+            )
+        }
     }
 }
 
-fn migration_error(code: &str) -> Error {
-    Error::SchemaVerification {
-        message: format!("generated migration operation was rejected [{code}]"),
-        source: None,
-    }
+fn migration_error(code: ErrorCode) -> Error {
+    Error::coded(code, Vec::new(), code.message(), None)
 }
 
 fn migration_diagnostic(error: type_bridge_contract::diagnostic::Diagnostic) -> Error {
     Error::from_contract_diagnostic(error)
+}
+
+#[cfg(all(test, feature = "typedb"))]
+mod callback_tests {
+    use super::*;
+    use crate::schema::Unbound;
+
+    async fn plain_step(_: MigrationTransaction<Unbound>) -> Result<()> {
+        Ok(())
+    }
+
+    #[test]
+    fn catalog_accepts_plain_async_functions_and_rejects_duplicate_or_invalid_ids() {
+        let graph =
+            type_bridge_schema_migration::MigrationHistoryGraph::from_verified(std::iter::empty())
+                .unwrap();
+        let bundle =
+            type_bridge_schema_migration::VerifiedMigrationHistoryBundle::from_graph(&graph)
+                .unwrap();
+        let mut catalog = MigrationCatalog::<Unbound> {
+            inner: type_bridge_schema_migration::MigrationCatalog::from_verified_bundle(bundle)
+                .unwrap(),
+            user_steps: Default::default(),
+            marker: PhantomData,
+        };
+        catalog.register("derive-gender", plain_step).unwrap();
+        assert_eq!(
+            catalog
+                .register("derive-gender", plain_step)
+                .unwrap_err()
+                .code(),
+            "migration_user_step_duplicate"
+        );
+        assert!(catalog.register("", plain_step).is_err());
+        catalog
+            .register_with_reverse("reversible-gender", plain_step, plain_step)
+            .unwrap();
+    }
 }

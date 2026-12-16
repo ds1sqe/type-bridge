@@ -6,7 +6,7 @@ use std::ptr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use type_bridge_contract::diagnostic::DiagnosticCategory;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{TypeId, TypeKind};
 use type_bridge_contract::limits::{
     CodecLimits, MAX_CANONICAL_BYTES, MAX_CANONICAL_COLLECTION_LEN, MAX_CANONICAL_DEPTH,
@@ -16,9 +16,7 @@ use type_bridge_contract::projected_record::{
     MAX_PROJECTED_ARCHIVE_BYTES, MAX_PROJECTED_ARCHIVE_RECORDS, MAX_PROJECTED_DECODED_WEIGHT,
     MAX_PROJECTED_RECORD_BYTES, ProjectedArchive, ProjectedRecord,
 };
-use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCode, SdkDiagnosticMessage, SdkExecutionDiagnostic,
-};
+use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticMessage, SdkExecutionDiagnostic};
 use type_bridge_contract::value::CanonicalValue;
 
 use crate::abi::{
@@ -191,7 +189,7 @@ pub unsafe fn canonical_control(
 
 /// Opaque owned immutable canonical byte buffer.
 pub struct TypeBridgeCanonicalBytes {
-    bytes: Vec<u8>,
+    pub(crate) bytes: Vec<u8>,
 }
 
 /// Opaque bounded deterministic archive builder.
@@ -240,6 +238,7 @@ impl TypeBridgeProjectedStructMember {
             CanonicalValue::DateTimeTz(_) => TypeBridgeProjectedValueKind::DateTimeTz,
             CanonicalValue::Decimal(_) => TypeBridgeProjectedValueKind::Decimal,
             CanonicalValue::Duration(_) => TypeBridgeProjectedValueKind::Duration,
+            CanonicalValue::Vector(_) => TypeBridgeProjectedValueKind::Vector,
         }
     }
 
@@ -254,9 +253,10 @@ impl TypeBridgeProjectedStructMember {
                 .canonical_text
                 .as_ref()
                 .map(InlineCanonicalText::as_bytes),
-            CanonicalValue::Long(_) | CanonicalValue::Double(_) | CanonicalValue::Boolean(_) => {
-                None
-            }
+            CanonicalValue::Long(_)
+            | CanonicalValue::Double(_)
+            | CanonicalValue::Boolean(_)
+            | CanonicalValue::Vector(_) => None,
         }
     }
 
@@ -315,24 +315,20 @@ impl TypeBridgeProjectedStruct {
     }
 }
 
-fn code(value: &'static str) -> SdkDiagnosticCode {
-    SdkDiagnosticCode::new(value).expect("static C canonical archive code is canonical")
-}
-
 fn message(value: &'static str) -> SdkDiagnosticMessage {
     SdkDiagnosticMessage::new(value).expect("static C canonical archive message is valid")
 }
 
 fn invalid_record() -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::invalid_input(
-        code("c_canonical_record_invalid"),
+    SdkExecutionDiagnostic::new(
+        ErrorCode::C_CANONICAL_RECORD_INVALID,
         message("Canonical record bytes are invalid for the installed schema package"),
     )
 }
 
 fn invalid_archive() -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::invalid_input(
-        code("c_canonical_archive_invalid"),
+    SdkExecutionDiagnostic::new(
+        ErrorCode::C_CANONICAL_ARCHIVE_INVALID,
         message("Canonical archive bytes are invalid for the installed schema package"),
     )
 }
@@ -356,7 +352,7 @@ fn canonical_decode_error(
     if let Some(diagnostic) = SdkExecutionDiagnostic::from_canonical_limit(&error, true) {
         return diagnostic;
     }
-    if error.category() == DiagnosticCategory::ResourceLimit {
+    if error.category() == type_bridge_contract::error_code::ErrorCategory::ResourceLimit {
         canonical_input_limit()
     } else {
         invalid()
@@ -364,29 +360,29 @@ fn canonical_decode_error(
 }
 
 fn invalid_value() -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::invalid_input(
-        code("c_canonical_value_invalid"),
+    SdkExecutionDiagnostic::new(
+        ErrorCode::C_CANONICAL_VALUE_INVALID,
         message("Projected value cannot be encoded by this installed schema package"),
     )
 }
 
 fn wrong_record_kind() -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::invalid_input(
-        code("c_canonical_record_kind_mismatch"),
+    SdkExecutionDiagnostic::new(
+        ErrorCode::C_CANONICAL_RECORD_KIND_MISMATCH,
         message("Canonical record kind differs from the requested generated result kind"),
     )
 }
 
 fn wrong_record_type() -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::invalid_input(
-        code("c_canonical_record_type_mismatch"),
+    SdkExecutionDiagnostic::new(
+        ErrorCode::C_CANONICAL_RECORD_TYPE_MISMATCH,
         message("Canonical record type differs from the requested generated token"),
     )
 }
 
 fn invalid_struct_member() -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::invalid_input(
-        code("c_canonical_struct_member_invalid"),
+    SdkExecutionDiagnostic::new(
+        ErrorCode::C_CANONICAL_STRUCT_MEMBER_INVALID,
         message("Projected struct member index is outside the exact generated declaration"),
     )
 }
@@ -478,12 +474,36 @@ fn encode_bytes(
     encode().map_err(|error| {
         if let Some(diagnostic) = SdkExecutionDiagnostic::from_canonical_limit(&error, false) {
             diagnostic
-        } else if error.category() == DiagnosticCategory::ResourceLimit {
+        } else if error.category() == type_bridge_contract::error_code::ErrorCategory::ResourceLimit
+        {
             canonical_output_limit()
         } else {
             invalid()
         }
     })
+}
+
+/// The canonical snapshot record of `thing`, a read model of `installed`,
+/// under the default single-record limits that `encode_snapshot_v1` applies
+/// without options.
+pub(crate) fn encode_snapshot_record(
+    installed: &type_bridge_orm::InstalledRuntimeProjection,
+    thing: &type_bridge_orm::ProjectedThing,
+) -> Result<Vec<u8>, SdkExecutionDiagnostic> {
+    // SAFETY: null options select the default limits and read nothing.
+    let control = unsafe { canonical_control(ptr::null(), false) }
+        .expect("the default canonical limits are valid");
+    let record =
+        type_bridge_orm::record_from_snapshot(installed, thing).map_err(|_| invalid_value())?;
+    let bytes = encode_bytes(
+        AllocationSite::CanonicalRecordEncodeBytes,
+        || record.encode_with_limits(control.output_limits()),
+        invalid_value,
+    )?;
+    if bytes.len() > control.max_output_bytes {
+        return Err(canonical_output_limit());
+    }
+    Ok(bytes)
 }
 
 /// Encode one exact package-branded projected attribute value as canonical bytes.
@@ -1261,7 +1281,7 @@ pub unsafe extern "C" fn type_bridge_projected_struct_member_text(
 
 /// Return one exact signed 64-bit struct member.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn type_bridge_projected_struct_member_long(
+pub unsafe extern "C" fn type_bridge_projected_struct_member_integer_64(
     value: *const TypeBridgeProjectedStructMember,
     out_value: *mut i64,
 ) -> TypeBridgeStatus {
@@ -1298,7 +1318,7 @@ pub unsafe extern "C" fn type_bridge_projected_struct_member_long(
 
 /// Return exact finite IEEE-754 binary64 bits from a struct member.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn type_bridge_projected_struct_member_double_bits(
+pub unsafe extern "C" fn type_bridge_projected_struct_member_double_64_bits(
     value: *const TypeBridgeProjectedStructMember,
     out_bits: *mut u64,
 ) -> TypeBridgeStatus {

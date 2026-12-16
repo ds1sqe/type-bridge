@@ -15,11 +15,16 @@ use type_bridge_contract::codec::to_canonical_json;
 use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::id::{TypeId, TypeKind};
 use type_bridge_contract::managed_scope::ManagedScopeId;
+use type_bridge_contract::projected_record::{
+    ProjectedCollectionMode, ProjectedField, ProjectedFieldId, ProjectedMemberValues,
+    ProjectedRecord, ProjectedRecordContent,
+};
 use type_bridge_contract::projection::{
     BindingTarget, CSymbolPrefix, ModelProjection, ProjectedTokenIdentity, ProjectionConfig,
     RuntimeProjection,
 };
 use type_bridge_contract::schema::{AnnotationKindId, CollectionMode, DocumentId};
+use type_bridge_contract::value::CanonicalValue;
 use type_bridge_schema::{
     BUILTIN_SCHEMA_CAPABILITY_IDS, ManagedDeltaContext, SchemaDocumentSet, build_schema_authority,
     normalize_documents, project, resolve,
@@ -83,6 +88,7 @@ struct EmittedFixture {
     local: GeneratedPackage,
     foreign: GeneratedPackage,
     local_projection: RuntimeProjection,
+    out_of_range_create: String,
 }
 
 fn repository_root() -> PathBuf {
@@ -169,10 +175,41 @@ fn emitted_fixture() -> EmittedFixture {
         foreign_projection.projection_fingerprint(),
         "the foreign package must have genuinely distinct authority",
     );
+    // The C create builder takes validated wrappers. Give the decoder a
+    // canonical create record so the invalid scalar reaches it as a field.
+    let person = model(&local_projection, TypeKind::Entity, "person");
+    let fields = person
+        .create()
+        .fields()
+        .iter()
+        .map(|field| {
+            let attribute = field.token().attribute();
+            let id = ProjectedFieldId::new(person.id().clone(), attribute.clone()).unwrap();
+            let member = if attribute.label().as_str() == "val_constrained" {
+                ProjectedMemberValues::Present {
+                    collection: ProjectedCollectionMode::Unordered,
+                    values: vec![CanonicalValue::Long(81)],
+                }
+            } else {
+                ProjectedMemberValues::Absent
+            };
+            ProjectedField::new(id, member)
+        })
+        .collect();
+    let record = ProjectedRecord::try_new(
+        SemanticProfileId::new(semantic_profile()).unwrap(),
+        local_resolved.declared_identity_fingerprint().clone(),
+        ProjectedRecordContent::EntityCreate {
+            r#type: person.id().clone(),
+            fields,
+        },
+    )
+    .unwrap();
     EmittedFixture {
         local,
         foreign,
         local_projection,
+        out_of_range_create: String::from_utf8(record.encode().unwrap()).unwrap(),
     }
 }
 
@@ -186,13 +223,6 @@ fn model<'a>(
         .values()
         .find(|model| model.id().kind() == kind && model.id().label().as_str() == label)
         .unwrap_or_else(|| panic!("projection omitted {kind:?}:{label}"))
-}
-
-fn model_ordinal(projection: &RuntimeProjection, kind: TypeKind, label: &str) -> u32 {
-    let model = model(projection, kind, label);
-    projection
-        .projected_token_ordinal(&ProjectedTokenIdentity::Model(model.id().clone()))
-        .unwrap_or_else(|| panic!("model {kind:?}:{label} has no token"))
 }
 
 fn field_ordinal(
@@ -216,31 +246,18 @@ fn field_ordinal(
         .unwrap_or_else(|| panic!("field {owner_label}:{attribute} has no token"))
 }
 
-fn role_ordinal(projection: &RuntimeProjection, owner_label: &str, role_label: &str) -> u32 {
-    let owner = model(projection, TypeKind::Relation, owner_label);
-    let role = owner
-        .query_tokens()
-        .roles()
-        .values()
-        .find(|role| role.role().label().as_str() == role_label)
-        .unwrap_or_else(|| panic!("projection omitted {owner_label}:{role_label}"));
-    projection
-        .projected_token_ordinal(&ProjectedTokenIdentity::Role {
-            owner: owner.id().clone(),
-            role: role.role().clone(),
-        })
-        .unwrap_or_else(|| panic!("role {owner_label}:{role_label} has no token"))
-}
-
 fn assert_projection_contract(projection: &RuntimeProjection, package: &GeneratedPackage) {
     let scalar_domains = projection
         .models()
         .values()
         .filter_map(|model| model.declaration().value_type())
-        .map(|value| value.as_str())
+        .map(|value| value.as_str().into_owned())
         .collect::<BTreeSet<_>>();
     assert_eq!(
-        scalar_domains,
+        scalar_domains
+            .iter()
+            .map(String::as_str)
+            .collect::<BTreeSet<_>>(),
         BTreeSet::from([
             "boolean",
             "date",
@@ -448,8 +465,8 @@ fn assert_projection_contract(projection: &RuntimeProjection, package: &Generate
         .map(|(body, _)| body)
         .expect("person create arguments are emitted");
     assert!(person_args.contains("field_nickname"));
-    assert!(!person_args.contains("field_partyzuname"));
-    assert!(!header.contains("projected_plainzhactivity_participant_player_from_robot("));
+    assert!(!person_args.contains("field_party_name"));
+    assert!(!header.contains("projected_plain_activity_participant_player_from_robot("));
     assert!(!header.contains("projected_event_subject_player_from_robot("));
     let employment_args = header
         .split_once("typedef struct projected_employment_create_args_v1_t {")
@@ -458,199 +475,6 @@ fn assert_projection_contract(projection: &RuntimeProjection, package: &Generate
         .expect("employment create arguments are emitted");
     assert!(employment_args.contains("role_employee"));
     assert!(!employment_args.contains("role_member"));
-}
-
-fn token_symbol(prefix: &str, kind: &str, ordinal: u32) -> String {
-    format!("{prefix}_projected_{kind}_token_{ordinal}")
-}
-
-fn render_consumer(fixture: &EmittedFixture) -> String {
-    let local = &fixture.local_projection;
-    let mut replacements = BTreeMap::new();
-    for (placeholder, kind, label) in [
-        ("LOCAL_MODEL_ACTOR", TypeKind::Entity, "actor"),
-        ("LOCAL_MODEL_PERSON", TypeKind::Entity, "person"),
-        ("LOCAL_MODEL_ROBOT", TypeKind::Entity, "robot"),
-        ("LOCAL_MODEL_COUNTER", TypeKind::Entity, "counter"),
-        ("LOCAL_MODEL_CONTAINER", TypeKind::Relation, "container"),
-        ("LOCAL_MODEL_EMPLOYMENT", TypeKind::Relation, "employment"),
-        ("LOCAL_MODEL_EVENT", TypeKind::Relation, "event"),
-        ("LOCAL_MODEL_INTERACTION", TypeKind::Relation, "interaction"),
-        (
-            "LOCAL_MODEL_NETWORK_LINK",
-            TypeKind::Relation,
-            "network-link",
-        ),
-        (
-            "LOCAL_MODEL_PLAIN_ACTIVITY",
-            TypeKind::Relation,
-            "plain-activity",
-        ),
-        ("LOCAL_MODEL_SCORE", TypeKind::Attribute, "score"),
-    ] {
-        replacements.insert(
-            placeholder,
-            token_symbol("projected", "model", model_ordinal(local, kind, label)),
-        );
-    }
-    for (placeholder, owner_kind, owner, attribute) in [
-        (
-            "LOCAL_FIELD_PERSON_ALIASES",
-            TypeKind::Entity,
-            "person",
-            "aliases",
-        ),
-        (
-            "LOCAL_FIELD_PERSON_FOO_BAR",
-            TypeKind::Entity,
-            "person",
-            "foo__bar",
-        ),
-        (
-            "LOCAL_FIELD_PERSON_IDENTIFIER",
-            TypeKind::Entity,
-            "person",
-            "identifier",
-        ),
-        (
-            "LOCAL_FIELD_PERSON_NICKNAME",
-            TypeKind::Entity,
-            "person",
-            "nickname",
-        ),
-        (
-            "LOCAL_FIELD_PERSON_SCORE",
-            TypeKind::Entity,
-            "person",
-            "score",
-        ),
-        (
-            "LOCAL_FIELD_PERSON_SCORE_GTE",
-            TypeKind::Entity,
-            "person",
-            "score__gte",
-        ),
-        (
-            "LOCAL_FIELD_PERSON_VAL_BOOL",
-            TypeKind::Entity,
-            "person",
-            "val_bool",
-        ),
-        (
-            "LOCAL_FIELD_PERSON_VAL_CONSTRAINED",
-            TypeKind::Entity,
-            "person",
-            "val_constrained",
-        ),
-        (
-            "LOCAL_FIELD_PERSON_VAL_DATE",
-            TypeKind::Entity,
-            "person",
-            "val_date",
-        ),
-        (
-            "LOCAL_FIELD_PERSON_VAL_DATETIME",
-            TypeKind::Entity,
-            "person",
-            "val_datetime",
-        ),
-        (
-            "LOCAL_FIELD_PERSON_VAL_DATETIME_TZ",
-            TypeKind::Entity,
-            "person",
-            "val_datetime_tz",
-        ),
-        (
-            "LOCAL_FIELD_PERSON_VAL_DECIMAL",
-            TypeKind::Entity,
-            "person",
-            "val_decimal",
-        ),
-        (
-            "LOCAL_FIELD_PERSON_VAL_DOUBLE",
-            TypeKind::Entity,
-            "person",
-            "val_double",
-        ),
-        (
-            "LOCAL_FIELD_PERSON_VAL_DURATION",
-            TypeKind::Entity,
-            "person",
-            "val_duration",
-        ),
-        (
-            "LOCAL_FIELD_PARTY_PARTY_NAME",
-            TypeKind::Entity,
-            "party",
-            "party_name",
-        ),
-        (
-            "LOCAL_FIELD_ROBOT_ID",
-            TypeKind::Entity,
-            "robot",
-            "robot_id",
-        ),
-        (
-            "LOCAL_FIELD_INTERACTION_IDENTIFIER",
-            TypeKind::Relation,
-            "interaction",
-            "identifier",
-        ),
-        (
-            "LOCAL_FIELD_NETWORK_IDENTIFIER",
-            TypeKind::Relation,
-            "network-link",
-            "identifier",
-        ),
-    ] {
-        replacements.insert(
-            placeholder,
-            token_symbol(
-                "projected",
-                "field",
-                field_ordinal(local, owner_kind, owner, attribute),
-            ),
-        );
-    }
-    for (placeholder, owner, role) in [
-        ("LOCAL_ROLE_CONTAINER_ITEM", "container", "item"),
-        ("LOCAL_ROLE_EVENT_SUBJECT", "event", "subject"),
-        ("LOCAL_ROLE_INTERACTION_ACTOR", "interaction", "actor"),
-        ("LOCAL_ROLE_INTERACTION_TARGET", "interaction", "target"),
-        (
-            "LOCAL_ROLE_NETWORK_DESTINATION",
-            "network-link",
-            "destination",
-        ),
-        ("LOCAL_ROLE_NETWORK_ORIGIN", "network-link", "origin"),
-        (
-            "LOCAL_ROLE_NETWORK_PARTICIPANT",
-            "network-link",
-            "participant",
-        ),
-        (
-            "LOCAL_ROLE_PLAIN_PARTICIPANT",
-            "plain-activity",
-            "participant",
-        ),
-        ("LOCAL_ROLE_MEMBERSHIP_MEMBER", "membership", "member"),
-    ] {
-        replacements.insert(
-            placeholder,
-            token_symbol("projected", "role", role_ordinal(local, owner, role)),
-        );
-    }
-    let mut source = CONSUMER.to_owned();
-    let mut replacements = replacements.into_iter().collect::<Vec<_>>();
-    replacements.sort_by_key(|(token, _)| std::cmp::Reverse(token.len()));
-    for (placeholder, symbol) in replacements {
-        source = source.replace(placeholder, &symbol);
-    }
-    assert!(
-        !source.contains("LOCAL_") && !source.contains("FOREIGN_"),
-        "C Projected consumer retained an unresolved token placeholder",
-    );
-    source
 }
 
 fn write_package(package: &GeneratedPackage, root: &Path) {
@@ -847,7 +671,7 @@ fn generated_c17_projected_parity_producer_is_exact_and_comparator_accepted() {
     write_package(&fixture.local, &local);
     write_package(&fixture.foreign, &foreign);
     let consumer = stage.path().join("projected-parity-consumer.c");
-    fs::write(&consumer, render_consumer(&fixture)).expect("C Projected consumer writes");
+    fs::write(&consumer, CONSUMER).expect("C Projected consumer writes");
     let runtime_include = Path::new(env!("CARGO_MANIFEST_DIR")).join("include");
     let library_directory = library.parent().expect("shared library has a parent");
     let mut canonical_stdout: Option<Vec<u8>> = None;
@@ -891,6 +715,9 @@ fn generated_c17_projected_parity_producer_is_exact_and_comparator_accepted() {
             String::from_utf8_lossy(&output.stderr),
         );
         let output = Command::new(&executable)
+            .arg(&fixture.out_of_range_create)
+            .env("LD_LIBRARY_PATH", library_directory)
+            .env("DYLD_LIBRARY_PATH", library_directory)
             .output()
             .unwrap_or_else(|error| panic!("failed to run {compiler}'s producer: {error}"));
         assert!(

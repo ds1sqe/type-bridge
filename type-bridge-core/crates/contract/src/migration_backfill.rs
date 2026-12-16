@@ -5,10 +5,11 @@ use serde_json::Value;
 
 use crate::capability::{CapabilityId, CapabilitySet};
 use crate::codec::{FormatVersion, from_canonical_json, to_canonical_json};
-use crate::diagnostic::{Diagnostic, DiagnosticCategory};
+use crate::diagnostic::Diagnostic;
 use crate::fingerprint::Fingerprint as GenericFingerprint;
 use crate::fingerprint::{CanonicalizationVersion, Fingerprint, FingerprintDomain};
 use crate::id::{AttributeId, TypeId, TypeKind};
+use crate::query_plan::TypeMatchMode;
 use crate::schema_fingerprint::ManagedSemanticSchemaFingerprint;
 
 /// Capability required to execute the first closed copy-attribute backfill.
@@ -63,9 +64,8 @@ impl BackfillPartition {
     /// Construct a bounded deterministic partition contract.
     pub fn new(batch_rows: u32, stable_attribute: AttributeId) -> Result<Self, Diagnostic> {
         if batch_rows == 0 || batch_rows > MAX_BACKFILL_BATCH_ROWS {
-            return Err(backfill_failure(
-                DiagnosticCategory::ResourceLimit,
-                "migration_backfill_batch_rows_out_of_range",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::MIGRATION_BACKFILL_BATCH_ROWS_OUT_OF_RANGE,
                 "backfill batch rows must be nonzero and within the common ceiling",
             ));
         }
@@ -94,6 +94,8 @@ pub struct AttributeBackfillPlan {
     format: FormatVersion,
     managed_semantics: ManagedSemanticSchemaFingerprint,
     owner: TypeId,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mode: Option<TypeMatchMode>,
     partition: BackfillPartition,
     postcondition: BackfillPostcondition,
     required_capabilities: CapabilitySet,
@@ -109,21 +111,20 @@ impl AttributeBackfillPlan {
         owner: TypeId,
         source: AttributeId,
         destination: AttributeId,
+        mode: TypeMatchMode,
         partition: BackfillPartition,
         managed_semantics: ManagedSemanticSchemaFingerprint,
         reverse: Option<BackfillReverseProgram>,
     ) -> Result<Self, Diagnostic> {
         if !matches!(owner.kind(), TypeKind::Entity | TypeKind::Relation) {
-            return Err(backfill_failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_backfill_owner_kind_invalid",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::MIGRATION_BACKFILL_OWNER_KIND_INVALID,
                 "backfill owner must be an entity or relation type",
             ));
         }
         if source == destination {
-            return Err(backfill_failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_backfill_same_attribute",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::MIGRATION_BACKFILL_SAME_ATTRIBUTE,
                 "backfill source and destination attributes must differ",
             ));
         }
@@ -135,7 +136,8 @@ impl AttributeBackfillPlan {
         Ok(Self {
             conflict: BackfillConflictPolicy::SkipEqualRejectDifferent,
             destination,
-            format: FormatVersion::V1,
+            format: FormatVersion::from_raw(2),
+            mode: Some(mode),
             managed_semantics,
             owner,
             partition,
@@ -145,6 +147,30 @@ impl AttributeBackfillPlan {
             source,
             transform: BackfillValueTransform::Identity,
         })
+    }
+
+    /// The persisted backfill format. Format 1 is historical only.
+    pub const fn format(&self) -> FormatVersion {
+        self.format
+    }
+
+    /// The explicit format-2 choice, or the recorded format-1 `has` semantics.
+    pub const fn mode(&self) -> TypeMatchMode {
+        match self.mode {
+            Some(mode) => mode,
+            None => TypeMatchMode::Isa,
+        }
+    }
+
+    /// Refuse historical records at new-authoring boundaries.
+    pub fn require_new_authoring(&self) -> Result<(), Diagnostic> {
+        if self.format.get() == 1 {
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::MIGRATION_BACKFILL_HISTORICAL_AUTHORING,
+                "format 1 is historical only; regenerate with explicit isa or isa! mode (format 2)",
+            ));
+        }
+        Ok(())
     }
 
     /// Return the historical owner type selected by this plan.
@@ -220,16 +246,24 @@ impl AttributeBackfillPlan {
 pub fn decode_attribute_backfill_plan(bytes: &[u8]) -> Result<AttributeBackfillPlan, Diagnostic> {
     let candidate = from_canonical_json::<AttributeBackfillCandidate>(bytes)?;
     let format = match candidate.format {
-        1 => FormatVersion::V1,
+        1 | 2 => FormatVersion::from_raw(candidate.format as u16),
         _ => {
-            return Err(backfill_failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_backfill_format_unsupported",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::MIGRATION_BACKFILL_FORMAT_UNSUPPORTED,
                 "backfill plan format is not supported",
             ));
         }
     };
-    let _ = format;
+    let mode = match (format.get(), candidate.mode.as_deref()) {
+        (1, None) => TypeMatchMode::Isa,
+        (2, Some(value)) => TypeMatchMode::from_typeql(value)?,
+        _ => {
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::MIGRATION_BACKFILL_TYPE_MATCH_MODE,
+                "format 2 requires explicit mode isa or isa!; historical format 1 has no mode field",
+            ));
+        }
+    };
     let semantics =
         ManagedSemanticSchemaFingerprint::from_wire(from_canonical_json::<GenericFingerprint>(
             &to_canonical_json(&candidate.managed_semantics)?,
@@ -240,17 +274,17 @@ pub fn decode_attribute_backfill_plan(bytes: &[u8]) -> Result<AttributeBackfillP
             Some(BackfillReverseProgram::RemoveEqualCopiedDestination)
         }
         Some(_) => {
-            return Err(backfill_failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_backfill_reverse_unsupported",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::MIGRATION_BACKFILL_REVERSE_UNSUPPORTED,
                 "backfill reverse program is not supported",
             ));
         }
     };
-    let plan = AttributeBackfillPlan::new(
+    let mut plan = AttributeBackfillPlan::new(
         candidate.owner,
         candidate.source,
         candidate.destination,
+        mode,
         BackfillPartition::new(
             candidate.partition.batch_rows,
             candidate.partition.stable_attribute,
@@ -258,10 +292,13 @@ pub fn decode_attribute_backfill_plan(bytes: &[u8]) -> Result<AttributeBackfillP
         semantics,
         reverse,
     )?;
+    if format.get() == 1 {
+        plan.format = format;
+        plan.mode = None;
+    }
     if plan.canonical_bytes()? != bytes {
-        return Err(backfill_failure(
-            DiagnosticCategory::Integrity,
-            "migration_backfill_contract_mismatch",
+        return Err(Diagnostic::new(
+            crate::error_code::ErrorCode::MIGRATION_BACKFILL_CONTRACT_MISMATCH,
             "backfill plan claims differ from constructor-derived canonical claims",
         ));
     }
@@ -271,6 +308,7 @@ pub fn decode_attribute_backfill_plan(bytes: &[u8]) -> Result<AttributeBackfillP
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct AttributeBackfillCandidate {
+    mode: Option<String>,
     conflict: String,
     destination: AttributeId,
     format: u32,
@@ -290,12 +328,4 @@ struct AttributeBackfillCandidate {
 struct BackfillPartitionCandidate {
     batch_rows: u32,
     stable_attribute: AttributeId,
-}
-
-fn backfill_failure(
-    category: DiagnosticCategory,
-    code: &'static str,
-    message: &'static str,
-) -> Diagnostic {
-    Diagnostic::stable(category, code, message)
 }

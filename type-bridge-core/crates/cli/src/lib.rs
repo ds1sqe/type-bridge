@@ -1,8 +1,8 @@
-//! `type-bridge` — the V2 workspace command-line interface.
+//! `type-bridge` — the workspace command-line interface.
 //!
 //! `schema check`, `schema generate`, `migration make`, and `migration
 //! plan`, and rollback preview run without any network I/O. `migration apply`,
-//! `migration rollback --execute`, `migration verify`, `migration adopt`, and
+//! `migration rollback --execute`, `migration verify`, and
 //! `migration upgrade-profile` connect through one named workspace
 //! environment: credentials stay symbolic environment references resolved
 //! only at command time, and application requires the environment's
@@ -18,6 +18,7 @@ use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use type_bridge_contract::error_code::ErrorCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticDetailValue};
@@ -29,7 +30,7 @@ use type_bridge_workspace::{
     ConfigOrigin, ExtensionRegistryService, ExtensionRequirement, SecretReference,
     SecretReferenceService, TypeBridgeConfigSpec, TypeBridgeWorkspace, TypeBridgeWorkspaceError,
     TypeBridgeWorkspaceServices, WorkspaceDirectoryAuthority, WorkspaceEnvironment, WorkspaceRoot,
-    WorkspaceServiceError, WorkspaceTransportPolicy, c_symbol_prefix_for_app_label,
+    WorkspaceServiceError, WorkspaceTransportPolicy,
 };
 
 mod build_identity {
@@ -40,7 +41,7 @@ mod build_identity {
 #[command(
     name = "type-bridge",
     version = build_identity::CLI_VERSION,
-    about = "TypeBridge V2 workspace commands"
+    about = "TypeBridge workspace commands"
 )]
 struct Cli {
     /// Path to the workspace manifest.
@@ -70,7 +71,7 @@ enum SchemaCommand {
     Check,
     /// Generate the configured binding projections from the canonical schema.
     Generate,
-    /// Export canonical declared-schema bytes for low-level V2 tooling.
+    /// Export canonical declared-schema bytes for low-level tooling.
     ExportDeclared {
         /// Workspace-relative destination for the canonical JSON artifact.
         #[arg(long, default_value = "declared-schema.json")]
@@ -88,9 +89,61 @@ enum MigrationCommand {
         /// Closed backfill-intent YAML inside the configured migration directory.
         #[arg(long)]
         backfill_intent: Option<PathBuf>,
+        /// Ordered data-step intent files inside the migration directory; repeatable.
+        #[arg(long = "data-step", conflicts_with = "backfill_intent")]
+        data_step: Vec<PathBuf>,
+    },
+    /// Join two divergent history heads: one arm per head, then a join.
+    Merge {
+        /// Descriptive merge name; the ordinal prefix is allocated.
+        #[arg(long)]
+        name: String,
+        /// A head to join (app/name); give two, or none to join the only two heads.
+        #[arg(long = "head")]
+        heads: Vec<String>,
+        /// A dropped, undecided or unresolved change to give up on purpose,
+        /// by its key as the report prints it (`value name`, `owns entity
+        /// person.nickname`); repeat for each.
+        #[arg(long = "accept-drop")]
+        accepted_drops: Vec<String>,
+        /// Select stable human or machine-readable output.
+        #[arg(long, value_enum, default_value_t = ReportOutput::Text)]
+        output: ReportOutput,
+    },
+    /// Move an unpublished branch onto another head, with new identities.
+    Rebase {
+        /// The head the branch moves onto (app/name).
+        #[arg(long)]
+        onto: String,
+        /// The branch head (app/name); defaults to the only other head.
+        #[arg(long)]
+        branch: Option<String>,
+        /// An environment that must not hold the branch; repeat for each.
+        #[arg(long = "environment", required = true)]
+        environments: Vec<String>,
+        /// A dropped, undecided or unresolved change to give up on purpose,
+        /// by its key as the report prints it (`value name`, `owns entity
+        /// person.nickname`); repeat for each.
+        #[arg(long = "accept-drop")]
+        accepted_drops: Vec<String>,
+        /// Select stable human or machine-readable output.
+        #[arg(long, value_enum, default_value_t = ReportOutput::Text)]
+        output: ReportOutput,
+    },
+    /// Recover the migration history from a generated package's history bundle.
+    Unbundle {
+        /// The bundle file, `typebridge/migration-history.json` in a package.
+        #[arg(long)]
+        bundle: PathBuf,
     },
     /// Order the committed chain and report each manifest's safety class.
     Plan,
+    /// Regenerate derived TypeQL previews from verified canonical manifests.
+    RegeneratePreviews {
+        /// List differing previews without writing; differences exit nonzero.
+        #[arg(long)]
+        check: bool,
+    },
     /// Apply the committed chain to one named environment.
     Apply {
         /// The manifest environment to apply against.
@@ -103,6 +156,12 @@ enum MigrationCommand {
     /// Verify the migration state triad against one named environment.
     Verify {
         /// The manifest environment to verify against.
+        #[arg(long)]
+        environment: String,
+    },
+    /// Clear an open plan only at a safe, completed manifest boundary.
+    AbandonPlan {
+        /// The manifest environment whose exact database pair is targeted.
         #[arg(long)]
         environment: String,
     },
@@ -121,20 +180,8 @@ enum MigrationCommand {
         #[arg(long)]
         execute: bool,
         /// Select stable human or machine-readable output.
-        #[arg(long, value_enum, default_value_t = RollbackOutput::Text)]
-        output: RollbackOutput,
-    },
-    /// Adopt a completed archived V1 history as the canonical genesis.
-    Adopt {
-        /// The manifest environment holding the migrated v1 database.
-        #[arg(long)]
-        environment: String,
-        /// Directory containing the completed archived migration files.
-        #[arg(long)]
-        archive_directory: PathBuf,
-        /// Migration name recorded for the zero-operation bridge manifest.
-        #[arg(long, default_value = "0000_archive_frontier")]
-        name: String,
+        #[arg(long, value_enum, default_value_t = ReportOutput::Text)]
+        output: ReportOutput,
     },
     /// Move the history to the workspace's newer TypeDB line at a profile bridge.
     UpgradeProfile {
@@ -152,7 +199,7 @@ enum MigrationCommand {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
-enum RollbackOutput {
+enum ReportOutput {
     Text,
     Json,
 }
@@ -194,6 +241,18 @@ where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
 {
+    run_cli_with_member_reports(arguments, |line| {
+        use std::io::Write;
+        let _ = writeln!(std::io::stderr().lock(), "{line}");
+    })
+}
+
+/// Run the CLI and deliver successful projection notices to the caller.
+pub fn run_cli_with_member_reports<I, T>(arguments: I, mut report: impl FnMut(String)) -> i32
+where
+    I: IntoIterator<Item = T>,
+    T: Into<OsString> + Clone,
+{
     let cli = match Cli::try_parse_from(arguments) {
         Ok(cli) => cli,
         Err(error) => {
@@ -201,8 +260,38 @@ where
             return if error.use_stderr() { 2 } else { 0 };
         }
     };
-    match run(&cli) {
-        Ok(()) => 0,
+    let mut escapes = Vec::new();
+    match run_with_escapes(&cli, &mut escapes) {
+        Ok(()) => {
+            for item in escapes {
+                use type_bridge_contract::projection::BindingTarget;
+                let language = match item.target {
+                    BindingTarget::Python => "Python",
+                    BindingTarget::TypeScript => "TypeScript",
+                    BindingTarget::Rust => "Rust",
+                    BindingTarget::C => {
+                        report(format!(
+                            "C identifier collision in {}: {} projects to {}",
+                            item.owner, item.label, item.projected
+                        ));
+                        continue;
+                    }
+                    _ => "Generated",
+                };
+                if item.owner == type_bridge_schema::FUNCTION_ESCAPE_OWNER {
+                    report(format!(
+                        "{language} schema function {} projects to {}",
+                        item.label, item.projected
+                    ));
+                    continue;
+                }
+                report(format!(
+                    "{language} model {}: schema member {} projects to {}",
+                    item.owner, item.label, item.projected
+                ));
+            }
+            0
+        }
         Err(message) => {
             eprintln!("error: {message}");
             1
@@ -210,12 +299,38 @@ where
     }
 }
 
+#[cfg(test)]
 fn run(cli: &Cli) -> Result<(), String> {
+    run_with_escapes(cli, &mut Vec::new())
+}
+
+fn run_with_escapes(
+    cli: &Cli,
+    escapes: &mut Vec<type_bridge_schema::MemberEscape>,
+) -> Result<(), String> {
     let workspace = load_workspace(&cli.manifest)?;
     match &cli.command {
         Command::Schema {
             command: SchemaCommand::Check,
         } => {
+            if !workspace.config().outputs().is_empty() {
+                let authority = type_bridge_schema::build_schema_authority(
+                    workspace.declared_schema(),
+                    workspace.required_capabilities(),
+                    workspace.delta_context(),
+                )
+                .map_err(display)?;
+                for target in workspace.config().outputs().keys() {
+                    generate_binding_package(
+                        *target,
+                        workspace.resolved_schema(),
+                        &authority,
+                        &workspace.config().c_symbol_prefix(),
+                        workspace.config().type_name_overrides(*target),
+                        escapes,
+                    )?;
+                }
+            }
             println!(
                 "schema sources are valid\n  declared identity: {}\n  managed semantics: {}",
                 workspace
@@ -235,39 +350,36 @@ fn run(cli: &Cli) -> Result<(), String> {
         }
         Command::Schema {
             command: SchemaCommand::Generate,
-        } => run_schema_generate(&workspace),
+        } => run_schema_generate_with_escapes(&workspace, escapes),
         Command::Schema {
             command: SchemaCommand::ExportDeclared { output },
         } => run_schema_export_declared(&workspace, output),
-        Command::Migration { command } => match command {
-            MigrationCommand::Make {
-                name,
-                backfill_intent,
-            } => {
-                let directory = workspace.ensure_migration_directory().map_err(display)?;
-                if let Some(intent) = backfill_intent {
-                    let generated = workspace
-                        .author_backfill_migration_in(&directory, name, intent)
-                        .map_err(display_workspace)?;
-                    let path = directory.display_path().join(generated.file_name());
-                    println!(
-                        "wrote {}\n  safety: {:?}\n  preview: {}",
-                        path.display(),
-                        generated.manifest().safety(),
-                        path.with_file_name(generated.preview_file_name()).display(),
-                    );
-                    return Ok(());
-                }
-                match workspace
-                    .migration_make_in(&directory, name)
-                    .map_err(display_workspace)?
-                {
-                    MigrationGenerationOutcome::UpToDate => {
-                        println!("history already reaches the desired schema");
+        Command::Migration { command } => {
+            match command {
+                MigrationCommand::Make {
+                    name,
+                    backfill_intent,
+                    data_step,
+                } => {
+                    let directory = workspace.ensure_migration_directory().map_err(display)?;
+                    if !data_step.is_empty() {
+                        let generated = workspace
+                            .author_data_migration_in(&directory, name, data_step)
+                            .map_err(display_workspace)?;
+                        println!(
+                            "wrote {}\n  safety: {:?}\n  reversible: {}",
+                            directory
+                                .display_path()
+                                .join(generated.file_name())
+                                .display(),
+                            generated.manifest().safety(),
+                            generated.manifest().reversible()
+                        );
+                        return Ok(());
                     }
-                    MigrationGenerationOutcome::Generated(generated) => {
-                        workspace
-                            .write_generated_migration_in(&directory, &generated)
+                    if let Some(intent) = backfill_intent {
+                        let generated = workspace
+                            .author_backfill_migration_in(&directory, name, intent)
                             .map_err(display_workspace)?;
                         let path = directory.display_path().join(generated.file_name());
                         println!(
@@ -276,83 +388,578 @@ fn run(cli: &Cli) -> Result<(), String> {
                             generated.manifest().safety(),
                             path.with_file_name(generated.preview_file_name()).display(),
                         );
+                        return Ok(());
                     }
+                    match workspace
+                        .migration_make_in(&directory, name)
+                        .map_err(display_workspace)?
+                    {
+                        MigrationGenerationOutcome::UpToDate => {
+                            println!("history already reaches the desired schema");
+                        }
+                        MigrationGenerationOutcome::Generated(generated) => {
+                            workspace
+                                .write_generated_migration_in(&directory, &generated)
+                                .map_err(display_workspace)?;
+                            let path = directory.display_path().join(generated.file_name());
+                            println!(
+                                "wrote {}\n  safety: {:?}\n  preview: {}",
+                                path.display(),
+                                generated.manifest().safety(),
+                                path.with_file_name(generated.preview_file_name()).display(),
+                            );
+                        }
+                    }
+                    Ok(())
                 }
-                Ok(())
-            }
-            MigrationCommand::Apply {
-                environment,
-                approvals,
-            } => run_connected(
-                &workspace,
-                environment,
-                ConnectedAction::Apply {
-                    approvals: approvals.clone(),
-                },
-            ),
-            MigrationCommand::Verify { environment } => {
-                run_connected(&workspace, environment, ConnectedAction::Verify)
-            }
-            MigrationCommand::Rollback {
-                environment,
-                removals,
-                approvals,
-                execute,
-                output,
-            } => run_migration_rollback(
-                &workspace,
-                environment,
-                removals,
-                approvals,
-                *execute,
-                *output,
-            ),
-            MigrationCommand::Adopt {
-                environment,
-                archive_directory,
-                name,
-            } => run_connected(
-                &workspace,
-                environment,
-                ConnectedAction::Adopt {
-                    archive_directory: archive_directory.clone(),
-                    name: name.clone(),
-                },
-            ),
-            MigrationCommand::UpgradeProfile {
-                environment,
-                to,
-                name,
-            } => run_connected(
-                &workspace,
-                environment,
-                ConnectedAction::UpgradeProfile {
-                    to: to.clone(),
-                    name: name.clone(),
-                },
-            ),
-            MigrationCommand::Plan => {
-                let directory = workspace.open_migration_directory().map_err(display)?;
-                let plan = workspace
-                    .migration_plan_in(&directory, &BTreeSet::new())
-                    .map_err(display_workspace)?;
-                if plan.is_empty() {
-                    println!("no committed migrations");
-                    return Ok(());
+                MigrationCommand::Merge {
+                    name,
+                    heads,
+                    accepted_drops,
+                    output,
+                } => run_migration_merge(&workspace, name, heads, accepted_drops, *output),
+                MigrationCommand::Rebase {
+                    onto,
+                    branch,
+                    environments,
+                    accepted_drops,
+                    output,
+                } => run_migration_rebase(
+                    &workspace,
+                    onto,
+                    branch.as_deref(),
+                    environments,
+                    accepted_drops,
+                    *output,
+                ),
+                MigrationCommand::Unbundle { bundle } => run_migration_unbundle(&workspace, bundle),
+                MigrationCommand::Apply {
+                    environment,
+                    approvals,
+                } => run_connected(
+                    &workspace,
+                    environment,
+                    ConnectedAction::Apply {
+                        approvals: approvals.clone(),
+                    },
+                ),
+                MigrationCommand::Verify { environment } => {
+                    run_connected(&workspace, environment, ConnectedAction::Verify)
                 }
-                for entry in plan {
+                MigrationCommand::AbandonPlan { environment } => {
+                    run_connected(&workspace, environment, ConnectedAction::AbandonPlan)
+                }
+                MigrationCommand::Rollback {
+                    environment,
+                    removals,
+                    approvals,
+                    execute,
+                    output,
+                } => run_migration_rollback(
+                    &workspace,
+                    environment,
+                    removals,
+                    approvals,
+                    *execute,
+                    *output,
+                ),
+                MigrationCommand::UpgradeProfile {
+                    environment,
+                    to,
+                    name,
+                } => run_connected(
+                    &workspace,
+                    environment,
+                    ConnectedAction::UpgradeProfile {
+                        to: to.clone(),
+                        name: name.clone(),
+                    },
+                ),
+                MigrationCommand::RegeneratePreviews { check } => {
+                    let directory = workspace.open_migration_directory().map_err(display)?;
+                    let changed = workspace
+                        .migration_regenerate_previews_in(&directory, *check)
+                        .map_err(display_workspace)?;
+                    for name in &changed {
+                        println!(
+                            "{} {name}",
+                            if *check { "would rewrite" } else { "rewrote" }
+                        );
+                    }
+                    if *check && !changed.is_empty() {
+                        return Err("derived previews differ; run type-bridge migration regenerate-previews".to_owned());
+                    }
+                    if changed.is_empty() {
+                        println!("migration previews are current");
+                    }
+                    Ok(())
+                }
+                MigrationCommand::Plan => {
+                    let directory = workspace.open_migration_directory().map_err(display)?;
+                    let plan = workspace
+                        .migration_plan_in(&directory, &BTreeSet::new())
+                        .map_err(display_workspace)?;
+                    if plan.is_empty() {
+                        println!("no committed migrations");
+                        return Ok(());
+                    }
+                    for entry in plan {
+                        println!(
+                            "{}  safety={:?}  reversible={}",
+                            migration_id_text(entry.id()),
+                            entry.safety(),
+                            entry.reversible(),
+                        );
+                        // A database applies one join parent, then the join.
+                        for parent in entry.join_parents() {
+                            println!(
+                                "  join parent {}  safety={:?}  reversible={}",
+                                migration_id_text(parent.id()),
+                                parent.safety(),
+                                parent.reversible(),
+                            );
+                        }
+                    }
+                    Ok(())
+                }
+            }
+        }
+    }
+}
+
+fn run_migration_merge(
+    workspace: &TypeBridgeWorkspace,
+    name: &str,
+    heads: &[String],
+    accepted_drops: &[String],
+    output: ReportOutput,
+) -> Result<(), String> {
+    let heads = match heads {
+        [] => None,
+        [first, second] => Some([
+            parse_migration_id(first, "merge head")?,
+            parse_migration_id(second, "merge head")?,
+        ]),
+        _ => return Err("give `--head` twice, once per head to join, or not at all".to_owned()),
+    };
+    let directory = workspace.open_migration_directory().map_err(display)?;
+    let outcome = workspace
+        .migration_merge_in(
+            &directory,
+            name,
+            heads.as_ref(),
+            &accepted_drops.iter().cloned().collect(),
+        )
+        .map_err(display_workspace)?;
+    let (report, merge) = match &outcome {
+        type_bridge_workspace::MigrationMergeOutcome::Merged(merge) => {
+            (merge.migration_report(), Some(merge))
+        }
+        type_bridge_workspace::MigrationMergeOutcome::Refused { report } => (
+            report
+                .refused_migration_report()
+                .expect("a refused history comparison"),
+            None,
+        ),
+    };
+    match output {
+        ReportOutput::Text => {
+            println!(
+                "{} {} (ours) and {} (theirs); base {}",
+                if merge.is_some() {
+                    "merged"
+                } else {
+                    "refused to merge"
+                },
+                migration_id_text(&report.heads()[0]),
+                migration_id_text(&report.heads()[1]),
+                report.base(),
+            );
+            if let Some(merge) = merge {
+                for arm in merge.arms() {
+                    let path = directory.display_path().join(arm.file_name());
                     println!(
-                        "{}/{}  safety={:?}  reversible={}",
-                        entry.id().app_label().as_str(),
-                        entry.id().name().as_str(),
-                        entry.safety(),
-                        entry.reversible(),
+                        "wrote {}
+  parent: {}
+  safety: {:?}
+  reversible: {}
+  preview: {}",
+                        path.display(),
+                        migration_id_text(&arm.manifest().parents()[0]),
+                        arm.manifest().safety(),
+                        arm.manifest().reversible(),
+                        path.with_file_name(arm.preview_file_name()).display(),
                     );
                 }
-                Ok(())
+                let join = merge.join();
+                let path = directory.display_path().join(join.file_name());
+                println!(
+                    "wrote {}
+  join of: {}
+  preview: {}",
+                    path.display(),
+                    join.manifest()
+                        .parents()
+                        .iter()
+                        .map(migration_id_text)
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    path.with_file_name(join.preview_file_name()).display(),
+                );
+                print_opaque_transplants(merge.opaque_transplants());
+                for head in report.heads() {
+                    let arm = merge
+                        .arms()
+                        .iter()
+                        .find(|arm| arm.manifest().parents()[0] == *head);
+                    let join_id = migration_id_text(join.manifest().id());
+                    let route = match arm {
+                        Some(arm) => {
+                            format!("{} then {join_id}", migration_id_text(arm.manifest().id()))
+                        }
+                        None => join_id,
+                    };
+                    println!("from {} apply {route}", migration_id_text(head));
+                }
             }
-        },
+            print!("{report}");
+        }
+        ReportOutput::Json => println!("{}", merge_report_json(&report)?),
     }
+    match outcome {
+        type_bridge_workspace::MigrationMergeOutcome::Merged(_) => Ok(()),
+        type_bridge_workspace::MigrationMergeOutcome::Refused { report } => Err(format!(
+            "{}\n  hint: keep each dropped, undecided or unresolved change in the Split-YAML (or resolve it with another value), or drop it on purpose with `--accept-drop <key>`, and rerun",
+            type_bridge_schema_migration::MigrationMergeError::Refused(report)
+        )),
+    }
+}
+
+fn print_merge_report(report: &type_bridge_schema_migration::SchemaMergeReport) {
+    if report.entries().is_empty() {
+        println!("report: no key changed");
+    } else {
+        println!("report:");
+        for line in report.to_string().lines() {
+            println!("  {line}");
+        }
+    }
+}
+
+fn print_opaque_transplants(
+    steps: &[(
+        type_bridge_contract::migration::MigrationId,
+        type_bridge_contract::migration::MigrationStepId,
+    )],
+) {
+    for (migration, step) in steps {
+        println!(
+            "opaque transplant: {} step {} runs a TypeQL or user program copied verbatim",
+            migration_id_text(migration),
+            step.as_str()
+        );
+    }
+}
+
+fn opaque_transplants_json(
+    steps: &[(
+        type_bridge_contract::migration::MigrationId,
+        type_bridge_contract::migration::MigrationStepId,
+    )],
+) -> serde_json::Value {
+    steps
+        .iter()
+        .map(|(migration, step)| {
+            serde_json::json!({"arm": migration_id_text(migration), "step": step.as_str()})
+        })
+        .collect()
+}
+
+/// Encode a report value as canonical JSON text.
+fn canonical_report(value: &serde_json::Value) -> Result<String, String> {
+    type_bridge_contract::codec::to_canonical_json(value)
+        .map(|bytes| String::from_utf8(bytes).expect("canonical JSON is UTF-8"))
+        .map_err(display)
+}
+
+fn report_entries(
+    report: &type_bridge_schema_migration::SchemaMergeReport,
+) -> Result<serde_json::Value, String> {
+    serde_json::from_slice(&report.canonical_json().map_err(display)?).map_err(display)
+}
+
+/// Print the versioned document returned by the migration library.
+fn merge_report_json(
+    report: &type_bridge_schema_migration::MigrationMergeReport<'_>,
+) -> Result<String, String> {
+    report
+        .canonical_json()
+        .map(|bytes| String::from_utf8(bytes).expect("canonical JSON is UTF-8"))
+        .map_err(display)
+}
+
+/// The `typebridge.migration-rebase-report/v1` document of `migration rebase`.
+fn rebase_report_json(
+    heads: [&type_bridge_contract::migration::MigrationId; 2],
+    base: Option<&type_bridge_contract::migration::MigrationId>,
+    report: &type_bridge_schema_migration::SchemaMergeReport,
+    rebase: Option<&type_bridge_schema_migration::GeneratedRebase>,
+    environments: &[&str],
+) -> Result<String, String> {
+    let ids = |ids: &[type_bridge_contract::migration::MigrationId]| {
+        ids.iter().map(migration_id_text).collect::<Vec<_>>()
+    };
+    let migrations = rebase.map_or_else(Vec::new, |rebase| {
+        rebase
+            .migrations()
+            .iter()
+            .map(|rebased| {
+                let manifest = rebased.migration().manifest();
+                serde_json::json!({
+                    "id": migration_id_text(manifest.id()),
+                    "parent": migration_id_text(&manifest.parents()[0]),
+                    "replaces": migration_id_text(rebased.replaces()),
+                    "reversible": manifest.reversible(),
+                    "safety": rollback_safety_wire(manifest.safety()),
+                })
+            })
+            .collect()
+    });
+    canonical_report(&serde_json::json!({
+        "base": base.map(migration_id_text),
+        "branch": migration_id_text(heads[1]),
+        "entries": report_entries(report)?,
+        "environments": environments,
+        "format": "typebridge.migration-rebase-report/v1",
+        "migrations": migrations,
+        "onto": migration_id_text(heads[0]),
+        "opaque_transplants": rebase.map_or_else(
+            || serde_json::json!([]),
+            |rebase| opaque_transplants_json(rebase.opaque_transplants())
+        ),
+        "reaches_workspace": rebase.map(|rebase| rebase.reaches_workspace()),
+        "removed": rebase.map_or_else(Vec::new, |rebase| ids(rebase.removed())),
+        "skipped": rebase.map_or_else(Vec::new, |rebase| ids(rebase.skipped())),
+        "status": if rebase.is_some() { "rebased" } else { "refused" },
+    }))
+}
+
+fn run_migration_rebase(
+    workspace: &TypeBridgeWorkspace,
+    onto: &str,
+    branch: Option<&str>,
+    environments: &[String],
+    accepted_drops: &[String],
+    output: ReportOutput,
+) -> Result<(), String> {
+    use type_bridge_workspace::MigrationRebaseOutcome;
+
+    let onto = parse_migration_id(onto, "rebase onto")?;
+    let branch = branch
+        .map(|branch| parse_migration_id(branch, "rebase branch"))
+        .transpose()?;
+    let environments = environments.iter().collect::<BTreeSet<_>>();
+    for name in &environments {
+        if workspace.config().environment(name).is_none() {
+            return Err(format!(
+                "unknown environment {name:?}; rebase checks exact workspace environments"
+            ));
+        }
+    }
+    let directory = workspace.open_migration_directory().map_err(display)?;
+    // Refuse a wrong head offline, before any connection.
+    let graph = workspace
+        .discover_migrations_in(&directory)
+        .map_err(display_workspace)?;
+    type_bridge_schema_migration::select_rebase_branch(&graph, &onto, branch.as_ref())
+        .map_err(display_diagnostic)?;
+    // Each environment's ledger is read, as verify reads it, before any file
+    // is written; the rebase refuses if one holds a branch migration.
+    let runtime = tokio::runtime::Runtime::new()
+        .map_err(|error| format!("cannot start the async runtime: {error}"))?;
+    let mut applied = Vec::new();
+    for name in &environments {
+        let set = runtime.block_on(read_environment_applied(workspace, &directory, name))?;
+        applied.push((name.as_str(), set));
+    }
+    let applied = applied
+        .iter()
+        .map(|(name, set)| (*name, set))
+        .collect::<Vec<_>>();
+    let outcome = workspace
+        .migration_rebase_in(
+            &directory,
+            &onto,
+            branch.as_ref(),
+            &applied,
+            &accepted_drops.iter().cloned().collect(),
+        )
+        .map_err(display_workspace)?;
+    let names = environments
+        .iter()
+        .map(|name| name.as_str())
+        .collect::<Vec<_>>();
+    let (heads, base, report, rebase) = match &outcome {
+        MigrationRebaseOutcome::Rebased(rebase) => (
+            [rebase.onto(), rebase.branch()],
+            rebase.base(),
+            rebase.report(),
+            Some(rebase),
+        ),
+        MigrationRebaseOutcome::Refused {
+            heads,
+            base,
+            report,
+        } => ([&heads[0], &heads[1]], base, report.as_ref(), None),
+    };
+    let base = match base {
+        type_bridge_schema_migration::MigrationMergeBase::Genesis => None,
+        type_bridge_schema_migration::MigrationMergeBase::Migration(id) => Some(id),
+    };
+    match output {
+        ReportOutput::Text => {
+            println!(
+                "{} {} onto {}; base {}\nchecked environments: {}",
+                if rebase.is_some() {
+                    "rebased"
+                } else {
+                    "refused to rebase"
+                },
+                migration_id_text(heads[1]),
+                migration_id_text(heads[0]),
+                base.map_or_else(|| "genesis".to_owned(), migration_id_text),
+                names.join(", "),
+            );
+            if let Some(rebase) = rebase {
+                for rebased in rebase.migrations() {
+                    let manifest = rebased.migration().manifest();
+                    let path = directory
+                        .display_path()
+                        .join(rebased.migration().file_name());
+                    println!(
+                        "wrote {}\n  replaces: {}\n  parent: {}\n  safety: {:?}\n  reversible: {}\n  preview: {}",
+                        path.display(),
+                        migration_id_text(rebased.replaces()),
+                        migration_id_text(&manifest.parents()[0]),
+                        manifest.safety(),
+                        manifest.reversible(),
+                        path.with_file_name(rebased.migration().preview_file_name())
+                            .display(),
+                    );
+                }
+                for skipped in rebase.skipped() {
+                    println!(
+                        "skipped {}: no step is left to replay",
+                        migration_id_text(skipped)
+                    );
+                }
+                println!(
+                    "removed {}",
+                    rebase
+                        .removed()
+                        .iter()
+                        .map(migration_id_text)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+                print_opaque_transplants(rebase.opaque_transplants());
+            }
+            print_merge_report(report);
+            if rebase.is_some_and(|rebase| !rebase.reaches_workspace()) {
+                println!(
+                    "note: the rebased head differs from the workspace schema; author the rest \
+                     with `type-bridge migration make`"
+                );
+            }
+        }
+        ReportOutput::Json => println!(
+            "{}",
+            rebase_report_json(
+                heads,
+                base,
+                report,
+                rebase.map(|rebase| rebase.as_ref()),
+                &names
+            )?
+        ),
+    }
+    match outcome {
+        MigrationRebaseOutcome::Rebased(_) => Ok(()),
+        MigrationRebaseOutcome::Refused { report, .. } => Err(format!(
+            "{}\n  hint: keep each dropped, undecided or unresolved change in the Split-YAML (or resolve it with another value), or drop it on purpose with `--accept-drop <key>`, and rerun",
+            type_bridge_schema_migration::MigrationMergeError::Refused(report)
+        )),
+    }
+}
+
+/// Read the migrations one environment holds (applied, or named by an open
+/// plan) as `verify` reads its ledger: read-only, with no lease and no
+/// database created. A missing journal has recorded nothing.
+async fn read_environment_applied(
+    workspace: &TypeBridgeWorkspace,
+    directory: &type_bridge_workspace::MigrationDirectoryAuthority,
+    name: &str,
+) -> Result<BTreeSet<type_bridge_contract::migration::MigrationId>, String> {
+    let config = workspace.config();
+    let environment = config
+        .environment(name)
+        .ok_or_else(|| format!("unknown environment {name:?}"))?;
+    type_bridge_schema_migration_typedb::require_supported_migration_profile(
+        config.semantic_profile(),
+    )
+    .map_err(display)?;
+    environment
+        .requirements()
+        .ensure_supported_by(&execution_capability_vocabulary().map_err(display)?)
+        .map_err(display)?;
+    let (managed, journal, journal_name) =
+        connect_environment_pair(workspace, name, environment).await?;
+    let exists = journal.database_exists().await.map_err(|error| {
+        sanitize_connected_orm_error(
+            format!("cannot check database {journal_name:?}"),
+            "typedb_database_exists_failed",
+            error,
+        )
+    })?;
+    if !exists {
+        return Ok(BTreeSet::new());
+    }
+    environment_runner(workspace, directory, managed, journal)?
+        .held_read_only_in(directory.directory())
+        .await
+        .map_err(|error| format!("environment {name:?}: {error}"))
+}
+
+fn run_migration_unbundle(workspace: &TypeBridgeWorkspace, bundle: &Path) -> Result<(), String> {
+    use std::io::Read as _;
+
+    let limit = type_bridge_schema_migration::MAX_MIGRATION_HISTORY_BUNDLE_BYTES;
+    let mut bytes = Vec::new();
+    fs::File::open(bundle)
+        .and_then(|file| {
+            file.take(u64::try_from(limit).unwrap_or(u64::MAX).saturating_add(1))
+                .read_to_end(&mut bytes)
+        })
+        .map_err(|error| format!("cannot read {}: {error}", bundle.display()))?;
+    if bytes.len() > limit {
+        return Err(format!(
+            "{} exceeds the history bundle ceiling",
+            bundle.display()
+        ));
+    }
+    let directory = workspace.ensure_migration_directory().map_err(display)?;
+    let written = workspace
+        .migration_unbundle_in(&directory, &bytes)
+        .map_err(display_workspace)?;
+    println!(
+        "wrote {} migration(s) into {}",
+        written.len(),
+        directory.display_path().display()
+    );
+    for id in &written {
+        println!("  {}", migration_id_text(id));
+    }
+    Ok(())
 }
 
 fn run_migration_rollback(
@@ -361,7 +968,7 @@ fn run_migration_rollback(
     removals: &[String],
     approvals: &[String],
     execute: bool,
-    output: RollbackOutput,
+    output: ReportOutput,
 ) -> Result<(), String> {
     if workspace.config().environment(environment).is_none() {
         return Err(format!(
@@ -374,10 +981,7 @@ fn run_migration_rollback(
         .map_err(display_workspace)?;
     let removals = parse_migration_ids(&graph, removals, "rollback removal")?;
     let _ = bind_rollback_approvals(&graph, approvals)?;
-    let applied = graph
-        .manifests()
-        .map(|(id, _)| id.clone())
-        .collect::<BTreeSet<_>>();
+    let applied = graph.rollback_preview_basis(&removals).map_err(display)?;
     let lowering =
         type_bridge_schema_migration::SchemaLoweringBinding::for_context(workspace.delta_context())
             .map_err(display)?;
@@ -407,7 +1011,7 @@ fn render_rollback_preview(
     environment: &str,
     plan: &type_bridge_schema_migration::VerifiedMigrationRollbackPlan,
     execute: bool,
-    output: RollbackOutput,
+    output: ReportOutput,
 ) -> Result<(), String> {
     let order = plan
         .rollbacks()
@@ -442,13 +1046,13 @@ fn render_rollback_preview(
         .map(|rollback| rollback.backfills().len())
         .sum::<usize>();
     match output {
-        RollbackOutput::Text => println!(
+        ReportOutput::Text => println!(
             "rollback preview\n  environment: {environment}\n  basis: committed-history\n  plan identity: {plan_identity}\n  order: {}\n  target applied: {}\n  safety: {}\n  reverse backfills: {reverse_backfills}\n  execution requested: {execute}",
             order.join(", "),
             target.join(", "),
             safety.join(", "),
         ),
-        RollbackOutput::Json => {
+        ReportOutput::Json => {
             let strings = |values: &[String]| {
                 values
                     .iter()
@@ -514,7 +1118,39 @@ fn load_workspace(manifest: &PathBuf) -> Result<TypeBridgeWorkspace, String> {
     let extensions = NoExtensions;
     let services = TypeBridgeWorkspaceServices::new(&source, &secrets, &extensions, &available);
     // Services borrow locally, so the workspace is constructed in this scope.
-    TypeBridgeWorkspace::from_located_config(located, &services).map_err(display)
+    TypeBridgeWorkspace::from_located_config(located, &services).map_err(display_workspace)
+}
+
+fn display_schema_diagnostics(
+    diagnostics: type_bridge_contract::schema::SchemaDiagnostics,
+) -> String {
+    diagnostics
+        .iter()
+        .map(|entry| {
+            let message = entry.diagnostic().to_string();
+            let mut rendered = match entry.primary() {
+                Some(span) => format!(
+                    "{}:{}:{}: {message}",
+                    span.document().as_str(),
+                    span.line(),
+                    span.column()
+                ),
+                None => message,
+            };
+            for related in entry.related() {
+                let span = related.span();
+                rendered.push_str(&format!(
+                    "\n  {}:{}:{}: {}",
+                    span.document().as_str(),
+                    span.line(),
+                    span.column(),
+                    related.message()
+                ));
+            }
+            rendered
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn display(error: impl std::fmt::Display) -> String {
@@ -527,22 +1163,31 @@ fn display(error: impl std::fmt::Display) -> String {
 /// carry the command that resolves them as a `hint` detail, which the plain
 /// `Display` projection omits.
 fn display_workspace(error: TypeBridgeWorkspaceError) -> String {
+    if let TypeBridgeWorkspaceError::Schema(diagnostics) = error {
+        return display_schema_diagnostics(diagnostics);
+    }
     match error.contract() {
         Some(diagnostic) => with_hint(error.to_string(), diagnostic),
         None => error.to_string(),
     }
 }
 
-/// Render an offline contract diagnostic with its `hint` detail.
+/// Render an offline contract diagnostic with its `leftover` and `hint`
+/// details.
 fn display_diagnostic(diagnostic: Diagnostic) -> String {
     with_hint(diagnostic.to_string(), &diagnostic)
 }
 
-fn with_hint(rendered: String, diagnostic: &Diagnostic) -> String {
-    match diagnostic.details().get("hint") {
-        Some(DiagnosticDetailValue::Text(hint)) => format!("{rendered}\n  hint: {hint}"),
-        _ => rendered,
+fn with_hint(mut rendered: String, diagnostic: &Diagnostic) -> String {
+    if let Some(DiagnosticDetailValue::TextList(files)) = diagnostic.details().get("leftover") {
+        for file in files {
+            rendered.push_str(&format!("\n  leftover: {file}"));
+        }
     }
+    if let Some(DiagnosticDetailValue::Text(hint)) = diagnostic.details().get("hint") {
+        rendered.push_str(&format!("\n  hint: {hint}"));
+    }
+    rendered
 }
 
 /// Render one secure lifecycle failure after credentials have been resolved.
@@ -576,17 +1221,6 @@ fn sanitize_connected_orm_error(
 
 /// Schema export happens after credentials have been resolved, so no raw ORM
 /// error or source chain may cross the CLI boundary.
-fn sanitize_schema_export_error(_error: type_bridge_orm::OrmError) -> String {
-    "cannot export the managed schema [typedb_schema_export_failed]; inspect provider logs"
-        .to_owned()
-}
-
-/// Render a non-success migration outcome without exposing diagnostic details.
-///
-/// TypeDB adapters retain provider text in `Diagnostic` details for trusted
-/// programmatic inspection. Its `Display` surface intentionally omits those
-/// details, while derived `Debug` includes them, so every post-credential CLI
-/// path must use this closed projection.
 fn sanitize_migration_execution_outcome(
     context: &str,
     outcome: type_bridge_schema_migration::MigrationExecutionOutcome,
@@ -665,14 +1299,23 @@ fn sanitize_migration_rollback_outcome(
 /// retained workspace authority and committed as one rollback-verified batch,
 /// with schema authority last; files not produced by an emitter are never
 /// touched or deleted.
+#[cfg(test)]
 fn run_schema_generate(workspace: &TypeBridgeWorkspace) -> Result<(), String> {
+    run_schema_generate_with_escapes(workspace, &mut Vec::new())
+}
+
+fn run_schema_generate_with_escapes(
+    workspace: &TypeBridgeWorkspace,
+    escapes: &mut Vec<type_bridge_schema::MemberEscape>,
+) -> Result<(), String> {
     run_schema_generate_with(workspace, |target, resolved, authority| {
         generate_binding_package(
             target,
             resolved,
             authority,
-            workspace.config().app_label(),
+            &workspace.config().c_symbol_prefix(),
             workspace.config().type_name_overrides(target),
+            escapes,
         )
     })
 }
@@ -681,11 +1324,11 @@ fn generate_binding_package(
     target: type_bridge_contract::projection::BindingTarget,
     resolved: &type_bridge_schema::ResolvedSchema,
     authority: &type_bridge_schema::VerifiedSchemaAuthority,
-    app_label: &type_bridge_contract::migration::MigrationAppLabel,
+    c_symbol_prefix: &type_bridge_contract::projection::CSymbolPrefix,
     type_names: &[type_bridge_contract::projection::TypeNameOverride],
+    escapes: &mut Vec<type_bridge_schema::MemberEscape>,
 ) -> Result<type_bridge_schema_codegen::GeneratedPackage, String> {
     use type_bridge_contract::projection::{BindingTarget, ProjectionConfig};
-    use type_bridge_schema::project;
     use type_bridge_schema_codegen::{CEmitter, PythonEmitter, RustEmitter, TypeScriptEmitter};
 
     let configure = |mut config: ProjectionConfig| -> Result<ProjectionConfig, String> {
@@ -702,54 +1345,68 @@ fn generate_binding_package(
             let emitter = PythonEmitter::new();
             let handlers = emitter.generator_handlers_for(resolved);
             let resources = emitter.code_resources_for(resolved).map_err(display)?;
-            let projection = project(
+            let (projection, notices) = type_bridge_schema::project_with_member_escapes(
                 resolved,
                 BindingTarget::Python,
                 &configure(ProjectionConfig::python())?,
                 &handlers,
                 &resources,
             )
-            .map_err(display)?;
+            .map_err(display_schema_diagnostics)?;
+            escapes.extend(notices);
+            escapes.extend(emitter.model_member_escapes(&projection));
             emitter.emit(&projection, authority)
         }
         BindingTarget::TypeScript => {
             let emitter = TypeScriptEmitter::new();
             let handlers = emitter.generator_handlers_for(resolved);
             let resources = emitter.code_resources_for(resolved).map_err(display)?;
-            let projection = project(
+            let (projection, notices) = type_bridge_schema::project_with_member_escapes(
                 resolved,
                 BindingTarget::TypeScript,
                 &configure(ProjectionConfig::typescript())?,
                 &handlers,
                 &resources,
             )
-            .map_err(display)?;
+            .map_err(display_schema_diagnostics)?;
+            escapes.extend(notices);
             emitter.emit(&projection, authority)
         }
         BindingTarget::Rust => {
             let emitter = RustEmitter::new();
             let handlers = emitter.generator_handlers_for(resolved);
             let resources = emitter.code_resources_for(resolved).map_err(display)?;
-            let projection = project(
+            let (projection, notices) = type_bridge_schema::project_with_member_escapes(
                 resolved,
                 BindingTarget::Rust,
                 &configure(ProjectionConfig::rust())?,
                 &handlers,
                 &resources,
             )
-            .map_err(display)?;
+            .map_err(display_schema_diagnostics)?;
+            escapes.extend(notices);
             emitter.emit(&projection, authority)
         }
         BindingTarget::C => {
             let emitter = CEmitter::new();
             let handlers = emitter.generator_handlers_for(resolved);
             let resources = emitter.code_resources_for(resolved).map_err(display)?;
-            let config = configure(ProjectionConfig::c(c_symbol_prefix_for_app_label(
-                app_label,
-            )))?;
-            let projection = project(resolved, BindingTarget::C, &config, &handlers, &resources)
-                .map_err(display)?;
-            emitter.emit(&projection, authority)
+            let config = configure(ProjectionConfig::c(c_symbol_prefix.clone()))?;
+            let (projection, notices) = type_bridge_schema::project_with_member_escapes(
+                resolved,
+                BindingTarget::C,
+                &config,
+                &handlers,
+                &resources,
+            )
+            .map_err(display_schema_diagnostics)?;
+            escapes.extend(notices);
+            emitter
+                .emit_with_token_escapes(&projection, authority)
+                .map(|(package, notices)| {
+                    escapes.extend(notices);
+                    package
+                })
         }
         _ => {
             return Err(format!(
@@ -898,7 +1555,7 @@ mod schema_generation_atomicity_tests {
         let source = include_bytes!("lib.rs");
         let artifact = json!({
             "format": ARTIFACT_FORMAT,
-            "semantic_profile": "typedb-3.12.1/v1",
+            "semantic_profile": "typedb-3.13.6/v1",
             "producer": {
                 "id": "type-bridge-cli.sdk-models-atomic-multibinding-artifact",
                 "source": {
@@ -964,7 +1621,7 @@ mod schema_generation_atomicity_tests {
             root.join("typebridge.yaml"),
             "format: typebridge.workspace/v1\n\
              schema:\n  root: schema/schema.yaml\n  ownership: exclusive\n  managed-scope: ordered-atomic\n\
-             compatibility:\n  semantic-profile: typedb-3.12.1/v1\n\
+             compatibility:\n  semantic-profile: typedb-3.13.6/v1\n\
              migrations:\n  directory: migrations/v2\n  app-label: ordered_atomic\n\
              bindings:\n  python:\n    output: generated/python\n  typescript:\n    output: generated/typescript\n  rust:\n    output: generated/rust\n  c:\n    output: generated/c\n\
              artifacts:\n  schema-authority:\n    output: generated/schema-authority.json\n",
@@ -1072,8 +1729,9 @@ mod schema_generation_atomicity_tests {
                 target,
                 resolved,
                 authority,
-                changed.config().app_label(),
+                &changed.config().c_symbol_prefix(),
                 changed.config().type_name_overrides(target),
+                &mut Vec::new(),
             )
         })
         .expect_err("injected C emitter failure rejects the transaction");
@@ -1106,7 +1764,7 @@ mod schema_generation_atomicity_tests {
             "targets": ["python", "typescript", "rust", "c"],
             "common_authority_identity": {
                 "schema_source_equal": true,
-                "semantic_profile": "typedb-3.12.1/v1",
+                "semantic_profile": "typedb-3.13.6/v1",
                 "semantic_fingerprint_equal": true,
                 "resource_ledger_equal": true,
             },
@@ -1127,7 +1785,7 @@ mod schema_generation_atomicity_tests {
     }
 }
 
-/// Export canonical declared bytes for explicitly low-level V2 tooling.
+/// Export canonical declared bytes for explicitly low-level tooling.
 fn run_schema_export_declared(
     workspace: &TypeBridgeWorkspace,
     output: &Path,
@@ -1198,13 +1856,10 @@ enum ConnectedAction {
         approvals: Vec<String>,
     },
     Verify,
+    AbandonPlan,
     Rollback {
         removals: BTreeSet<type_bridge_contract::migration::MigrationId>,
         approvals: Vec<String>,
-    },
-    Adopt {
-        archive_directory: PathBuf,
-        name: String,
     },
     UpgradeProfile {
         to: String,
@@ -1222,9 +1877,10 @@ fn secure_connect_options(
             type_bridge_orm::TlsMode::CustomRootCa(root_ca.as_path().to_path_buf())
         }
     };
-    let mut options = type_bridge_orm::SecureConnectOptions {
-        tls_mode,
-        ..type_bridge_orm::SecureConnectOptions::default()
+    let mut options = {
+        let mut options = type_bridge_orm::SecureConnectOptions::default();
+        options.tls_mode = tls_mode;
+        options
     };
     if let Some(port) = environment.http_port() {
         options.http_port = port;
@@ -1285,8 +1941,8 @@ async fn run_connected_async(
         &action,
         ConnectedAction::Apply { .. }
             | ConnectedAction::Rollback { .. }
-            | ConnectedAction::Adopt { .. }
             | ConnectedAction::UpgradeProfile { .. }
+            | ConnectedAction::AbandonPlan
     ) && !environment.migrate()
     {
         return Err(format!(
@@ -1294,8 +1950,7 @@ async fn run_connected_async(
             application; set `migrate: true` in the manifest to allow it"
         ));
     }
-    // Only the profiles paired with an exact server run connected migrations;
-    // the provider rechecks the negotiated server against this pair.
+    // Only the listed profile runs connected migrations.
     type_bridge_schema_migration_typedb::require_supported_migration_profile(
         config.semantic_profile(),
     )
@@ -1308,31 +1963,7 @@ async fn run_connected_async(
         require_profile_upgrade_target(config.semantic_profile(), to)?;
     }
 
-    // Validate the name and capture one immutable archive-history authority
-    // before creating the canonical directory or resolving credentials.
-    let prepared_adoption = match &action {
-        ConnectedAction::Adopt {
-            archive_directory,
-            name,
-        } => Some(prepare_archive_adoption(
-            workspace,
-            archive_directory,
-            name,
-        )?),
-        ConnectedAction::Apply { .. }
-        | ConnectedAction::Rollback { .. }
-        | ConnectedAction::Verify
-        | ConnectedAction::UpgradeProfile { .. } => None,
-    };
-
-    // Retain one descriptor-backed authority for the whole connected action.
-    // Adoption alone may create missing real directory components; apply and
-    // verify remain fail-closed and non-creating here.
-    let migration_directory = if matches!(&action, ConnectedAction::Adopt { .. }) {
-        workspace.ensure_migration_directory().map_err(display)?
-    } else {
-        workspace.open_migration_directory().map_err(display)?
-    };
+    let migration_directory = workspace.open_migration_directory().map_err(display)?;
     // Ordinary connected operations reject an incomplete adoption pair before
     // credentials, network I/O, or database creation. Adoption itself is the
     // sole recovery path permitted to observe and complete an exact orphan.
@@ -1341,13 +1972,21 @@ async fn run_connected_async(
     let ordinary_graph = match &action {
         ConnectedAction::Apply { .. }
         | ConnectedAction::Rollback { .. }
+        | ConnectedAction::AbandonPlan
         | ConnectedAction::Verify => Some(
             workspace
                 .discover_migrations_in(&migration_directory)
                 .map_err(display_workspace)?,
         ),
-        ConnectedAction::Adopt { .. } | ConnectedAction::UpgradeProfile { .. } => None,
+        ConnectedAction::UpgradeProfile { .. } => None,
     };
+    // Apply and verify target the sole head: refuse two heads offline, with
+    // the hint naming merge and rebase, before any database is created.
+    if let (ConnectedAction::Apply { .. } | ConnectedAction::Verify, Some(graph)) =
+        (&action, &ordinary_graph)
+    {
+        graph.default_head().map_err(display_diagnostic)?;
+    }
     let profile_bridge = match &action {
         ConnectedAction::UpgradeProfile { name, .. } => Some(publish_profile_upgrade_bridge(
             workspace,
@@ -1356,8 +1995,8 @@ async fn run_connected_async(
         )?),
         ConnectedAction::Apply { .. }
         | ConnectedAction::Rollback { .. }
-        | ConnectedAction::Verify
-        | ConnectedAction::Adopt { .. } => None,
+        | ConnectedAction::AbandonPlan
+        | ConnectedAction::Verify => None,
     };
     // Approval syntax, membership, safety, and digest binding are local
     // authority checks. Resolve them before credentials, network I/O, or
@@ -1376,19 +2015,11 @@ async fn run_connected_async(
                 .ok_or_else(|| "internal rollback history was not retained".to_owned())?,
             approvals,
         )?),
-        ConnectedAction::Verify
-        | ConnectedAction::Adopt { .. }
+        ConnectedAction::AbandonPlan
+        | ConnectedAction::Verify
         | ConnectedAction::UpgradeProfile { .. } => None,
     };
 
-    // Resolve and snapshot the complete transport policy before reading either
-    // credential. Every later connect call clones this prepared handle, so no
-    // custom-root path is reopened after secret resolution.
-    let options = preflight_secure_connect_options(workspace, environment_name)?;
-    let username = resolve_credential(environment.username())?;
-    let password = resolve_credential(environment.password())?;
-    let journal_name =
-        type_bridge_schema_migration_typedb::derived_journal_database_name(environment.database());
     // `verify` is observational: it must never create the managed or
     // journal database (a typoed environment name would otherwise
     // materialize two databases). `adopt` requires the migrated v1 managed
@@ -1396,13 +2027,13 @@ async fn run_connected_async(
     // guarantee a broken adoption — while its journal companion is new by
     // definition. Only migration-gated actions may bootstrap anything.
     let managed_requires_existing = match &action {
+        ConnectedAction::AbandonPlan => {
+            Some("`migration abandon-plan` requires an existing managed database")
+        }
         ConnectedAction::Verify => Some(
             "`migration verify` is read-only and never creates databases \
              — apply migrations to this environment first",
         ),
-        ConnectedAction::Adopt { .. } => {
-            Some("`migration adopt` cutover requires the migrated v1 database to already exist")
-        }
         ConnectedAction::UpgradeProfile { .. } => Some(
             "`migration upgrade-profile` requires the database moved to the new TypeDB server \
              to already exist",
@@ -1412,6 +2043,9 @@ async fn run_connected_async(
     // The upgrade records into the ledger moved with the managed database; an
     // empty journal could never stand at the bridge parent.
     let journal_requires_existing = match &action {
+        ConnectedAction::AbandonPlan => {
+            Some("`migration abandon-plan` requires an existing journal database")
+        }
         ConnectedAction::Verify => {
             Some("`migration verify` is read-only and never creates databases")
         }
@@ -1419,54 +2053,10 @@ async fn run_connected_async(
             "`migration upgrade-profile` requires the migration journal moved with the \
              managed database",
         ),
-        ConnectedAction::Apply { .. }
-        | ConnectedAction::Rollback { .. }
-        | ConnectedAction::Adopt { .. } => None,
+        ConnectedAction::Apply { .. } | ConnectedAction::Rollback { .. } => None,
     };
-    // A TypeDB connection is server-scoped: binding a database name does not
-    // require that database to exist. Negotiate and gate both pair members
-    // before checking or creating either database, then retain both handles
-    // through migration.
-    let managed = std::sync::Arc::new(
-        type_bridge_orm::Database::connect_prepared_secure_with_options(
-            environment.uri(),
-            environment.database(),
-            &username,
-            &password,
-            options.clone(),
-        )
-        .await
-        .map_err(|error| {
-            sanitize_connected_error(
-                "cannot connect the managed database".to_owned(),
-                "typedb_database_connect_failed",
-                error,
-            )
-        })?,
-    );
-    let journal = std::sync::Arc::new(
-        type_bridge_orm::Database::connect_prepared_secure_with_options(
-            environment.uri(),
-            &journal_name,
-            &username,
-            &password,
-            options,
-        )
-        .await
-        .map_err(|error| {
-            sanitize_connected_error(
-                "cannot connect the journal database".to_owned(),
-                "typedb_database_connect_failed",
-                error,
-            )
-        })?,
-    );
-    type_bridge_schema_migration_typedb::require_supported_migration_execution_binding(
-        &managed,
-        &journal,
-        workspace.delta_context(),
-    )
-    .map_err(display)?;
+    let (managed, journal, journal_name) =
+        connect_environment_pair(workspace, environment_name, environment).await?;
 
     if let Some(reason) = managed_requires_existing {
         let exists = managed.database_exists().await.map_err(|error| {
@@ -1492,21 +2082,6 @@ async fn run_connected_async(
         })?;
     }
 
-    // Adoption's live-schema comparison and complete pair publication precede
-    // journal creation. Publication is bridge-first under the canonical
-    // authoring lock, rolls back files created by a failed attempt, and accepts
-    // exact orphan pieces so interrupted attempts remain adopt-only resumable.
-    let adoption_files = if let Some(prepared) = prepared_adoption.as_ref() {
-        verify_prepared_adoption_live(&managed, prepared).await?;
-        Some(publish_prepared_adoption(
-            workspace,
-            &migration_directory,
-            prepared,
-        )?)
-    } else {
-        None
-    };
-
     if let Some(reason) = journal_requires_existing {
         let exists = journal.database_exists().await.map_err(|error| {
             sanitize_connected_orm_error(
@@ -1516,6 +2091,34 @@ async fn run_connected_async(
             )
         })?;
         if !exists {
+            // A database moved from 2.3.x carries only its old journal until
+            // the first 3.0 apply imports it; verify reports that state as
+            // the upgrade guide documents, still without creating anything.
+            if matches!(action, ConnectedAction::Verify) {
+                let pair =
+                    type_bridge_schema_migration_typedb::ManagedDatabasePairAdministrator::new(
+                        managed.clone(),
+                        journal.clone(),
+                        workspace.delta_context().scope_id().clone(),
+                    )
+                    .map_err(display)?;
+                // Only the exact old pair answers import-pending; any other
+                // state, or one the inspection refuses, keeps the refusal
+                // below (its pair-deletion hint would mislead here).
+                if matches!(
+                    pair.inspect().await,
+                    Ok(type_bridge_schema_migration_typedb::ManagedDatabasePairState::ImportPending)
+                ) {
+                    return Err(display(Diagnostic::new(
+                        ErrorCode::MIGRATION_JOURNAL_IMPORT_PENDING,
+                        format!(
+                            "the 2.3.x journal {:?} is not imported yet; run migration apply, \
+                             rollback or upgrade-profile to import it",
+                            managed.derived_legacy_journal_database().database_name()
+                        ),
+                    )));
+                }
+            }
             return Err(format!(
                 "database {journal_name:?} does not exist; {reason}"
             ));
@@ -1530,20 +2133,7 @@ async fn run_connected_async(
         })?;
     }
 
-    let genesis = workspace
-        .migration_genesis_in(&migration_directory)
-        .map_err(display)?;
-    let lowering =
-        type_bridge_schema_migration::SchemaLoweringBinding::for_context(workspace.delta_context())
-            .map_err(display)?;
-    let runner = type_bridge_schema_migration_typedb::TypeDbMigrationRunner::new(
-        managed,
-        journal,
-        genesis.clone(),
-        workspace.delta_context().clone(),
-        lowering,
-        config.migration_policy().clone(),
-    );
+    let runner = environment_runner(workspace, &migration_directory, managed, journal)?;
     let holder =
         type_bridge_schema_migration::LeaseHolderId::new("type-bridge-cli").map_err(display)?;
     let directory = migration_directory.directory();
@@ -1605,11 +2195,32 @@ async fn run_connected_async(
                 ) => Err(sanitize_migration_rollback_outcome(outcome)),
             }
         }
+        ConnectedAction::AbandonPlan => {
+            let abandoned = runner
+                .abandon_plan_in(directory, &holder)
+                .await
+                .map_err(display)?;
+            println!(
+                "{}",
+                if abandoned {
+                    "abandoned the open plan; applied ledger retained"
+                } else {
+                    "no open execution plan"
+                }
+            );
+            Ok(())
+        }
         ConnectedAction::Verify => {
             let report = runner
                 .verify_in(directory, Some(workspace.declared_schema()))
                 .await
                 .map_err(display)?;
+            // Rolled-back records of migrations no longer in history.
+            let retired = report
+                .retired()
+                .iter()
+                .map(migration_id_text)
+                .collect::<Vec<_>>();
             if report.is_clean() {
                 println!(
                     "migration state is coherent\n  applied frontier: {}",
@@ -1620,59 +2231,18 @@ async fn run_connected_async(
                         .collect::<Vec<_>>()
                         .join(", "),
                 );
+                if !retired.is_empty() {
+                    println!("  retired: {}", retired.join(", "));
+                }
                 Ok(())
             } else {
+                if !retired.is_empty() {
+                    eprintln!("retired: {}", retired.join(", "));
+                }
                 for finding in report.findings() {
                     eprintln!("drift: {finding:?}");
                 }
                 Err(format!("{} drift finding(s)", report.findings().len()))
-            }
-        }
-        ConnectedAction::Adopt { .. } => {
-            let bridge_display_path = adoption_files
-                .ok_or_else(|| "internal adoption preflight state was not retained".to_owned())?;
-            let prepared = prepared_adoption
-                .as_ref()
-                .ok_or_else(|| "internal adoption authority was not retained".to_owned())?;
-            let outcome = runner
-                .import_verified_legacy_frontier_in(
-                    &prepared.history,
-                    &prepared.reconstructed,
-                    directory,
-                    &holder,
-                )
-                .await;
-            match outcome {
-                Ok(
-                    type_bridge_schema_migration_typedb::MigrationDirectoryApplyOutcome::UpToDate,
-                ) => {
-                    println!("archive history is already adopted; the bridged ledger is current");
-                    Ok(())
-                }
-                Ok(
-                    type_bridge_schema_migration_typedb::MigrationDirectoryApplyOutcome::Executed(
-                        type_bridge_schema_migration::MigrationExecutionOutcome::Applied { .. },
-                    ),
-                ) => {
-                    println!(
-                        "adopted the archive history\n  genesis: {}\n  bridge: {}",
-                        migration_directory
-                            .display_path()
-                            .join(type_bridge_schema_compat::ADOPTED_GENESIS_FILE_NAME)
-                            .display(),
-                        bridge_display_path.display(),
-                    );
-                    Ok(())
-                }
-                Ok(
-                    type_bridge_schema_migration_typedb::MigrationDirectoryApplyOutcome::Executed(
-                        outcome,
-                    ),
-                ) => Err(sanitize_migration_execution_outcome(
-                    "adoption checkpoint did not complete",
-                    outcome,
-                )),
-                Err(error) => Err(display(error)),
             }
         }
         ConnectedAction::UpgradeProfile { .. } => {
@@ -1711,6 +2281,98 @@ async fn run_connected_async(
     }
 }
 
+/// Connect an environment's managed and journal databases, gated as a
+/// migration pair, without checking or creating either database.
+async fn connect_environment_pair(
+    workspace: &TypeBridgeWorkspace,
+    environment_name: &str,
+    environment: &WorkspaceEnvironment,
+) -> Result<
+    (
+        std::sync::Arc<type_bridge_orm::Database>,
+        std::sync::Arc<type_bridge_orm::Database>,
+        String,
+    ),
+    String,
+> {
+    // Resolve and snapshot the complete transport policy before reading either
+    // credential. Every later connect call clones this prepared handle, so no
+    // custom-root path is reopened after secret resolution.
+    let options = preflight_secure_connect_options(workspace, environment_name)?;
+    let username = resolve_credential(environment.username())?;
+    let password = resolve_credential(environment.password())?;
+    let journal_name =
+        type_bridge_schema_migration_typedb::derived_journal_database_name(environment.database());
+    // A TypeDB connection is server-scoped: binding a database name does not
+    // require that database to exist. Negotiate and gate both pair members
+    // before checking or creating either database, then retain both handles
+    // through migration.
+    let managed = std::sync::Arc::new(
+        type_bridge_orm::Database::connect_prepared_secure_with_options(
+            environment.uri(),
+            environment.database(),
+            &username,
+            &password,
+            options.clone(),
+        )
+        .await
+        .map_err(|error| {
+            sanitize_connected_error(
+                "cannot connect the managed database".to_owned(),
+                "typedb_database_connect_failed",
+                error,
+            )
+        })?,
+    );
+    let journal = std::sync::Arc::new(
+        type_bridge_orm::Database::connect_prepared_secure_with_options(
+            environment.uri(),
+            &journal_name,
+            &username,
+            &password,
+            options,
+        )
+        .await
+        .map_err(|error| {
+            sanitize_connected_error(
+                "cannot connect the journal database".to_owned(),
+                "typedb_database_connect_failed",
+                error,
+            )
+        })?,
+    );
+    type_bridge_schema_migration_typedb::require_supported_migration_execution_binding(
+        &managed,
+        &journal,
+        workspace.delta_context(),
+    )
+    .map_err(display)?;
+    Ok((managed, journal, journal_name))
+}
+
+/// The migration runner of one connected environment pair.
+fn environment_runner(
+    workspace: &TypeBridgeWorkspace,
+    directory: &type_bridge_workspace::MigrationDirectoryAuthority,
+    managed: std::sync::Arc<type_bridge_orm::Database>,
+    journal: std::sync::Arc<type_bridge_orm::Database>,
+) -> Result<type_bridge_schema_migration_typedb::TypeDbMigrationRunner, String> {
+    let genesis = workspace.migration_genesis_in(directory).map_err(display)?;
+    let lowering =
+        type_bridge_schema_migration::SchemaLoweringBinding::for_context(workspace.delta_context())
+            .map_err(display)?;
+    Ok(
+        type_bridge_schema_migration_typedb::TypeDbMigrationRunner::new(
+            managed,
+            journal,
+            genesis,
+            workspace.delta_context().clone(),
+            lowering,
+            workspace.config().migration_policy().clone(),
+        ),
+    )
+}
+
 fn migration_id_text(id: &type_bridge_contract::migration::MigrationId) -> String {
     format!("{}/{}", id.app_label().as_str(), id.name().as_str())
 }
@@ -1729,11 +2391,7 @@ fn require_profile_upgrade_target(
         .map_err(display)?;
     if &target != workspace_profile {
         let diagnostic = Diagnostic::new(
-            type_bridge_contract::diagnostic::DiagnosticCategory::InvalidContract,
-            type_bridge_contract::diagnostic::DiagnosticCode::new(
-                "migration_upgrade_profile_target_not_workspace_profile",
-            )
-            .expect("static diagnostic code"),
+            ErrorCode::MIGRATION_UPGRADE_PROFILE_TARGET_NOT_WORKSPACE_PROFILE,
             format!(
                 "--to {} is not the workspace semantic profile {}",
                 target.as_str(),
@@ -1763,12 +2421,48 @@ struct ProfileUpgradeBridge {
 /// lock, so the bridge can never continue a stale head. The bridge's
 /// identity follows `migration make`: the next ordinal prefix and `name`.
 /// A file created here is removed again when the published history does
-/// not replay-verify. An already bridged history publishes nothing, so a
-/// retry after a failed connection reuses the committed bridge.
+/// not replay-verify. An already bridged history reuses the committed bridge
+/// and repairs only its derived preview before retrying the connection.
+/// TypeBridge 3.0 replays histories on a retired profile but never authors
+/// their bridge: the release that still supports that TypeDB line does.
+fn retired_profile_upgrade_refusal(
+    from: type_bridge_schema_migration::MigrationProfile,
+) -> Diagnostic {
+    let diagnostic = Diagnostic::new(
+        ErrorCode::MIGRATION_UPGRADE_PROFILE_RETIRED_HISTORY,
+        format!(
+            "the migration history is on the retired profile {}; this release cannot bridge it",
+            from.semantic_profile_id().as_str()
+        ),
+    );
+    match from.retired_upgrade_hint() {
+        Some(hint) => diagnostic.with_detail("hint", hint),
+        None => diagnostic,
+    }
+}
+
 fn publish_profile_upgrade_bridge(
     workspace: &TypeBridgeWorkspace,
     migration_directory: &type_bridge_workspace::MigrationDirectoryAuthority,
     name: Option<&str>,
+) -> Result<ProfileUpgradeBridge, String> {
+    publish_profile_upgrade_bridge_from(
+        workspace,
+        migration_directory,
+        name,
+        type_bridge_schema_migration::MigrationProfile::is_retired,
+    )
+}
+
+/// [`publish_profile_upgrade_bridge`] with the profiles it refuses to bridge
+/// from. With one active profile no history reaches the authoring branch, so
+/// unit tests pass `|_| false` to let the retired 3.12.1 history stand in
+/// for an active older profile.
+fn publish_profile_upgrade_bridge_from(
+    workspace: &TypeBridgeWorkspace,
+    migration_directory: &type_bridge_workspace::MigrationDirectoryAuthority,
+    name: Option<&str>,
+    retired: fn(type_bridge_schema_migration::MigrationProfile) -> bool,
 ) -> Result<ProfileUpgradeBridge, String> {
     let directory = migration_directory.directory();
     let _lock = directory.try_acquire_authoring_lock().map_err(|error| {
@@ -1789,8 +2483,27 @@ fn publish_profile_upgrade_bridge(
         )
         .map_err(display_diagnostic)?
         {
-            type_bridge_schema_migration::MigrationProfileUpgrade::Bridged { bridge, .. } => {
+            type_bridge_schema_migration::MigrationProfileUpgrade::Bridged { graph, bridge } => {
+                let manifest = graph.manifest(&bridge).ok_or_else(|| {
+                    "profile bridge is absent from its verified history".to_owned()
+                })?;
+                let preview = type_bridge_schema_migration::render_migration_preview(
+                    manifest,
+                    workspace.delta_context(),
+                )
+                .map_err(display)?;
+                migration_directory
+                    .__internal_output_directory()?
+                    .write_atomic(
+                        format!("{}.typeql", bridge.name().as_str()).as_ref(),
+                        preview.as_bytes(),
+                    )?;
                 return Ok(ProfileUpgradeBridge { id: bridge });
+            }
+            type_bridge_schema_migration::MigrationProfileUpgrade::Pending { from, .. }
+                if retired(from) =>
+            {
+                return Err(display_diagnostic(retired_profile_upgrade_refusal(from)));
             }
             type_bridge_schema_migration::MigrationProfileUpgrade::Pending {
                 graph,
@@ -1824,7 +2537,25 @@ fn publish_profile_upgrade_bridge(
     .map_err(display)?;
     let bytes = type_bridge_schema_migration::encode_verified_manifest(&bridge).map_err(display)?;
     let file_name = format!("{}.tbmigration.json", id.name().as_str());
-    let created = publish_authority(directory, &file_name, &bytes)?;
+    let preview_name = format!("{}.typeql", id.name().as_str());
+    let preview =
+        type_bridge_schema_migration::render_migration_preview(&bridge, workspace.delta_context())
+            .map_err(display)?;
+    let preview_created = publish_authority(directory, &preview_name, preview.as_bytes())?;
+    let created = match publish_authority(directory, &file_name, &bytes) {
+        Ok(created) => created,
+        Err(error) => {
+            if preview_created {
+                directory
+                    .remove_file(preview_name.as_ref())
+                    .and_then(|()| directory.sync_all())
+                    .map_err(|cleanup| {
+                        format!("{error}; cannot remove newly published bridge preview: {cleanup}")
+                    })?;
+            }
+            return Err(error);
+        }
+    };
     if let Err(error) = workspace.discover_migrations_in(migration_directory) {
         let primary = display_workspace(error);
         if !created {
@@ -1833,6 +2564,13 @@ fn publish_profile_upgrade_bridge(
         return Err(
             match directory
                 .remove_file(file_name.as_ref())
+                .and_then(|()| {
+                    if preview_created {
+                        directory.remove_file(preview_name.as_ref())
+                    } else {
+                        Ok(())
+                    }
+                })
                 .and_then(|()| directory.sync_all())
             {
                 Ok(()) => primary,
@@ -1864,285 +2602,6 @@ fn default_profile_bridge_name(
     ))
 }
 
-struct PreparedArchiveAdoption {
-    history: type_bridge_migration::LegacyAdoptionHistory,
-    reconstructed: type_bridge_migration::VerifiedLegacyHead,
-    authority: type_bridge_schema_compat::AdoptedGenesisAuthority,
-    bridge: type_bridge_schema_migration::VerifiedSchemaMigrationManifest,
-    bridge_name: String,
-    bridge_bytes: Vec<u8>,
-}
-
-/// Validate and derive every filesystem authority from one retained archive
-/// history capture. This function performs no canonical-directory writes.
-fn prepare_archive_adoption(
-    workspace: &TypeBridgeWorkspace,
-    archive_directory: &std::path::Path,
-    name: &str,
-) -> Result<PreparedArchiveAdoption, String> {
-    // Validate the caller-controlled name before loading history or creating
-    // the configured canonical directory.
-    let migration_name =
-        type_bridge_contract::migration::MigrationName::new(name.to_owned()).map_err(display)?;
-    let bridge_name = format!("{}.tbmigration.json", migration_name.as_str());
-    let history =
-        type_bridge_migration::load_adoption_history(archive_directory).map_err(|error| {
-            format!("archive migration directory failed the checked adoption loader: {error}")
-        })?;
-    let reconstructed = type_bridge_migration::reconstruct_legacy_head(&history)
-        .map_err(|error| format!("archive head reconstruction failed: {error}"))?;
-    let authority = type_bridge_schema_compat::parse_adopted_genesis_authority(
-        type_bridge_contract::schema::DocumentId::new("legacy-head-snapshot.typeql")
-            .map_err(display)?,
-        reconstructed.schema_typeql(),
-    )
-    .map_err(display)?;
-    let frontier = type_bridge_schema_migration_typedb::extract_legacy_frontier(history.graph())
-        .map_err(display)?;
-    let applied_set =
-        type_bridge_schema_migration_typedb::extract_legacy_applied_set_digest(history.graph())
-            .map_err(display)?;
-    let id = type_bridge_contract::migration::MigrationId::from_components(
-        type_bridge_contract::migration::MigrationAppLabel::new(
-            workspace.config().app_label().as_str().to_owned(),
-        )
-        .map_err(display)?,
-        migration_name,
-    );
-    let bridge = type_bridge_schema_migration::build_legacy_frontier_bridge(
-        id,
-        frontier,
-        applied_set,
-        authority.declared(),
-        workspace.delta_context(),
-    )
-    .map_err(display)?;
-    let bridge_bytes =
-        type_bridge_schema_migration::encode_verified_manifest(&bridge).map_err(display)?;
-    history
-        .require_unchanged_head(&reconstructed)
-        .map_err(|error| {
-            format!("archive migration directory changed during adoption preparation: {error}")
-        })?;
-    Ok(PreparedArchiveAdoption {
-        history,
-        reconstructed,
-        authority,
-        bridge,
-        bridge_name,
-        bridge_bytes,
-    })
-}
-
-/// Compare the live managed schema with the prepared immutable head without
-/// using live state as publication authority.
-async fn verify_prepared_adoption_live(
-    managed: &type_bridge_orm::Database,
-    prepared: &PreparedArchiveAdoption,
-) -> Result<(), String> {
-    let export = managed
-        .schema_text()
-        .await
-        .map_err(sanitize_schema_export_error)?;
-    prepared
-        .history
-        .require_unchanged_head(&prepared.reconstructed)
-        .map_err(|error| format!("archive adoption history changed during live export: {error}"))?;
-    let expected_internal = type_bridge_schema_compat::released_typeql_to_declared_projection(
-        type_bridge_contract::schema::DocumentId::new("managed-fence-schema.typeql")
-            .map_err(display)?,
-        type_bridge_schema_migration_typedb::MANAGED_FENCE_SCHEMA_TYPEQL,
-    )
-    .map_err(display)?;
-    let live = type_bridge_schema_compat::parse_adopted_genesis_authority_with_internal(
-        type_bridge_contract::schema::DocumentId::new("legacy-live-head.typeql")
-            .map_err(display)?,
-        &export,
-        Some(&expected_internal),
-    )
-    .map_err(display)?;
-    if live.legacy_identity() != prepared.authority.legacy_identity()
-        || live.declared().declared_identity_fingerprint()
-            != prepared
-                .authority
-                .declared()
-                .declared_identity_fingerprint()
-        || live.released_extension_identity() != prepared.authority.released_extension_identity()
-    {
-        return Err(
-            "live managed schema differs from the independently verified archive-head snapshot"
-                .to_owned(),
-        );
-    }
-    Ok(())
-}
-
-/// Publish the bridge/genesis pair under the shared authoring lock.
-///
-/// The prospective complete graph is replay-verified before publication. The
-/// bridge is made visible first, so ordinary readers fail closed during the
-/// short incomplete interval. Exact pre-existing orphan pieces are retained
-/// and completed; only files created by this attempt are rolled back.
-fn publish_prepared_adoption(
-    workspace: &TypeBridgeWorkspace,
-    migration_directory: &type_bridge_workspace::MigrationDirectoryAuthority,
-    prepared: &PreparedArchiveAdoption,
-) -> Result<PathBuf, String> {
-    publish_prepared_adoption_with_after_bridge(workspace, migration_directory, prepared, || {})
-}
-
-fn publish_prepared_adoption_with_after_bridge<F>(
-    workspace: &TypeBridgeWorkspace,
-    migration_directory: &type_bridge_workspace::MigrationDirectoryAuthority,
-    prepared: &PreparedArchiveAdoption,
-    after_bridge: F,
-) -> Result<PathBuf, String>
-where
-    F: FnOnce(),
-{
-    let directory = migration_directory.directory();
-    let _lock = directory.try_acquire_authoring_lock().map_err(|error| {
-        if error.kind() == std::io::ErrorKind::WouldBlock {
-            "migration adoption conflicts with another canonical history publisher".to_owned()
-        } else {
-            format!("cannot lock canonical migration publication: {error}")
-        }
-    })?;
-    let genesis_name = type_bridge_schema_compat::ADOPTED_GENESIS_FILE_NAME;
-    let genesis_bytes = prepared.reconstructed.schema_typeql().as_bytes();
-    let mut bridge_created = false;
-    let mut genesis_created = false;
-    let mut after_bridge = Some(after_bridge);
-
-    let publication = (|| -> Result<(), String> {
-        if let Some(existing) = read_existing_authority(directory, genesis_name)?
-            && existing != genesis_bytes
-        {
-            return Err(format!(
-                "{genesis_name} already exists but differs from the verified archive-head snapshot"
-            ));
-        }
-        let bridge_already_published =
-            if let Some(existing) = read_existing_authority(directory, &prepared.bridge_name)? {
-                if existing != prepared.bridge_bytes {
-                    return Err(format!(
-                        "{} already exists with different authority bytes",
-                        prepared.bridge_name
-                    ));
-                }
-                true
-            } else {
-                false
-            };
-
-        let (current, evidence) =
-            type_bridge_schema_migration::discover_verified_migration_chain_with_evidence_in(
-                directory,
-                prepared.authority.declared(),
-                workspace.delta_context(),
-            )
-            .map_err(display)?;
-        let prospective = if current.manifest(prepared.bridge.id()).is_some() {
-            current
-        } else {
-            let manifests = current
-                .manifests()
-                .map(|(_, manifest)| manifest.clone())
-                .chain(std::iter::once(prepared.bridge.clone()))
-                .collect::<Vec<_>>();
-            type_bridge_schema_migration::MigrationHistoryGraph::from_verified(manifests)
-                .map_err(display)?
-        };
-        type_bridge_schema_migration::require_adoption_authority_pair(&prospective, true)
-            .map_err(display)?;
-        evidence.require_unchanged(directory).map_err(display)?;
-        prepared
-            .history
-            .require_unchanged_head(&prepared.reconstructed)
-            .map_err(|error| {
-                format!("archive adoption history changed before pair publication: {error}")
-            })?;
-
-        if !bridge_already_published {
-            bridge_created =
-                publish_authority(directory, &prepared.bridge_name, &prepared.bridge_bytes)?;
-        }
-        if let Some(after_bridge) = after_bridge.take() {
-            after_bridge();
-        }
-        prepared
-            .history
-            .require_unchanged_head(&prepared.reconstructed)
-            .map_err(|error| {
-                format!("archive adoption history changed before genesis publication: {error}")
-            })?;
-        genesis_created = publish_authority(directory, genesis_name, genesis_bytes)?;
-        prepared
-            .history
-            .require_unchanged_head(&prepared.reconstructed)
-            .map_err(|error| {
-                format!("archive adoption history changed after pair publication: {error}")
-            })?;
-        workspace
-            .discover_migrations_in(migration_directory)
-            .map_err(display)?;
-        Ok(())
-    })();
-
-    if let Err(error) = publication {
-        return Err(rollback_adoption_publication(
-            directory,
-            &prepared.bridge_name,
-            bridge_created,
-            genesis_created,
-            error,
-        ));
-    }
-    Ok(migration_directory
-        .display_path()
-        .join(&prepared.bridge_name))
-}
-
-fn rollback_adoption_publication(
-    directory: &type_bridge_schema_migration::MigrationDirectory,
-    bridge_name: &str,
-    bridge_created: bool,
-    genesis_created: bool,
-    primary: String,
-) -> String {
-    let mut cleanup_errors = Vec::new();
-    if genesis_created
-        && let Err(error) =
-            directory.remove_file(type_bridge_schema_compat::ADOPTED_GENESIS_FILE_NAME.as_ref())
-    {
-        cleanup_errors.push(format!("cannot remove newly published genesis: {error}"));
-    }
-    if bridge_created && let Err(error) = directory.remove_file(bridge_name.as_ref()) {
-        cleanup_errors.push(format!("cannot remove newly published bridge: {error}"));
-    }
-    if (bridge_created || genesis_created)
-        && let Err(error) = directory.sync_all()
-    {
-        cleanup_errors.push(format!("cannot flush adoption rollback: {error}"));
-    }
-    if cleanup_errors.is_empty() {
-        primary
-    } else {
-        format!(
-            "{primary}; adoption publication rollback failed: {}",
-            cleanup_errors.join("; ")
-        )
-    }
-}
-
-/// Publish immutable authority from a unique, flushed same-directory temp.
-///
-/// Hard-link publication is atomic and no-replace. An existing final name is
-/// accepted only when its bounded bytes are identical, allowing a retry to
-/// recover after publication succeeded but the caller did not observe it. In
-/// particular, a directory-sync error may be reported after the final link is
-/// already durable; that exact orphan is intentionally left for the same
-/// adoption command to recognize and complete on retry.
 fn publish_authority(
     directory: &type_bridge_schema_migration::MigrationDirectory,
     name: &str,
@@ -2241,19 +2700,47 @@ fn unique_authority_temporary_name(name: &str, attempt: u64) -> String {
 fn resolve_credential(
     reference: &type_bridge_workspace::SecretReference,
 ) -> Result<String, String> {
-    std::env::var(reference.environment_variable()).map_err(|_| {
+    resolve_credential_with(reference, |name| std::env::var(name).ok())
+}
+
+fn resolve_credential_with(
+    reference: &type_bridge_workspace::SecretReference,
+    read: impl FnOnce(&str) -> Option<String>,
+) -> Result<String, String> {
+    let value = read(reference.environment_variable()).ok_or_else(|| {
         format!(
             "credential environment variable {:?} is not set",
             reference.environment_variable()
         )
-    })
+    })?;
+    if value.is_empty() {
+        return Err(format!(
+            "credential environment variable {:?} is empty",
+            reference.environment_variable()
+        ));
+    }
+    Ok(value)
 }
 
 #[cfg(test)]
 mod credential_error_redaction_tests {
     use super::*;
-    use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+    use type_bridge_contract::diagnostic::Diagnostic;
+    use type_bridge_contract::error_code::ErrorCode;
+
     use type_bridge_typedb_runtime::RuntimeError;
+
+    #[test]
+    fn environment_credentials_refuse_missing_and_empty_values() {
+        let reference =
+            type_bridge_workspace::SecretReference::environment("TEST_CREDENTIAL").unwrap();
+        assert!(resolve_credential_with(&reference, |_| None).is_err());
+        assert!(resolve_credential_with(&reference, |_| Some(String::new())).is_err());
+        assert_eq!(
+            resolve_credential_with(&reference, |_| Some("secret".into())).unwrap(),
+            "secret"
+        );
+    }
 
     const PROVIDER_TEXT: &str =
         "TB_ADDRESS_SECRET TB_USERNAME_SECRET TB_PASSWORD_SECRET TB_PROVIDER_SECRET";
@@ -2328,13 +2815,13 @@ mod credential_error_redaction_tests {
         let sanitized = sanitize_connected_error(
             "cannot connect the managed database".to_owned(),
             "typedb_database_connect_failed",
-            type_bridge_orm::SecureConnectError::DriverTlsConfiguration { band: 9 },
+            type_bridge_orm::SecureConnectError::DriverTlsConfiguration { band: 10 },
         );
         assert!(
             sanitized.contains("tls_driver_lowering_failed"),
             "{sanitized}"
         );
-        assert!(sanitized.contains("driver band 9"), "{sanitized}");
+        assert!(sanitized.contains("driver band 10"), "{sanitized}");
         assert!(
             !sanitized.contains("typedb_database_connect_failed"),
             "{sanitized}"
@@ -2342,25 +2829,9 @@ mod credential_error_redaction_tests {
     }
 
     #[test]
-    fn schema_export_drops_hostile_orm_text_and_source() {
-        let sanitized = sanitize_schema_export_error(type_bridge_orm::OrmError::Connection(
-            PROVIDER_TEXT.into(),
-        ));
-        let rendered = format!("{sanitized}\n{sanitized:?}");
-        for secret in SECRETS {
-            assert!(!rendered.contains(secret), "{secret}: {rendered}");
-        }
-        assert!(
-            rendered.contains("typedb_schema_export_failed"),
-            "{rendered}"
-        );
-    }
-
-    #[test]
     fn migration_runner_display_omits_provider_details() {
         let diagnostic = Diagnostic::new(
-            DiagnosticCategory::InvalidContract,
-            DiagnosticCode::new("migration_provider_test_failed").expect("static code"),
+            ErrorCode::MIGRATION_PROVIDER_TEST_FAILED,
             "migration provider operation failed",
         )
         .with_detail("provider", PROVIDER_TEXT);
@@ -2385,8 +2856,7 @@ mod credential_error_redaction_tests {
 
         let diagnostic = || {
             Diagnostic::new(
-                DiagnosticCategory::InvalidContract,
-                DiagnosticCode::new("migration_provider_test_failed").expect("static code"),
+                ErrorCode::MIGRATION_PROVIDER_TEST_FAILED,
                 "migration provider operation failed",
             )
             .with_detail("provider", PROVIDER_TEXT)
@@ -2549,6 +3019,23 @@ fn bind_approvals(
         .collect()
 }
 
+fn parse_migration_id(
+    compound: &str,
+    kind: &str,
+) -> Result<type_bridge_contract::migration::MigrationId, String> {
+    let (app_label, name) = compound
+        .split_once('/')
+        .ok_or_else(|| format!("{kind} {compound:?} must be app-label/name"))?;
+    Ok(
+        type_bridge_contract::migration::MigrationId::from_components(
+            type_bridge_contract::migration::MigrationAppLabel::new(app_label.to_owned())
+                .map_err(display)?,
+            type_bridge_contract::migration::MigrationName::new(name.to_owned())
+                .map_err(display)?,
+        ),
+    )
+}
+
 fn parse_migration_ids(
     graph: &type_bridge_schema_migration::MigrationHistoryGraph,
     values: &[String],
@@ -2556,15 +3043,7 @@ fn parse_migration_ids(
 ) -> Result<BTreeSet<type_bridge_contract::migration::MigrationId>, String> {
     let mut ids = BTreeSet::new();
     for compound in values {
-        let (app_label, name) = compound
-            .split_once('/')
-            .ok_or_else(|| format!("{kind} {compound:?} must be app-label/name"))?;
-        let id = type_bridge_contract::migration::MigrationId::from_components(
-            type_bridge_contract::migration::MigrationAppLabel::new(app_label.to_owned())
-                .map_err(display)?,
-            type_bridge_contract::migration::MigrationName::new(name.to_owned())
-                .map_err(display)?,
-        );
+        let id = parse_migration_id(compound, kind)?;
         if graph.manifest(&id).is_none() {
             return Err(format!(
                 "{kind} target {compound:?} is not in the committed history"
@@ -2642,7 +3121,7 @@ mod transport_option_tests {
             &manifest,
             "format: typebridge.workspace/v1\n\
              schema:\n  root: schema/schema.yaml\n  ownership: exclusive\n  managed-scope: tls-test\n\
-             compatibility:\n  semantic-profile: typedb-3.12.1/v1\n\
+             compatibility:\n  semantic-profile: typedb-3.13.6/v1\n\
              migrations:\n  directory: migrations/v2\n  app-label: tlstest\n\
              environments:\n  dev:\n    database: tls_test\n    uri: never-contact.invalid:1729\n    \
              tls: 'true'\n    tls-root-ca: certs/root.pem\n    credential:\n      username: \
@@ -2760,6 +3239,22 @@ mod rollback_cli_contract_tests {
     use super::*;
 
     #[test]
+    fn abandon_plan_grammar_requires_an_exact_environment() {
+        assert!(Cli::try_parse_from(["type-bridge", "migration", "abandon-plan"]).is_err());
+        let cli = Cli::try_parse_from([
+            "type-bridge",
+            "migration",
+            "abandon-plan",
+            "--environment",
+            "dev",
+        ])
+        .unwrap();
+        assert!(matches!(cli.command, Command::Migration {
+            command: MigrationCommand::AbandonPlan { environment }
+        } if environment == "dev"));
+    }
+
+    #[test]
     fn rollback_grammar_requires_environment_and_explicit_removal() {
         assert!(Cli::try_parse_from(["type-bridge", "migration", "rollback"]).is_err());
         assert!(
@@ -2805,7 +3300,7 @@ mod rollback_cli_contract_tests {
         assert_eq!(removals.len(), 2);
         assert_eq!(approvals, ["example/0002_contract"]);
         assert!(!execute, "preview is the non-mutating default");
-        assert_eq!(output, RollbackOutput::Json);
+        assert_eq!(output, ReportOutput::Json);
     }
 
     #[test]
@@ -2864,7 +3359,7 @@ mod migration_command_tests {
     #[test]
     fn migration_make_creates_its_missing_authoring_directory() {
         let directory = tempfile::tempdir().expect("workspace directory");
-        let manifest = write_workspace_manifest(directory.path(), "typedb-3.11.5/v1");
+        let manifest = write_workspace_manifest(directory.path(), "typedb-3.13.6/v1");
         let migration_directory = directory.path().join("migrations/v2");
         assert!(!migration_directory.exists());
 
@@ -2874,6 +3369,7 @@ mod migration_command_tests {
                 command: MigrationCommand::Make {
                     name: "initial".to_owned(),
                     backfill_intent: None,
+                    data_step: Vec::new(),
                 },
             },
         })
@@ -2890,7 +3386,7 @@ mod migration_command_tests {
     #[test]
     fn migration_make_accepts_a_confined_backfill_intent() {
         let directory = tempfile::tempdir().expect("workspace directory");
-        let manifest = write_workspace_manifest(directory.path(), "typedb-3.11.5/v1");
+        let manifest = write_workspace_manifest(directory.path(), "typedb-3.13.6/v1");
         fs::write(
             directory.path().join("schema/fragments/model.yaml"),
             "format: typebridge.schema/v2\nattributes:\n  display-name: { value: string }\n  legacy-name: { value: string }\n  person-id: { value: string }\nentities:\n  person:\n    owns:\n      display-name: {}\n      legacy-name: {}\n      person-id: { key: true }\n",
@@ -2902,13 +3398,14 @@ mod migration_command_tests {
                 command: MigrationCommand::Make {
                     name: "initial".to_owned(),
                     backfill_intent: None,
+                    data_step: Vec::new(),
                 },
             },
         };
         run(&initial).expect("initial migration");
         fs::write(
             directory.path().join("migrations/v2/copy-name.backfill.yaml"),
-            "format: typebridge.migration-backfill-intent/v1\ncopy-attribute:\n  owner-kind: entity\n  owner: person\n  source: legacy-name\n  destination: display-name\n  partition-key: person-id\n  batch-rows: 128\n  reverse: remove-equal-copied-destination\n",
+            "format: typebridge.migration-backfill-intent/v2\ncopy-attribute:\n  mode: isa\n  owner-kind: entity\n  owner: person\n  source: legacy-name\n  destination: display-name\n  partition-key: person-id\n  batch-rows: 128\n  reverse: remove-equal-copied-destination\n",
         )
         .expect("backfill intent writes");
 
@@ -2918,6 +3415,7 @@ mod migration_command_tests {
                 command: MigrationCommand::Make {
                     name: "copy-name".to_owned(),
                     backfill_intent: Some(PathBuf::from("copy-name.backfill.yaml")),
+                    data_step: Vec::new(),
                 },
             },
         })
@@ -2931,96 +3429,808 @@ mod migration_command_tests {
         );
     }
 
-    fn connected_actions(directory: &Path) -> [ConnectedAction; 3] {
+    #[test]
+    fn rollback_preview_runs_while_the_history_has_two_heads() {
+        let directory = tempfile::tempdir().expect("workspace directory");
+        let manifest = write_workspace_manifest(directory.path(), "typedb-3.13.6/v1");
+        let migrations = directory.path().join("migrations/v2");
+        let held = directory.path().join("held");
+        fs::create_dir(&held).expect("held directory");
+        let make = |entities: &str, name: &str| {
+            fs::write(
+                directory.path().join("schema/fragments/model.yaml"),
+                format!("format: typebridge.schema/v2\nentities: {{{entities}}}\n"),
+            )
+            .expect("schema writes");
+            run(&Cli {
+                manifest: manifest.clone(),
+                command: Command::Migration {
+                    command: MigrationCommand::Make {
+                        name: name.to_owned(),
+                        backfill_intent: None,
+                        data_step: Vec::new(),
+                    },
+                },
+            })
+            .expect("migration make");
+        };
+        let move_company = |from: &Path, to: &Path| {
+            for file in ["0002_company.tbmigration.json", "0002_company.typeql"] {
+                fs::rename(from.join(file), to.join(file)).expect("move branch file");
+            }
+        };
+        // Two branches authored from one head, as two developers would.
+        make("person: {}", "initial");
+        make("person: {}, company: {}", "company");
+        move_company(&migrations, &held);
+        make("person: {}, team: {}", "team");
+        move_company(&held, &migrations);
+
+        let workspace = load_workspace(&manifest).expect("workspace loads");
+        for head in ["commandtest/0002_team", "commandtest/0002_company"] {
+            run_migration_rollback(
+                &workspace,
+                "dev",
+                &[head.to_owned()],
+                &[],
+                false,
+                ReportOutput::Text,
+            )
+            .expect("the preview assumes the database is at the removed head");
+        }
+    }
+
+    #[test]
+    fn merge_joins_two_branches_that_make_apply_and_verify_refuse_with_a_hint() {
+        let directory = tempfile::tempdir().expect("workspace directory");
+        let manifest = write_workspace_manifest(directory.path(), "typedb-3.13.6/v1");
+        let migrations = directory.path().join("migrations/v2");
+        let held = directory.path().join("held");
+        fs::create_dir(&held).expect("held directory");
+        let schema = |entities: &str| {
+            fs::write(
+                directory.path().join("schema/fragments/model.yaml"),
+                format!("format: typebridge.schema/v2\nentities: {{{entities}}}\n"),
+            )
+            .expect("schema writes");
+        };
+        let migration = |command| {
+            run(&Cli {
+                manifest: manifest.clone(),
+                command: Command::Migration { command },
+            })
+        };
+        let make = |name: &str| MigrationCommand::Make {
+            name: name.to_owned(),
+            backfill_intent: None,
+            data_step: Vec::new(),
+        };
+        let merge = |heads: &[&str]| MigrationCommand::Merge {
+            name: "sync".to_owned(),
+            heads: heads.iter().map(|head| (*head).to_owned()).collect(),
+            accepted_drops: Vec::new(),
+            output: ReportOutput::Text,
+        };
+        let move_company = |from: &Path, to: &Path| {
+            for file in ["0002_company.tbmigration.json", "0002_company.typeql"] {
+                fs::rename(from.join(file), to.join(file)).expect("move branch file");
+            }
+        };
+        schema("person: {}");
+        migration(make("initial")).expect("initial");
+        schema("person: {}, company: {}");
+        migration(make("company")).expect("company");
+        move_company(&migrations, &held);
+        schema("person: {}, team: {}");
+        migration(make("team")).expect("team");
+        move_company(&held, &migrations);
+
+        // Every default-head command refuses offline, naming merge and rebase.
+        for command in [
+            make("next"),
+            MigrationCommand::Plan,
+            MigrationCommand::Apply {
+                environment: "dev".to_owned(),
+                approvals: Vec::new(),
+            },
+            MigrationCommand::Verify {
+                environment: "dev".to_owned(),
+            },
+        ] {
+            let error = migration(command).expect_err("two heads have no default head");
+            assert!(
+                error.contains("migration_history_ambiguous_default_head")
+                    && error.contains(
+                        "hint: join the heads with `type-bridge migration merge --name <name>`"
+                    )
+                    && error.contains("`type-bridge migration rebase --onto <head>`"),
+                "{error}"
+            );
+        }
+
+        let error = migration(merge(&["commandtest/0002_team"])).expect_err("one head named");
+        assert!(error.contains("give `--head` twice"), "{error}");
+        // A workspace that kept only one side drops the other side's change.
+        let error = migration(merge(&[])).expect_err("team is dropped");
+        assert!(error.contains("migration_merge_dropped_change"), "{error}");
+        assert!(!migrations.join("0003_sync.tbmigration.json").exists());
+
+        schema("person: {}, company: {}, team: {}");
+        migration(merge(&[
+            "commandtest/0002_team",
+            "commandtest/0002_company",
+        ]))
+        .expect("the merged workspace keeps both sides");
+        for file in [
+            "0003_sync-arm-1.tbmigration.json",
+            "0003_sync-arm-1.typeql",
+            "0003_sync-arm-2.tbmigration.json",
+            "0003_sync-arm-2.typeql",
+            "0003_sync.tbmigration.json",
+        ] {
+            assert!(migrations.join(file).is_file(), "{file}");
+        }
+        let preview =
+            fs::read_to_string(migrations.join("0003_sync.typeql")).expect("join preview");
+        assert!(
+            preview.starts_with("-- join commandtest/0003_sync: "),
+            "{preview}"
+        );
+
+        // The joined history plans, keeps its previews current and is up to date.
+        migration(MigrationCommand::Plan).expect("plan");
+        migration(MigrationCommand::RegeneratePreviews { check: true }).expect("previews");
+        migration(make("noop")).expect("the join reaches the workspace schema");
+        assert!(!migrations.join("0004_noop.tbmigration.json").exists());
+        let workspace = load_workspace(&manifest).expect("workspace loads");
+        let plan = workspace.migration_plan(&BTreeSet::new()).expect("plan");
+        let join = plan.last().expect("the join is planned last");
+        assert_eq!(join.id().name().as_str(), "0003_sync");
+        assert_eq!(
+            join.join_parents()
+                .iter()
+                .map(|parent| parent.id().name().as_str())
+                .collect::<Vec<_>>(),
+            ["0003_sync-arm-1", "0003_sync-arm-2"]
+        );
+    }
+
+    #[test]
+    fn merge_accepts_an_undecided_change_named_with_accept_drop() {
+        let directory = tempfile::tempdir().expect("workspace directory");
+        let manifest = write_workspace_manifest(directory.path(), "typedb-3.13.6/v1");
+        let migrations = directory.path().join("migrations/v2");
+        let held = directory.path().join("held");
+        fs::create_dir(&held).expect("held directory");
+        // Narrow moves both age ranges (valid only together) and bounds
+        // `level` at 150; bounded bounds person's `level` at 200, which the
+        // attribute bound collides with. The workspace keeps bounded.
+        let schema = |age: [u32; 4], level: &str, owns_level: &str| {
+            fs::write(
+                directory.path().join("schema/fragments/model.yaml"),
+                format!(
+                    "format: typebridge.schema/v2\nattributes:\n  age: {{ value: {{ type: integer, \
+                     range: {{ min: {}, max: {} }} }} }}\n  level: {{ value: {{ type: integer{level} }} }}\n\
+                     entities:\n  person:\n    owns:\n      \
+                     age: {{ range: {{ min: {}, max: {} }} }}\n      level: {{{owns_level}}}\n",
+                    age[0], age[1], age[2], age[3]
+                ),
+            )
+            .expect("schema writes");
+        };
+        let migration = |command| {
+            run(&Cli {
+                manifest: manifest.clone(),
+                command: Command::Migration { command },
+            })
+        };
+        let make = |name: &str| MigrationCommand::Make {
+            name: name.to_owned(),
+            backfill_intent: None,
+            data_step: Vec::new(),
+        };
+        let merge = |accepted_drops: &BTreeSet<String>| MigrationCommand::Merge {
+            name: "sync".to_owned(),
+            heads: Vec::new(),
+            accepted_drops: accepted_drops.iter().cloned().collect(),
+            output: ReportOutput::Text,
+        };
+        let move_narrow = |from: &Path, to: &Path| {
+            for file in ["0002_narrow.tbmigration.json", "0002_narrow.typeql"] {
+                fs::rename(from.join(file), to.join(file)).expect("move branch file");
+            }
+        };
+        schema([0, 10, 0, 5], "", "");
+        migration(make("initial")).expect("initial");
+        schema([100, 200, 150, 160], ", range: { min: 0, max: 150 }", "");
+        migration(make("narrow")).expect("narrow");
+        move_narrow(&migrations, &held);
+        schema([0, 10, 0, 5], "", " range: { min: 0, max: 200 } ");
+        migration(make("bounded")).expect("bounded");
+        move_narrow(&held, &migrations);
+
+        let error = migration(merge(&BTreeSet::new())).expect_err("both ranges are dropped");
+        assert!(
+            error.contains("drops 2 change(s)")
+                && error.contains("1 the merge could not decide")
+                && error.contains("`--accept-drop <key>`"),
+            "{error}"
+        );
+        let workspace = load_workspace(&manifest).expect("workspace loads");
+        let directory_authority = workspace.open_migration_directory().expect("directory");
+        let type_bridge_workspace::MigrationMergeOutcome::Refused { report } = workspace
+            .migration_merge_in(&directory_authority, "sync", None, &BTreeSet::new())
+            .expect("the merge classifies")
+        else {
+            panic!("the workspace drops changes it could keep");
+        };
+        let keys = |undecided_only: bool| {
+            report
+                .entries()
+                .iter()
+                .filter(|entry| match entry.outcome() {
+                    type_bridge_schema_migration::SchemaMergeOutcome::Undecided { .. } => true,
+                    type_bridge_schema_migration::SchemaMergeOutcome::Dropped(_) => !undecided_only,
+                    _ => false,
+                })
+                .map(|entry| entry.key().to_string())
+                .collect::<BTreeSet<_>>()
+        };
+        assert_eq!(keys(true).len(), 1);
+        drop(directory_authority);
+
+        let error = migration(merge(&keys(true))).expect_err("the ranges still block");
+        assert!(error.contains("drops 2 change(s)"), "{error}");
+        migration(merge(&keys(false))).expect("every blocking change is accepted");
+        // The join preview holds no report, so it never re-runs the merge.
+        let preview =
+            fs::read_to_string(migrations.join("0003_sync.typeql")).expect("join preview");
+        assert!(!preview.contains("accepted"), "{preview}");
+        migration(MigrationCommand::RegeneratePreviews { check: true }).expect("previews");
+        migration(make("noop")).expect("the join reaches the workspace schema");
+        assert!(!migrations.join("0004_noop.tbmigration.json").exists());
+    }
+
+    #[test]
+    fn a_diagnostic_prints_its_leftover_files_then_its_hint() {
+        let diagnostic = Diagnostic::new(
+            ErrorCode::WORKSPACE_MIGRATION_REBASE_REMOVE_FAILED,
+            "rebased branch file could not be removed",
+        )
+        .with_detail(
+            "leftover",
+            vec![
+                "m/0003_unit.typeql".to_owned(),
+                "m/0002_team.typeql".to_owned(),
+            ],
+        )
+        .with_detail("hint", "delete them");
+        assert!(display_diagnostic(diagnostic).ends_with(
+            "\n  leftover: m/0003_unit.typeql\n  leftover: m/0002_team.typeql\n  hint: delete them"
+        ));
+    }
+
+    #[test]
+    fn rebase_moves_a_branch_and_unbundle_recovers_a_history() {
+        let directory = tempfile::tempdir().expect("workspace directory");
+        let manifest = write_workspace_manifest(directory.path(), "typedb-3.13.6/v1");
+        let migrations = directory.path().join("migrations/v2");
+        let held = directory.path().join("held");
+        fs::create_dir(&held).expect("held directory");
+        let schema = |entities: &str| {
+            fs::write(
+                directory.path().join("schema/fragments/model.yaml"),
+                format!("format: typebridge.schema/v2\nentities: {{{entities}}}\n"),
+            )
+            .expect("schema writes");
+        };
+        let migration = |command| {
+            run(&Cli {
+                manifest: manifest.clone(),
+                command: Command::Migration { command },
+            })
+        };
+        let make = |name: &str| MigrationCommand::Make {
+            name: name.to_owned(),
+            backfill_intent: None,
+            data_step: Vec::new(),
+        };
+        let move_company = |from: &Path, to: &Path| {
+            for file in ["0002_company.tbmigration.json", "0002_company.typeql"] {
+                fs::rename(from.join(file), to.join(file)).expect("move branch file");
+            }
+        };
+        schema("person: {}");
+        migration(make("initial")).expect("initial");
+        schema("person: {}, company: {}");
+        migration(make("company")).expect("company");
+        move_company(&migrations, &held);
+        schema("person: {}, team: {}");
+        migration(make("team")).expect("team");
+        schema("person: {}, team: {}, unit: {}");
+        migration(make("unit")).expect("unit");
+        move_company(&held, &migrations);
+
+        // A wrong head is refused offline, before any environment is read.
+        let error = migration(MigrationCommand::Rebase {
+            onto: "commandtest/0009_absent".to_owned(),
+            branch: None,
+            environments: vec!["dev".to_owned()],
+            accepted_drops: Vec::new(),
+            output: ReportOutput::Text,
+        })
+        .expect_err("unknown onto");
+        assert!(
+            error.contains("migration_rebase_unknown_migration"),
+            "{error}"
+        );
+
+        schema("person: {}, company: {}, team: {}, unit: {}");
+        let workspace = load_workspace(&manifest).expect("workspace loads");
+        let authority = workspace.open_migration_directory().expect("history");
+        let onto = parse_migration_id("commandtest/0002_company", "onto").unwrap();
+        let none = BTreeSet::new();
+        let type_bridge_workspace::MigrationRebaseOutcome::Rebased(rebase) = workspace
+            .migration_rebase_in(&authority, &onto, None, &[("dev", &none)], &BTreeSet::new())
+            .expect("rebase")
+        else {
+            panic!("the workspace keeps both sides");
+        };
+        assert!(rebase.reaches_workspace());
+        for (gone, written) in [("0002_team", "0004_team"), ("0003_unit", "0005_unit")] {
+            assert!(!migrations.join(format!("{gone}.tbmigration.json")).exists());
+            assert!(!migrations.join(format!("{gone}.typeql")).exists());
+            assert!(
+                migrations
+                    .join(format!("{written}.tbmigration.json"))
+                    .is_file()
+            );
+            assert!(migrations.join(format!("{written}.typeql")).is_file());
+        }
+        migration(MigrationCommand::Plan).expect("one head again");
+        migration(MigrationCommand::RegeneratePreviews { check: true }).expect("previews");
+
+        // The bundle a generated package embeds recovers the same history.
+        let bundle = directory.path().join("migration-history.json");
+        fs::write(&bundle, workspace.migration_history_bundle_bytes().unwrap()).unwrap();
+        let recovered = tempfile::tempdir().expect("recovered workspace");
+        let recovered_manifest = write_workspace_manifest(recovered.path(), "typedb-3.13.6/v1");
+        fs::copy(
+            directory.path().join("schema/fragments/model.yaml"),
+            recovered.path().join("schema/fragments/model.yaml"),
+        )
+        .unwrap();
+        let unbundle = || {
+            run(&Cli {
+                manifest: recovered_manifest.clone(),
+                command: Command::Migration {
+                    command: MigrationCommand::Unbundle {
+                        bundle: bundle.clone(),
+                    },
+                },
+            })
+        };
+        unbundle().expect("unbundle into a missing directory");
+        for name in ["0001_initial", "0002_company", "0004_team", "0005_unit"] {
+            let original = fs::read(migrations.join(format!("{name}.tbmigration.json"))).unwrap();
+            let copy = fs::read(
+                recovered
+                    .path()
+                    .join(format!("migrations/v2/{name}.tbmigration.json")),
+            )
+            .unwrap();
+            assert_eq!(original, copy, "{name}");
+        }
+        let recovered_workspace = load_workspace(&recovered_manifest).unwrap();
+        assert_eq!(
+            recovered_workspace
+                .migration_plan(&BTreeSet::new())
+                .unwrap()
+                .len(),
+            4
+        );
+        let error = unbundle().expect_err("the directory is no longer empty");
+        assert!(
+            error.contains("workspace_migration_unbundle_directory_not_empty"),
+            "{error}"
+        );
+
+        // A bundle of another application lineage is refused before any write.
+        let foreign = tempfile::tempdir().expect("foreign workspace");
+        let foreign_manifest = write_workspace_manifest(foreign.path(), "typedb-3.13.6/v1");
+        let text = fs::read_to_string(&foreign_manifest).unwrap();
+        fs::write(
+            &foreign_manifest,
+            text.replace("app-label: commandtest", "app-label: otherapp"),
+        )
+        .unwrap();
+        let error = run(&Cli {
+            manifest: foreign_manifest,
+            command: Command::Migration {
+                command: MigrationCommand::Unbundle {
+                    bundle: bundle.clone(),
+                },
+            },
+        })
+        .expect_err("another lineage");
+        assert!(
+            error.contains("migration_generation_foreign_app_label"),
+            "{error}"
+        );
+        let written = fs::read_dir(foreign.path().join("migrations/v2"))
+            .map(|entries| {
+                entries
+                    .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                    .filter(|name| name.ends_with(".tbmigration.json"))
+                    .count()
+            })
+            .unwrap_or(0);
+        assert_eq!(written, 0);
+    }
+
+    /// The merge and rebase reports the migration reference shows: branches
+    /// `0002_company` and `0002_team` of `0001_person` in app `example`.
+    fn reference_reports() -> (String, String) {
+        let branched = || {
+            let directory = tempfile::tempdir().expect("workspace directory");
+            let manifest = write_workspace_manifest(directory.path(), "typedb-3.13.6/v1");
+            let config = fs::read_to_string(&manifest)
+                .unwrap()
+                .replace(
+                    "managed-scope: command-test",
+                    "managed-scope: example-schema",
+                )
+                .replace("app-label: commandtest", "app-label: example");
+            fs::write(&manifest, config).unwrap();
+            let migrations = directory.path().join("migrations/v2");
+            let held = directory.path().join("held");
+            fs::create_dir(&held).unwrap();
+            let schema = |entities: &str| {
+                fs::write(
+                    directory.path().join("schema/fragments/model.yaml"),
+                    format!("format: typebridge.schema/v2\nentities: {{{entities}}}\n"),
+                )
+                .unwrap();
+            };
+            let make = |name: &str| {
+                run(&Cli {
+                    manifest: manifest.clone(),
+                    command: Command::Migration {
+                        command: MigrationCommand::Make {
+                            name: name.to_owned(),
+                            backfill_intent: None,
+                            data_step: Vec::new(),
+                        },
+                    },
+                })
+                .unwrap();
+            };
+            schema("person: {}");
+            make("person");
+            schema("person: {}, company: {}");
+            make("company");
+            for file in ["0002_company.tbmigration.json", "0002_company.typeql"] {
+                fs::rename(migrations.join(file), held.join(file)).unwrap();
+            }
+            schema("person: {}, team: {}");
+            make("team");
+            for file in ["0002_company.tbmigration.json", "0002_company.typeql"] {
+                fs::rename(held.join(file), migrations.join(file)).unwrap();
+            }
+            schema("person: {}, company: {}, team: {}");
+            let workspace = load_workspace(&manifest).unwrap();
+            (directory, workspace)
+        };
+        let id = |text: &str| parse_migration_id(text, "reference").unwrap();
+        let base = id("example/0001_person");
+
+        let (_merged, workspace) = branched();
+        let authority = workspace.open_migration_directory().unwrap();
+        let type_bridge_workspace::MigrationMergeOutcome::Merged(merge) = workspace
+            .migration_merge_in(&authority, "sync", None, &BTreeSet::new())
+            .unwrap()
+        else {
+            panic!("the reference merge keeps both sides");
+        };
+        let merge_report = merge_report_json(&merge.migration_report()).unwrap();
+
+        let (_rebased, workspace) = branched();
+        let authority = workspace.open_migration_directory().unwrap();
+        let none = BTreeSet::new();
+        let onto = id("example/0002_company");
+        let type_bridge_workspace::MigrationRebaseOutcome::Rebased(rebase) = workspace
+            .migration_rebase_in(
+                &authority,
+                &onto,
+                None,
+                &[("staging", &none)],
+                &BTreeSet::new(),
+            )
+            .unwrap()
+        else {
+            panic!("the reference rebase keeps both sides");
+        };
+        let rebase_report = rebase_report_json(
+            [rebase.onto(), rebase.branch()],
+            Some(&base),
+            rebase.report(),
+            Some(&rebase),
+            &["staging"],
+        )
+        .unwrap();
+        (merge_report, rebase_report)
+    }
+
+    fn reference_fixture(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("../../../tests/contracts/migration/{name}"))
+    }
+
+    #[test]
+    fn the_referenced_merge_and_rebase_reports_are_re_derived() {
+        let (merge, rebase) = reference_reports();
+        for (name, report) in [("merge-report.json", merge), ("rebase-report.json", rebase)] {
+            assert_eq!(
+                fs::read_to_string(reference_fixture(name)).unwrap(),
+                report,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "rewrites committed fixtures; run explicitly and review the diff"]
+    fn regenerate_the_referenced_reports() {
+        let (merge, rebase) = reference_reports();
+        fs::write(reference_fixture("merge-report.json"), merge).unwrap();
+        fs::write(reference_fixture("rebase-report.json"), rebase).unwrap();
+    }
+
+    #[test]
+    fn migration_make_authors_ordered_repeatable_data_intents() {
+        let directory = tempfile::tempdir().unwrap();
+        let manifest = write_workspace_manifest(directory.path(), "typedb-3.13.6/v1");
+        run(&Cli {
+            manifest: manifest.clone(),
+            command: Command::Migration {
+                command: MigrationCommand::Make {
+                    name: "initial".into(),
+                    backfill_intent: None,
+                    data_step: vec![],
+                },
+            },
+        })
+        .unwrap();
+        for (name, id) in [("first.data.yaml", "first"), ("second.data.yaml", "second")] {
+            fs::write(directory.path().join("migrations/v2").join(name), format!("format: typebridge.migration-data-step-intent/v1\nid: {id}\nforward:\n  user: {id}\n")).unwrap();
+        }
+        let cli = Cli::try_parse_from([
+            "type-bridge",
+            "--manifest",
+            manifest.to_str().unwrap(),
+            "migration",
+            "make",
+            "--name",
+            "derive",
+            "--data-step",
+            "first.data.yaml",
+            "--data-step",
+            "second.data.yaml",
+        ])
+        .unwrap();
+        run(&cli).unwrap();
+        let value: serde_json::Value = serde_json::from_slice(
+            &fs::read(
+                directory
+                    .path()
+                    .join("migrations/v2/0002_derive.tbmigration.json"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(value["steps"][0]["step"]["id"], "first");
+        assert_eq!(value["steps"][1]["step"]["id"], "second");
+        assert_eq!(value["safety"]["reversible"], false);
+        let preview =
+            fs::read_to_string(directory.path().join("migrations/v2/0002_derive.typeql")).unwrap();
+        assert!(preview.contains("IRREVERSIBLE"));
+        assert!(
+            Cli::try_parse_from([
+                "type-bridge",
+                "migration",
+                "make",
+                "--name",
+                "bad",
+                "--data-step",
+                "first.data.yaml",
+                "--backfill-intent",
+                "copy.yaml"
+            ])
+            .is_err()
+        );
+    }
+
+    fn connected_actions(_directory: &Path) -> [ConnectedAction; 2] {
         [
             ConnectedAction::Apply {
                 approvals: Vec::new(),
             },
             ConnectedAction::Verify,
-            ConnectedAction::Adopt {
-                archive_directory: directory.join("missing-archive"),
-                name: "0000_archive_frontier".to_owned(),
-            },
         ]
     }
 
     #[test]
-    fn unsupported_execution_profile_rejects_before_credentials_or_filesystem_mutation() {
-        // A workspace on a query-only profile (3.11.5) never reaches setup.
-        let profile = "typedb-3.11.5/v1";
-        let directory = tempfile::tempdir().expect("workspace directory");
-        let manifest = write_workspace_manifest(directory.path(), profile);
-        let workspace = load_workspace(&manifest).expect("workspace loads");
-
-        for action in connected_actions(directory.path()) {
-            let error = run_connected(&workspace, "dev", action)
-                .expect_err("every connected migration operation uses a paired profile");
-
+    fn retired_workspace_profile_rejects_before_credentials_or_filesystem_mutation() {
+        for retired in [11, 12] {
+            let profile = format!(
+                "typedb-3.{retired}.{}/v1",
+                if retired == 11 { 5 } else { 1 }
+            );
+            let directory = tempfile::tempdir().expect("workspace directory");
+            let manifest = write_workspace_manifest(directory.path(), &profile);
+            let error = load_workspace(&manifest)
+                .err()
+                .expect("retired workspace profile must refuse");
             assert!(
-                error.contains("migration_typedb_semantic_profile_unsupported"),
+                error.contains("workspace requires the frozen TypeDB 3.13.6 semantic profile"),
                 "{error}"
             );
-            assert!(error.contains(profile), "{error}");
-            assert!(error.contains("typedb-3.12.1/v1"), "{error}");
-            assert!(error.contains("typedb-3.13.6/v1"), "{error}");
+            assert!(error.contains(&profile), "{error}");
+            // Only the 3.12.1 profile has a 2.3.x upgrade path to name.
+            assert_eq!(
+                error.contains(
+                    "hint: run TypeBridge 2.3.x `migration upgrade-profile --environment <env> \
+                     --to typedb-3.13.6/v1` first"
+                ),
+                retired == 12,
+                "{error}"
+            );
             assert!(
                 !error.contains("credential environment variable")
                     && !error.contains("cannot connect")
                     && !error.contains("cannot check database"),
                 "profile gate ran after external setup: {error}"
             );
+            assert!(
+                !directory.path().join("migrations/v2").exists(),
+                "profile rejection must not create the migration directory"
+            );
         }
-        assert!(
-            !directory.path().join("migrations/v2").exists(),
-            "profile rejection must not create the migration directory"
-        );
     }
 
     #[test]
     fn paired_execution_profiles_pass_the_profile_gate() {
-        for profile in ["typedb-3.12.1/v1", "typedb-3.13.6/v1"] {
-            let directory = tempfile::tempdir().expect("workspace directory");
-            let manifest = write_workspace_manifest(directory.path(), profile);
-            let workspace = load_workspace(&manifest).expect("workspace loads");
+        let directory = tempfile::tempdir().expect("workspace directory");
+        let manifest = write_workspace_manifest(directory.path(), NEW_PROFILE);
+        let workspace = load_workspace(&manifest).expect("workspace loads");
 
-            for action in connected_actions(directory.path()) {
-                // The fixture has no migration directory or archive, so each
-                // action stops at the directory step after the profile gate.
-                let error = run_connected(&workspace, "dev", action)
-                    .expect_err("the fixture cannot complete a connected operation");
-                assert!(
-                    !error.contains("migration_typedb_semantic_profile_unsupported"),
-                    "{profile} must pass the profile gate: {error}"
-                );
-                assert!(error.contains("migration directory"), "{error}");
-            }
+        for action in connected_actions(directory.path()) {
+            // The fixture has no migration directory or archive, so each
+            // action stops at the directory step after the profile gate.
+            let error = run_connected(&workspace, "dev", action)
+                .expect_err("the fixture cannot complete a connected operation");
+            assert!(
+                !error.contains("migration_typedb_semantic_profile_unsupported"),
+                "{NEW_PROFILE} must pass the profile gate: {error}"
+            );
+            assert!(error.contains("migration directory"), "{error}");
         }
     }
 
+    /// The retired profile 2.x histories may still be recorded on.
     const OLD_PROFILE: &str = "typedb-3.12.1/v1";
     const NEW_PROFILE: &str = "typedb-3.13.6/v1";
 
-    /// A workspace whose one-migration history was authored on `history`
-    /// and whose manifest now names `workspace_profile`.
-    fn profiled_history(
-        history: &str,
-        workspace_profile: &str,
-    ) -> (tempfile::TempDir, PathBuf, TypeBridgeWorkspace) {
+    /// A workspace on `NEW_PROFILE` with a one-migration history authored on
+    /// `history`. A retired history is authored through the library, as a
+    /// 2.x release recorded it.
+    fn profiled_history(history: &str) -> (tempfile::TempDir, PathBuf, TypeBridgeWorkspace) {
         let directory = tempfile::tempdir().expect("workspace directory");
-        let manifest = write_workspace_manifest(directory.path(), history);
-        run(&Cli {
-            manifest: manifest.clone(),
-            command: Command::Migration {
-                command: MigrationCommand::Make {
-                    name: "initial".to_owned(),
-                    backfill_intent: None,
+        let manifest = write_workspace_manifest(directory.path(), NEW_PROFILE);
+        if history == NEW_PROFILE {
+            run(&Cli {
+                manifest: manifest.clone(),
+                command: Command::Migration {
+                    command: MigrationCommand::Make {
+                        name: "initial".to_owned(),
+                        backfill_intent: None,
+                        data_step: Vec::new(),
+                    },
                 },
-            },
-        })
-        .expect("the history authors on its own profile");
-        write_workspace_manifest(directory.path(), workspace_profile);
+            })
+            .expect("the history authors on its own profile");
+        } else {
+            let history_directory = directory.path().join("migrations/v2");
+            fs::create_dir_all(&history_directory).expect("migration directory");
+            let workspace = load_workspace(&manifest).expect("workspace loads");
+            let context = type_bridge_schema::ManagedDeltaContext::new(
+                workspace.delta_context().scope_id().clone(),
+                type_bridge_contract::fingerprint::SemanticProfileId::new(history)
+                    .expect("history profile"),
+                workspace.delta_context().available_capabilities().clone(),
+            );
+            let genesis = workspace.migration_genesis().expect("genesis");
+            let graph =
+                type_bridge_schema_migration::MigrationHistoryGraph::from_verified(Vec::new())
+                    .expect("empty history");
+            let type_bridge_schema_migration::MigrationGenerationOutcome::Generated(generated) =
+                type_bridge_schema_migration::generate_next_migration(
+                    &graph,
+                    &type_bridge_schema_migration::MigrationGenerationRequest {
+                        app_label: workspace.config().app_label().as_str(),
+                        base_name: "initial",
+                        genesis_source: &genesis,
+                        desired: workspace.declared_schema(),
+                        context: &context,
+                    },
+                )
+                .expect("the retired history authors offline")
+            else {
+                panic!("expected a migration")
+            };
+            fs::write(
+                history_directory.join(generated.file_name()),
+                generated.canonical_bytes(),
+            )
+            .expect("manifest writes");
+            fs::write(
+                history_directory.join(generated.preview_file_name()),
+                type_bridge_schema_migration::render_migration_preview(
+                    generated.manifest(),
+                    &context,
+                )
+                .expect("preview renders"),
+            )
+            .expect("preview writes");
+        }
         let workspace = load_workspace(&manifest).expect("workspace loads");
         (directory, manifest, workspace)
+    }
+
+    /// Record the bridge 2.3.x `migration upgrade-profile` authored.
+    fn bridge_retired_history(directory: &Path, workspace: &TypeBridgeWorkspace) {
+        let history = type_bridge_schema_migration::MigrationDirectory::open_ambient(
+            &directory.join("migrations/v2"),
+        )
+        .expect("history opens");
+        let genesis = workspace.migration_genesis().expect("genesis");
+        let type_bridge_schema_migration::MigrationProfileUpgrade::Pending {
+            graph,
+            from,
+            parent,
+        } = type_bridge_schema_migration::discover_history_for_profile_upgrade_in(
+            &history,
+            &genesis,
+            workspace.delta_context(),
+        )
+        .expect("the retired history needs a bridge")
+        else {
+            panic!("the retired history carries no bridge")
+        };
+        let id = type_bridge_contract::migration::MigrationId::new(
+            "commandtest",
+            "0002_profile_upgrade_typedb_3_13_6",
+        )
+        .expect("bridge id");
+        let parent_schema = graph.manifest(&parent).expect("parent").target_schema();
+        let draft =
+            type_bridge_schema_migration::SchemaMigrationDraft::profile_bridge(id, parent, from)
+                .expect("bridge draft");
+        let bridge = type_bridge_schema_migration::build_verified_manifest(
+            draft,
+            (parent_schema, workspace.delta_context()),
+        )
+        .expect("bridge builds");
+        fs::write(
+            directory.join("migrations/v2/0002_profile_upgrade_typedb_3_13_6.tbmigration.json"),
+            type_bridge_schema_migration::encode_verified_manifest(&bridge).expect("encodes"),
+        )
+        .expect("bridge writes");
+        fs::write(
+            directory.join("migrations/v2/0002_profile_upgrade_typedb_3_13_6.typeql"),
+            b"\n",
+        )
+        .expect("preview writes");
     }
 
     fn upgrade(to: &str, name: Option<&str>) -> ConnectedAction {
@@ -3112,31 +4322,21 @@ mod migration_command_tests {
 
     #[test]
     fn upgrade_profile_refuses_targets_before_credentials_or_writes() {
-        let (directory, _, workspace) = profiled_history(OLD_PROFILE, NEW_PROFILE);
+        let (directory, _, workspace) = profiled_history(OLD_PROFILE);
         let before = canonical_files(directory.path());
 
-        let unknown = run_connected(&workspace, "dev", upgrade("typedb-9.9.9/v1", None))
-            .expect_err("an unknown target is refused");
-        assert!(
-            unknown.contains("migration_typedb_semantic_profile_unsupported"),
-            "{unknown}"
-        );
-        assert_before_credentials(&unknown);
+        for target in ["typedb-9.9.9/v1", OLD_PROFILE] {
+            let unknown = run_connected(&workspace, "dev", upgrade(target, None))
+                .expect_err("a target without connected migrations is refused");
+            assert!(
+                unknown.contains("migration_typedb_semantic_profile_unsupported"),
+                "{unknown}"
+            );
+            assert_before_credentials(&unknown);
+        }
 
-        let stale = run_connected(&workspace, "dev", upgrade(OLD_PROFILE, None))
-            .expect_err("a target other than the workspace profile is refused");
-        assert!(
-            stale.contains("migration_upgrade_profile_target_not_workspace_profile"),
-            "{stale}"
-        );
-        assert!(
-            stale.contains("hint: set `compatibility.semantic-profile: typedb-3.12.1/v1`"),
-            "{stale}"
-        );
-        assert_before_credentials(&stale);
-
-        let (same_directory, _, same) = profiled_history(OLD_PROFILE, OLD_PROFILE);
-        let error = run_connected(&same, "dev", upgrade(OLD_PROFILE, None))
+        let (same_directory, _, same) = profiled_history(NEW_PROFILE);
+        let error = run_connected(&same, "dev", upgrade(NEW_PROFILE, None))
             .expect_err("a history on the workspace profile is refused");
         assert!(
             error.contains("migration_upgrade_profile_same_profile"),
@@ -3148,26 +4348,37 @@ mod migration_command_tests {
             ["0001_initial.tbmigration.json"]
         );
 
-        let (down_directory, _, down) = profiled_history(NEW_PROFILE, OLD_PROFILE);
-        let error = run_connected(&down, "dev", upgrade(OLD_PROFILE, None))
-            .expect_err("a history on a newer profile is refused");
-        assert!(
-            error.contains("migration_upgrade_profile_downgrade"),
-            "{error}"
-        );
-        assert_before_credentials(&error);
-        assert_eq!(
-            canonical_files(down_directory.path()),
-            ["0001_initial.tbmigration.json"]
-        );
-
         assert_eq!(canonical_files(directory.path()), before);
     }
 
     #[test]
-    fn unbridged_older_history_names_upgrade_profile_in_its_refusal() {
-        let (_directory, manifest, workspace) = profiled_history(OLD_PROFILE, NEW_PROFILE);
-        let hint = "hint: run `migration upgrade-profile --to typedb-3.13.6/v1`";
+    fn upgrade_profile_refuses_to_bridge_a_retired_history() {
+        let (directory, _, workspace) = profiled_history(OLD_PROFILE);
+        for name in [None, Some("line-313")] {
+            let error = run_connected(&workspace, "dev", upgrade(NEW_PROFILE, name))
+                .expect_err("this release does not bridge a retired history");
+            assert!(
+                error.contains("migration_upgrade_profile_retired_history"),
+                "{error}"
+            );
+            assert!(
+                error.contains(
+                    "hint: run TypeBridge 2.3.x `migration upgrade-profile --environment <env> --to typedb-3.13.6/v1` first"
+                ),
+                "{error}"
+            );
+            assert_before_credentials(&error);
+            assert_eq!(
+                canonical_files(directory.path()),
+                ["0001_initial.tbmigration.json"]
+            );
+        }
+    }
+
+    #[test]
+    fn unbridged_retired_history_names_the_2_3_upgrade_in_its_refusal() {
+        let (_directory, manifest, workspace) = profiled_history(OLD_PROFILE);
+        let hint = "hint: run TypeBridge 2.3.x `migration upgrade-profile --environment <env> --to typedb-3.13.6/v1` first";
 
         let plan = run(&Cli {
             manifest,
@@ -3196,18 +4407,19 @@ mod migration_command_tests {
     }
 
     #[test]
-    fn upgrade_profile_publishes_the_bridge_once_before_connecting() {
-        let (directory, manifest, workspace) = profiled_history(OLD_PROFILE, NEW_PROFILE);
+    fn a_history_bridged_by_2_3_replays_and_continues() {
+        let (directory, manifest, workspace) = profiled_history(OLD_PROFILE);
+        bridge_retired_history(directory.path(), &workspace);
         let bridge = directory
             .path()
             .join("migrations/v2/0002_profile_upgrade_typedb_3_13_6.tbmigration.json");
+        let published = fs::read(&bridge).expect("bridge");
+        let preview = directory
+            .path()
+            .join("migrations/v2/0002_profile_upgrade_typedb_3_13_6.typeql");
 
-        let error = run_connected(&workspace, "dev", upgrade(NEW_PROFILE, None))
-            .expect_err("the fixture has no credentials");
-        assert!(error.contains("credential environment variable"), "{error}");
-        let published = fs::read(&bridge).expect("the bridge is published before connecting");
-
-        // The bridged history is ordinary again; a retry reuses the bridge.
+        // The bridged history is ordinary; upgrade-profile only re-renders
+        // the bridge preview before it records the bridge live.
         let plan = workspace
             .migration_plan_in(
                 &workspace
@@ -3218,17 +4430,11 @@ mod migration_command_tests {
             .expect("the bridged history plans under the new profile");
         assert_eq!(plan.len(), 2);
         assert!(!plan[1].reversible());
-        let error = run_connected(&workspace, "dev", upgrade(NEW_PROFILE, Some("again")))
-            .expect_err("the fixture has no credentials");
+        fs::write(&preview, b"tampered review artifact").unwrap();
+        let error = run_connected(&workspace, "dev", upgrade(NEW_PROFILE, None)).unwrap_err();
         assert!(error.contains("credential environment variable"), "{error}");
-        assert_eq!(
-            canonical_files(directory.path()),
-            [
-                "0001_initial.tbmigration.json",
-                "0002_profile_upgrade_typedb_3_13_6.tbmigration.json",
-            ]
-        );
-        assert_eq!(fs::read(&bridge).expect("bridge"), published);
+        assert_eq!(fs::read(&preview).unwrap(), b"\n");
+        assert_eq!(fs::read(&bridge).unwrap(), published);
 
         // The next authored migration continues after the bridge.
         fs::write(
@@ -3242,6 +4448,7 @@ mod migration_command_tests {
                 command: MigrationCommand::Make {
                     name: "company".to_owned(),
                     backfill_intent: None,
+                    data_step: Vec::new(),
                 },
             },
         })
@@ -3254,12 +4461,28 @@ mod migration_command_tests {
         );
     }
 
+    /// Publish a bridge as `migration upgrade-profile` does from an active
+    /// older profile. The retired 3.12.1 history stands in for one: with a
+    /// single active profile no history reaches this branch otherwise.
+    fn publish_bridge_from_an_active_profile(
+        workspace: &TypeBridgeWorkspace,
+        name: Option<&str>,
+    ) -> Result<ProfileUpgradeBridge, String> {
+        publish_profile_upgrade_bridge_from(
+            workspace,
+            &workspace
+                .open_migration_directory()
+                .expect("migration directory"),
+            name,
+            |_| false,
+        )
+    }
+
     #[test]
     fn upgrade_profile_names_the_bridge_like_make() {
-        let (directory, _, workspace) = profiled_history(OLD_PROFILE, NEW_PROFILE);
-        let error = run_connected(&workspace, "dev", upgrade(NEW_PROFILE, Some("line-313")))
-            .expect_err("the fixture has no credentials");
-        assert!(error.contains("credential environment variable"), "{error}");
+        let (directory, _, workspace) = profiled_history(OLD_PROFILE);
+        publish_bridge_from_an_active_profile(&workspace, Some("line-313"))
+            .expect("the named bridge publishes");
         assert_eq!(
             canonical_files(directory.path()),
             [
@@ -3267,288 +4490,70 @@ mod migration_command_tests {
                 "0002_line-313.tbmigration.json",
             ]
         );
-
-        let (directory, _, workspace) = profiled_history(OLD_PROFILE, NEW_PROFILE);
-        let error = run_connected(&workspace, "dev", upgrade(NEW_PROFILE, Some("Bad Name")))
-            .expect_err("an invalid name is refused");
         assert!(
-            !error.contains("credential environment variable"),
-            "{error}"
+            directory
+                .path()
+                .join("migrations/v2/0002_line-313.typeql")
+                .is_file()
         );
+
+        let (directory, _, workspace) = profiled_history(OLD_PROFILE);
+        publish_bridge_from_an_active_profile(&workspace, Some("Bad Name"))
+            .err()
+            .expect("an invalid name is refused");
         assert_eq!(
             canonical_files(directory.path()),
             ["0001_initial.tbmigration.json"]
         );
-    }
-}
-
-#[cfg(test)]
-mod adoption_file_tests {
-    use super::*;
-    use sha2::{Digest as _, Sha256};
-
-    const LEGACY_SCHEMA: &str = "define\nentity person;\n";
-
-    fn adoption_workspace() -> (tempfile::TempDir, TypeBridgeWorkspace) {
-        let directory = tempfile::tempdir().expect("workspace directory");
-        fs::create_dir_all(directory.path().join("schema/fragments")).expect("schema directory");
-        fs::write(
-            directory.path().join("schema/schema.yaml"),
-            "format: typebridge.schema-set/v1\nsources: [fragments/*.yaml]\n",
-        )
-        .expect("schema set writes");
-        fs::write(
-            directory.path().join("schema/fragments/model.yaml"),
-            "format: typebridge.schema/v2\nentities: {person: {}}\n",
-        )
-        .expect("schema writes");
-        let manifest = directory.path().join("typebridge.yaml");
-        fs::write(
-            &manifest,
-            "format: typebridge.workspace/v1\n\
-             schema:\n  root: schema/schema.yaml\n  ownership: exclusive\n  managed-scope: adoption-test\n\
-             compatibility:\n  semantic-profile: typedb-3.12.1/v1\n\
-             migrations:\n  directory: migrations/v2\n  app-label: smoke\n\
-             environments:\n  dev:\n    database: adoption_test\n    uri: never-contact.invalid:1729\n    migrate: 'true'\n    credential:\n      username: env:TYPEBRIDGE_TEST_USERNAME\n      password: env:TYPEBRIDGE_TEST_PASSWORD\n",
-        )
-        .expect("manifest writes");
-        let workspace = load_workspace(&manifest).expect("workspace loads");
-        (directory, workspace)
-    }
-
-    fn write_legacy_fixture(root: &Path) -> PathBuf {
-        let directory = root.join("migrations/legacy");
-        fs::create_dir_all(&directory).expect("legacy directory");
-        let name = "0001_initial";
-        let python_source = "class Migration:\n    operations = []\n";
-        let checksum = type_bridge_migration::migration_file_checksum(python_source);
-        let source_sha256 = format!("{:x}", Sha256::digest(python_source.as_bytes()));
-        let schema_hash = format!("{:x}", Sha256::digest(LEGACY_SCHEMA.as_bytes()));
-        fs::write(directory.join(format!("{name}.py")), python_source)
-            .expect("legacy source writes");
-        let adoption = type_bridge_migration::LegacyAdoptionMetadata::new(
-            "legacy",
-            name,
-            Vec::new(),
-            checksum,
-            source_sha256,
-            type_bridge_migration::LegacySchemaEffect::Snapshot,
-            type_bridge_migration::MigrationDependencySpec {
-                app_label: "legacy".to_owned(),
-                migration_name: name.to_owned(),
-            },
-            schema_hash.clone(),
-        )
-        .expect("legacy adoption metadata");
-        fs::write(
-            directory.join(format!("{name}.adoption.json")),
-            serde_json::to_vec_pretty(&adoption).expect("metadata encodes"),
-        )
-        .expect("metadata writes");
-        let snapshot = directory.join("snapshots/v0001");
-        fs::create_dir_all(&snapshot).expect("snapshot directory");
-        fs::write(snapshot.join("schema.tql"), LEGACY_SCHEMA).expect("snapshot schema writes");
-        fs::write(
-            snapshot.join("snapshot.json"),
-            serde_json::to_vec_pretty(&serde_json::json!({
-                "version": "v0001",
-                "source_migration": name,
-                "schema_hash": schema_hash,
-                "file_hashes": {"schema.tql": schema_hash},
-                "type_bridge_version": "1.5.11",
-                "type_bridge_core_version": "1.5.11"
-            }))
-            .expect("snapshot manifest encodes"),
-        )
-        .expect("snapshot manifest writes");
-        directory
+        assert!(
+            !directory
+                .path()
+                .join("migrations/v2/0002_Bad Name.typeql")
+                .exists()
+        );
     }
 
     #[test]
-    fn authority_publication_is_atomic_no_replace_and_resumable() {
-        let directory = tempfile::tempdir().expect("directory");
-        let authority =
-            type_bridge_schema_migration::MigrationDirectory::open_ambient(directory.path())
-                .expect("directory authority");
-        let name = "adopted-genesis.typeql";
-        let path = directory.path().join("adopted-genesis.typeql");
-        assert!(
-            publish_authority(&authority, name, b"define\nentity person;\n")
-                .expect("first publish")
-        );
-        assert!(
-            !publish_authority(&authority, name, b"define\nentity person;\n")
-                .expect("identical recovery")
-        );
-        assert!(publish_authority(&authority, name, b"define\nentity company;\n").is_err());
+    fn upgrade_profile_publishes_the_bridge_once_before_connecting() {
+        let (directory, _, workspace) = profiled_history(OLD_PROFILE);
+        let bridge = directory
+            .path()
+            .join("migrations/v2/0002_profile_upgrade_typedb_3_13_6.tbmigration.json");
+        publish_bridge_from_an_active_profile(&workspace, None).expect("the bridge publishes");
+        let published = fs::read(&bridge).expect("the bridge is published");
+        let preview = directory
+            .path()
+            .join("migrations/v2/0002_profile_upgrade_typedb_3_13_6.typeql");
+        assert_eq!(fs::read(&preview).unwrap(), b"\n");
+
+        // The bridged history is ordinary again; a retry reuses the bridge.
+        let error = run_connected(&workspace, "dev", upgrade(NEW_PROFILE, Some("again")))
+            .expect_err("the fixture has no credentials");
+        assert!(error.contains("credential environment variable"), "{error}");
         assert_eq!(
-            fs::read(&path).expect("authority reads"),
-            b"define\nentity person;\n"
+            canonical_files(directory.path()),
+            [
+                "0001_initial.tbmigration.json",
+                "0002_profile_upgrade_typedb_3_13_6.tbmigration.json",
+            ]
         );
-        assert!(
-            fs::read_dir(directory.path())
-                .expect("directory reads")
-                .all(|entry| !entry
-                    .expect("entry")
-                    .file_name()
-                    .to_string_lossy()
-                    .ends_with(".tmp"))
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn authority_publication_rejects_final_symlink() {
-        use std::os::unix::fs::symlink;
-
-        let directory = tempfile::tempdir().expect("directory");
-        let outside = directory.path().join("outside");
-        fs::write(&outside, b"untouched").expect("outside writes");
-        let path = directory.path().join("adopted-genesis.typeql");
-        symlink(&outside, &path).expect("symlink");
-        let authority =
-            type_bridge_schema_migration::MigrationDirectory::open_ambient(directory.path())
-                .expect("directory authority");
-
-        assert!(publish_authority(&authority, "adopted-genesis.typeql", b"replacement").is_err());
-        assert_eq!(fs::read(&outside).expect("outside reads"), b"untouched");
-    }
-
-    #[test]
-    fn invalid_adoption_name_creates_no_canonical_directory() {
-        let (directory, workspace) = adoption_workspace();
-        let missing_archive = directory.path().join("missing-legacy");
-        let error = run_connected(
-            &workspace,
-            "dev",
-            ConnectedAction::Adopt {
-                archive_directory: missing_archive,
-                name: String::new(),
-            },
-        )
-        .expect_err("invalid name fails before history or network access");
-        assert!(error.contains("migration"), "{error}");
-        assert!(
-            !directory.path().join("migrations/v2").exists(),
-            "bad-name validation must not create canonical filesystem state"
-        );
-    }
-
-    #[test]
-    fn invalid_apply_approvals_fail_before_credentials_or_network() {
-        let (directory, workspace) = adoption_workspace();
-        fs::create_dir_all(directory.path().join("migrations/v2")).expect("canonical directory");
-
-        for (approval, expected) in [
-            ("not-a-compound-id", "must be app-label/name"),
-            ("smoke/0001_missing", "is not in the committed history"),
-        ] {
-            let error = run_connected(
-                &workspace,
-                "dev",
-                ConnectedAction::Apply {
-                    approvals: vec![approval.to_owned()],
-                },
-            )
-            .expect_err("invalid approval is rejected by local authority");
-            assert!(error.contains(expected), "{approval}: {error}");
-            assert!(
-                !error.contains("credential")
-                    && !error.contains("connect")
-                    && !error.contains("database"),
-                "approval validation ran after external setup: {error}"
-            );
+        assert_eq!(fs::read(&bridge).expect("bridge"), published);
+        fs::remove_file(&preview).unwrap();
+        let directory_authority = workspace.open_migration_directory().unwrap();
+        let mismatch = workspace
+            .migration_plan_in(&directory_authority, &BTreeSet::new())
+            .unwrap_err();
+        assert!(mismatch.to_string().contains("migration upgrade-profile"));
+        for check in [true, false] {
+            let mismatch = workspace
+                .migration_regenerate_previews_in(&directory_authority, check)
+                .unwrap_err();
+            assert!(mismatch.to_string().contains("migration upgrade-profile"));
+            assert!(!preview.exists());
+            assert_eq!(fs::read(&bridge).unwrap(), published);
         }
-    }
-
-    #[test]
-    fn adoption_retry_completes_either_exact_orphan_direction() {
-        for orphan in ["genesis", "bridge"] {
-            let (directory, workspace) = adoption_workspace();
-            let legacy = write_legacy_fixture(directory.path());
-            let prepared = prepare_archive_adoption(&workspace, &legacy, "0000_archive_frontier")
-                .expect("adoption prepares");
-            let migration_directory = workspace
-                .ensure_migration_directory()
-                .expect("canonical directory");
-            match orphan {
-                "genesis" => {
-                    publish_authority(
-                        migration_directory.directory(),
-                        type_bridge_schema_compat::ADOPTED_GENESIS_FILE_NAME,
-                        prepared.reconstructed.schema_typeql().as_bytes(),
-                    )
-                    .expect("genesis orphan publishes");
-                }
-                "bridge" => {
-                    publish_authority(
-                        migration_directory.directory(),
-                        &prepared.bridge_name,
-                        &prepared.bridge_bytes,
-                    )
-                    .expect("bridge orphan publishes");
-                }
-                _ => unreachable!(),
-            }
-
-            publish_prepared_adoption(&workspace, &migration_directory, &prepared)
-                .expect("adoption retry completes the exact orphan");
-            workspace
-                .discover_migrations_in(&migration_directory)
-                .expect("completed adoption pair discovers");
-            assert!(
-                migration_directory
-                    .display_path()
-                    .join(type_bridge_schema_compat::ADOPTED_GENESIS_FILE_NAME)
-                    .is_file()
-            );
-            assert!(
-                migration_directory
-                    .display_path()
-                    .join(&prepared.bridge_name)
-                    .is_file()
-            );
-        }
-    }
-
-    #[test]
-    fn legacy_history_race_after_bridge_rolls_back_new_publication() {
-        let (directory, workspace) = adoption_workspace();
-        let legacy = write_legacy_fixture(directory.path());
-        let prepared = prepare_archive_adoption(&workspace, &legacy, "0000_archive_frontier")
-            .expect("adoption prepares");
-        let migration_directory = workspace
-            .ensure_migration_directory()
-            .expect("canonical directory");
-        let legacy_source = legacy.join("0001_initial.py");
-
-        let error = publish_prepared_adoption_with_after_bridge(
-            &workspace,
-            &migration_directory,
-            &prepared,
-            || {
-                fs::write(
-                    &legacy_source,
-                    "class Migration:\n    operations = ['changed']\n",
-                )
-                .expect("race mutation writes");
-            },
-        )
-        .expect_err("legacy authority race aborts pair publication");
-        assert!(error.contains("changed"), "{error}");
-        assert!(
-            !migration_directory
-                .display_path()
-                .join(&prepared.bridge_name)
-                .exists(),
-            "new bridge is rolled back"
-        );
-        assert!(
-            !migration_directory
-                .display_path()
-                .join(type_bridge_schema_compat::ADOPTED_GENESIS_FILE_NAME)
-                .exists(),
-            "genesis is never published after the race"
-        );
+        let error = run_connected(&workspace, "dev", upgrade(NEW_PROFILE, None)).unwrap_err();
+        assert!(error.contains("credential environment variable"), "{error}");
+        assert_eq!(fs::read(&preview).unwrap(), b"\n");
     }
 }

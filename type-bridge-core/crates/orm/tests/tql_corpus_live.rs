@@ -3,7 +3,7 @@ use type_bridge_core_lib::__internal as tql;
 use type_bridge_orm::{ConnectOptions, Database, GivenRowsSpec, GivenValue, TxType};
 
 #[tokio::test]
-#[ignore = "requires a TypeDB 3.13.6 server"]
+#[ignore = "requires a TypeDB 3.16 server"]
 async fn official_ast_corpus_data_stages_execute_live() {
     let address = std::env::var("TYPEDB_ADDRESS").expect("TYPEDB_ADDRESS");
     let http_port = std::env::var("TYPEDB_HTTP_PORT")
@@ -11,16 +11,11 @@ async fn official_ast_corpus_data_stages_execute_live() {
         .parse()
         .unwrap();
     let database_name = format!("tb_ast_corpus_{}", std::process::id());
-    let db = Database::connect_with_options(
-        &address,
-        &database_name,
-        "admin",
-        "password",
-        ConnectOptions {
-            http_port,
-            ..Default::default()
-        },
-    )
+    let db = Database::connect_with_options(&address, &database_name, "admin", "password", {
+        let mut options = ConnectOptions::default();
+        options.http_port = http_port;
+        options
+    })
     .await
     .unwrap();
     db.create_database().await.unwrap();

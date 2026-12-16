@@ -18,7 +18,18 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from type_bridge_core import ProxyConnection, PyRustDatabase, QueryV2Authority, query_v2_authority
+from type_bridge_core import (
+    PlanAuthority,
+    ProxyConnection,
+    PyDatabase,
+    TypeBridgeError,
+    _step_insert,
+    _step_plan,
+    _StepProgram,
+    _StepThing,
+    _StepValue,
+    plan_authority,
+)
 
 from type_bridge.plan import Matched, Plan, PlanAnswer
 
@@ -37,16 +48,16 @@ def live() -> dict[str, Any]:
     return json.loads((Path(FIXTURE_DIR) / "fixture.json").read_text())
 
 
-def _connect(database: str) -> PyRustDatabase:
-    return PyRustDatabase.connect(
+def _connect(database: str) -> PyDatabase:
+    return PyDatabase.connect(
         os.environ.get("TYPEDB_ADDRESS", "localhost:1730"),
         database,
         http_port=int(os.environ.get("TYPEDB_HTTP_PORT", "8000")),
     )
 
 
-def _authority(live: dict[str, Any]) -> QueryV2Authority:
-    return query_v2_authority(
+def _authority(live: dict[str, Any]) -> PlanAuthority:
+    return plan_authority(
         bytes.fromhex(live["declared_hex"]), live["proxies"]["purchase"]["scope"], live["profile"]
     )
 
@@ -75,7 +86,7 @@ def _role(owner: type[Any], label: str) -> _Token:
     return _Token(owner, {"role": {"declaring_relation": "purchase", "label": label}})
 
 
-def _purchase(authority: QueryV2Authority, order: str) -> Plan:
+def _purchase(authority: PlanAuthority, order: str) -> Plan:
     plan = Plan.builder()
     item = plan.exact(Item)
     buyer = plan.exact(Account)
@@ -87,10 +98,10 @@ def _purchase(authority: QueryV2Authority, order: str) -> Plan:
     stock = plan.field(item, _field(Item, "stock"))
     price = plan.field(item, _field(Item, "price"))
     balance = plan.field(buyer, _field(Account, "balance"))
-    plan.where_(item_key.eq(item_input)).where_(buyer_key.eq(account_input))
-    plan.where_(stock.gt(0)).where_(balance.ge(price))
-    plan.update(item, _field(Item, "stock"), plan.let_("next_stock", stock - 1))
-    plan.update(buyer, _field(Account, "balance"), plan.let_("next_balance", balance - price))
+    plan.where(item_key.eq(item_input)).where(buyer_key.eq(account_input))
+    plan.where(stock.gt(0)).where(balance.ge(price))
+    plan.update(item, _field(Item, "stock"), plan.let("next_stock", stock - 1))
+    plan.update(buyer, _field(Account, "balance"), plan.let("next_balance", balance - price))
     (
         plan.insert(Purchase)
         .field(_field(Purchase, "order-id"), order_input)
@@ -112,7 +123,7 @@ def test_the_python_purchase_commits_directly_and_over_the_proxy(live: dict[str,
         connection = ProxyConnection.connect(authority, live["proxies"]["purchase"]["endpoint"])
         remote = connection.transaction()
         remote_answers = [remote.stage(plan) for plan in plans]
-        with pytest.raises(RuntimeError, match="not committed"):
+        with pytest.raises(TypeBridgeError, match="transaction_not_committed"):
             remote_answers[0].result()
         remote.commit()
         expected = [Matched(1), Matched(0)]
@@ -120,7 +131,7 @@ def test_the_python_purchase_commits_directly_and_over_the_proxy(live: dict[str,
         assert [answer.result() for answer in remote_answers] == expected
         direct.close()
         remote.close()
-        with pytest.raises(RuntimeError):
+        with pytest.raises(TypeBridgeError, match="transaction_closed"):
             direct.stage(plans[0])
     finally:
         db.close()
@@ -135,11 +146,11 @@ def test_with_discards_on_an_exception_and_commits_on_a_clean_exit(live: dict[st
         with pytest.raises(LookupError), tx:
             raise LookupError("abandon")
         # The exit closed it without committing.
-        with pytest.raises(RuntimeError, match="closed"):
+        with pytest.raises(TypeBridgeError, match="transaction_closed"):
             discarded.result()
         with db.staged_transaction(commit_on_exit=False) as tx:
             kept = tx.stage(_purchase(authority, "O-uncommitted"))
-        with pytest.raises(RuntimeError, match="closed"):
+        with pytest.raises(TypeBridgeError, match="transaction_closed"):
             kept.result()
         # Nothing was bought: the next purchase still finds the stock.
         with db.staged_transaction("write") as tx:
@@ -153,7 +164,7 @@ def test_a_read_transaction_refuses_a_write_plan(live: dict[str, Any]) -> None:
     db = _connect(live["direct_database"])
     try:
         tx = db.staged_transaction("read")
-        with pytest.raises(Exception, match="Read transaction cannot stage a write"):
+        with pytest.raises(TypeBridgeError, match="transaction_read_only"):
             tx.stage(_purchase(_authority(live), "O-read"))
         tx.close()
     finally:
@@ -196,3 +207,123 @@ def test_two_python_transactions_race_for_the_last_item_and_buy_once(
             assert getattr(outcome, "code", None), f"the loser carries a typed code: {outcome!r}"
         else:
             assert isinstance(outcome, Matched)
+
+
+def _stocked_items(authority: PlanAuthority) -> Plan:
+    plan = Plan.builder()
+    item = plan.exact(Item)
+    plan.where(plan.field(item, _field(Item, "stock")).ge(0))
+    plan.count()
+    return plan.build(authority)
+
+
+def test_the_authority_is_fetched_on_demand_and_builds_plans_without_a_package(
+    live: dict[str, Any],
+) -> None:
+    declared = _authority(live)
+    connection = ProxyConnection.connect(declared, live["proxies"]["purchase"]["endpoint"])
+    fingerprint = connection.authority_fingerprint()
+    downloaded = PlanAuthority.from_schema_authority(connection.schema_authority(), fingerprint)
+    assert downloaded.authority_fingerprint == fingerprint
+    built = _stocked_items(downloaded)
+    assert built.canonical_bytes() == _stocked_items(declared).canonical_bytes()
+    answers = []
+    for plan in (_stocked_items(declared), built):
+        with connection.transaction("read") as tx:
+            answers.append(tx.stage(plan))
+    assert answers[0].result() == answers[1].result()
+
+
+# The native step layer: the design's purchase as three steps.
+_ITEM_JSON, _ACCOUNT_JSON = Item.__type_id__, Account.__type_id__
+_PURCHASE_JSON = Purchase.__type_id__
+
+
+def _owns_json(owner: type[Any], attribute: str) -> str:
+    return json.dumps({"owner": json.loads(owner.__type_id__), "attribute": attribute})
+
+
+def _role_json(label: str) -> str:
+    return json.dumps({"declaring_relation": "purchase", "label": label})
+
+
+def _item(item_id: str) -> _StepThing:
+    return _StepThing.get(_ITEM_JSON, "item-id", _StepValue.literal("string", item_id))
+
+
+def _step_purchase(
+    authority: PlanAuthority, order: str, item_id: str, account_id: str
+) -> _StepProgram:
+    item = _item(item_id)
+    item = item.and_(item.field("stock").compare("greater", _StepValue.literal("integer", 0)))
+    buyer = _StepThing.get(_ACCOUNT_JSON, "account-id", _StepValue.literal("string", account_id))
+    buyer = buyer.and_(item.field("price").compare("less_or_equal", buyer.field("balance")))
+    one = _StepValue.literal("integer", 1)
+    take = item.set(
+        [(_owns_json(Item, "stock"), _StepValue.arith("sub", item.field("stock"), one))]
+    )
+    charge = buyer.set(
+        [
+            (
+                _owns_json(Account, "balance"),
+                _StepValue.arith("sub", buyer.field("balance"), item.field("price")),
+            )
+        ]
+    )
+    record, _ = _step_insert(
+        _PURCHASE_JSON,
+        [(_owns_json(Purchase, "order-id"), _StepValue.literal("string", order))],
+        [(_role_json("buyer"), buyer), (_role_json("item"), item)],
+    )
+    return _StepProgram(_step_plan([take, charge, record]).count(), authority)
+
+
+def _sold_out(authority: PlanAuthority, item_id: str) -> _StepProgram:
+    item = _item(item_id)
+    item = item.and_(item.field("stock").compare("equal", _StepValue.literal("integer", 0)))
+    return _StepProgram(item.step().count(), authority)
+
+
+def test_the_step_purchase_explains_stages_and_fires_directly_and_over_the_proxy(
+    live: dict[str, Any],
+) -> None:
+    authority = _authority(live)
+    # Its own stock, so the builder purchases above leave it untouched.
+    seed = 'insert $i isa item, has item-id "I-step", has stock 1, has price 40; $a isa account, has account-id "A-step", has balance 100;'
+    first = _step_purchase(authority, "O-step-1", "I-step", "A-step")
+    second = _step_purchase(authority, "O-step-2", "I-step", "A-step")
+    [step] = json.loads(first.explain_json())["steps"]
+    assert step["plan"]["statements"][0].endswith("reduce $PlanCount = count;")
+    counted = [{"kind": "count", "value": 1}, {"kind": "count", "value": 0}]
+    sold_out = {"kind": "count", "value": 1}
+
+    db = _connect(live["direct_database"])
+    proxied = _connect(live["proxies"]["purchase"]["database"])
+    try:
+        db.execute_query(seed, "write")
+        proxied.execute_query(seed, "write")
+        direct = db.staged_transaction()
+        answers = [first.stage(direct), second.stage(direct)]
+        direct.commit()
+        assert [json.loads(answer.outcome_json()) for answer in answers] == counted
+        read = db.staged_transaction("read")
+        check = _sold_out(authority, "I-step").stage(read)
+        read.commit()
+        assert json.loads(check.outcome_json()) == sold_out
+        direct.close()
+        read.close()
+
+        connection = ProxyConnection.connect(authority, live["proxies"]["purchase"]["endpoint"])
+        remote = connection.transaction()
+        answers = [first.stage(remote), second.stage(remote)]
+        with pytest.raises(TypeBridgeError):
+            answers[0].outcome_json()
+        remote.commit()
+        assert [json.loads(answer.outcome_json()) for answer in answers] == counted
+        remote.close()
+        with connection.transaction("read") as tx:
+            check = _sold_out(authority, "I-step").stage(tx)
+        assert json.loads(check.outcome_json()) == sold_out
+    finally:
+        db.close()
+        proxied.close()

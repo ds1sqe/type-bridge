@@ -2,10 +2,11 @@
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
+use type_bridge_contract::error_code::ErrorCode;
 
 use serde::Serialize;
 use type_bridge_contract::codec::to_canonical_json;
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::fingerprint::{CanonicalizationVersion, Fingerprint, FingerprintDomain};
 use type_bridge_contract::id::{AttributeId, TypeId, TypeKind};
 use type_bridge_contract::managed_scope::SemanticProfileBinding;
@@ -429,9 +430,8 @@ impl SafetyConditionDomainIndex {
         {
             Ok(())
         } else {
-            Err(failure(
-                DiagnosticCategory::Integrity,
-                "safety_condition_domain_index_mismatch",
+            Err(Diagnostic::new(
+                ErrorCode::SAFETY_CONDITION_DOMAIN_INDEX_MISMATCH,
                 "safety-condition domain index does not match the exact transition declarations",
             ))
         }
@@ -509,15 +509,22 @@ pub fn derive_safety_conditions_with_domain_index(
 ) -> Result<DerivedSafetyConditions, Diagnostic> {
     domain.ensure_bound_to(source_declared, target_declared)?;
     let operation_index = u32::try_from(operation_index).map_err(|_| {
-        failure(
-            DiagnosticCategory::ResourceLimit,
-            "safety_condition_operation_index_limit",
+        Diagnostic::new(
+            ErrorCode::SAFETY_CONDITION_OPERATION_INDEX_LIMIT,
             "operation index exceeds the canonical safety-condition range",
         )
     })?;
     validate_exact_transition(operation, source_declared, target_declared)?;
     let semantic = SemanticProfile::resolve(profile.semantic().id())?;
-    let policy = classify_schema_operation_safety(operation);
+    let policy = match operation.undefined_fact() {
+        Some(SchemaFact::Annotation(annotation))
+            if matches!(annotation.id().subject(), AnnotationSubjectId::Function(id)
+            if target_declared.fact(&SchemaFactId::Function(id.clone())).is_none()) =>
+        {
+            SafetyClass::SchemaMetadata
+        }
+        _ => classify_schema_operation_safety(operation),
+    };
     let mut conditions = Vec::new();
 
     match operation.kind() {
@@ -563,8 +570,8 @@ pub fn derive_safety_conditions_with_domain_index(
         )?,
     }
 
-    let condition_free =
-        conditions.is_empty() && is_proven_condition_free_constraint_transition(operation, domain)?;
+    let condition_free = conditions.is_empty()
+        && is_proven_condition_free_constraint_transition(operation, domain, target_declared)?;
     if policy == SafetyClass::Conditional && conditions.is_empty() && !condition_free {
         push_condition(
             &mut conditions,
@@ -640,16 +647,30 @@ fn derive_defined_fact(
             )
         }
         SchemaFact::Sub(_) => Ok(()),
-        SchemaFact::Relates(relates) if relates.specializes().is_some() => push_unresolvable(
-            conditions,
-            operation_index,
-            policy,
-            UnresolvableSafetyReason::RoleSpecializationRequiresBackfill,
-            SafetyConditionUnlock::Backfill,
-            source,
-            target,
-            profile,
-        ),
+        SchemaFact::Relates(relates) if relates.specializes().is_some() => {
+            if source
+                .fact(&SchemaFactId::Type(relates.id().relation().clone()))
+                .is_none()
+                || target
+                    .fact(&SchemaFactId::Type(relates.id().relation().clone()))
+                    .is_none()
+            {
+                Ok(())
+            } else {
+                push_condition(
+                    conditions,
+                    operation_index,
+                    policy,
+                    SafetyCondition::NoInstances {
+                        type_id: relates.id().relation().clone(),
+                        include_subtypes: true,
+                    },
+                    source,
+                    target,
+                    profile,
+                )
+            }
+        }
         _ => Ok(()),
     }
 }
@@ -702,12 +723,14 @@ fn derive_redefinition(
             target,
             profile,
         ),
-        (SchemaFact::Relates(_), SchemaFact::Relates(_)) => push_unresolvable(
+        (SchemaFact::Relates(old), SchemaFact::Relates(_)) => push_condition(
             conditions,
             operation_index,
             policy,
-            UnresolvableSafetyReason::RoleSpecializationRequiresBackfill,
-            SafetyConditionUnlock::Backfill,
+            SafetyCondition::NoInstances {
+                type_id: old.id().relation().clone(),
+                include_subtypes: true,
+            },
             source,
             target,
             profile,
@@ -727,6 +750,15 @@ fn derive_undefined_fact(
     semantic: &SemanticProfile,
     conditions: &mut Vec<RequiredSafetyCondition>,
 ) -> Result<(), Diagnostic> {
+    if let SchemaFact::Annotation(annotation) = fact
+        && target
+            .fact(&crate::delta_dependencies::annotation_subject_id(
+                annotation.id().subject(),
+            ))
+            .is_none()
+    {
+        return Ok(());
+    }
     match fact {
         SchemaFact::Type(type_fact) => push_condition(
             conditions,
@@ -751,16 +783,30 @@ fn derive_undefined_fact(
             semantic,
             conditions,
         ),
-        SchemaFact::Relates(relates) if relates.specializes().is_some() => push_unresolvable(
-            conditions,
-            operation_index,
-            policy,
-            UnresolvableSafetyReason::RoleSpecializationRequiresBackfill,
-            SafetyConditionUnlock::Backfill,
-            source,
-            target,
-            profile,
-        ),
+        SchemaFact::Relates(relates) if relates.specializes().is_some() => {
+            if source
+                .fact(&SchemaFactId::Type(relates.id().relation().clone()))
+                .is_none()
+                || target
+                    .fact(&SchemaFactId::Type(relates.id().relation().clone()))
+                    .is_none()
+            {
+                Ok(())
+            } else {
+                push_condition(
+                    conditions,
+                    operation_index,
+                    policy,
+                    SafetyCondition::NoInstances {
+                        type_id: relates.id().relation().clone(),
+                        include_subtypes: true,
+                    },
+                    source,
+                    target,
+                    profile,
+                )
+            }
+        }
         _ => Ok(()),
     }
 }
@@ -921,9 +967,22 @@ fn derive_annotation_transition(
 fn is_proven_condition_free_constraint_transition(
     operation: &SchemaOperation,
     domain: &SafetyConditionDomainIndex,
+    target: &DeclaredSchema,
 ) -> Result<bool, Diagnostic> {
     if operation.kind() == SchemaOperationKind::Define {
         return Ok(is_proven_condition_free_define(operation, domain));
+    }
+    if let Some(SchemaFact::Relates(relates)) = operation.undefined_fact() {
+        return Ok(target
+            .fact(&SchemaFactId::Type(relates.id().relation().clone()))
+            .is_none());
+    }
+    if let Some(SchemaFact::Annotation(annotation)) = operation.undefined_fact() {
+        return Ok(target
+            .fact(&crate::delta_dependencies::annotation_subject_id(
+                annotation.id().subject(),
+            ))
+            .is_none());
     }
     if operation.kind() != SchemaOperationKind::Redefine {
         return Ok(false);
@@ -958,8 +1017,8 @@ fn is_proven_condition_free_constraint_transition(
 /// exactly-observed source are both data-free. The introducing transaction
 /// group can therefore define the type and its constraints without asserting
 /// over a source domain in which that type does not yet exist. Constraints on
-/// an existing anchor, structs, and specializing-relates facts remain
-/// conservative.
+/// an existing anchor and structs remain conservative. A specializing role
+/// on a new relation is also condition-free.
 fn is_proven_condition_free_define(
     operation: &SchemaOperation,
     domain: &SafetyConditionDomainIndex,
@@ -977,7 +1036,10 @@ fn is_proven_condition_free_define(
                 proven_constraint = true;
             }
             SchemaFact::Relates(relates) if relates.specializes().is_some() => {
-                return false;
+                if domain.source_declares_type(relates.id().relation()) {
+                    return false;
+                }
+                proven_constraint = true;
             }
             SchemaFact::Annotation(annotation)
                 if annotation_subject_is_uninhabited(
@@ -1039,9 +1101,8 @@ fn annotation_subject_is_uninhabited(
 fn range_payload(annotation: &AnnotationFact) -> Result<&CanonicalValueRange, Diagnostic> {
     match annotation.value() {
         SchemaAnnotationValue::Range(range) => Ok(range),
-        _ => Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "safety_condition_malformed_range_transition",
+        _ => Err(Diagnostic::new(
+            ErrorCode::SAFETY_CONDITION_MALFORMED_RANGE_TRANSITION,
             "range transition does not contain range payloads on both sides",
         )),
     }
@@ -1063,9 +1124,8 @@ fn range_narrowing(
             .expect("canonical ranges are non-empty")
             .value_type();
         if old_domain != new_domain {
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "safety_condition_incomparable_range_domain",
+            return Err(Diagnostic::new(
+                ErrorCode::SAFETY_CONDITION_INCOMPARABLE_RANGE_DOMAIN,
                 "range transition bounds use incomparable scalar domains",
             ));
         }
@@ -1087,9 +1147,8 @@ fn range_narrowing(
 fn values_payload(annotation: &AnnotationFact) -> Result<&CanonicalValueSet, Diagnostic> {
     match annotation.value() {
         SchemaAnnotationValue::Values(values) => Ok(values),
-        _ => Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "safety_condition_malformed_values_transition",
+        _ => Err(Diagnostic::new(
+            ErrorCode::SAFETY_CONDITION_MALFORMED_VALUES_TRANSITION,
             "values transition does not contain values payloads on both sides",
         )),
     }
@@ -1113,9 +1172,8 @@ fn values_narrow(
         .expect("canonical value sets are non-empty")
         .value_type();
     if old_domain != new_domain {
-        return Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "safety_condition_incomparable_values_domain",
+        return Err(Diagnostic::new(
+            ErrorCode::SAFETY_CONDITION_INCOMPARABLE_VALUES_DOMAIN,
             "values transition members use incomparable scalar domains",
         ));
     }
@@ -1129,9 +1187,8 @@ fn compare_same_domain(
     right: &CanonicalValue,
 ) -> Result<Ordering, Diagnostic> {
     left.semantic_cmp_same_domain(right).ok_or_else(|| {
-        failure(
-            DiagnosticCategory::InvalidContract,
-            "safety_condition_incomparable_range_domain",
+        Diagnostic::new(
+            ErrorCode::SAFETY_CONDITION_INCOMPARABLE_RANGE_DOMAIN,
             "range transition bounds use incomparable scalar domains",
         )
     })
@@ -1225,9 +1282,8 @@ fn derive_cardinality_conditions(
             profile,
         )?,
         _ => {
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "safety_condition_invalid_cardinality_subject",
+            return Err(Diagnostic::new(
+                ErrorCode::SAFETY_CONDITION_INVALID_CARDINALITY_SUBJECT,
                 "cardinality safety derivation requires an interface subject",
             ));
         }
@@ -1245,9 +1301,8 @@ fn effective_cardinality(
         AnnotationSubjectId::Relates(_) => InterfaceKind::Relates,
         AnnotationSubjectId::Plays(_) => InterfaceKind::Plays,
         _ => {
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "safety_condition_invalid_cardinality_subject",
+            return Err(Diagnostic::new(
+                ErrorCode::SAFETY_CONDITION_INVALID_CARDINALITY_SUBJECT,
                 "cardinality safety derivation requires an interface subject",
             ));
         }
@@ -1282,9 +1337,8 @@ fn scalar_subject(subject: &AnnotationSubjectId) -> Result<ScalarSafetySubject, 
     match subject {
         AnnotationSubjectId::Value(value) => Ok(ScalarSafetySubject::Value(value.clone())),
         AnnotationSubjectId::Owns(owns) => Ok(ScalarSafetySubject::Owns(owns.clone())),
-        _ => Err(failure(
-            DiagnosticCategory::InvalidContract,
-            "safety_condition_invalid_scalar_subject",
+        _ => Err(Diagnostic::new(
+            ErrorCode::SAFETY_CONDITION_INVALID_SCALAR_SUBJECT,
             "value safety derivation requires a value or ownership subject",
         )),
     }
@@ -1342,14 +1396,14 @@ fn validate_exact_transition(
             for fact in operation.defined_facts().expect("define exposes facts") {
                 let id = fact.id();
                 if find_fact(source, &id).is_some() {
-                    return Err(transition_failure(
-                        "safety_condition_source_define_conflict",
+                    return Err(Diagnostic::new(
+                        ErrorCode::SAFETY_CONDITION_SOURCE_DEFINE_CONFLICT,
                         "defined fact already exists in the declared source",
                     ));
                 }
                 if find_fact(target, &id) != Some(fact) {
-                    return Err(transition_failure(
-                        "safety_condition_target_define_mismatch",
+                    return Err(Diagnostic::new(
+                        ErrorCode::SAFETY_CONDITION_TARGET_DEFINE_MISMATCH,
                         "defined fact does not exactly match the declared target",
                     ));
                 }
@@ -1364,14 +1418,14 @@ fn validate_exact_transition(
                 .expect("redefine exposes replacement fact");
             let id = expected.id();
             if find_fact(source, &id) != Some(expected) {
-                return Err(transition_failure(
-                    "safety_condition_source_redefine_mismatch",
+                return Err(Diagnostic::new(
+                    ErrorCode::SAFETY_CONDITION_SOURCE_REDEFINE_MISMATCH,
                     "expected fact does not exactly match the declared source",
                 ));
             }
             if find_fact(target, &id) != Some(replacement) {
-                return Err(transition_failure(
-                    "safety_condition_target_redefine_mismatch",
+                return Err(Diagnostic::new(
+                    ErrorCode::SAFETY_CONDITION_TARGET_REDEFINE_MISMATCH,
                     "replacement fact does not exactly match the declared target",
                 ));
             }
@@ -1380,14 +1434,14 @@ fn validate_exact_transition(
             let fact = operation.undefined_fact().expect("undefine exposes fact");
             let id = fact.id();
             if find_fact(source, &id) != Some(fact) {
-                return Err(transition_failure(
-                    "safety_condition_source_undefine_mismatch",
+                return Err(Diagnostic::new(
+                    ErrorCode::SAFETY_CONDITION_SOURCE_UNDEFINE_MISMATCH,
                     "removed fact does not exactly match the declared source",
                 ));
             }
             if find_fact(target, &id).is_some() {
-                return Err(transition_failure(
-                    "safety_condition_target_undefine_conflict",
+                return Err(Diagnostic::new(
+                    ErrorCode::SAFETY_CONDITION_TARGET_UNDEFINE_CONFLICT,
                     "removed fact is still present in the declared target",
                 ));
             }
@@ -1398,18 +1452,6 @@ fn validate_exact_transition(
 
 fn find_fact<'a>(declared: &'a DeclaredSchema, id: &SchemaFactId) -> Option<&'a SchemaFact> {
     declared.facts().find(|fact| fact.id() == id.clone())
-}
-
-fn transition_failure(code: &'static str, message: &'static str) -> Diagnostic {
-    failure(DiagnosticCategory::Integrity, code, message)
-}
-
-fn failure(category: DiagnosticCategory, code: &'static str, message: &'static str) -> Diagnostic {
-    Diagnostic::new(
-        category,
-        DiagnosticCode::new(code).expect("static safety-condition diagnostic code is canonical"),
-        message,
-    )
 }
 
 #[cfg(test)]
@@ -1429,9 +1471,13 @@ mod tests {
 
     fn test_safety_profile() -> SafetyDerivationProfile {
         SafetyDerivationProfile::new(
-            SemanticProfileBinding::typedb_3_12_1().expect("semantic profile"),
+            SemanticProfileBinding::resolve(
+                type_bridge_contract::fingerprint::SemanticProfileId::new("typedb-3.13.6/v1")
+                    .expect("profile"),
+            )
+            .expect("semantic profile"),
             SchemaLoweringProfileBinding::from_canonical_profile_bytes(
-                br#"{"id":"typedb-3.12.1-schema-lowering/v1","test_fixture":"safety-condition"}"#,
+                br#"{"id":"typedb-3.13.6-schema-lowering/v1","test_fixture":"safety-condition"}"#,
             )
             .expect("test lowering profile"),
         )

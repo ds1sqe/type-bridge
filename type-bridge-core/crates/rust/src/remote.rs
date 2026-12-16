@@ -2,73 +2,82 @@
 //! Proxy connections: generated queries executed by a TypeBridge server, one
 //! authenticated exchange per terminal.
 
+use crate::ErrorCode;
 use std::future::Future;
 use std::marker::PhantomData;
 use std::pin::Pin;
 use std::sync::Arc;
 
+use type_bridge_contract::limits::{QueryLimits, QueryLimitsError};
 use type_bridge_contract::query_remote::RemoteCapabilities;
 use type_bridge_orm::_registry::DescriptorRegistry;
-use type_bridge_orm::query_v2_prepared::QueryAuthority;
-use type_bridge_orm::session::StagedExchangeFn;
+use type_bridge_orm::plan_authority::QueryAuthority;
+use type_bridge_orm::session::StagedTransport;
 use type_bridge_orm::session::staged::TransactionOptions;
 use type_bridge_orm::{
     AnswerCancellation, AnswerTransport, InstalledRuntimeProjection, ProxyEndpoint,
     ProxyHttpTransport, ProxyQueryConnection, QueryExecutionDeadline, QueryExecutionResourceLimits,
-    QueryTarget, QueryTargetError, RemoteModelQueryV2Error, ValidatedMatchRequest,
-    ValidatedMatchResult, lower_remote_query_diagnostic,
+    QueryTargetError, RemoteModelQueryError, lower_remote_query_diagnostic,
 };
 
 use crate::Result;
 use crate::error::Error;
-use crate::query::QuerySession;
 use crate::schema::{Schema, SchemaPackage, Unbound};
 use crate::staged::Transaction;
-
-mod deprecated;
-#[allow(deprecated)]
-pub use deprecated::{
-    RemoteConnectionOptions, RemoteDatabase, RemoteQueryLimits, RemoteQueryTransport,
-};
 
 /// A caller-owned exchange with a TypeBridge server, for hosts that route or
 /// authenticate requests themselves. [`ProxyConnectionPolicy::new`] uses the
 /// built-in HTTP transport instead.
 ///
-/// Implementations return the exact `/v2/capabilities` bytes and perform
-/// exactly one `/v2/query` exchange per terminal.
+/// Implementations return the exact `/v3/capabilities` bytes and perform
+/// exactly one `/v3/staged` exchange per terminal.
 pub trait ProxyExchange: Send + Sync + 'static {
-    /// Fetch the executor's exact signed capability advertisement.
+    /// Exchange one `/v3/raw` request, preserving raw provider errors.
+    /// The default refuses: raw requests never fall back to typed routes.
+    fn exchange_raw<'a>(
+        &'a self,
+        _request: &'a [u8],
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + 'a>> {
+        Box::pin(async {
+            Err(Error::coded(
+                ErrorCode::RAW_UNSUPPORTED,
+                Vec::new(),
+                "this proxy exchange does not support raw queries",
+                None,
+            ))
+        })
+    }
+
+    /// Fetch the executor's exact signed `GET /v3/capabilities`
+    /// advertisement.
     fn capabilities(&self) -> Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + '_>>;
 
-    /// Exchange one exact canonical request for one exact signed reply.
+    /// Exchange one exact `POST /v3/staged` request for its exact signed
+    /// reply.
     fn exchange<'a>(
         &'a self,
         request: &'a [u8],
     ) -> Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + 'a>>;
 
-    /// Fetch the executor's staged (`GET /v3/capabilities`) advertisement.
-    /// The default refuses: an exchange that predates staged transactions
-    /// cannot open one.
-    fn staged_capabilities(&self) -> Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + '_>> {
-        Box::pin(async { Err(staged_unsupported()) })
+    /// Fetch the exact `GET /v3/authority/fingerprint` body. The default
+    /// refuses; exchanges opt in. No query path calls it.
+    fn authority_fingerprint(&self) -> Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + '_>> {
+        Box::pin(async { Err(authority_route_unsupported()) })
     }
 
-    /// Exchange one exact staged request (`POST /v3/staged`) for its exact
-    /// signed reply. The default refuses.
-    fn exchange_staged<'a>(
-        &'a self,
-        _request: &'a [u8],
-    ) -> Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + 'a>> {
-        Box::pin(async { Err(staged_unsupported()) })
+    /// Download the exact `GET /v3/authority` bytes. The default refuses;
+    /// exchanges opt in. No query path calls it.
+    fn schema_authority(&self) -> Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + '_>> {
+        Box::pin(async { Err(authority_route_unsupported()) })
     }
 }
 
-fn staged_unsupported() -> Error {
-    connect_error(
-        type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic::provider_failure(
-            type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Connect,
-        ),
+fn authority_route_unsupported() -> Error {
+    Error::coded(
+        ErrorCode::PROXY_AUTHORITY_ROUTE_UNSUPPORTED,
+        Vec::new(),
+        "The proxy route does not reach the schema authority endpoints",
+        None,
     )
 }
 
@@ -89,9 +98,12 @@ pub struct ProxyConnectionPolicy {
     semantic_profile: Option<String>,
     connection_limits: QueryExecutionResourceLimits,
     answer_limits: QueryExecutionResourceLimits,
+    caller_item_limit: Option<u64>,
     route: ProxyRoute,
     advertisement: Option<Vec<u8>>,
     staged_advertisement: Option<Vec<u8>>,
+    admission_window_milliseconds: std::num::NonZeroU64,
+    query_limits: Option<Arc<QueryLimits>>,
 }
 
 impl std::fmt::Debug for ProxyConnectionPolicy {
@@ -119,10 +131,36 @@ impl ProxyConnectionPolicy {
             semantic_profile: None,
             connection_limits: QueryExecutionResourceLimits::default_for(AnswerTransport::Proxy),
             answer_limits: QueryExecutionResourceLimits::default_for(AnswerTransport::Proxy),
+            caller_item_limit: None,
             route,
             advertisement: None,
             staged_advertisement: None,
+            admission_window_milliseconds: std::num::NonZeroU64::new(
+                type_bridge_contract::query_remote::DEFAULT_ADMISSION_WINDOW_MILLISECONDS,
+            )
+            .unwrap(),
+            query_limits: None,
         }
+    }
+
+    /// Configure the finite request delivery window (default 60000 ms).
+    /// The server may tighten this window; it does not limit execution.
+    #[must_use]
+    pub const fn admission_window_milliseconds(
+        mut self,
+        milliseconds: std::num::NonZeroU64,
+    ) -> Self {
+        self.admission_window_milliseconds = milliseconds;
+        self
+    }
+
+    /// Select independent query limits, tightened by the server advertisement.
+    /// # Errors
+    /// Returns unsupported limits before any connection I/O.
+    pub fn query_limits(mut self, limits: QueryLimits) -> Result<Self> {
+        let limits = limits.validate_plan().map_err(query_limits_error)?;
+        self.query_limits = (limits != QueryLimits::PLAN).then(|| Arc::new(limits));
+        Ok(self)
     }
 
     /// Pin the staged (`GET /v3/capabilities`) advertisement, provisioned
@@ -145,6 +183,7 @@ impl ProxyConnectionPolicy {
     #[must_use]
     pub const fn answer_limits(mut self, limits: QueryExecutionResourceLimits) -> Self {
         self.answer_limits = limits.effective();
+        self.caller_item_limit = Some(limits.items);
         self
     }
 
@@ -170,10 +209,123 @@ impl ProxyConnectionPolicy {
     }
 }
 
+fn query_limits_error(error: QueryLimitsError) -> Error {
+    Error::model_validation(
+        crate::error::ModelValidationPhase::Input,
+        ErrorCode::QUERY_LIMITS_INVALID,
+        vec![],
+        error.to_string(),
+        None,
+    )
+}
+
 struct RemoteRuntime {
     connection: ProxyQueryConnection,
-    // `None` when the built-in route performs the exchange.
+    /// The caller-owned exchange, kept so its own errors reach the caller.
     exchange: Option<Arc<dyn ProxyExchange>>,
+    /// The executor's staged advertisement, which signs its refusals.
+    advertisement: Option<Arc<[u8]>>,
+    answer_limits: QueryExecutionResourceLimits,
+}
+
+/// A caller exchange's raw failure in the form the raw runtime carries: the
+/// received code, TypeDB's text and code, the HTTP status and the commit
+/// outcome survive the round trip back to the caller.
+fn raw_query_error(error: Error) -> type_bridge_orm::session::raw::RawQueryError {
+    let text = |name: &str| match error.details().get(name) {
+        Some(crate::ErrorDetail::Text(value) | crate::ErrorDetail::QueryIdentity(value)) => {
+            Some(value.clone())
+        }
+        _ => None,
+    };
+    let status = match error.details().get("status") {
+        Some(crate::ErrorDetail::Long(status)) => u16::try_from(*status).unwrap_or(400),
+        _ => 400,
+    };
+    type_bridge_orm::session::raw::RawQueryError {
+        code: text("remote_code").unwrap_or_else(|| error.code().as_str().to_owned()),
+        message: error.message().to_owned(),
+        status,
+        details: None,
+        provider_code: text("provider_code"),
+        commit_outcome: error.commit_failure().map(|outcome| match outcome {
+            crate::CommitFailure::OutcomeUnknown => {
+                type_bridge_orm::CommitFailureCertainty::Unknown
+            }
+            _ => type_bridge_orm::CommitFailureCertainty::DefinitelyAborted,
+        }),
+        outcome_unknown: false,
+    }
+}
+
+struct ExchangeTransport(Arc<dyn ProxyExchange>);
+impl StagedTransport for ExchangeTransport {
+    fn exchange_raw<'a>(
+        &'a self,
+        request: &'a [u8],
+    ) -> type_bridge_orm::session::backend::BoxFuture<
+        'a,
+        std::result::Result<Vec<u8>, type_bridge_orm::session::raw::RawQueryError>,
+    > {
+        Box::pin(async move { self.0.exchange_raw(request).await.map_err(raw_query_error) })
+    }
+
+    fn staged_capabilities(
+        &self,
+    ) -> type_bridge_orm::session::backend::BoxFuture<
+        '_,
+        std::result::Result<Vec<u8>, QueryTargetError>,
+    > {
+        Box::pin(async move {
+            self.0
+                .capabilities()
+                .await
+                .map_err(|error| QueryTargetError::Callback(Box::new(error)))
+        })
+    }
+
+    fn exchange_staged<'a>(
+        &'a self,
+        bytes: &'a [u8],
+    ) -> type_bridge_orm::session::backend::BoxFuture<
+        'a,
+        std::result::Result<Vec<u8>, QueryTargetError>,
+    > {
+        Box::pin(async move {
+            self.0
+                .exchange(bytes)
+                .await
+                .map_err(|error| QueryTargetError::Callback(Box::new(error)))
+        })
+    }
+
+    fn authority_fingerprint(
+        &self,
+    ) -> type_bridge_orm::session::backend::BoxFuture<
+        '_,
+        std::result::Result<Vec<u8>, QueryTargetError>,
+    > {
+        Box::pin(async move {
+            self.0
+                .authority_fingerprint()
+                .await
+                .map_err(|error| QueryTargetError::Callback(Box::new(error)))
+        })
+    }
+
+    fn schema_authority(
+        &self,
+    ) -> type_bridge_orm::session::backend::BoxFuture<
+        '_,
+        std::result::Result<Vec<u8>, QueryTargetError>,
+    > {
+        Box::pin(async move {
+            self.0
+                .schema_authority()
+                .await
+                .map_err(|error| QueryTargetError::Callback(Box::new(error)))
+        })
+    }
 }
 
 /// A proxy connection branded by schema `S`. Each generated query terminal
@@ -184,6 +336,10 @@ pub struct ProxyDatabase<S: Schema = Unbound> {
     runtime: Option<Arc<RemoteRuntime>>,
     installed: Option<Arc<InstalledRuntimeProjection>>,
     registry: Option<Arc<DescriptorRegistry>>,
+    /// Limits tighter than the connection's, set by [`Self::with_limits`].
+    limits: Option<Box<QueryExecutionResourceLimits>>,
+    /// Set by [`Self::with_cancellation`].
+    cancellation: Option<AnswerCancellation>,
     marker: PhantomData<fn() -> S>,
 }
 
@@ -217,7 +373,7 @@ impl ProxyDatabase<Unbound> {
         let advertisement = match (options.advertisement.take(), &options.route) {
             (Some(pinned), _) => pinned,
             (None, ProxyRoute::Http(http)) => http
-                .capabilities(deadline, &cancellation)
+                .staged_capabilities(deadline, &cancellation)
                 .await
                 .map_err(connect_error)?,
             (None, ProxyRoute::Exchange(exchange)) => {
@@ -225,13 +381,19 @@ impl ProxyDatabase<Unbound> {
             }
             (None, ProxyRoute::Endpoint(_)) => unreachable!("the endpoint was opened above"),
         };
-        RemoteCapabilities::decode(&advertisement).map_err(remote_diagnostic)?;
+        let capabilities = RemoteCapabilities::decode(&advertisement).map_err(remote_diagnostic)?;
+        options.admission_window_milliseconds = options.admission_window_milliseconds.min(
+            std::num::NonZeroU64::new(capabilities.admission_window_milliseconds())
+                .expect("advertised admission windows are nonzero"),
+        );
         options.advertisement = Some(advertisement);
         Ok(Self {
             options: Some(options),
             runtime: None,
             installed: None,
             registry: None,
+            limits: None,
+            cancellation: None,
             marker: PhantomData,
         })
     }
@@ -239,10 +401,14 @@ impl ProxyDatabase<Unbound> {
     /// Verify and bind one generated schema package and its remote authority.
     pub fn with_schema<S: Schema>(mut self, schema: SchemaPackage<S>) -> Result<ProxyDatabase<S>> {
         let (installed, embedded_authority) = schema.verify_and_install_with_authority()?;
-        let registry = Arc::new(installed.match_registry().map_err(Error::from_orm)?);
-        let options = self.options.take().ok_or_else(|| Error::Other {
-            message: "proxy connection policy is unavailable".into(),
-            source: None,
+        let registry = installed.shared_match_registry().map_err(Error::from_orm)?;
+        let options = self.options.take().ok_or_else(|| {
+            Error::coded(
+                ErrorCode::INTERNAL_FAILURE,
+                Vec::new(),
+                "proxy connection policy is unavailable",
+                None,
+            )
         })?;
         let authority = if let Some(embedded) = embedded_authority {
             let embedded_scope = embedded.managed_scope().id().as_str();
@@ -256,58 +422,68 @@ impl ProxyDatabase<Unbound> {
                     .as_deref()
                     .is_some_and(|profile| profile != embedded_profile)
             {
-                return Err(Error::SchemaVerification {
-                    message: "proxy policy authority disagrees with the generated schema authority"
-                        .into(),
-                    source: None,
-                });
+                return Err(Error::coded(
+                    ErrorCode::GENERATED_SCHEMA_AUTHORITY_INTEGRITY_MISMATCH,
+                    Vec::new(),
+                    "proxy policy authority disagrees with the generated schema authority",
+                    None,
+                ));
             }
             let declared =
                 type_bridge_contract::schema::encode_declared_schema(embedded.declared_schema())
-                    .map_err(|error| Error::SchemaVerification {
-                        message: "verified generated authority cannot reconstruct its declaration"
-                            .into(),
-                        source: Some(Box::new(error)),
+                    .map_err(|error| {
+                        Error::coded(
+                            ErrorCode::GENERATED_SCHEMA_AUTHORITY_INVALID,
+                            Vec::new(),
+                            "verified generated authority cannot reconstruct its declaration",
+                            Some(Box::new(error)),
+                        )
                     })?;
             QueryAuthority::from_declared_bytes(&declared, embedded_scope, embedded_profile)
                 .map_err(remote_diagnostic)?
         } else {
-            let declared =
-                schema
-                    .declared_schema_json()
-                    .ok_or_else(|| Error::SchemaVerification {
-                        message: "generated schema package omits remote declared-schema authority"
-                            .into(),
-                        source: None,
-                    })?;
-            let scope = options
-                .scope
-                .as_deref()
-                .ok_or_else(|| Error::SchemaVerification {
-                    message: "schema package has no embedded managed scope".into(),
-                    source: None,
-                })?;
-            let semantic_profile =
-                options
-                    .semantic_profile
-                    .as_deref()
-                    .ok_or_else(|| Error::SchemaVerification {
-                        message: "schema package has no embedded semantic profile".into(),
-                        source: None,
-                    })?;
+            let declared = schema.declared_schema_json().ok_or_else(|| {
+                Error::coded(
+                    ErrorCode::GENERATED_SCHEMA_AUTHORITY_INVALID,
+                    Vec::new(),
+                    "generated schema package omits remote declared-schema authority",
+                    None,
+                )
+            })?;
+            let scope = options.scope.as_deref().ok_or_else(|| {
+                Error::coded(
+                    ErrorCode::GENERATED_SCHEMA_AUTHORITY_INVALID,
+                    Vec::new(),
+                    "schema package has no embedded managed scope",
+                    None,
+                )
+            })?;
+            let semantic_profile = options.semantic_profile.as_deref().ok_or_else(|| {
+                Error::coded(
+                    ErrorCode::GENERATED_SCHEMA_AUTHORITY_INVALID,
+                    Vec::new(),
+                    "schema package has no embedded semantic profile",
+                    None,
+                )
+            })?;
             QueryAuthority::from_declared_bytes(declared.as_bytes(), scope, semantic_profile)
                 .map_err(remote_diagnostic)?
         };
         if !authority.matches_semantic_fingerprint(installed.projection().semantic_fingerprint()) {
-            return Err(Error::SchemaVerification {
-                message: "remote declared-schema authority does not match the generated projection"
-                    .into(),
-                source: None,
-            });
+            return Err(Error::coded(
+                ErrorCode::GENERATED_SCHEMA_AUTHORITY_INTEGRITY_MISMATCH,
+                Vec::new(),
+                "remote declared-schema authority does not match the generated projection",
+                None,
+            ));
         }
-        let advertisement = options.advertisement.ok_or_else(|| Error::Other {
-            message: "remote capability advertisement is unavailable".into(),
-            source: None,
+        let advertisement = options.advertisement.ok_or_else(|| {
+            Error::coded(
+                ErrorCode::INTERNAL_FAILURE,
+                Vec::new(),
+                "remote capability advertisement is unavailable",
+                None,
+            )
         })?;
         let (http, exchange) = match options.route {
             ProxyRoute::Http(http) => (Some(http), None),
@@ -320,36 +496,290 @@ impl ProxyDatabase<Unbound> {
             Arc::new(authority),
             options.answer_limits,
         )
-        .map_err(connect_error)?;
+        .map_err(connect_error)?
+        .with_admission_window_milliseconds(options.admission_window_milliseconds)
+        .with_caller_item_limit(options.caller_item_limit);
+        let connection = match options.query_limits {
+            Some(limits) => connection
+                .with_query_limits(*limits)
+                .map_err(query_limits_error)?,
+            None => connection,
+        };
         let connection = match options.staged_advertisement {
             Some(staged) => connection
                 .with_staged_advertisement(staged)
                 .map_err(connect_error)?,
             None => connection,
         };
+        let connection = match &exchange {
+            Some(exchange) => {
+                connection.with_staged_transport(Arc::new(ExchangeTransport(Arc::clone(exchange))))
+            }
+            None => connection,
+        };
         let runtime = Arc::new(RemoteRuntime {
+            advertisement: connection.staged_advertisement(),
             connection,
             exchange,
+            answer_limits: options.answer_limits,
         });
         Ok(ProxyDatabase {
             options: None,
             runtime: Some(runtime),
             installed: Some(installed),
             registry: Some(registry),
+            limits: None,
+            cancellation: None,
             marker: PhantomData,
         })
     }
 }
 
+impl<S: crate::schema::PlanSchema> ProxyDatabase<S> {
+    /// A handle over the same proxy connection whose plans and transactions
+    /// run under `limits`. Limits only tighten: a limit looser than this
+    /// handle's own (the connection's policy) is clamped to it.
+    #[must_use]
+    pub fn with_limits(&self, limits: QueryExecutionResourceLimits) -> Self {
+        Self {
+            options: None,
+            runtime: self.runtime.clone(),
+            installed: self.installed.clone(),
+            registry: self.registry.clone(),
+            limits: Some(Box::new(limits.constrained_by(self.answer_limits()))),
+            cancellation: self.cancellation.clone(),
+            marker: PhantomData,
+        }
+    }
+
+    /// A handle over the same proxy connection whose step reads, writes
+    /// and transactions are interrupted when `token`, or a token this
+    /// handle was derived with, is cancelled. A cancelled read answers
+    /// `provider_cancelled`; nothing is sent when it is cancelled before
+    /// the exchange, and a pending exchange is abandoned.
+    #[must_use]
+    pub fn with_cancellation(&self, token: AnswerCancellation) -> Self {
+        Self {
+            options: None,
+            runtime: self.runtime.clone(),
+            installed: self.installed.clone(),
+            registry: self.registry.clone(),
+            limits: self.limits.clone(),
+            cancellation: Some(match &self.cancellation {
+                Some(own) => own.join(&token),
+                None => token,
+            }),
+            marker: PhantomData,
+        }
+    }
+
+    /// The token this handle's step operations answer to.
+    pub(crate) fn cancellation(&self) -> AnswerCancellation {
+        self.cancellation.clone().unwrap_or_default()
+    }
+}
+
 impl<S: Schema> ProxyDatabase<S> {
+    /// The limits this handle's operations run under: the connection's, or
+    /// the tighter ones of [`ProxyDatabase::with_limits`].
+    pub(crate) fn answer_limits(&self) -> QueryExecutionResourceLimits {
+        self.limits.as_deref().copied().unwrap_or_else(|| {
+            self.runtime
+                .as_ref()
+                .map(|runtime| runtime.connection.answer_limits())
+                .unwrap_or_default()
+        })
+    }
+
+    /// Open a single-query raw context. It does not require a schema binding.
+    pub async fn raw_transaction(
+        &self,
+        kind: crate::raw::TransactionKind,
+    ) -> crate::Result<crate::RawTransaction> {
+        if let Some(runtime) = &self.runtime {
+            return runtime
+                .connection
+                .raw_transaction(kind.into())
+                .map(crate::RawTransaction::new)
+                .map_err(Error::from_raw);
+        }
+        let options = self
+            .options
+            .as_ref()
+            .expect("connected proxy retains its route");
+        let exchange: type_bridge_orm::session::raw::RawExchangeFn = match &options.route {
+            ProxyRoute::Http(http) => http.raw_exchange(kind.into()),
+            ProxyRoute::Exchange(exchange) => {
+                let exchange = Arc::clone(exchange);
+                Arc::new(move |request| {
+                    let exchange = Arc::clone(&exchange);
+                    Box::pin(async move {
+                        exchange
+                            .exchange_raw(&request)
+                            .await
+                            .map_err(raw_query_error)
+                    })
+                })
+            }
+            ProxyRoute::Endpoint(_) => unreachable!("connected endpoint is opened"),
+        };
+        Ok(crate::RawTransaction::new(
+            type_bridge_orm::session::raw::RawTransaction::proxy(
+                exchange,
+                kind.into(),
+                options.admission_window_milliseconds,
+            ),
+        ))
+    }
+
+    /// Raw, unchecked TypeQL: the escape hatch. The TypeQL text is sent
+    /// to TypeDB as written, and TypeDB's output comes back as it
+    /// answered, in this SDK's native data types. TypeBridge adds no
+    /// validation, rewriting, hydration, hooks, limits or extra
+    /// queries. It runs in read, write and schema transactions and
+    /// accepts any TypeQL, schema-breaking changes included. The caller
+    /// owns its correctness; TypeBridge makes no promise about its
+    /// effects. On a proxy connection it posts to the server's opt-in
+    /// `/v3/raw` endpoint, which is off by default.
+    pub async fn execute_query(
+        &self,
+        query: &str,
+        kind: crate::raw::TransactionKind,
+    ) -> crate::Result<serde_json::Value> {
+        self.raw_transaction(kind).await?.execute_one(query).await
+    }
+
+    /// Fetch the server's schema-authority fingerprint on demand: the 64-hex
+    /// authority fingerprint embedded in the bytes
+    /// [`Self::schema_authority`] downloads.
+    ///
+    /// Compare it with [`SchemaPackage::authority_fingerprint`] or
+    /// [`SchemaAuthority::fingerprint`](crate::SchemaAuthority::fingerprint)
+    /// to ask "is my copy current?". It does not require a schema binding.
+    /// No query path calls it: queries never fetch or compare the authority,
+    /// they run and fail (for example with `stale_schema`) when the schema
+    /// changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns the transport, deadline or cancellation error,
+    /// `proxy_authority_route_unsupported` for an exchange that does not
+    /// opt in, or `proxy_authority_response_invalid` when the server does not
+    /// answer with a fingerprint.
+    pub async fn authority_fingerprint(&self) -> Result<String> {
+        self.authority_fingerprint_with_cancellation(AnswerCancellation::default())
+            .await
+    }
+
+    /// [`Self::authority_fingerprint`] with a cancellation owner.
+    pub async fn authority_fingerprint_with_cancellation(
+        &self,
+        cancellation: AnswerCancellation,
+    ) -> Result<String> {
+        if let Some(runtime) = self
+            .runtime
+            .as_ref()
+            .filter(|runtime| runtime.exchange.is_none())
+        {
+            return runtime
+                .connection
+                .authority_fingerprint(&cancellation)
+                .await
+                .map_err(connect_error);
+        }
+        let body = self.authority_route(true, &cancellation).await?;
+        type_bridge_orm::decode_authority_fingerprint_reply(&body).map_err(connect_error)
+    }
+
+    /// Download the server's exact canonical schema-authority bytes on
+    /// demand. Verify them with
+    /// [`SchemaAuthority::from_bytes`](crate::SchemaAuthority::from_bytes)
+    /// and the fingerprint before use; this call does not verify them. It
+    /// does not require a schema binding, and no query path calls it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::authority_fingerprint`], with the canonical
+    /// schema-authority byte ceiling.
+    pub async fn schema_authority(&self) -> Result<Vec<u8>> {
+        self.schema_authority_with_cancellation(AnswerCancellation::default())
+            .await
+    }
+
+    /// [`Self::schema_authority`] with a cancellation owner.
+    pub async fn schema_authority_with_cancellation(
+        &self,
+        cancellation: AnswerCancellation,
+    ) -> Result<Vec<u8>> {
+        self.authority_route(false, &cancellation).await
+    }
+
+    /// Fetch one authority route under the connection's answer limits and
+    /// read the server's signed refusal as its diagnostic.
+    async fn authority_route(
+        &self,
+        fingerprint: bool,
+        cancellation: &AnswerCancellation,
+    ) -> Result<Vec<u8>> {
+        if let Some(runtime) = &self.runtime {
+            let Some(exchange) = runtime.exchange.clone() else {
+                return runtime
+                    .connection
+                    .schema_authority(cancellation)
+                    .await
+                    .map_err(connect_error);
+            };
+            let deadline = QueryExecutionDeadline::for_limits(runtime.answer_limits);
+            let body = if fingerprint {
+                await_proxy(exchange.authority_fingerprint(), cancellation, deadline).await?
+            } else {
+                await_proxy(exchange.schema_authority(), cancellation, deadline).await?
+            };
+            return match &runtime.advertisement {
+                Some(advertisement) => type_bridge_orm::authority_route_reply(body, advertisement)
+                    .map_err(connect_error),
+                None => Ok(body),
+            };
+        }
+        let options = self.options.as_ref().ok_or_else(remote_not_bound)?;
+        let deadline = QueryExecutionDeadline::for_limits(options.answer_limits);
+        let body = match &options.route {
+            ProxyRoute::Exchange(exchange) => {
+                if fingerprint {
+                    await_proxy(exchange.authority_fingerprint(), cancellation, deadline).await?
+                } else {
+                    await_proxy(exchange.schema_authority(), cancellation, deadline).await?
+                }
+            }
+            ProxyRoute::Http(http) => if fingerprint {
+                http.authority_fingerprint(deadline, cancellation).await
+            } else {
+                http.schema_authority(deadline, cancellation).await
+            }
+            .map_err(connect_error)?,
+            ProxyRoute::Endpoint(_) => unreachable!("connected endpoint is opened"),
+        };
+        match options
+            .staged_advertisement
+            .as_deref()
+            .or(options.advertisement.as_deref())
+        {
+            Some(advertisement) => {
+                type_bridge_orm::authority_route_reply(body, advertisement).map_err(connect_error)
+            }
+            None => Ok(body),
+        }
+    }
+
     /// Open a staged transaction over this proxy.
     ///
-    /// It has the same API as a direct
-    /// [`Database::transaction`](crate::Database::transaction): `stage`
-    /// queues [`Plan`](crate::plan::Plan)s, and `commit` sends them as one
+    /// It is the proxy form of a direct
+    /// [`Database::transaction`](crate::Database::transaction): the native
+    /// step layer queues statements on it, and `commit` sends them as one
     /// signed `query-remote/v3` envelope with a fresh nonce and verifies the
-    /// signed reply. A lost reply is `commit_outcome_unknown`: the stack may
-    /// have applied, and the caller reads the database. The staged advertisement is
+    /// signed reply. A lost write reply is `commit_outcome_unknown` because the
+    /// stack may have applied. A lost read reply reports a read failure.
+    /// The staged advertisement is
     /// pinned on the policy, or fetched on first use and verified against
     /// the connection's executor and reply key, then reused; nothing else is
     /// sent until commit.
@@ -358,101 +788,40 @@ impl<S: Schema> ProxyDatabase<S> {
     ///
     /// Returns an error before [`ProxyDatabase::with_schema`], or when the
     /// staged advertisement cannot be fetched or decoded.
-    pub async fn transaction(&self, options: TransactionOptions) -> Result<Transaction<S>> {
+    #[doc(hidden)]
+    pub async fn transaction(&self, mut options: TransactionOptions) -> Result<Transaction<S>> {
         let runtime = self.runtime.as_ref().ok_or_else(remote_not_bound)?;
-        let cancellation = AnswerCancellation::default();
-        let Some(exchange) = &runtime.exchange else {
-            return runtime
-                .connection
-                .staged_transaction(options, &cancellation)
-                .await
-                .map(Transaction::new)
-                .map_err(connect_error);
-        };
-        // A fetched staged advertisement is checked against the connection's
-        // executor and reply key before it is trusted, then reused.
-        let advertisement = match runtime.connection.staged_advertisement() {
-            Some(advertisement) => advertisement.to_vec(),
-            None => {
-                let deadline =
-                    QueryExecutionDeadline::for_limits(runtime.connection.answer_limits());
-                await_proxy(exchange.staged_capabilities(), &cancellation, deadline).await?
-            }
-        };
-        let exchange = Arc::clone(exchange);
-        let send: StagedExchangeFn = Arc::new(move |bytes| {
-            let exchange = Arc::clone(&exchange);
-            Box::pin(async move {
-                // Any exchange error leaves the outcome unknown.
-                exchange.exchange_staged(&bytes).await.map_err(|_| {
-                    type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic::provider_failure(
-                        type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Write,
-                    )
-                })
-            })
-        });
+        let cancellation = options.answer_limits.answer.cancellation.clone();
+        if let Some(limits) = self.limits.as_deref() {
+            // The connection tightens these again when it stages them.
+            options.collect_phase_timestamps |= limits.collect_phase_timestamps;
+            options.timeout = Some(
+                options
+                    .timeout
+                    .unwrap_or(limits.timeout_milliseconds)
+                    .constrained_by(limits.timeout_milliseconds),
+            );
+            // The derived limits bound the transaction's answers, and the
+            // request policy built from them. ponytail: a field-by-field
+            // conversion until 12.2d's one public conversion lands.
+            options = options.with_answer_limits(type_bridge_orm::session::backend::AnswerLimits {
+                answer: type_bridge_orm::session::backend::BoundedAnswerLimits {
+                    max_items: limits.items,
+                    max_bytes: limits.bytes,
+                    deadline: None,
+                    cancellation: cancellation.clone(),
+                },
+                max_graph_nodes: limits.graph_nodes,
+                max_attribute_values: limits.attribute_values,
+                max_collection_members: limits.collection_members,
+                max_role_players: limits.role_players,
+            });
+        }
         runtime
             .connection
-            .staged_transaction_with_exchange(&advertisement, send, options)
+            .staged_transaction_on_target(options, &cancellation)
+            .await
             .map(Transaction::new)
-            .map_err(connect_error)
-    }
-
-    /// Start one owner-branded query session over this proxy connection.
-    pub fn query(&self) -> Result<QuerySession<'_, S>> {
-        let runtime = self.runtime.as_ref().ok_or_else(remote_not_bound)?;
-        self.query_with_resources(
-            runtime.connection.answer_limits(),
-            AnswerCancellation::default(),
-        )
-    }
-
-    /// Start one query session whose resources are `resources` constrained
-    /// by this connection's answer-limit ceiling, with a caller-owned
-    /// cancellation signal.
-    pub fn query_with_resources(
-        &self,
-        resources: QueryExecutionResourceLimits,
-        cancellation: AnswerCancellation,
-    ) -> Result<QuerySession<'_, S>> {
-        let installed = self.installed.as_deref().ok_or_else(remote_not_bound)?;
-        let registry = self.registry.as_ref().ok_or_else(remote_not_bound)?;
-        let runtime = self.runtime.as_ref().ok_or_else(remote_not_bound)?;
-        Ok(QuerySession::remote(
-            installed,
-            Arc::clone(registry),
-            self,
-            resources.constrained_by(runtime.connection.answer_limits()),
-            cancellation,
-        ))
-    }
-
-    pub(crate) async fn execute_match(
-        &self,
-        registry: &DescriptorRegistry,
-        validated: ValidatedMatchRequest,
-        resources: QueryExecutionResourceLimits,
-        cancellation: AnswerCancellation,
-        deadline: QueryExecutionDeadline,
-    ) -> Result<(ValidatedMatchRequest, ValidatedMatchResult)> {
-        let runtime = self.runtime.as_ref().ok_or_else(remote_not_bound)?;
-        let Some(exchange) = &runtime.exchange else {
-            return QueryTarget::Proxy(&runtime.connection)
-                .execute(registry, validated, resources, &cancellation, deadline)
-                .await
-                .map_err(target_error);
-        };
-        let pending = runtime
-            .connection
-            .prepare(registry, validated, resources, &cancellation, deadline)
-            .map_err(target_error)?;
-        let response = await_proxy(
-            exchange.exchange(pending.request_bytes()),
-            &cancellation,
-            deadline,
-        )
-        .await?;
-        ProxyQueryConnection::finish(&pending, &response, &cancellation, deadline)
             .map_err(target_error)
     }
 }
@@ -466,7 +835,7 @@ async fn await_proxy(
     tokio::pin!(exchange);
     let cancellation_wait = cancellation.cancelled();
     tokio::pin!(cancellation_wait);
-    let timeout = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline.instant()));
+    let timeout = deadline.elapsed();
     tokio::pin!(timeout);
     let result = tokio::select! {
         biased;
@@ -482,16 +851,12 @@ fn check_remote_execution_budget(
     cancellation: &AnswerCancellation,
     deadline: QueryExecutionDeadline,
 ) -> Result<()> {
-    deadline
-        .check(cancellation)
-        .map_err(|error| Error::from_sdk_execution(error, crate::ModelValidationPhase::Input))
+    deadline.check(cancellation).map_err(Error::from_sdk)
 }
 
 fn remote_cancelled() -> Error {
-    Error::classified(
-        crate::ErrorCategory::Cancelled,
-        None,
-        "provider_cancelled",
+    Error::coded(
+        ErrorCode::PROVIDER_CANCELLED,
         Vec::new(),
         "query execution was cancelled",
         None,
@@ -499,75 +864,83 @@ fn remote_cancelled() -> Error {
 }
 
 fn remote_timeout() -> Error {
-    Error::classified(
-        crate::ErrorCategory::ResourceLimit,
-        None,
-        "transaction_deadline_exceeded",
+    Error::coded(
+        ErrorCode::TRANSACTION_DEADLINE_EXCEEDED,
         Vec::new(),
         "query execution exceeded its timeout",
         None,
     )
 }
 
-fn remote_not_bound() -> Error {
-    Error::ModelValidation {
-        phase: crate::ModelValidationPhase::Input,
-        code: "schema_not_bound".into(),
-        path: vec![],
-        message: "remote database is not schema-bound".into(),
-        source: None,
-    }
+pub(crate) fn remote_not_bound() -> Error {
+    Error::coded(
+        ErrorCode::SCHEMA_NOT_BOUND,
+        Vec::new(),
+        "remote database is not schema-bound",
+        None,
+    )
 }
 
 /// Lower a terminal failure, keeping the phase it happened in.
 pub(crate) fn target_error(error: QueryTargetError) -> Error {
     match error {
-        QueryTargetError::Direct(error) => Error::from_orm_hydration(error),
+        QueryTargetError::Direct(error) => Error::from_orm(error),
+        QueryTargetError::Commit(error) => Error::from(*error),
         QueryTargetError::Prepare(error) => remote_model_input_error(error),
         QueryTargetError::Reply(error) => remote_model_hydration_error(error),
-        QueryTargetError::Interrupted(error) => {
-            Error::from_sdk_execution(error, crate::ModelValidationPhase::Input)
-        }
+        QueryTargetError::Callback(error) => match error.downcast::<Error>() {
+            Ok(error) => *error,
+            Err(source) => Error::remote(
+                "proxy_transport_failure",
+                "Caller-owned proxy transport failed",
+                Some(source),
+            ),
+        },
+        QueryTargetError::Interrupted(error) => Error::from_sdk(error),
     }
 }
 
 fn connect_error(error: type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic) -> Error {
-    Error::from_sdk_execution(error, crate::ModelValidationPhase::Input)
+    Error::from_sdk(error)
 }
 
 fn remote_diagnostic(error: type_bridge_contract::diagnostic::Diagnostic) -> Error {
-    Error::from_sdk_execution(
-        lower_remote_query_diagnostic(error),
-        crate::ModelValidationPhase::Input,
-    )
+    Error::from_sdk(lower_remote_query_diagnostic(error))
 }
 
-fn remote_model_input_error(error: RemoteModelQueryV2Error) -> Error {
+fn remote_model_input_error(error: RemoteModelQueryError) -> Error {
     match error {
-        RemoteModelQueryV2Error::Diagnostic(error) => Error::from_sdk_execution(
-            lower_remote_query_diagnostic(error),
-            crate::ModelValidationPhase::Input,
-        ),
-        RemoteModelQueryV2Error::Match(error) => {
-            Error::from_match(error, crate::ModelValidationPhase::Input)
+        RemoteModelQueryError::Execution(error) => Error::from_sdk(error),
+        RemoteModelQueryError::Diagnostic(error) => {
+            Error::from_sdk(lower_remote_query_diagnostic(error))
         }
+        RemoteModelQueryError::Match(error) => Error::from_match(error),
     }
 }
 
-fn remote_model_hydration_error(error: RemoteModelQueryV2Error) -> Error {
+fn remote_model_hydration_error(error: RemoteModelQueryError) -> Error {
     match error {
-        RemoteModelQueryV2Error::Diagnostic(error) => Error::from_sdk_execution(
-            lower_remote_query_diagnostic(error),
-            crate::ModelValidationPhase::Hydration,
-        ),
-        RemoteModelQueryV2Error::Match(error) => {
-            Error::from_match(error, crate::ModelValidationPhase::Hydration)
+        RemoteModelQueryError::Execution(error) => Error::from_sdk(error),
+        RemoteModelQueryError::Diagnostic(error) => {
+            Error::from_sdk(lower_remote_query_diagnostic(error))
         }
+        RemoteModelQueryError::Match(error) => Error::from_match(error),
     }
 }
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn admission_window_defaults_and_round_trips() {
+        let policy = super::ProxyConnectionPolicy::new(type_bridge_orm::ProxyEndpoint::new(
+            "http://localhost:41650",
+        ));
+        assert_eq!(policy.admission_window_milliseconds.get(), 60_000);
+        let policy = policy.admission_window_milliseconds(std::num::NonZeroU64::new(1234).unwrap());
+        assert_eq!(policy.admission_window_milliseconds.get(), 1234);
+    }
+
     #[test]
     fn a_default_proxy_policy_carries_the_proxy_defaults() {
         use super::{
@@ -577,11 +950,33 @@ mod tests {
         let policy = ProxyConnectionPolicy::new(ProxyEndpoint::new("http://127.0.0.1:1"));
         let proxy = QueryExecutionResourceLimits::default_for(AnswerTransport::Proxy);
         assert_eq!(policy.answer_limits, proxy);
+        assert_eq!(policy.caller_item_limit, None);
+        let explicit = ProxyConnectionPolicy::new(ProxyEndpoint::new("http://127.0.0.1:1"))
+            .answer_limits(proxy);
+        assert_eq!(explicit.caller_item_limit, Some(proxy.items));
         assert_eq!(policy.connection_limits, proxy);
         assert_ne!(
             proxy,
             QueryExecutionResourceLimits::default(),
             "a proxy connection does not inherit the looser direct defaults"
+        );
+    }
+
+    #[test]
+    fn proxy_connection_policy_admits_independent_query_limits_before_connecting() {
+        let policy = ProxyConnectionPolicy::new(ProxyEndpoint::new("http://127.0.0.1:1"));
+        assert!(policy.query_limits.is_none());
+        let mut limits = crate::QueryLimits::PLAN;
+        limits.structural.bindings = 1024;
+        limits.structural.boolean_terms = 512;
+        let policy = policy.query_limits(limits).unwrap();
+        assert_eq!(policy.query_limits.as_deref(), Some(&limits));
+        let policy = policy.query_limits(crate::QueryLimits::PLAN).unwrap();
+        assert!(policy.query_limits.is_none());
+        limits.structural.bindings = 0;
+        assert_eq!(
+            policy.query_limits(limits).unwrap_err().code(),
+            "query_limits_invalid"
         );
     }
 
@@ -596,27 +991,27 @@ mod tests {
     use tokio::sync::Notify;
     use type_bridge_contract::capability::{CapabilityId, CapabilitySet};
     use type_bridge_contract::codec::to_canonical_json;
-    use type_bridge_contract::diagnostic::{
-        Diagnostic, DiagnosticCategory, DiagnosticCode, DiagnosticPath, DiagnosticPathSegment,
-    };
+    use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticPath, DiagnosticPathSegment};
+    use type_bridge_contract::error_code::ErrorCode;
+
     use type_bridge_contract::fingerprint::SemanticProfileId;
     use type_bridge_contract::managed_scope::ManagedScopeId;
-    use type_bridge_contract::migration_assertion::BindingId;
     use type_bridge_contract::projection::{BindingTarget, ProjectionConfig};
-    use type_bridge_contract::query_plan::{ModelQueryV2, query_plan_v2_capability_vocabulary};
+    use type_bridge_contract::query_plan::{Operation, Stage, query_plan_capability_vocabulary};
     use type_bridge_contract::query_remote::RemoteExecutorBinding;
-    use type_bridge_contract::query_remote_v2::{
-        CAP_QUERY_REMOTE_STATEMENT_LIMIT, HydrationGraphV2, RemoteOutcomeV2, RemoteQueryFailureV2,
-        RemoteQueryRequestV2, RemoteQueryResponseV2, RemoteReducedValueV2, RemoteReductionRowV2,
-        RemoteResultKindV2, query_remote_v2_required_capabilities,
+
+    use type_bridge_contract::query_remote::{
+        CAP_QUERY_REMOTE_ANSWER_DIMENSIONS, CAP_QUERY_REMOTE_STAGED, StagedAnswer, StagedOutcome,
+        StagedReply, StagedRequest,
     };
     use type_bridge_contract::schema::{DocumentId, encode_declared_schema};
     use type_bridge_orm::OrmError;
     use type_bridge_orm::match_request::CapabilitySet as MatchCapabilitySet;
     use type_bridge_orm::match_request::SessionHandle;
-    use type_bridge_orm::query_v2_remote::RemoteReplySigningKey;
+    use type_bridge_orm::remote_signing::RemoteReplySigningKey;
     use type_bridge_orm::session::backend::{
-        BoxFuture, DriverBackend, QueryResult, TransactionOps, TxType,
+        AnswerLimits, BoundedAnswerReader, BoxFuture, DriverBackend, GivenRowsSpec, QueryResult,
+        TransactionOps, TxType,
     };
     use type_bridge_schema::{
         ManagedDeltaContext, SchemaDocumentSet, build_schema_authority, encode_schema_authority,
@@ -630,13 +1025,16 @@ mod tests {
         IntoEncodedCreate, MaterializeModel, Model, ThingModel, ValidationError,
     };
     use crate::schema::sealed;
+    use crate::step::RowStage;
 
     struct TestSchema;
     impl sealed::Sealed for TestSchema {}
     impl Schema for TestSchema {}
 
     #[derive(Debug)]
-    struct Person;
+    struct Person {
+        iid: String,
+    }
     impl sealed::Sealed for Person {}
     impl Model for Person {
         type Schema = TestSchema;
@@ -652,15 +1050,17 @@ mod tests {
         type Create = PersonCreate;
 
         fn iid(&self) -> &str {
-            unreachable!()
+            &self.iid
         }
     }
     impl MaterializeModel for Person {
         fn materialize(
-            _: &HydratedRow,
+            row: &HydratedRow,
             _: &HydrationCapability,
         ) -> std::result::Result<Self, ValidationError> {
-            Ok(Self)
+            Ok(Self {
+                iid: row.iid().to_owned(),
+            })
         }
     }
 
@@ -669,7 +1069,14 @@ mod tests {
     impl sealed::Sealed for PersonCreate {}
     impl IntoEncodedCreate for PersonCreate {
         fn into_encoded_create(self) -> std::result::Result<EncodedCreate, ValidationError> {
-            Ok(EncodedCreate::new(Person::TYPE_ID_JSON, vec![], vec![]))
+            Ok(EncodedCreate::new(
+                Person::TYPE_ID_JSON,
+                vec![(
+                    r#"{"attribute":"name","owner":{"kind":"entity","label":"person"}}"#,
+                    vec![__codegen::EncodedScalar::String("alice".into())],
+                )],
+                vec![],
+            ))
         }
     }
 
@@ -724,6 +1131,28 @@ mod tests {
             })
         }
 
+        // As a real provider does, wake on the call's cancellation while
+        // the answer is pending.
+        fn query_materialized_bounded<'a>(
+            &'a mut self,
+            typeql: &'a str,
+            _rows: Option<GivenRowsSpec>,
+            limits: AnswerLimits,
+            _canonical: bool,
+            _statement_display: Option<&'a str>,
+        ) -> BoxFuture<'a, std::result::Result<QueryResult, OrmError>> {
+            Box::pin(async move {
+                let reader = BoundedAnswerReader::new(limits.answer.clone());
+                reader.check_before_read()?;
+                tokio::select! {
+                    result = self.query(typeql) => result,
+                    () = limits.answer.cancellation.cancelled() => reader
+                        .check_before_read()
+                        .map(|()| unreachable!("the call was cancelled")),
+                }
+            })
+        }
+
         fn commit(&mut self) -> BoxFuture<'_, std::result::Result<(), OrmError>> {
             Box::pin(async { Ok(()) })
         }
@@ -754,28 +1183,26 @@ mod tests {
         )
     }
 
+    /// The proofs' step read: how many people there are.
+    fn people() -> crate::step::Plan<u64, crate::step::Read, TestSchema> {
+        crate::step::Binding::<Person>::__all().count()
+    }
+
     async fn observe_sdk_queries_direct_cancellation() -> serde_json::Value {
         let pre_state = Arc::new(DirectCancellationState::default());
         let pre_database = direct_cancellation_database(Arc::clone(&pre_state));
         let pre_signal = AnswerCancellation::default();
         pre_signal.cancel();
-        let mut pre_session = pre_database
-            .query_with_resources(QueryExecutionResourceLimits::default(), pre_signal)
-            .expect("Rust direct cancellation proof opens a generated session");
-        let pre_person = pre_session
-            .exact::<Person>()
-            .expect("Rust direct cancellation proof binds a generated model");
-        let pre_result = pre_session
-            .query(pre_person)
-            .expect("Rust direct cancellation proof authors a generated query")
-            .count()
+        let pre_result = pre_database
+            .with_cancellation(pre_signal)
+            .read(people())
             .await;
         let pre_partial_result = pre_result.is_ok();
-        let pre_error = pre_result.expect_err("pre-cancellation rejects the generated terminal");
+        let pre_error = pre_result.expect_err("pre-cancellation rejects the step read");
         let pre_provider_calls = pre_state.opens.load(AtomicOrdering::SeqCst)
             + pre_state.statements.load(AtomicOrdering::SeqCst);
         assert_eq!(pre_error.category(), crate::ErrorCategory::Cancelled);
-        assert_eq!(pre_error.code(), Some("provider_cancelled"));
+        assert_eq!(pre_error.code(), "provider_cancelled");
         assert!(!pre_partial_result);
         assert_eq!(pre_provider_calls, 0);
 
@@ -794,30 +1221,23 @@ mod tests {
             requester_signal.cancel();
             true
         });
-        let mut in_flight_session = in_flight_database
-            .query_with_resources(QueryExecutionResourceLimits::default(), in_flight_signal)
-            .expect("Rust in-flight cancellation proof opens a generated session");
-        let in_flight_person = in_flight_session
-            .exact::<Person>()
-            .expect("Rust in-flight cancellation proof binds a generated model");
         let in_flight_result = tokio::time::timeout(
             std::time::Duration::from_secs(5),
-            in_flight_session
-                .query(in_flight_person)
-                .expect("Rust in-flight cancellation proof authors a generated query")
-                .count(),
+            in_flight_database
+                .with_cancellation(in_flight_signal)
+                .read(people()),
         )
         .await
         .expect("cancellation wakes the pending provider await");
         let in_flight_partial_result = in_flight_result.is_ok();
         let in_flight_error =
-            in_flight_result.expect_err("in-flight cancellation rejects the generated terminal");
+            in_flight_result.expect_err("in-flight cancellation rejects the step read");
         let provider_await_woken = requester
             .await
             .expect("direct cancellation requester completes")
             && in_flight_state.statements.load(AtomicOrdering::SeqCst) == 1;
         assert_eq!(in_flight_error.category(), crate::ErrorCategory::Cancelled);
-        assert_eq!(in_flight_error.code(), Some("provider_cancelled"));
+        assert_eq!(in_flight_error.code(), "provider_cancelled");
         assert!(!in_flight_partial_result);
         assert!(provider_await_woken);
         assert_eq!(in_flight_state.opens.load(AtomicOrdering::SeqCst), 1);
@@ -826,13 +1246,13 @@ mod tests {
         serde_json::json!({
             "in_flight": {
                 "category": in_flight_error.category().as_str(),
-                "code": in_flight_error.code().expect("cancelled errors carry a stable code"),
+                "code": in_flight_error.code().as_str(),
                 "partial_result": in_flight_partial_result,
                 "provider_await_woken": provider_await_woken,
             },
             "pre_dispatch": {
                 "category": pre_error.category().as_str(),
-                "code": pre_error.code().expect("cancelled errors carry a stable code"),
+                "code": pre_error.code().as_str(),
                 "partial_result": pre_partial_result,
                 "provider_calls": pre_provider_calls,
             },
@@ -848,75 +1268,62 @@ mod tests {
             Ok(_) => panic!("missing descriptor unexpectedly resolved"),
         };
         let local = Error::from_orm(OrmError::Match(match_error.clone()));
-        let remote = remote_model_input_error(RemoteModelQueryV2Error::Match(match_error));
+        let remote = remote_model_input_error(RemoteModelQueryError::Match(match_error));
 
-        assert_eq!(local.category(), crate::ErrorCategory::QueryAuthoring);
+        assert_eq!(local.category(), crate::ErrorCategory::InvalidPlan);
         assert_eq!(remote.category(), local.category());
-        assert_eq!(remote.code(), Some("unknown_descriptor"));
+        assert_eq!(remote.code(), "unknown_descriptor");
         assert_eq!(remote.code(), local.code());
         assert_eq!(remote.path(), local.path());
-        assert_eq!(
-            remote.model_validation_phase(),
-            local.model_validation_phase()
-        );
 
         let diagnostic = Diagnostic::new(
-            DiagnosticCategory::UnsupportedCapability,
-            DiagnosticCode::new("missing_remote_capability").unwrap(),
+            ErrorCode::MISSING_REMOTE_CAPABILITY,
             "the remote executor does not advertise one required capability",
         )
         .at(DiagnosticPathSegment::Field("capabilities".into()))
         .at(DiagnosticPathSegment::Index(2));
         let classified = remote_diagnostic(diagnostic);
 
-        assert_eq!(classified.category(), crate::ErrorCategory::Capability);
-        assert_eq!(classified.code(), Some("missing_remote_capability"));
+        assert_eq!(
+            classified.category(),
+            crate::ErrorCategory::UnsupportedCapability
+        );
+        assert_eq!(classified.code(), "missing_remote_capability");
         assert_eq!(
             classified.path(),
-            Some(&["capabilities".to_owned(), "[2]".to_owned()][..])
+            &[
+                crate::ErrorPathSegment::ContractField("capabilities".to_owned()),
+                crate::ErrorPathSegment::Index(2)
+            ][..]
         );
-        assert_eq!(classified.model_validation_phase(), None);
     }
 
     #[test]
     fn remote_model_resource_limits_use_released_generated_error_codes() {
         let internal = Diagnostic::new(
-            DiagnosticCategory::ResourceLimit,
-            DiagnosticCode::new("query_v2_model_role_player_limit").unwrap(),
+            ErrorCode::QUERY_MODEL_ROLE_PLAYER_LIMIT,
             "internal model execution detail",
         );
-        let error = remote_model_hydration_error(RemoteModelQueryV2Error::Diagnostic(internal));
+        let error = remote_model_hydration_error(RemoteModelQueryError::Diagnostic(internal));
 
         assert_eq!(error.category(), crate::ErrorCategory::ResourceLimit);
-        assert_eq!(error.code(), Some("hydrated_role_player_limit"));
-        assert_eq!(error.path(), Some(&["provider_evidence".to_owned()][..]));
+        assert_eq!(error.code(), "hydrated_role_player_limit");
         assert_eq!(
-            error.diagnostic_path(),
-            Some(
-                &[crate::ErrorPathSegment::Query(
-                    crate::QueryDiagnosticPathKind::ProviderEvidence,
-                )][..]
-            )
-        );
-        assert_eq!(error.model_validation_phase(), None);
-        assert_eq!(
-            error
-                .details()
-                .and_then(|details| details.get("query_category")),
-            Some(&crate::ErrorDetail::QueryCategory(
-                crate::QueryDiagnosticCategory::ResourceLimit,
-            ))
+            error.path(),
+            &[crate::ErrorPathSegment::Query(
+                crate::QueryDiagnosticPathKind::ProviderEvidence,
+            )][..]
         );
     }
 
     fn package() -> SchemaPackage<TestSchema> {
         let documents = SchemaDocumentSet::parse([(
             DocumentId::new("remote.yaml").unwrap(),
-            "format: typebridge.schema/v2\nattributes:\n  name: { value: string }\nentities:\n  person:\n    owns: { name: { key: true } }\n",
+            "format: typebridge.schema/v2\nattributes:\n  name: { value: string }\nentities:\n  person:\n    owns: { name: { key: true } }\nrelations:\n  peer:\n    owns: { name: { key: true } }\n    relates: { member: { card: 1 } }\nplays:\n  person:\n    peer: [member]\n",
         )])
         .unwrap();
         let declared = normalize_documents(&documents).unwrap();
-        let profile = SemanticProfileId::new("typedb-3.12.1/v1").unwrap();
+        let profile = SemanticProfileId::new("typedb-3.13.6/v1").unwrap();
         let resolved = resolve(&declared, &profile).unwrap();
         let authority = build_schema_authority(
             &declared,
@@ -947,7 +1354,7 @@ mod tests {
             leak(encode_schema_authority(&authority)),
             leak(encode_declared_schema(&declared).unwrap()),
             "rust-client-test",
-            "typedb-3.12.1/v1",
+            "typedb-3.13.6/v1",
         )
     }
 
@@ -978,6 +1385,124 @@ mod tests {
         }
     }
 
+    /// An exchange that answers only the on-demand authority routes and
+    /// counts how often they are called.
+    struct AuthorityTransport {
+        body: Vec<u8>,
+        bytes: Vec<u8>,
+        calls: Arc<Mutex<Vec<&'static str>>>,
+    }
+
+    impl ProxyExchange for AuthorityTransport {
+        fn capabilities(&self) -> Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + '_>> {
+            Box::pin(async { panic!("the authority test performs no capability I/O") })
+        }
+
+        fn exchange<'a>(
+            &'a self,
+            _request: &'a [u8],
+        ) -> Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + 'a>> {
+            Box::pin(async { panic!("the authority test performs no staged I/O") })
+        }
+
+        fn authority_fingerprint(
+            &self,
+        ) -> Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + '_>> {
+            self.calls.lock().unwrap().push("fingerprint");
+            Box::pin(async { Ok(self.body.clone()) })
+        }
+
+        fn schema_authority(&self) -> Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + '_>> {
+            self.calls.lock().unwrap().push("authority");
+            Box::pin(async { Ok(self.bytes.clone()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn authority_accessors_fetch_on_demand_bound_or_not() {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tests/fixtures/plan_builder/purchase_authority.json"
+        )))
+        .unwrap();
+        let fingerprint = fixture["fingerprint"].as_str().unwrap();
+        let hex = fixture["authority_hex"].as_str().unwrap();
+        let bytes = (0..hex.len())
+            .step_by(2)
+            .map(|index| u8::from_str_radix(&hex[index..index + 2], 16).unwrap())
+            .collect::<Vec<_>>();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let transport = |body: String| AuthorityTransport {
+            body: body.into_bytes(),
+            bytes: bytes.clone(),
+            calls: Arc::clone(&calls),
+        };
+        let unbound = unconnected_remote(
+            ProxyConnectionPolicy::with_exchange(transport(format!(
+                "{{\"fingerprint\":\"{fingerprint}\"}}"
+            )))
+            .authority("rust-client-test", "typedb-3.13.6/v1"),
+        );
+        assert_eq!(unbound.authority_fingerprint().await.unwrap(), fingerprint);
+        let downloaded = unbound.schema_authority().await.unwrap();
+        let verified = crate::SchemaAuthority::from_bytes(&downloaded, fingerprint).unwrap();
+        assert_eq!(verified.fingerprint(), fingerprint);
+        // Binding a package fetches nothing; the bound proxy still answers.
+        let bound = unbound.with_schema(package()).unwrap();
+        assert_eq!(calls.lock().unwrap().len(), 2);
+        assert_eq!(bound.authority_fingerprint().await.unwrap(), fingerprint);
+        assert_eq!(bound.schema_authority().await.unwrap(), bytes);
+        assert_eq!(
+            *calls.lock().unwrap(),
+            ["fingerprint", "authority", "fingerprint", "authority"]
+        );
+
+        for body in [
+            "{}".to_owned(),
+            format!("{{\"fingerprint\":\"{}\"}}", fingerprint.to_uppercase()),
+            format!("{{\"fingerprint\":\"{fingerprint}\",\"extra\":1}}"),
+            format!("{{\"fingerprint\":\"{fingerprint}\",\"fingerprint\":\"{fingerprint}\"}}"),
+        ] {
+            let proxy = unconnected_remote(ProxyConnectionPolicy::with_exchange(transport(body)));
+            assert_eq!(
+                proxy.authority_fingerprint().await.unwrap_err().code(),
+                "proxy_authority_response_invalid"
+            );
+        }
+        // An executor that publishes nothing answers a signed refusal; both
+        // accessors surface its code instead of treating it as a body.
+        let advertisement =
+            RemoteCapabilities::decode(&sdk_queries_transport(0x70).0.advertisement).unwrap();
+        let refusal = type_bridge_orm::remote_signing::encode_unbound_staged_failure(
+            None,
+            &type_bridge_contract::diagnostic::Diagnostic::new(
+                ErrorCode::QUERY_REMOTE_AUTHORITY_UNPUBLISHED,
+                "the executor does not publish its schema authority",
+            ),
+            &advertisement.fingerprint().unwrap(),
+            &type_bridge_orm::remote_signing::RemoteReplySigningKey::from_secret_bytes([0x70; 32]),
+        );
+        let unpublished =
+            unconnected_remote(ProxyConnectionPolicy::with_exchange(AuthorityTransport {
+                body: refusal.clone(),
+                bytes: refusal,
+                calls: Arc::clone(&calls),
+            }));
+        for error in [
+            unpublished.authority_fingerprint().await.unwrap_err(),
+            unpublished.schema_authority().await.unwrap_err(),
+        ] {
+            assert_eq!(error.code(), "query_remote_authority_unpublished");
+        }
+        let unsupported = unconnected_remote(ProxyConnectionPolicy::with_exchange(UnusedTransport));
+        for error in [
+            unsupported.authority_fingerprint().await.unwrap_err(),
+            unsupported.schema_authority().await.unwrap_err(),
+        ] {
+            assert_eq!(error.code(), "proxy_authority_route_unsupported");
+        }
+    }
+
     /// The answer-limit ceiling these tests connect with.
     fn small_limits() -> QueryExecutionResourceLimits {
         QueryExecutionResourceLimits {
@@ -998,15 +1523,60 @@ mod tests {
             runtime: None,
             installed: None,
             registry: None,
+            limits: None,
+            cancellation: None,
             marker: PhantomData,
         }
+    }
+
+    impl crate::schema::PlanSchema for TestSchema {
+        fn package() -> SchemaPackage<Self> {
+            package()
+        }
+    }
+
+    #[test]
+    fn derived_handles_only_tighten_the_connection_limits() {
+        let remote = unconnected_remote(
+            ProxyConnectionPolicy::with_exchange(UnusedTransport)
+                .authority("rust-client-test", "typedb-3.13.6/v1")
+                .answer_limits(small_limits()),
+        )
+        .with_schema(package())
+        .unwrap();
+        let connection = remote.answer_limits();
+        assert_eq!(connection.items, 10);
+
+        // A looser value is clamped to the connection's, never refused.
+        let looser = QueryExecutionResourceLimits::default_for(AnswerTransport::Proxy);
+        assert_eq!(remote.with_limits(looser).answer_limits(), connection);
+
+        // Mixed: each dimension keeps the tighter of the two.
+        let mixed = QueryExecutionResourceLimits {
+            items: 1_000,
+            bytes: 1 << 10,
+            ..looser
+        };
+        let derived = remote.with_limits(mixed);
+        assert_eq!(derived.answer_limits(), mixed.constrained_by(connection));
+        assert_eq!(
+            (derived.answer_limits().items, derived.answer_limits().bytes),
+            (10, 1 << 10)
+        );
+        // A derived handle bounds its own derivations in turn.
+        assert_eq!(
+            derived.with_limits(looser).answer_limits(),
+            derived.answer_limits()
+        );
+        // The parent keeps its own limits.
+        assert_eq!(remote.answer_limits(), connection);
     }
 
     #[test]
     fn generated_authority_accepts_matching_legacy_options_and_rejects_overrides() {
         let limits = small_limits;
         let matching = ProxyConnectionPolicy::with_exchange(UnusedTransport)
-            .authority("rust-client-test", "typedb-3.12.1/v1")
+            .authority("rust-client-test", "typedb-3.13.6/v1")
             .answer_limits(limits());
         unconnected_remote(matching)
             .with_schema(package())
@@ -1014,10 +1584,10 @@ mod tests {
 
         for mismatched in [
             ProxyConnectionPolicy::with_exchange(UnusedTransport)
-                .authority("other-scope", "typedb-3.12.1/v1")
+                .authority("other-scope", "typedb-3.13.6/v1")
                 .answer_limits(limits()),
             ProxyConnectionPolicy::with_exchange(UnusedTransport)
-                .authority("rust-client-test", "typedb-3.11.5/v1")
+                .authority("rust-client-test", "typedb-9.9.9/v1")
                 .answer_limits(limits()),
         ] {
             let error = unconnected_remote(mismatched)
@@ -1036,7 +1606,7 @@ mod tests {
     fn released_declared_package_retains_explicit_remote_options_compatibility() {
         let limits = small_limits;
         let options = ProxyConnectionPolicy::with_exchange(UnusedTransport)
-            .authority("rust-client-test", "typedb-3.12.1/v1")
+            .authority("rust-client-test", "typedb-3.13.6/v1")
             .answer_limits(limits());
         unconnected_remote(options)
             .with_schema(released_declared_package())
@@ -1050,6 +1620,15 @@ mod tests {
         assert!(error.to_string().contains("no embedded managed scope"));
     }
 
+    fn remote_fixture_authority() -> QueryAuthority {
+        QueryAuthority::from_declared_bytes(
+            package().declared_schema_json().unwrap().as_bytes(),
+            "rust-client-test",
+            "typedb-3.13.6/v1",
+        )
+        .unwrap()
+    }
+
     struct Transport {
         advertisement_contract: RemoteCapabilities,
         advertisement: Vec<u8>,
@@ -1057,6 +1636,9 @@ mod tests {
         exchanges: Arc<Mutex<Vec<Vec<u8>>>>,
         failure: Option<Diagnostic>,
         signer: RemoteReplySigningKey,
+        /// While set, every request is answered with the first reply sent.
+        replay: Arc<AtomicBool>,
+        first_reply: Mutex<Option<Vec<u8>>>,
     }
 
     impl ProxyExchange for Transport {
@@ -1071,92 +1653,195 @@ mod tests {
             request: &'a [u8],
         ) -> Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + 'a>> {
             self.exchanges.lock().unwrap().push(request.to_vec());
-            let response = (|| {
-                let request = RemoteQueryRequestV2::decode(request).map_err(remote_diagnostic)?;
-                request
-                    .validate_advertisement(&self.advertisement_contract)
-                    .map_err(remote_diagnostic)?;
-                if let Some(diagnostic) = &self.failure {
-                    return RemoteQueryFailureV2::bound(
-                        request.nonce(),
-                        &request.fingerprint().map_err(remote_diagnostic)?,
-                        diagnostic,
-                    )
-                    .and_then(|failure| {
-                        failure.encode_signed(
-                            &self.advertisement_contract.fingerprint()?,
-                            &self.signer,
-                        )
-                    })
-                    .map_err(remote_diagnostic);
+            if self.replay.load(AtomicOrdering::SeqCst) {
+                let replayed = self.first_reply.lock().unwrap().clone();
+                if let Some(reply) = replayed {
+                    return Box::pin(async move { Ok(reply) });
                 }
-                let plan = request.plan().map_err(remote_diagnostic)?;
-                let root = BindingId::new(0).map_err(remote_diagnostic)?;
-                let outcome = match request.result_kind() {
-                    RemoteResultKindV2::DistinctCount => {
-                        RemoteOutcomeV2::DistinctCount { root, value: 7 }
-                    }
-                    RemoteResultKindV2::DistinctExists => {
-                        RemoteOutcomeV2::DistinctExists { root, value: true }
-                    }
-                    RemoteResultKindV2::HydratedRows => RemoteOutcomeV2::HydratedRows {
-                        graph: HydrationGraphV2::new(vec![]).map_err(remote_diagnostic)?,
-                        rows: vec![],
-                    },
-                    RemoteResultKindV2::HydratedPage => RemoteOutcomeV2::HydratedPage {
-                        entries: vec![],
-                        graph: HydrationGraphV2::new(vec![]).map_err(remote_diagnostic)?,
-                        limit: 2,
-                        offset: 0,
-                        root,
-                        total: Some(0),
-                    },
-                    RemoteResultKindV2::ModelReduction => {
-                        let Some(ModelQueryV2::Reduction {
-                            root,
-                            group,
-                            reducers,
-                            ..
-                        }) = plan
-                            .v2_compatibility()
-                            .and_then(|compatibility| compatibility.model_query())
-                        else {
-                            return Err(Error::Other {
-                                message: "test reduction lacks its model contract".into(),
-                                source: None,
-                            });
-                        };
-                        RemoteOutcomeV2::ModelReduction {
-                            graph: HydrationGraphV2::new(vec![]).map_err(remote_diagnostic)?,
-                            root: *root,
-                            group: group.clone(),
-                            reducers: reducers.clone(),
-                            rows: vec![RemoteReductionRowV2::new(
-                                None,
-                                vec![RemoteReducedValueV2::Count { value: 7 }],
-                            )],
+            }
+            let response = (|| {
+                let authority = remote_fixture_authority();
+                let request = StagedRequest::decode(
+                    request,
+                    authority.declared(),
+                    &self.advertisement_contract,
+                )
+                .map_err(remote_diagnostic)?;
+                let (outcome, answers) = if let Some(diagnostic) = &self.failure {
+                    (
+                        StagedOutcome::Failed {
+                            diagnostic: type_bridge_orm::lower_remote_query_diagnostic(
+                                diagnostic.clone(),
+                            ),
+                        },
+                        vec![],
+                    )
+                } else {
+                    let has_fetch = request
+                        .plans()
+                        .iter()
+                        .any(|entry| entry.plan().fetch_document_shape().is_some());
+                    let answers = (|| -> std::result::Result<Vec<StagedAnswer>, Diagnostic> {
+                        let mut answers = Vec::new();
+                        for entry in request.plans() {
+                            let plan = entry.bind_results(&answers, authority.declared())?;
+                            let answer = (|| {
+                                if plan
+                                    .bindings()
+                                    .iter()
+                                    .any(|binding| binding.variable().as_str() == "actual1")
+                                    && plan
+                                        .bindings()
+                                        .iter()
+                                        .any(|binding| binding.variable().as_str() == "matched2")
+                                {
+                                    use type_bridge_contract::query_remote::RemoteValue;
+                                    return StagedAnswer::Rows {
+                                        rows: plan
+                                            .given_rows()
+                                            .unwrap()
+                                            .iter()
+                                            .map(|row| {
+                                                vec![
+                                                    RemoteValue::Value {
+                                                        value: row.values()[0].clone().unwrap(),
+                                                    },
+                                                    RemoteValue::Absent,
+                                                    RemoteValue::Absent,
+                                                ]
+                                            })
+                                            .collect(),
+                                    };
+                                }
+                                if plan.operation() == Operation::Count {
+                                    // A page's total is staged with its (empty) fetch.
+                                    return StagedAnswer::Count {
+                                        value: if has_fetch { 0 } else { 7 },
+                                    };
+                                }
+                                if plan.operation() == Operation::Exists {
+                                    return StagedAnswer::Exists {
+                                        // A key-only replacement may contain no mutation stages.
+                                        value: request.plans().len() == 1,
+                                    };
+                                }
+                                if let Some(rows) = plan.standalone_entity_rows() {
+                                    use type_bridge_contract::query_remote::RemoteFieldValue;
+                                    use type_bridge_contract::value::{
+                                        CanonicalString, CanonicalValue,
+                                    };
+                                    let string = |value: &str| RemoteFieldValue::Scalar {
+                                        value: CanonicalValue::String(
+                                            CanonicalString::new(value).unwrap(),
+                                        ),
+                                    };
+                                    let documents = rows
+                                        .values
+                                        .iter()
+                                        .enumerate()
+                                        .map(|(index, values)| {
+                                            let fields = rows
+                                                .fields
+                                                .iter()
+                                                .zip(values)
+                                                .map(|(field, value)| {
+                                                    (
+                                                        field
+                                                            .attribute()
+                                                            .label()
+                                                            .as_str()
+                                                            .to_owned(),
+                                                        RemoteFieldValue::Scalar {
+                                                            value: value.clone(),
+                                                        },
+                                                    )
+                                                })
+                                                .collect();
+                                            let mut document = std::collections::BTreeMap::from([
+                                                (
+                                                    "_iid".into(),
+                                                    string(&format!("0x{:x}", 32 + index)),
+                                                ),
+                                                (
+                                                    "_type".into(),
+                                                    string(rows.fields[0].owner().label().as_str()),
+                                                ),
+                                                (
+                                                    "attributes".into(),
+                                                    RemoteFieldValue::Document { fields },
+                                                ),
+                                            ]);
+                                            if let Some(fetch) =
+                                                plan.pipeline().iter().find_map(|stage| match stage
+                                                {
+                                                    Stage::Fetch(fetch) => Some(fetch),
+                                                    _ => None,
+                                                })
+                                            {
+                                                for scalar in &fetch.scalars {
+                                                    document.insert(
+                                                        scalar.key.as_str().to_owned(),
+                                                        RemoteFieldValue::Scalar {
+                                                            value: CanonicalValue::Long(
+                                                                index as i64,
+                                                            ),
+                                                        },
+                                                    );
+                                                }
+                                            }
+                                            document
+                                        })
+                                        .collect();
+                                    return StagedAnswer::Documents { documents };
+                                }
+                                if plan.fetch_document_shape().is_some() {
+                                    return StagedAnswer::Documents { documents: vec![] };
+                                }
+                                let rows = if plan
+                                    .pipeline()
+                                    .iter()
+                                    .any(|stage| matches!(stage, Stage::Reduce { .. }))
+                                {
+                                    let type_bridge_contract::query_plan::QueryOutput::Rows {
+                                        columns,
+                                    } = plan.output()
+                                    else {
+                                        panic!("scalar output");
+                                    };
+                                    vec![columns.iter().map(|_| type_bridge_contract::query_remote::RemoteValue::Value {value:type_bridge_contract::value::CanonicalValue::Long(if has_fetch {0} else {7})}).collect()]
+                                } else {
+                                    vec![]
+                                };
+                                StagedAnswer::Rows { rows }
+                            })();
+                            answers.push(answer);
                         }
-                    }
-                    _ => {
-                        return Err(Error::Other {
-                            message: "test transport received an unexpected terminal".into(),
-                            source: None,
-                        });
+                        Ok(answers)
+                    })();
+                    match answers {
+                        Ok(answers) => (StagedOutcome::Committed, answers),
+                        Err(diagnostic) => (
+                            StagedOutcome::Failed {
+                                diagnostic: type_bridge_orm::lower_remote_query_diagnostic(
+                                    diagnostic,
+                                ),
+                            },
+                            vec![],
+                        ),
                     }
                 };
-                RemoteQueryResponseV2::new(
-                    request.nonce(),
-                    &plan,
-                    &request.fingerprint().map_err(remote_diagnostic)?,
-                    request.result_kind(),
-                    outcome,
-                )
-                .and_then(|response| {
-                    response
-                        .encode_signed(&self.advertisement_contract.fingerprint()?, &self.signer)
-                })
-                .map_err(remote_diagnostic)
+                StagedReply::new(&request, outcome, answers)
+                    .and_then(|reply| {
+                        reply.encode_signed(&request, &self.advertisement_contract, &self.signer)
+                    })
+                    .map_err(remote_diagnostic)
             })();
+            if let Ok(reply) = &response {
+                self.first_reply
+                    .lock()
+                    .unwrap()
+                    .get_or_insert_with(|| reply.clone());
+            }
             Box::pin(async move { response })
         }
     }
@@ -1220,13 +1905,111 @@ mod tests {
         }
     }
 
+    impl __codegen::SubtypeRootModel for Person {
+        type Subtypes = Person;
+        fn __tb_dispatch_subtype(
+            row: &HydratedRow,
+            capability: &HydrationCapability,
+        ) -> std::result::Result<Self, ValidationError> {
+            Self::materialize(row, capability)
+        }
+    }
+
+    #[tokio::test]
+    async fn caller_owned_queries_and_transactions_share_the_staged_transport() {
+        let (transport, exchanges) = sdk_queries_transport(0x79);
+        let capabilities = Arc::clone(&transport.capabilities);
+        let remote = ProxyDatabase::connect(ProxyConnectionPolicy::with_exchange(transport))
+            .await
+            .unwrap()
+            .with_schema(package())
+            .unwrap();
+        assert_eq!(remote.read(people()).await.unwrap(), 7);
+        // A transaction's statements go out together, in one exchange at
+        // commit.
+        let mut transaction = remote.write_transaction().await.unwrap();
+        let first = transaction.stage(people()).unwrap();
+        let second = transaction.stage(people()).unwrap();
+        assert_eq!(exchanges.lock().unwrap().len(), 1);
+        transaction.commit().await.unwrap();
+        assert_eq!((first.result().unwrap(), second.result().unwrap()), (7, 7));
+        assert_eq!(*capabilities.lock().unwrap(), 1);
+        assert_eq!(exchanges.lock().unwrap().len(), 2);
+    }
+
+    struct FailingStagedTransport(Transport);
+    impl ProxyExchange for FailingStagedTransport {
+        fn capabilities(&self) -> Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + '_>> {
+            self.0.capabilities()
+        }
+        fn exchange<'a>(
+            &'a self,
+            _: &'a [u8],
+        ) -> Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + 'a>> {
+            Box::pin(async {
+                Err(Error::remote(
+                    "application_transport_down",
+                    "Application transport is unavailable",
+                    Some(Box::new(std::io::Error::other("application cause"))),
+                ))
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn shared_transport_preserves_application_error_codes_and_sources() {
+        let (transport, _) = sdk_queries_transport(0x7a);
+        let remote = ProxyDatabase::connect(ProxyConnectionPolicy::with_exchange(
+            FailingStagedTransport(transport),
+        ))
+        .await
+        .unwrap()
+        .with_schema(package())
+        .unwrap();
+        let read = remote.read(people()).await.unwrap_err();
+        let mut transaction = remote.write_transaction().await.unwrap();
+        let staged = transaction.stage(people()).unwrap();
+        let commit = transaction.commit().await.unwrap_err();
+        // The caller's transport failed: a read is a provider failure, and
+        // a write's commit has an unknown outcome. The application's own
+        // error, with its code and cause, stays in the source chain, and
+        // nothing of it is rendered.
+        assert_eq!(read.code(), crate::ErrorCode::PROVIDER_OPERATION_FAILED);
+        assert_eq!(read.commit_failure(), None);
+        assert_eq!(commit.code(), crate::ErrorCode::COMMIT_OUTCOME_UNKNOWN);
+        assert_eq!(
+            commit.commit_failure(),
+            Some(crate::CommitFailure::OutcomeUnknown)
+        );
+        assert_eq!(staged.result().unwrap_err().code(), commit.code());
+        for error in [read, commit] {
+            let chain: Vec<_> =
+                std::iter::successors(std::error::Error::source(&error), |cause| cause.source())
+                    .collect();
+            let application = chain
+                .iter()
+                .find_map(|cause| cause.downcast_ref::<Error>())
+                .expect("the application's error is a cause");
+            assert_eq!(application.code(), crate::ErrorCode::REMOTE_CODE_UNKNOWN);
+            assert_eq!(application.reported_code(), "application_transport_down");
+            assert_eq!(chain.last().unwrap().to_string(), "application cause");
+            let rendered = format!("{error} {error:?}");
+            assert!(!rendered.contains("application cause"));
+            assert!(!rendered.contains("Application transport is unavailable"));
+        }
+    }
+
     fn sdk_queries_transport(seed: u8) -> (Transport, Arc<Mutex<Vec<Vec<u8>>>>) {
         let signer = RemoteReplySigningKey::from_secret_bytes([seed; 32]);
-        let mut capabilities = query_plan_v2_capability_vocabulary();
-        for capability in query_remote_v2_required_capabilities(true) {
-            capabilities.insert(capability);
+        let mut capabilities = query_plan_capability_vocabulary();
+        for capability in [
+            CAP_QUERY_REMOTE_STAGED,
+            type_bridge_contract::query_remote::CAP_QUERY_REMOTE_WRITE,
+            type_bridge_contract::query_remote::CAP_QUERY_STAGE_RESULT_REF,
+            CAP_QUERY_REMOTE_ANSWER_DIMENSIONS,
+        ] {
+            capabilities.insert(CapabilityId::new(capability).unwrap());
         }
-        capabilities.insert(CapabilityId::new(CAP_QUERY_REMOTE_STATEMENT_LIMIT).unwrap());
         let advertisement_contract = RemoteCapabilities::new(
             capabilities,
             RemoteExecutorBinding::new("rust-client-test", "epoch-00000000003").unwrap(),
@@ -1242,6 +2025,8 @@ mod tests {
                 exchanges: Arc::clone(&exchanges),
                 failure: None,
                 signer,
+                replay: Arc::default(),
+                first_reply: Mutex::default(),
             },
             exchanges,
         )
@@ -1259,22 +2044,12 @@ mod tests {
         .expect("Rust remote cancellation proof binds generated schema authority");
         let pre_signal = AnswerCancellation::default();
         pre_signal.cancel();
-        let mut pre_session = remote
-            .query_with_resources(QueryExecutionResourceLimits::default(), pre_signal)
-            .expect("Rust pre-cancelled remote session opens");
-        let pre_person = pre_session
-            .exact::<Person>()
-            .expect("Rust pre-cancelled remote model binds");
-        let pre_result = pre_session
-            .query(pre_person)
-            .expect("Rust pre-cancelled remote query authors")
-            .count()
-            .await;
+        let pre_result = remote.with_cancellation(pre_signal).read(people()).await;
         let pre_partial_result = pre_result.is_ok();
         let pre_error = pre_result.expect_err("pre-cancellation rejects before remote exchange");
         let pre_exchange_count = pre_exchanges.lock().unwrap().len();
         assert_eq!(pre_error.category(), crate::ErrorCategory::Cancelled);
-        assert_eq!(pre_error.code(), Some("provider_cancelled"));
+        assert_eq!(pre_error.code(), "provider_cancelled");
         assert_eq!(pre_exchange_count, 0);
         assert!(!pre_partial_result);
 
@@ -1292,22 +2067,15 @@ mod tests {
         .expect("Rust decode-cancel remote connects")
         .with_schema(package())
         .expect("Rust decode-cancel remote binds generated schema authority");
-        let mut decode_session = decode_remote
-            .query_with_resources(QueryExecutionResourceLimits::default(), decode_signal)
-            .expect("Rust decode-cancel session opens");
-        let decode_person = decode_session
-            .exact::<Person>()
-            .expect("Rust decode-cancel model binds");
-        let decode_result = decode_session
-            .query(decode_person)
-            .expect("Rust decode-cancel query authors")
-            .count()
+        let decode_result = decode_remote
+            .with_cancellation(decode_signal)
+            .read(people())
             .await;
         let decode_partial_result = decode_result.is_ok();
         let decode_error = decode_result.expect_err("cancellation rejects before reply decode");
         let decode_exchange_count = decode_exchanges.lock().unwrap().len();
         assert_eq!(decode_error.category(), crate::ErrorCategory::Cancelled);
-        assert_eq!(decode_error.code(), Some("provider_cancelled"));
+        assert_eq!(decode_error.code(), "provider_cancelled");
         assert_eq!(decode_exchange_count, 1);
         assert!(!decode_partial_result);
 
@@ -1341,18 +2109,9 @@ mod tests {
             .expect("caller transport exchange starts before cancellation");
             requester_signal.cancel();
         });
-        let mut abort_session = abort_remote
-            .query_with_resources(QueryExecutionResourceLimits::default(), abort_signal)
-            .expect("Rust caller-abort session opens");
-        let abort_person = abort_session
-            .exact::<Person>()
-            .expect("Rust caller-abort model binds");
         let abort_error = tokio::time::timeout(
             std::time::Duration::from_secs(5),
-            abort_session
-                .query(abort_person)
-                .expect("Rust caller-abort query authors")
-                .count(),
+            abort_remote.with_cancellation(abort_signal).read(people()),
         )
         .await
         .expect("caller cancellation wakes the remote exchange")
@@ -1362,7 +2121,7 @@ mod tests {
             .expect("caller transport cancellation requester completes");
         let caller_transport_abort_supported = abort_error.category()
             == crate::ErrorCategory::Cancelled
-            && abort_error.code() == Some("provider_cancelled")
+            && abort_error.code() == "provider_cancelled"
             && abort_exchanges.load(AtomicOrdering::SeqCst) == 1
             && abort_dropped.load(AtomicOrdering::SeqCst);
         assert!(caller_transport_abort_supported);
@@ -1370,13 +2129,13 @@ mod tests {
         serde_json::json!({
             "before_exchange": {
                 "category": pre_error.category().as_str(),
-                "code": pre_error.code().expect("cancelled errors carry a stable code"),
+                "code": pre_error.code().as_str(),
                 "exchange_count": pre_exchange_count,
                 "partial_result": pre_partial_result,
             },
-            "during_decode": {
+            "after_reply": {
                 "category": decode_error.category().as_str(),
-                "code": decode_error.code().expect("cancelled errors carry a stable code"),
+                "code": decode_error.code().as_str(),
                 "exchange_count": decode_exchange_count,
                 "partial_result": decode_partial_result,
             },
@@ -1385,27 +2144,12 @@ mod tests {
         })
     }
 
-    fn sdk_queries_query_category(error: &crate::Error) -> &'static str {
-        error
-            .details()
-            .and_then(|details| {
-                details.values().find_map(|detail| match detail {
-                    crate::ErrorDetail::QueryCategory(
-                        crate::QueryDiagnosticCategory::ResultDecode,
-                    ) => Some("result_decode"),
-                    _ => None,
-                })
-            })
-            .expect("authenticated remote diagnostic carries result_decode")
-    }
-
     fn sdk_queries_remote_diagnostic_observation(
         error: &crate::Error,
-        claim_consumed: bool,
+        replayed_reply_refused: bool,
     ) -> serde_json::Value {
         let path = error
-            .diagnostic_path()
-            .expect("authenticated remote diagnostic carries typed path")
+            .path()
             .iter()
             .map(|segment| match segment {
                 crate::ErrorPathSegment::ContractField(value) => {
@@ -1421,10 +2165,7 @@ mod tests {
             })
             .collect::<Vec<_>>();
         let mut details = serde_json::Map::new();
-        for (name, detail) in error
-            .details()
-            .expect("authenticated remote diagnostic carries typed details")
-        {
+        for (name, detail) in error.details() {
             let value = match detail {
                 crate::ErrorDetail::Long(value) => {
                     serde_json::json!({"kind": "signed", "value": value.to_string()})
@@ -1438,7 +2179,6 @@ mod tests {
                 crate::ErrorDetail::QueryIdentityList(values) => {
                     serde_json::json!({"kind": "query_identity_list", "value": values})
                 }
-                crate::ErrorDetail::QueryCategory(_) => continue,
                 other => panic!("unexpected authenticated proof detail: {other:?}"),
             };
             assert!(details.insert(name.clone(), value).is_none());
@@ -1446,25 +2186,21 @@ mod tests {
         let visible = format!("{}{:?}{:?}", error.message(), path, details);
         let redacted = !visible.contains("provider-secret") && !visible.contains("must-not-cross");
         serde_json::json!({
-            "category": match (error.category(), sdk_queries_query_category(error)) {
-                (crate::ErrorCategory::ModelValidation, "result_decode") => "integrity",
-                (category, _) => category.as_str(),
-            },
-            "query_category": sdk_queries_query_category(error),
-            "code": error.code().expect("authenticated remote diagnostic carries a stable code"),
+            "category": error.category().as_str(),
+            "code": error.code().as_str(),
             "message": error.message(),
             "path": path,
             "details": details,
             "redacted": redacted,
-            "claim_consumed": claim_consumed,
+            "replayed_reply_refused": replayed_reply_refused,
         })
     }
 
     async fn observe_sdk_queries_remote_structured_diagnostic() -> serde_json::Value {
         let signer = RemoteReplySigningKey::from_secret_bytes([0x42; 32]);
-        let mut capabilities = query_plan_v2_capability_vocabulary();
-        for capability in query_remote_v2_required_capabilities(true) {
-            capabilities.insert(capability);
+        let mut capabilities = query_plan_capability_vocabulary();
+        for capability in [CAP_QUERY_REMOTE_STAGED, CAP_QUERY_REMOTE_ANSWER_DIMENSIONS] {
+            capabilities.insert(CapabilityId::new(capability).unwrap());
         }
         let advertisement_contract = RemoteCapabilities::new(
             capabilities,
@@ -1473,9 +2209,9 @@ mod tests {
         );
         let advertisement = advertisement_contract.encode().unwrap();
         let exchanges = Arc::new(Mutex::new(Vec::new()));
+        let replay = Arc::new(AtomicBool::new(false));
         let failure = Diagnostic::new(
-            DiagnosticCategory::Integrity,
-            DiagnosticCode::new("remote_application_failure").unwrap(),
+            ErrorCode::REMOTE_APPLICATION_FAILURE,
             "provider-secret remote query literal and endpoint",
         )
         .with_path(DiagnosticPath::from_segments([
@@ -1495,6 +2231,8 @@ mod tests {
             exchanges: Arc::clone(&exchanges),
             failure: Some(failure),
             signer,
+            replay: Arc::clone(&replay),
+            first_reply: Mutex::default(),
         };
         let remote = ProxyDatabase::connect(
             ProxyConnectionPolicy::with_exchange(transport).answer_limits(small_limits()),
@@ -1503,26 +2241,45 @@ mod tests {
         .expect("Rust structured-diagnostic proof connects")
         .with_schema(package())
         .expect("Rust structured-diagnostic proof binds generated schema authority");
-        let mut session = remote
-            .query()
-            .expect("Rust structured-diagnostic proof opens a generated session");
-        let person = session
-            .exact::<Person>()
-            .expect("Rust structured-diagnostic proof binds a generated model");
-        let query = session
-            .query(person)
-            .expect("Rust structured-diagnostic proof authors a generated query");
-        let error = query
-            .one()
+        let error = remote
+            .read(crate::step::Binding::<Person>::__all().one())
             .await
-            .expect_err("signed application failure reaches the generated query facade");
-        let exchange_count = exchanges.lock().unwrap().len();
-        let claim_consumed = exchange_count == 1
-            && error.code() == Some("remote_application_failure")
-            && error.details().is_some();
-        assert_eq!(exchange_count, 1);
-        assert!(claim_consumed);
-        let observation = sdk_queries_remote_diagnostic_observation(&error, claim_consumed);
+            .expect_err("signed application failure reaches the step read");
+        assert_eq!(error.category(), crate::ErrorCategory::Provider);
+        assert_eq!(error.message(), "The application's remote transport failed");
+        assert_eq!(
+            error.path(),
+            &[
+                crate::ErrorPathSegment::ContractField("plan".into()),
+                crate::ErrorPathSegment::Index(2),
+                crate::ErrorPathSegment::ContractIdentity("person".into()),
+            ][..]
+        );
+        // Every detail but the provider's secret crosses, typed.
+        let expected = std::collections::BTreeMap::from([
+            ("attempt".to_owned(), crate::ErrorDetail::Long(-7)),
+            (
+                "expected".to_owned(),
+                crate::ErrorDetail::QueryIdentityList(vec!["person".into(), "employee".into()]),
+            ),
+            ("retryable".to_owned(), crate::ErrorDetail::Boolean(false)),
+            (
+                "subject".to_owned(),
+                crate::ErrorDetail::QueryIdentity("person".into()),
+            ),
+        ]);
+        assert_eq!(error.details(), &expected);
+        assert_eq!(exchanges.lock().unwrap().len(), 1);
+        // A signed reply answers its own request only: the same bytes sent
+        // back for the next read are refused.
+        replay.store(true, AtomicOrdering::SeqCst);
+        let replayed = remote
+            .read(crate::step::Binding::<Person>::__all().one())
+            .await
+            .expect_err("a replayed reply is refused");
+        assert_eq!(exchanges.lock().unwrap().len(), 2);
+        let replayed_reply_refused = replayed.code() == "provider_operation_failed";
+        let observation = sdk_queries_remote_diagnostic_observation(&error, replayed_reply_refused);
         assert_eq!(observation["redacted"], true);
         observation
     }
@@ -1589,7 +2346,11 @@ mod tests {
         let repository = core
             .parent()
             .expect("type-bridge-core has a repository parent");
-        let sources = ["type-bridge-core/crates/rust/src/remote.rs"];
+        let sources = [
+            "type-bridge-core/crates/orm/src/session/staged.rs",
+            "type-bridge-core/crates/rust/src/remote.rs",
+            "type-bridge-core/crates/rust/src/step/fire.rs",
+        ];
         let fragment = serde_json::json!({
             "format": "typebridge.sdk-queries-proof-fragment/v1",
             "binding": "rust",
@@ -1629,11 +2390,10 @@ mod tests {
     #[tokio::test]
     async fn remote_database_fetches_capabilities_once_and_exchanges_once_per_terminal() {
         let signer = RemoteReplySigningKey::from_secret_bytes([0x31; 32]);
-        let mut capabilities = query_plan_v2_capability_vocabulary();
-        for capability in query_remote_v2_required_capabilities(true) {
-            capabilities.insert(capability);
+        let mut capabilities = query_plan_capability_vocabulary();
+        for capability in [CAP_QUERY_REMOTE_STAGED, CAP_QUERY_REMOTE_ANSWER_DIMENSIONS] {
+            capabilities.insert(CapabilityId::new(capability).unwrap());
         }
-        capabilities.insert(CapabilityId::new(CAP_QUERY_REMOTE_STATEMENT_LIMIT).unwrap());
         let advertisement_contract = RemoteCapabilities::new(
             capabilities,
             RemoteExecutorBinding::new("rust-client-test", "epoch-00000000001").unwrap(),
@@ -1649,6 +2409,8 @@ mod tests {
             exchanges: Arc::clone(&exchanges),
             failure: None,
             signer,
+            replay: Arc::default(),
+            first_reply: Mutex::default(),
         };
         let connection_resources =
             QueryExecutionResourceLimits::tightened(20_000, 10, 1_000_000, 90, 80, 70, 60, 2);
@@ -1659,231 +2421,73 @@ mod tests {
             .unwrap()
             .with_schema(package())
             .unwrap();
-        let mut session = remote.query().unwrap();
-        let person = session.exact::<Person>().unwrap();
-        let query = session.query(person).unwrap();
+        let everyone = crate::step::Binding::<Person>::__all;
 
-        assert_eq!(query.count().await.unwrap(), 7);
-        assert!(query.exists().await.unwrap());
-        assert!(
-            query
-                .rows(crate::RowsOptions::new(2))
-                .await
-                .unwrap()
-                .is_empty()
-        );
-        let page = query
-            .page_by(person, crate::PageOptions::new(2).include_total(true))
+        assert_eq!(remote.read(people()).await.unwrap(), 7);
+        assert!(remote.read(everyone().limit(2)).await.unwrap().is_empty());
+        let reduction = remote
+            .read(everyone().reduce((crate::step::count(),)))
             .await
-            .unwrap();
-        assert!(page.items().is_empty());
-        assert_eq!(page.total(), Some(0));
-        let reduction = query
-            .aggregate((crate::aggregate::count(),))
-            .await
-            .expect("typed reductions use the same authenticated exchange");
+            .expect("a reduction uses the same authenticated exchange");
         assert_eq!(reduction, (7,));
         assert_eq!(*capability_calls.lock().unwrap(), 1);
 
-        let zero_timeout = QueryExecutionResourceLimits {
-            timeout_milliseconds: 0,
+        // No deadline still reaches the caller's transport.
+        let no_deadline = QueryExecutionResourceLimits {
+            timeout_milliseconds: type_bridge_orm::QueryTimeout::from_milliseconds(0),
             ..QueryExecutionResourceLimits::default()
         };
-        let mut timed_session = remote
-            .query_with_resources(zero_timeout, AnswerCancellation::default())
-            .unwrap();
-        let timed_person = timed_session.exact::<Person>().unwrap();
-        let timed_error = timed_session
-            .query(timed_person)
-            .unwrap()
-            .count()
-            .await
-            .expect_err("zero timeout must reject before caller transport");
-        assert_eq!(timed_error.category(), crate::ErrorCategory::ResourceLimit);
-        assert_eq!(timed_error.code(), Some("transaction_deadline_exceeded"));
-
-        let cancellation = AnswerCancellation::default();
-        cancellation.cancel();
-        let mut cancelled_session = remote
-            .query_with_resources(QueryExecutionResourceLimits::default(), cancellation)
-            .unwrap();
-        let cancelled_person = cancelled_session.exact::<Person>().unwrap();
-        let cancelled_error = cancelled_session
-            .query(cancelled_person)
-            .unwrap()
-            .count()
-            .await
-            .expect_err("pre-cancellation must reject before caller transport");
-        assert_eq!(cancelled_error.category(), crate::ErrorCategory::Cancelled);
-        assert_eq!(cancelled_error.code(), Some("provider_cancelled"));
-
-        // A session's own query limits bound what it may prepare: a plan
-        // ceiling of one byte refuses before the caller's transport.
-        let mut limited_session = remote
-            .query_with_resources(
-                QueryExecutionResourceLimits::default(),
-                AnswerCancellation::default(),
-            )
-            .unwrap()
-            .with_query_limits(
-                crate::QueryLimits::from_overrides([("canonical_bytes", 1)]).unwrap(),
-            )
-            .unwrap();
-        let limited_person = limited_session.exact::<Person>().unwrap();
-        let limited_error = limited_session
-            .query(limited_person)
-            .unwrap()
-            .count()
-            .await
-            .expect_err("a lowered plan ceiling must reject before caller transport");
         assert_eq!(
-            limited_error.category(),
-            crate::ErrorCategory::ResourceLimit
-        );
-        assert_eq!(limited_error.code(), Some("canonical_json_too_large"));
-        let Err(after_binding) = limited_session.with_query_limits(crate::QueryLimits::CANONICAL)
-        else {
-            panic!("limits cannot change once a binding exists");
-        };
-        assert_eq!(after_binding.code(), Some("query_limits_after_binding"));
-
-        let terminal_resources =
-            QueryExecutionResourceLimits::tightened(10_000, 20, 900_000, 100, 70, 80, 50, 1);
-        let mut tightened_session = remote
-            .query_with_resources(terminal_resources, AnswerCancellation::default())
-            .unwrap();
-        let tightened_person = tightened_session.exact::<Person>().unwrap();
-        assert_eq!(
-            tightened_session
-                .query(tightened_person)
-                .unwrap()
-                .count()
+            remote
+                .with_limits(no_deadline)
+                .read(people())
                 .await
                 .unwrap(),
-            7,
+            7
         );
 
+        // A handle's tighter limits are what the wire carries.
+        let tighter =
+            QueryExecutionResourceLimits::tightened(10_000, 20, 900_000, 100, 70, 80, 50, 1);
+        assert_eq!(remote.with_limits(tighter).read(people()).await.unwrap(), 7);
+
         let requests = exchanges.lock().unwrap();
-        assert_eq!(requests.len(), 6);
+        assert_eq!(requests.len(), 5);
         assert!(
             std::str::from_utf8(&requests[0])
                 .unwrap()
-                .contains("\"format\":\"typebridge.query-remote-request/v2\"")
+                .contains("\"format\":\"typebridge.query-remote-request/v3\"")
         );
-        let request = RemoteQueryRequestV2::decode(&requests[5]).unwrap();
+        let authority = remote_fixture_authority();
+        let request = StagedRequest::decode(
+            &requests[4],
+            authority.declared(),
+            &RemoteCapabilities::decode(
+                &remote
+                    .runtime
+                    .as_ref()
+                    .unwrap()
+                    .connection
+                    .staged_advertisement()
+                    .unwrap(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
         let limits = request.limits();
         assert!(
             limits
                 .deadline_ms
                 .is_some_and(|deadline| deadline <= 10_000),
-            "the wire carries the remaining portion of the tighter terminal timeout",
+            "the wire carries the remaining portion of the tighter timeout",
         );
         assert_eq!(limits.max_items, 10);
         assert_eq!(limits.max_bytes, 900_000);
-        assert_eq!(limits.max_graph_nodes, 90);
-        assert_eq!(limits.max_attribute_values, 70);
-        assert_eq!(limits.max_collection_members, 70);
-        assert_eq!(limits.max_role_players, 50);
-        assert_eq!(limits.max_statements, 1);
-    }
-
-    #[tokio::test]
-    async fn generated_remote_query_preserves_complete_authenticated_structured_diagnostic() {
-        let signer = RemoteReplySigningKey::from_secret_bytes([0x42; 32]);
-        let mut capabilities = query_plan_v2_capability_vocabulary();
-        for capability in query_remote_v2_required_capabilities(true) {
-            capabilities.insert(capability);
-        }
-        let advertisement_contract = RemoteCapabilities::new(
-            capabilities,
-            RemoteExecutorBinding::new("rust-generated-acceptance", "epoch-00000000002").unwrap(),
-            signer.public_key(),
-        );
-        let advertisement = advertisement_contract.encode().unwrap();
-        let capability_calls = Arc::new(Mutex::new(0));
-        let exchanges = Arc::new(Mutex::new(Vec::new()));
-        let diagnostic = Diagnostic::new(
-            DiagnosticCategory::Integrity,
-            DiagnosticCode::new("remote_application_failure").unwrap(),
-            "the remote application rejected this query",
-        )
-        .with_path(DiagnosticPath::from_segments([
-            DiagnosticPathSegment::Field("plan".into()),
-            DiagnosticPathSegment::Index(2),
-            DiagnosticPathSegment::Identifier("person".into()),
-        ]))
-        .with_detail("attempt", -7_i64)
-        .with_detail("expected", vec!["person".to_owned(), "employee".to_owned()])
-        .with_detail("retryable", false)
-        .with_detail("subject", "person");
-        let transport = Transport {
-            advertisement_contract,
-            advertisement,
-            capabilities: Arc::clone(&capability_calls),
-            exchanges: Arc::clone(&exchanges),
-            failure: Some(diagnostic),
-            signer,
-        };
-        let options = ProxyConnectionPolicy::with_exchange(transport).answer_limits(small_limits());
-        let remote = ProxyDatabase::connect(options)
-            .await
-            .unwrap()
-            .with_schema(package())
-            .unwrap();
-        let mut session = remote.query().unwrap();
-        let person = session.exact::<Person>().unwrap();
-        let error = session
-            .query(person)
-            .unwrap()
-            .one()
-            .await
-            .expect_err("generated query must return the authenticated application failure");
-
-        assert_eq!(error.category(), crate::ErrorCategory::ModelValidation);
-        assert_eq!(error.code(), Some("remote_application_failure"));
-        assert_eq!(
-            error.message(),
-            "Typed query evidence does not match the validated request invocation"
-        );
-        assert_eq!(
-            error.path(),
-            Some(&["plan".to_owned(), "[2]".to_owned(), "person".to_owned()][..])
-        );
-        assert_eq!(
-            error.diagnostic_path(),
-            Some(
-                &[
-                    crate::ErrorPathSegment::ContractField("plan".into()),
-                    crate::ErrorPathSegment::Index(2),
-                    crate::ErrorPathSegment::ContractIdentity("person".into()),
-                ][..]
-            )
-        );
-        let details = error.details().expect("authenticated diagnostic details");
-        assert_eq!(details.get("attempt"), Some(&crate::ErrorDetail::Long(-7)));
-        assert_eq!(
-            details.get("expected"),
-            Some(&crate::ErrorDetail::QueryIdentityList(vec![
-                "person".to_owned(),
-                "employee".to_owned(),
-            ]))
-        );
-        assert_eq!(
-            details.get("retryable"),
-            Some(&crate::ErrorDetail::Boolean(false))
-        );
-        assert_eq!(
-            details.get("subject"),
-            Some(&crate::ErrorDetail::QueryIdentity("person".to_owned()))
-        );
-        assert_eq!(
-            details.get("query_category"),
-            Some(&crate::ErrorDetail::QueryCategory(
-                crate::QueryDiagnosticCategory::ResultDecode
-            ))
-        );
-        assert_eq!(*capability_calls.lock().unwrap(), 1);
-        assert_eq!(exchanges.lock().unwrap().len(), 1);
+        assert_eq!(limits.max_graph_nodes, Some(90));
+        assert_eq!(limits.max_attribute_values, Some(70));
+        assert_eq!(limits.max_collection_members, Some(70));
+        assert_eq!(limits.max_role_players, Some(50));
+        assert_eq!(limits.max_read_statements, 1);
     }
 
     #[tokio::test]
@@ -1914,6 +2518,144 @@ mod tests {
         ];
         if let Some((destination, run_nonce)) = requested_sdk_queries_proof_fragment() {
             publish_sdk_queries_rust_proof_fragment(&destination, &run_nonce, results);
+        }
+    }
+    #[tokio::test]
+    async fn raw_pair_works_before_and_after_schema_binding_with_one_proxy_call() {
+        use crate::raw::TransactionKind;
+        struct RawOnly(Arc<Mutex<Vec<Vec<u8>>>>, u64);
+        impl ProxyExchange for RawOnly {
+            fn capabilities(&self) -> Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + '_>> {
+                panic!("raw fetched capabilities")
+            }
+            fn exchange<'a>(
+                &'a self,
+                _: &'a [u8],
+            ) -> Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + 'a>> {
+                panic!("raw used typed exchange")
+            }
+            fn exchange_raw<'a>(
+                &'a self,
+                request: &'a [u8],
+            ) -> Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + 'a>> {
+                let wire: serde_json::Value = serde_json::from_slice(request).unwrap();
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_millis() as u64;
+                assert!(wire["expires_at_unix_ms"].as_u64().unwrap() <= now + self.1);
+                self.0.lock().unwrap().push(request.to_vec());
+                Box::pin(async {
+                    Ok(br#"{"answers":[{"large":9223372036854775807}],"answerType":"conceptDocuments"}"#.to_vec())
+                })
+            }
+        }
+        async fn check<S: Schema>(database: &ProxyDatabase<S>) {
+            let answer = database
+                .execute_query("exact raw query", TransactionKind::Read)
+                .await
+                .unwrap();
+            assert_eq!(answer["answers"][0]["large"].as_i64(), Some(i64::MAX));
+            let mut transaction = database
+                .raw_transaction(TransactionKind::Write)
+                .await
+                .unwrap();
+            transaction.execute_query("exact raw write").await.unwrap();
+            assert_eq!(
+                transaction
+                    .execute_query("second")
+                    .await
+                    .unwrap_err()
+                    .code(),
+                "raw_transaction_single_query"
+            );
+            transaction.commit().await.unwrap();
+            assert_eq!(
+                transaction.rollback().await.unwrap_err().code(),
+                "raw_transaction_already_committed"
+            );
+        }
+        for caller_window in [1_000, 60_000] {
+            let requests = Arc::new(Mutex::new(vec![]));
+            let advertisement = sdk_queries_transport(0x70)
+                .0
+                .advertisement_contract
+                .with_admission_window_milliseconds(5_000)
+                .unwrap()
+                .encode()
+                .unwrap();
+            let options = ProxyConnectionPolicy::with_exchange(RawOnly(
+                requests.clone(),
+                caller_window.min(5_000),
+            ))
+            .advertisement(advertisement)
+            .admission_window_milliseconds(std::num::NonZeroU64::new(caller_window).unwrap());
+            let database = ProxyDatabase::connect(options).await.unwrap();
+            check(&database).await;
+            let database = database.with_schema(package()).unwrap();
+            check(&database).await;
+            let requests = requests.lock().unwrap();
+            assert_eq!(requests.len(), 4);
+            for (request, query) in requests
+                .iter()
+                .zip(["exact raw query", "exact raw write"].into_iter().cycle())
+            {
+                let request: serde_json::Value = serde_json::from_slice(request).unwrap();
+                assert_eq!(request["query"], query);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_raw_exchange_keeps_the_commit_outcome_its_error_names() {
+        use crate::raw::TransactionKind;
+        struct Failing(&'static str);
+        impl ProxyExchange for Failing {
+            fn capabilities(&self) -> Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + '_>> {
+                panic!("raw fetched capabilities")
+            }
+            fn exchange<'a>(
+                &'a self,
+                _: &'a [u8],
+            ) -> Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + 'a>> {
+                panic!("raw used typed exchange")
+            }
+            fn exchange_raw<'a>(
+                &'a self,
+                _: &'a [u8],
+            ) -> Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send + 'a>> {
+                let code = self.0;
+                Box::pin(async move { Err(Error::remote(code, "transport text", None)) })
+            }
+        }
+        for (code, outcome, retry_safe) in [
+            (
+                "commit_outcome_unknown",
+                Some(crate::CommitFailure::OutcomeUnknown),
+                false,
+            ),
+            (
+                "commit_definitely_aborted",
+                Some(crate::CommitFailure::Rejected),
+                true,
+            ),
+            ("proxy_transport_failure", None, true),
+        ] {
+            let advertisement = sdk_queries_transport(0x71)
+                .0
+                .advertisement_contract
+                .encode()
+                .unwrap();
+            let options =
+                ProxyConnectionPolicy::with_exchange(Failing(code)).advertisement(advertisement);
+            let database = ProxyDatabase::connect(options).await.unwrap();
+            let error = database
+                .execute_query("insert", TransactionKind::Write)
+                .await
+                .unwrap_err();
+            assert_eq!(error.code(), code);
+            assert_eq!(error.commit_failure(), outcome, "{code}");
+            assert_eq!(error.retry_safe(), retry_safe, "{code}");
         }
     }
 }

@@ -1,43 +1,29 @@
 # C SDK
 
-**Security update:** Upgrade to TypeBridge 2.2.5. Its prebuilt distributions
-use rustls 0.23.46, which fixes RUSTSEC-2026-0346 through RUSTSEC-2026-0349
-and the earlier
-[RUSTSEC-2026-0285](https://github.com/rustls/rustls/security/advisories/GHSA-2mjx-qc3c-rqvc).
-The [2.2.1 post-release notice](https://github.com/ds1sqe/type-bridge/releases/tag/v2.2.1)
-records the affected earlier release.
+TypeBridge 3.0 uses native ABI 3.0 for **Ubuntu 24.04, x86_64 GNU/Linux,
+shared runtime**. C17 and C++17 applications consume generated schema packages
+through CMake or pkg-config. Release
+publication and platform claims follow the [C release procedure](../development/c-release.md).
 
-TypeBridge 2.2.5 provides a generated C SDK with native ABI 1.6.0 for
-**Ubuntu 24.04, x86_64 GNU/Linux, shared runtime**. C17 and C++17 applications
-consume generated schema packages through CMake or pkg-config. The public
-release was independently verified on 2026-10-15.
-
-The SDK uses the same Rust-owned schema, CRUD, query, migration, serialization,
-cancellation, diagnostics, and resource-limit contracts as the other SDKs.
-Connected acceptance uses exactly TypeDB 3.12.3; the canonical semantic profile
-is `typedb-3.12.1/v1`. The selected C distribution does not cover static linking,
-macOS, Windows, or other architectures.
+The SDK shares Rust-owned schema, statement, migration, serialization,
+cancellation, diagnostics and resource policies with the other SDKs. It
+supports only TypeDB 3.16, starting with `3.16.0-rc0`. It refuses older
+servers at connect. See
+[TypeDB integration](../development/typedb.md#server-and-driver-compatibility).
+The selected distribution does not cover static linking or other platforms.
 
 ## Install the runtime
 
-Download the runtime archive and its Sigstore bundle from the
-[2.2.5 release](https://github.com/ds1sqe/type-bridge/releases/tag/v2.2.5):
+Use a matching ABI 3.0 runtime archive and CLI from the release assets. Verify
+the signed files using the [documented signing identity and provenance](../development/c-release.md#protected-promotion).
+The runtime contains `type_bridge.h`, `libtype_bridge_c.so`, CMake configuration
+and pkg-config metadata. The standalone CLI provides `bin/type-bridge`.
 
-- `type-bridge-c-runtime-2.2.5-abi-1.6-x86_64-unknown-linux-gnu.tar.gz`
-- `type-bridge-cli-2.2.5-x86_64-unknown-linux-gnu.tar.gz` for standalone generation
-  and migration commands
-- `type-bridge-c-sdk-example-2.2.5.tar.gz` for the verified `tb_sdkv3` example
-
-Verify the signed release files using the
-[documented signing identity and provenance](../development/c-release.md#protected-promotion).
-Extract the runtime into a private installation prefix. It contains the public
-header, `libtype_bridge_c.so`, CMake configuration, and pkg-config metadata.
-The standalone CLI archive has its own `bin/type-bridge` executable.
-
-Application execution needs the shared runtime and its system-library
-dependencies. Building an application additionally needs a C17 or C++17
-compiler and CMake 3.20+ or pkg-config. Python and Cargo are not application
-runtime dependencies.
+Application execution needs the shared runtime and its system libraries.
+Builds additionally need a C17 or C++17 compiler and CMake 3.20+ or pkg-config;
+Python and Cargo are not application runtime dependencies. Regenerate packages
+built for ABI 1.x (2.3.x) or the unreleased ABI 2.0 before linking against ABI
+3.0; see [Require ABI 3.0](#require-abi-30).
 
 ## Generate an application schema package
 
@@ -63,47 +49,390 @@ regenerate rather than editing emitted declarations or runtime resources.
 
 ## Link an application
 
-For the released example, CMake discovers both the runtime and generated
+For a generated example, CMake discovers both the runtime and generated
 schema package:
 
 ```cmake
 cmake_minimum_required(VERSION 3.20)
 project(example LANGUAGES C CXX)
-find_package(TypeBridge 1.6.0 EXACT CONFIG REQUIRED)
-find_package(tb_sdkv3 1.0.0 EXACT CONFIG REQUIRED)
+find_package(TypeBridge 3.0.0 EXACT CONFIG REQUIRED)
+find_package(tb_sdk 1.0.0 EXACT CONFIG REQUIRED)
 add_executable(example main.c)
 set_target_properties(example PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES)
-target_link_libraries(example PRIVATE tb_sdkv3::schema)
+target_link_libraries(example PRIVATE tb_sdk::schema)
 ```
 
 Set `TypeBridge_DIR` to the runtime's `lib/cmake/TypeBridge` directory and
-`tb_sdkv3_DIR` to the example package's `lib/cmake/tb_sdkv3` directory. Include
-`<tb_sdkv3/tb_sdkv3.h>` from the application. Use the package name emitted for
+`tb_sdk_DIR` to the example package's `lib/cmake/tb_sdk` directory. Include
+`<tb_sdk/tb_sdk.h>` from the application. Use the package name emitted for
 your own schema when replacing the example.
 
 For pkg-config, add both packages' `lib/pkgconfig` directories to
 `PKG_CONFIG_PATH`. Compile the source returned by
-`pkg-config --variable=generated_source tb_sdkv3` together with your application,
-using `pkg-config --cflags --libs tb_sdkv3`. Configure the dynamic loader to find
+`pkg-config --variable=generated_source tb_sdk` together with your application,
+using `pkg-config --cflags --libs tb_sdk`. Configure the dynamic loader to find
 the installed runtime's `lib` directory.
 
-## Run a query on a database or a TypeBridge server
+## Write statements as steps
 
-A query session authors terminals; it holds no connection. Each connection
-type has one execute call, and all of them return the same result family and
-diagnostics:
+A plan object, opened with the generated `shop_plan_open(options, &p,
+&diagnostics)`, holds the steps of any number of statements. The generated
+wrappers in `<shop/models.h>` name things, values and conditions on it, and
+each write gives a `tb_step_t` that borrows that plan. A statement is the
+list of steps you pass when you fire it. Its last step is its result. How
+it answers (every row, at most one, exactly one, a count, whether a read
+matches) is the firing call's `result` argument, so no step can follow a
+narrowing.
 
-| Connection | Execute call |
+In a [statement of steps](../reference/query-plan.md#how-often-a-write-runs),
+add a mandatory condition for each nullable field used in a write value.
+The purchase checks stock and affordability, takes one item, charges the
+price and records the order line.
+
+```c
+type_bridge_plan_builder_t *p = NULL;
+shop_item_handle_t item;
+shop_account_handle_t buyer;
+tb_step_t steps[3];
+
+OK(shop_plan_open(NULL, &p, &diagnostics));
+OK(shop_item_get(p, "I1", &item));
+OK(shop_item_where(p, &item, tb_integer_64_gt(shop_item_plan_stock(p, item), tb_integer_64(0))));
+OK(shop_account_get(p, "A1", &buyer));
+OK(shop_account_where(p, &buyer, tb_integer_64_ge(shop_account_plan_balance(p, buyer),
+                                                  shop_item_plan_price(p, item))));
+OK(shop_item_set(p, item, &(shop_item_set_t){
+    .stock = tb_integer_64_sub(shop_item_plan_stock(p, item), tb_integer_64(1))}, &steps[0]));
+OK(shop_account_set(p, buyer, &(shop_account_set_t){
+    .balance = tb_integer_64_sub(shop_account_plan_balance(p, buyer),
+                                 shop_item_plan_price(p, item))}, &steps[1]));
+OK(shop_order_line_insert(p, &(shop_order_line_values_t){
+    .order_id = "O1", .has_order_id = true, .quantity = 1, .has_quantity = true,
+    .buyer = buyer, .item = item}, &steps[2], NULL));
+OK(type_bridge_database_write(db, p, steps, 3, TYPE_BRIDGE_PLAN_STEP_FIRST, &rows,
+                              &diagnostics));
+type_bridge_plan_builder_free(&p);
+```
+
+`OK` stands for a check that jumps to cleanup on a status other than
+`TYPE_BRIDGE_STATUS_OK`. The schema determines which `static inline` calls are
+available.
+
+| Call | Meaning |
 | --- | --- |
-| `type_bridge_database_t` | `type_bridge_database_query_execute_v1` |
-| `type_bridge_read_transaction_t` | `type_bridge_read_transaction_query_execute_v1` |
-| `type_bridge_proxy_connection_t` | `type_bridge_proxy_query_execute_v1` |
+| `<m>_all(p, &h)` | every thing of the model, subtypes included |
+| `<m>_exact(p, &h)` | only instances of this concrete model (generated when it has subtypes) |
+| `<m>_get(p, key, &h)` | look up one thing by key (see below) |
+| `<m>_where(p, &h, condition)` | refine `h` in place: the same thing, also satisfying `condition` |
+| `<m>_plan_<field>(p, h)` | the field's value, as the typed carrier of its domain |
+| `<m>_set(p, h, &set, &step)` | write the non-zero members of `<m>_set_t`, once per matched row |
+| `<m>_delete(p, h, &step)` | delete the matched things |
+| `<m>_insert` / `<m>_put(p, &values, &step, &created)` | insert one thing from `<m>_values_t` (put: unless an equal one exists); `created`, when given, names it for later steps |
+| `<m>_insert_many` / `<m>_put_many(p, rows, n, &step)` | insert or put an array of `<m>_values_t` as a standalone write, for constructible entities whose declared and inherited ownerships are all scalar, and for relations, whose rows name their players with handles as `<m>_insert` does |
+| `<rel>_link_<role>` / `<rel>_unlink_<role>(p, h, player, &step)` | add or remove one player in one role, once per matched row |
+| `<rel>_links_<role>(p, h, player)` | the condition that `h` holds `player` in the role |
+| `<m>_rows(p, h, &step)` | `h` as a statement: rows of its model |
+| `<m>_at`, `<m>_collect_at` | read a model cell of a result, see [Read rows](#read-rows) |
 
-So one program runs unchanged against TypeDB directly or through a
-TypeBridge server; only the connection it opens differs. The proxy
-connection, `type_bridge_query_session_open_with_limits_v1`, and their types
-are ABI 1.7; the ABI 1.6 header of 2.2.6 does not declare them. The proxy connection
-is synchronous and blocks the calling thread:
+Start with `<m>_all` and refine with `<m>_where` to read, update or delete
+matching subtypes as well. An abstract model has no `<m>_exact`.
+The generator emits `<m>_get` when the model declares or inherits exactly
+one eligible `@key`. The lookup includes subtypes. A `datetime-tz` key is
+ineligible, and keys declared only on descendants belong to those descendants.
+
+`<m>_values_t` takes host values: a required field is a plain member, an
+optional one has a `has_` flag, a role takes the player's handle. For a
+role with several player types, initialize the union member for that model,
+for example `.guest = {.asset = asset}`. The handle carries its model
+ordinal. A NULL recording omits the role.
+
+An abstract model's handle plays a role as TypeDB has it. A write
+(`<m>_insert`, `<rel>_link_<role>`, `<rel>_unlink_<role>`) takes it when
+every concrete subtype plays the role: such a role takes a union
+`<rel>_plan_<role>_player_t`, even with one concrete player. A condition
+takes it when any concrete subtype plays the role, since TypeDB narrows it
+to those: where that admits more models than the write,
+`<rel>_links_<role>` takes `<rel>_plan_<role>_match_t`.
+
+A supplied host string must have a non-NULL pointer. A NULL string returns
+`TYPE_BRIDGE_STATUS_INVALID_ARGUMENT`. Decimal and duration host strings
+must use canonical text, for example `"1.5"` and `"P1DT7200S"`.
+Firing or explaining a statement with `"1.50"` or `"PT2H"` reports
+`c_plan_builder_value_invalid`. Canonical spelling gives each scalar
+value one representation in a recorded plan. A double that is not finite
+(`NAN`, `INFINITY`) or a Boolean other than 0 or 1 reports
+`wrong_scalar_domain`, as construction does; written to a field by
+`<m>_insert`, `<m>_set` or `<m>_get`, or compared with one, its path names
+the declaring owner and the field.
+
+`<m>_set_t` takes carriers, so an update can compute from the matched row; a
+zero member leaves its field unchanged. Set an optional member to
+`tb_<domain>_none()` to clear it, for example
+`(shop_item_set_t){.stock = tb_integer_64_none()}`. A single set step can
+assign one field and clear another. Handles, carriers and steps
+borrow their plan. A step used with another plan returns
+`TYPE_BRIDGE_STATUS_INVALID_ARGUMENT`. Their types keep a model's handle
+out of another model's calls, a player out of the wrong role and a value
+out of another domain's field: such code does not compile.
+
+Values and conditions use the typed carriers `tb_<domain>_t` and
+`tb_cond_t`: literals such as `tb_integer_64(1)` and `tb_string(view)`,
+arithmetic (`tb_integer_64_add`, `_sub`, `_mul`), comparisons (`_eq`, `_ne`,
+`_lt`, `_le`, `_gt`, `_ge`), and the generic conditions
+`type_bridge_plan_step_has`, `_is`, `_not`, `_any`, `_all` and `_reachable`,
+which take and return `tb_cond_t`. Calls never fail on content: the first
+unknown id or invalid value stays on the plan and is refused when the
+statement is fired or explained, with its diagnostic. Once the plan records
+a build error, every later statement on that plan returns the same diagnostic.
+
+For what the wrappers do not spell, the generic step calls take a handle's
+`binding` id: `type_bridge_plan_step_select` chooses result columns (a
+`MODEL`, an `OPTIONAL` model that may be absent, a `VALUE`, or the models of
+a thing that `COLLECT` with each row), `_sort`, `_offset` and `_limit` page
+a statement, `_reduce` groups and reduces values, and `_cross` pairs two
+things nothing connects. The buyer once with its order lines:
+
+```c
+uint32_t kinds[2] = {TYPE_BRIDGE_PLAN_STEP_COLUMN_MODEL, TYPE_BRIDGE_PLAN_STEP_COLUMN_COLLECT};
+uint32_t ids[2];
+tb_step_t step;
+shop_order_line_handle_t lines;
+
+OK(shop_order_line_all(p, &lines));
+OK(shop_order_line_where(p, &lines, shop_order_line_links_buyer(p, lines, buyer)));
+ids[0] = buyer.binding;
+ids[1] = lines.binding;
+OK(type_bridge_plan_step_select(p, kinds, ids, 2, &step));
+```
+
+A write can end in a select of several models, as its rows bind them.
+Append a `type_bridge_plan_step_select` to the write steps. Pass
+`TYPE_BRIDGE_PLAN_STEP_COLUMN_MODEL` for each selected handle, for example
+`item.binding` and `buyer.binding`. Fire with `TYPE_BRIDGE_PLAN_STEP_ROWS`
+and read column 0 with `shop_item_at` and column 1 with `shop_account_at`.
+
+### Vectors
+
+A TypeDB 3.16 vector attribute (`value: { type: 'vector(4, "float32")',
+index: hnsw:cosine }`) is one `type_bridge_float_view_t` member,
+`{ const float *data; size_t length; }`, shaped like a byte view. A view
+passed in is borrowed for the call and copied into the recording; a view
+read from a model view or `type_bridge_rows_result_vector` lives as long as
+its rows result. `tb_vector(view)` is a literal carrier, `tb_vector_none()`
+clears an optional one, and a vector compares only with `tb_vector_eq` and
+`tb_vector_ne`, as TypeDB compares vectors. An empty vector, a non-finite
+element or more than 65,535 elements gives `invalid_canonical_scalar`.
+A valid vector of another length gives `wrong_scalar_domain`. Opening the
+attribute names it in the error. Firing or explaining a write names the
+owner and field before anything is sent. Loading either invalid value
+from record JSON gives `json_value_invalid` at that field.
+
+```c
+static const float drink[4] = {0.0f, 1.0f, 0.0f, 0.0f};
+shop_item_handle_t coke;
+OK(shop_item_get(p, "Coke", &coke));
+OK(shop_item_set(p, coke,
+                 &(shop_item_set_t){.embedding = tb_vector((type_bridge_float_view_t){drink, 4})},
+                 &step));
+/* ... fire it, then clear it: */
+OK(shop_item_set(p, coke, &(shop_item_set_t){.embedding = tb_vector_none()}, &step));
+```
+
+## Fire a statement
+
+| Target | Read | Write |
+| --- | --- | --- |
+| `type_bridge_database_t` | `type_bridge_database_read` | `type_bridge_database_write` |
+| `type_bridge_proxy_connection_t` | `type_bridge_proxy_connection_read` | `type_bridge_proxy_connection_write` |
+| a migration callback's `type_bridge_write_transaction_t` | `type_bridge_migration_transaction_read` | `type_bridge_migration_transaction_write` |
+
+Each call runs the statement in its own transaction: `(db, p, steps, count,
+result, &rows, &diagnostics)`. `result` is `TYPE_BRIDGE_PLAN_STEP_ROWS`
+(every row, also for a key lookup or an insert), `_FIRST` (at most one),
+`_ONE` (exactly one, else `query_model_exactly_one`), `_COUNT` or
+`_EXISTS`; a read refuses a statement that writes. The same program runs
+unchanged against TypeDB directly or through a TypeBridge server; only the
+target differs. Firing neither consumes nor freezes the
+plan, and one plan can hold a page and its count.
+
+In a migration callback the statement runs at once in the migration's
+transaction instead, which commits when the callback succeeds; see
+[user data steps](migrations.md#registered-user-data-steps).
+
+Fire `<m>_insert_many` or `<m>_put_many` as a single step with
+`TYPE_BRIDGE_PLAN_STEP_ROWS`. An empty batch returns zero rows.
+`TYPE_BRIDGE_PLAN_STEP_COUNT` returns the number of rows written (each
+statement ends in `reduce $n = count;` and the counts add up) and
+`_EXISTS` whether it is above zero. `_FIRST` and `_ONE` return
+`TYPE_BRIDGE_STATUS_INVALID_ARGUMENT` with `query_plan_step_rows_alone`.
+
+`type_bridge_plan_step_explain(p, steps, count, result, &bytes,
+&diagnostics)` returns the core's UTF-8 text without opening a connection.
+It lists provider statements in dispatch order, separated by blank lines.
+Hydration uses a template for IIDs that execution will supply. Read it with
+`type_bridge_canonical_bytes_view` and close it with
+`type_bridge_canonical_bytes_close`. See [Debugging plans](debugging.md).
+`type_bridge_plan_step_plan_bytes` takes the same arguments and returns the
+canonical bytes of each plan the statement runs, one plan's canonical JSON
+per line, each line ending in a newline: the bytes every SDK gives for the
+same statement and caller values.
+
+To run several statements in one transaction, open it with
+`type_bridge_database_transaction(db, TYPE_BRIDGE_TRANSACTION_WRITE, &tx,
+&diagnostics)` or `type_bridge_proxy_connection_transaction`, stage each
+statement with `type_bridge_staged_transaction_stage_step(tx, p, steps,
+count, result, &staged, &diagnostics)`, and commit:
+
+```c
+OK(type_bridge_database_transaction(db, TYPE_BRIDGE_TRANSACTION_WRITE, &tx, &diagnostics));
+OK(type_bridge_staged_transaction_stage_step(tx, p, first, 3, TYPE_BRIDGE_PLAN_STEP_COUNT,
+                                             &staged[0], &diagnostics));
+OK(type_bridge_staged_transaction_stage_step(tx, p, second, 3, TYPE_BRIDGE_PLAN_STEP_COUNT,
+                                             &staged[1], &diagnostics));
+OK(type_bridge_staged_transaction_commit(tx, &diagnostics)); /* one provider transaction */
+OK(type_bridge_staged_step_rows(staged[0], &counted, &diagnostics));
+```
+
+Staging sends nothing. A staged statement sees the earlier ones. Reading a
+staged step's rows before commit returns `TYPE_BRIDGE_STATUS_IN_USE`
+(`staged_not_committed`); after a rollback it returns
+`transaction_rolled_back`, and after a failed commit that commit's
+failure. The handle is a reusable logical transaction, as in the other
+SDKs: commit and
+`type_bridge_staged_transaction_rollback(tx)` keep it usable, and
+`type_bridge_staged_transaction_close(&tx)` is the only release. The open
+handle keeps its database busy until close. On a proxy connection the
+transaction fetches the server's staged advertisement at open, commit is one
+signed exchange carrying every staged statement, and the transaction may
+outlive the connection. Free each staged step with
+`type_bridge_staged_step_free`.
+
+A failed commit returns one of three statuses, classified once by the core
+on every commit path (direct, staged, proxy and raw):
+
+| Status | Meaning |
+| --- | --- |
+| `TYPE_BRIDGE_STATUS_COMMIT_CONFLICT` | It lost a concurrent commit and stored nothing; run the whole transaction again on a fresh snapshot. |
+| `TYPE_BRIDGE_STATUS_COMMIT_REJECTED` | The provider proves it stored nothing; the same write fails again. |
+| `TYPE_BRIDGE_STATUS_COMMIT_OUTCOME_UNKNOWN` | It may have applied; reconcile before repeating it. |
+
+After `COMMIT_OUTCOME_UNKNOWN`, direct or over the proxy, the writes may have
+applied: read the database to find out; the handle stages new work. A raw
+commit has no typed failure, so it reports a lost race as
+`TYPE_BRIDGE_STATUS_COMMIT_REJECTED`, never `COMMIT_CONFLICT`. A rejection
+while a statement runs (failure phase `query`), a rollback-only commit and a
+lifecycle refusal return `TYPE_BRIDGE_STATUS_EXECUTION_FAILED`. Commit
+diagnostics keep the `commit_definitely_aborted`, `commit_outcome_unknown`
+and `provider_operation_failed` codes, paths and details; the typed failure
+is read through its own accessor, see [Typed failures](#typed-failures).
+
+## Read rows
+
+A fired or committed statement answers a `type_bridge_rows_result_t`, owned by
+the caller: free it with `type_bridge_rows_result_free`. It outlives the plan
+and the transaction; the views and strings read from it borrow it.
+`type_bridge_rows_result_count` and `_column_count` give its shape. Columns
+follow the statement's result: a statement of one thing has one model
+column; a selection has its columns in order. `COUNT` and `EXISTS` answer one
+row of one integer or boolean cell.
+
+| Cell | Reader |
+| --- | --- |
+| a model | `<m>_at(rows, row, column, &view, &diagnostics)`: a `<m>_plan_view_t`, NULL where an optional column is absent |
+| a collected column | `type_bridge_rows_result_collect_count(rows, row, column, &count, &diagnostics)`, then `<m>_collect_at(rows, row, column, index, &view, &diagnostics)`, in IID order; zero when no model matches the row |
+| a value | `type_bridge_rows_result_integer_64`, `_double_64`, `_bool`, `_string`, `_date`, `_datetime`, `_datetime_tz`, `_decimal`, `_duration`, `_vector` |
+
+Use the reader for the model selected in that column, including an abstract
+model. When concrete subtypes can occur, its `<m>_plan_view_t` has a
+`kind` tag and a union of concrete views. Compare `kind` with the
+concrete model token's ordinal before reading the corresponding member.
+This reads the title of a `lead` selected through its abstract ancestor
+`party`.
+
+```c
+const tree_party_plan_view_t *party;
+OK(tree_party_at(rows, row, 0, &party, &diagnostics));
+if (party && party->kind == tree_lead_model.ordinal)
+    puts(party->value.lead.title);
+```
+
+`<m>_collect_at` returns the same view for each collected member.
+`<m>_exact` uses the same reader and every row has the requested model's
+kind. A concrete model with no concrete descendants uses its plain view.
+
+`type_bridge_rows_result_absent(rows, row, column, &absent, &diagnostics)`
+sets `absent` to true when the cell has no value. A value selected from an
+absent optional model is absent too. A global reduce over no matches
+returns one row with absent `max`, `min`, `mean`, `median` and `std` cells.
+Its `count` is zero. Check `absent` before calling the typed scalar reader.
+
+A reader of another cell kind or domain refuses with
+`plan_cell_kind_mismatch`; a view of another model refuses with
+`plan_cell_model_mismatch`.
+
+## JSON records
+
+A thing's JSON is what TypeDB's `fetch { $x.* }` prints for it: an object
+keyed by the schema's labels (`in-stock`, not `in_stock`). The core reads
+and prints it, with the same rules and codes in every SDK.
+
+- `<m>_values_from_json(package, json, &values, &record, &diagnostics)`
+  fills `<m>_values_t` from JSON text. It exists where `<m>_values_t` does:
+  for entities whose fields all hold one value. A document that breaks a
+  schema rule is refused here with the core's code
+  (`regex_constraint_violation`, `record_json_unknown_key`, ...), before
+  anything is sent. The text is borrowed for the call. The strings and
+  vector views in `values` borrow from `record`. Close it with `type_bridge_record_json_close`
+  after the last use of `values`. `put` and `insert` copy what they read.
+  A datetime-tz with a named zone reads as `<local>[<zone>]`, as in every
+  C view; in a fall-back hour, where that local time names two instants,
+  the offset stays beside the zone
+  (`2026-10-25T01:30:00+01:00[Europe/London]`), and `put` takes that text.
+- `<m>_view_to_json(rows, view, &json, &diagnostics)` prints an entity view
+  that `<m>_at` or `<m>_collect_at` returned from `rows` as that JSON; a
+  view nested in another view, such as a relation's role player, is
+  refused with `plan_row_out_of_range`. The caller owns `json`, which
+  outlives `rows`: close it with `type_bridge_canonical_bytes_close`.
+- `type_bridge_rows_result_view_snapshot(rows, &<m>_model, view, &bytes,
+  &diagnostics)` encodes the same view as its canonical snapshot record,
+  the bytes `type_bridge_canonical_record_encode_snapshot_v1` gives for
+  that thing, which `type_bridge_canonical_record_decode_snapshot_v1`
+  reads back. The caller owns `bytes`, as for the JSON.
+
+A read view goes back to values through its JSON, so it is written again
+without naming its fields. This stores a supplier's feed for Coke, reads it
+back, and puts the printed view again:
+
+```c
+type_bridge_record_json_t *record = NULL;
+type_bridge_canonical_bytes_t *json = NULL;
+type_bridge_byte_view_t text;
+shop_item_values_t coke;
+const shop_item_plan_view_t *stored;
+
+OK(shop_item_values_from_json(package, feed, &coke, &record, &diagnostics));
+OK(shop_item_put(p, &coke, &step, NULL));
+type_bridge_record_json_close(&record);
+/* write the step, then read `Coke` back into `rows` */
+OK(shop_item_at(rows, 0, 0, &stored, &diagnostics));
+OK(shop_item_view_to_json(rows, stored, &json, &diagnostics));
+OK(type_bridge_canonical_bytes_view(json, &text)); /* the feed, byte for byte */
+OK(shop_item_values_from_json(package, text, &coke, &record, &diagnostics));
+OK(shop_item_put(p, &coke, &step, NULL)); /* the same Coke */
+type_bridge_record_json_close(&record);
+type_bridge_canonical_bytes_close(&json);
+```
+
+## Connections and limits
+
+A direct database opens with `type_bridge_database_config_t`. Its
+`connection_limits` bound the open; its `answer_limits` are a ceiling every
+statement and transaction on the database runs under. The ceiling's
+`timeout_milliseconds` and `collect_phase_timestamps` also set each
+transaction's deadline and phase collection; without answer limits the
+deadline is 60,000 ms and collection is off. A proxy connection opens with
+`type_bridge_proxy_connection_options_v1_t`; it is synchronous and blocks the
+calling thread:
 
 ```c
 type_bridge_proxy_header_v1_t auth = {
@@ -120,191 +449,93 @@ options.header_count = 1;
 options.answer_limits = &ceiling; /* NULL selects the proxy defaults */
 
 type_bridge_proxy_connection_t *proxy = NULL;
-type_bridge_execution_diagnostics_t *diagnostics = NULL;
-status = type_bridge_proxy_connection_open_v1(
-    package, &options, NULL, &proxy, &diagnostics);
-/* ... */
-status = type_bridge_proxy_query_execute_v1(
-    proxy, terminal, kind, NULL, NULL, &result, &diagnostics);
-/* ... */
+OK(type_bridge_proxy_connection_open_v1(package, &options, NULL, &proxy, &diagnostics));
+/* ... type_bridge_proxy_connection_read / _write / _transaction ... */
 type_bridge_proxy_connection_close(&proxy);
 ```
 
 With TLS mode `TYPE_BRIDGE_TLS_CUSTOM_ROOT_CA`, `custom_root_ca_path` names a
 PEM bundle. An empty `pinned_advertisement` fetches the server's capability
 advertisement during open, bounded by `connection_limits`; a nonempty one is
-used as is. `answer_limits` is a ceiling: every terminal on the connection
-runs under its own limits constrained by it, and limit values are kept or
-refused, never clamped. Manager terminals run only on a database or a read
-transaction.
+used as is. Limit values are kept or refused, never clamped.
 
-ABI 1.6 rollback consumes the write transaction and clears its owner slot,
-just like commit and close. Keep-open rollback requires the later ABI 1.7 API.
+`TYPE_BRIDGE_QUERY_EXECUTION_LIMITS_V1_DEFAULT` holds the proxy defaults
+and leaves the statement ceiling unset: its `statements` is
+`TYPE_BRIDGE_QUERY_STATEMENTS_UNSET`, so each statement of steps may send
+the provider statements its program needs, as in the other SDKs. A
+`statements` of 3 refuses a read of a relation with two players (four
+statements); zero refuses every statement.
 
-### Caller-owned exchange
+For tighter limits on some statements, derive a handle over the same
+connection with `type_bridge_database_with_limits(db, &limits, &derived,
+&diagnostics)` or `type_bridge_proxy_connection_with_limits`. Its statements
+and transactions run under `limits`, clamped dimension by dimension to the
+parent's: a derived handle never widens its parent. It closes with
+`type_bridge_database_close` or `type_bridge_proxy_connection_close`, before
+or after its parent.
 
-A host that owns the route to the server (its own HTTP stack, a message bus,
-or an in-process server) uses the remote context instead of the built-in
-proxy connection. It is the exchange extension point, not a second session:
-`type_bridge_query_remote_context_open_v1` validates the advertisement,
-`type_bridge_query_remote_prepare_v1` returns a pending request whose bytes
-(`type_bridge_query_remote_pending_request_bytes`) the host sends, and the
-reply goes through the one-shot `type_bridge_query_remote_pending_claim` and
-`type_bridge_query_remote_claim_decode_v1`. Both paths prepare and validate
-requests through the same Rust proxy connection.
+To stop statements from another thread, derive a handle with
+`type_bridge_database_with_cancellation(db, cancellation, &derived,
+&diagnostics)` or `type_bridge_proxy_connection_with_cancellation`, and call
+`type_bridge_cancellation_request(cancellation)`. Its step reads, writes and
+transactions then stop: one not yet sent sends nothing, and a read whose
+answer is pending answers `provider_cancelled`. A handle derived from it
+answers to both cancellations.
+
+Independent connection query limits use
+`type_bridge_database_open_with_query_limits` or
+`type_bridge_proxy_connection_open_with_query_limits_v1`. Pass the existing
+transport configuration plus an array of `type_bridge_query_limit_override_v1_t`
+entries and its count. Names and values follow the shared `QueryLimits` policy:
+for example, `bindings = 1024` and `boolean_terms = 512` raise those dimensions
+independently. The binding default is 256, with a supported ceiling of 65,536.
+The constructor captures the values before provider I/O; override storage may
+be released after it returns. Proxy limits intersect the staged server ceiling.
+
+`shop_plan_open(options, &p, &diagnostics)` captures the verified package and
+its query limits once, and every statement on the plan is built under them
+(`NULL` options select the canonical limits): with `selected_slots = 4`, a
+select of five columns answers `query_plan_output_limit`. A
+generated call on a plan of another package refuses with
+`generated_token_package_mismatch`. C schema packages always require
+canonical schema authority at admission.
 
 The release evidence covers relocated installation, strict C17/C++17 headers,
-direct and caller-transport queries, custom-root TLS, migrations, model
+direct and proxy statements, custom-root TLS, migrations, model
 serialization, cancellation, resource limits, and cleanup. See the
 [release procedure](../development/c-release.md#public-verification-and-support)
 for the public verification record and exact support boundary.
 
-Provider commit status is selected from the typed commit outcome. ABI 1.6
-continues to return `TYPE_BRIDGE_STATUS_EXECUTION_FAILED` for proven rejections
-and `TYPE_BRIDGE_STATUS_COMMIT_OUTCOME_UNKNOWN` when a commit may have applied.
-Rejection diagnostics keep the released `commit_definitely_aborted` and
-`provider_operation_failed` codes, paths and details. The typed failure
-details other SDKs expose (`retry_safe`, `code`, `rejection`, `lock_kind`,
-`annotation`) belong to ABI 1.7, rather than changing what ABI 1.6 consumers
-count and read; see [Typed failures](#typed-failures).
+## Diagnostics, failures and the ABI
 
-## Stage plans in one transaction (ABI 1.7)
+### Diagnostics
 
-ABI 1.7 adds deferred transactions over `query-plan/v3` plans. A plan comes
-from the plan builder or from canonical plan bytes
-(`type_bridge_plan_v3_decode`); C never serializes plans itself. Staging sends
-nothing: `type_bridge_staged_transaction_commit` runs every staged plan in one
-provider transaction, and each pending answer is read after the commit.
+A call that fails returns its status and, through its diagnostics output,
+`type_bridge_execution_diagnostics_t`. Each diagnostic view has `category`,
+`code`, `message`, a typed path and typed details. `category` is the code's
+category in the error code table every SDK shares
+(`tests/contracts/error-codes.json`):
 
-### Build a plan
+| Value | Category | Value | Category |
+| --- | --- | --- | --- |
+| 1 | `INVALID_INPUT` | 8 | `INTERNAL` |
+| 2 | `UNSUPPORTED_CAPABILITY` | 9 | `INVALID_CONTRACT` |
+| 3 | `RESOURCE_LIMIT` | 10 | `INVALID_PLAN` |
+| 4 | `INTEGRITY` | 11 | `CARDINALITY` |
+| 5 | `PROVIDER` | 12 | `STALE_SCHEMA` |
+| 6 | `TRANSACTION` | 13 | `RESULT_DECODE` |
+| 7 | `CANCELLED` | | |
 
-The builder forwards to the one core builder every SDK uses, so the same
-program gives the same plan bytes in C, Rust, Python and TypeScript.
-Identities, values and expressions are registered once and named by `uint32_t`
-ids, and operands are `(kind, id)` pairs. The one-query purchase (check stock
-and balance, take one item and the price, record the purchase):
-
-```c
-type_bridge_plan_builder_t *b = NULL;
-uint32_t item_t, account_t, purchase_t, item_key, account_key, stock_f, price_f,
-    balance_f, order_f, buyer_r, item_r, item, account, order_in, item_in,
-    account_in, key, akey, stock, price, balance, zero, one, e, next_stock,
-    next_balance, purchase, row[3];
-
-type_bridge_plan_builder_new(&b);
-type_bridge_plan_builder_type(b, TYPE_BRIDGE_PLAN_THING_ENTITY, text("item"), &item_t);
-type_bridge_plan_builder_type(b, TYPE_BRIDGE_PLAN_THING_ENTITY, text("account"), &account_t);
-type_bridge_plan_builder_type(b, TYPE_BRIDGE_PLAN_THING_RELATION, text("purchase"), &purchase_t);
-type_bridge_plan_builder_owns(b, item_t, text("item-id"), &item_key);
-type_bridge_plan_builder_owns(b, account_t, text("account-id"), &account_key);
-type_bridge_plan_builder_owns(b, item_t, text("stock"), &stock_f);
-type_bridge_plan_builder_owns(b, item_t, text("price"), &price_f);
-type_bridge_plan_builder_owns(b, account_t, text("balance"), &balance_f);
-type_bridge_plan_builder_owns(b, purchase_t, text("order-id"), &order_f);
-type_bridge_plan_builder_role(b, purchase_t, text("buyer"), &buyer_r);
-type_bridge_plan_builder_role(b, purchase_t, text("item"), &item_r);
-
-/* Match, in call order. */
-type_bridge_plan_builder_exact(b, item_t, &item);
-type_bridge_plan_builder_exact(b, account_t, &account);
-type_bridge_plan_builder_input(b, text("order_id"), TYPE_BRIDGE_PROJECTED_VALUE_STRING, 0, &order_in);
-type_bridge_plan_builder_input(b, text("item_id"), TYPE_BRIDGE_PROJECTED_VALUE_STRING, 0, &item_in);
-type_bridge_plan_builder_input(b, text("account_id"), TYPE_BRIDGE_PROJECTED_VALUE_STRING, 0, &account_in);
-type_bridge_plan_builder_field(b, item, item_key, &key);
-type_bridge_plan_builder_field(b, account, account_key, &akey);
-type_bridge_plan_builder_field(b, item, stock_f, &stock);
-type_bridge_plan_builder_field(b, item, price_f, &price);
-type_bridge_plan_builder_field(b, account, balance_f, &balance);
-type_bridge_plan_builder_value_long(b, 0, &zero);
-type_bridge_plan_builder_value_long(b, 1, &one);
-type_bridge_plan_builder_compare(b, TYPE_BRIDGE_PLAN_OPERAND_BINDING, key,
-    TYPE_BRIDGE_PLAN_COMPARE_EQUAL, TYPE_BRIDGE_PLAN_OPERAND_INPUT, item_in);
-type_bridge_plan_builder_compare(b, TYPE_BRIDGE_PLAN_OPERAND_BINDING, akey,
-    TYPE_BRIDGE_PLAN_COMPARE_EQUAL, TYPE_BRIDGE_PLAN_OPERAND_INPUT, account_in);
-type_bridge_plan_builder_compare(b, TYPE_BRIDGE_PLAN_OPERAND_BINDING, stock,
-    TYPE_BRIDGE_PLAN_COMPARE_GREATER, TYPE_BRIDGE_PLAN_OPERAND_VALUE, zero);
-type_bridge_plan_builder_compare(b, TYPE_BRIDGE_PLAN_OPERAND_BINDING, balance,
-    TYPE_BRIDGE_PLAN_COMPARE_GREATER_OR_EQUAL, TYPE_BRIDGE_PLAN_OPERAND_BINDING, price);
-type_bridge_plan_builder_expr_arith(b, TYPE_BRIDGE_PLAN_ARITH_SUB,
-    TYPE_BRIDGE_PLAN_OPERAND_BINDING, stock, TYPE_BRIDGE_PLAN_OPERAND_VALUE, one, &e);
-type_bridge_plan_builder_let(b, text("next_stock"), TYPE_BRIDGE_PLAN_OPERAND_EXPR, e, &next_stock);
-type_bridge_plan_builder_expr_arith(b, TYPE_BRIDGE_PLAN_ARITH_SUB,
-    TYPE_BRIDGE_PLAN_OPERAND_BINDING, balance, TYPE_BRIDGE_PLAN_OPERAND_BINDING, price, &e);
-type_bridge_plan_builder_let(b, text("next_balance"), TYPE_BRIDGE_PLAN_OPERAND_EXPR, e, &next_balance);
-
-/* Writes: both updates share one stage, then the insert. */
-type_bridge_plan_builder_update(b, item, stock_f, TYPE_BRIDGE_PLAN_OPERAND_BINDING, next_stock);
-type_bridge_plan_builder_update(b, account, balance_f, TYPE_BRIDGE_PLAN_OPERAND_BINDING, next_balance);
-type_bridge_plan_builder_insert(b, purchase_t, &purchase);
-type_bridge_plan_builder_thing_field(b, purchase, order_f, TYPE_BRIDGE_PLAN_OPERAND_INPUT, order_in);
-type_bridge_plan_builder_thing_player(b, purchase, buyer_r, account);
-type_bridge_plan_builder_thing_player(b, purchase, item_r, item);
-
-/* One input row, one value id per input column. */
-type_bridge_plan_builder_value_string(b, text("O1"), &row[0]);
-type_bridge_plan_builder_value_string(b, text("I1"), &row[1]);
-type_bridge_plan_builder_value_string(b, text("A1"), &row[2]);
-type_bridge_plan_builder_row(b, row, 3);
-
-status = type_bridge_plan_builder_build(b, package, &plan, &diagnostics);
-type_bridge_plan_builder_free(&b);
-```
-
-`text` stands for a helper returning a `type_bridge_byte_view_t` over a
-string. The rules every SDK builder shares:
-
-- Binding ids are dense in creation order. `exact`, `subtypes`, `field`,
-  `links`, `compare` and `let` add to one leading match in call order.
-- Writes append stages in call order; consecutive `update`, `insert`, `put`
-  or `delete*` calls share a stage.
-- Variable names come from labels (`item`, `item_stock`, then `_2`, `_3`, ...);
-  `input` and `let` names are explicit and must be fresh.
-- A plan with writes answers `TYPE_BRIDGE_PLAN_ANSWER_MATCHED`, or `ROWS`
-  after `returning`; a read answers `ROWS`, `COUNT` (`count`) or `EXISTS`
-  (`exists`).
-
-Values use the C value conventions: UTF-8 strings, `int64_t`, exact IEEE-754
-double bits, Booleans as exactly 0 or 1, and canonical text for date,
-datetime, datetime-tz, decimal and duration. Builder calls never fail on
-content. `type_bridge_plan_builder_build` reports the first invalid label,
-constant, value or id, else the first invalid builder call, through its
-diagnostics; only a broken pointer contract returns
-`TYPE_BRIDGE_STATUS_INVALID_ARGUMENT` from the call itself. `build` validates
-against the schema package's compiled authority and leaves the builder usable.
-
-### Stage and commit
-
-```c
-type_bridge_staged_transaction_t *tx = NULL;
-type_bridge_pending_t *pending = NULL;
-type_bridge_plan_answer_kind_t kind;
-uint64_t matched = 0;
-
-type_bridge_database_transaction(database, TYPE_BRIDGE_TRANSACTION_WRITE, &tx, &diagnostics);
-type_bridge_staged_transaction_stage(tx, plan, &pending, &diagnostics);
-status = type_bridge_staged_transaction_commit(tx, &diagnostics);
-if (status == TYPE_BRIDGE_STATUS_OK)
-    type_bridge_pending_answer(pending, &kind, &matched); /* MATCHED, 1 or 0 */
-type_bridge_staged_transaction_close(&tx); /* the only release */
-type_bridge_pending_free(&pending);
-type_bridge_plan_free(&plan);
-```
-
-The handle is a reusable logical transaction, as in the other SDKs: commit and
-`type_bridge_staged_transaction_rollback(tx)` keep it usable, and
-`type_bridge_staged_transaction_close(&tx)` is the only release. After a
-commit, successful or a typed failure, the handle stages new work; rollback
-discards the staged plans. After
-`TYPE_BRIDGE_STATUS_COMMIT_OUTCOME_UNKNOWN`, direct or over the proxy, the
-writes may have applied: the caller reads the database to find out, and the
-handle stages new work. The open handle keeps its database busy until close. Reading an answer
-before commit returns `TYPE_BRIDGE_STATUS_IN_USE`; after a failed commit,
-rollback or close it returns `TYPE_BRIDGE_STATUS_EXECUTION_FAILED`.
-
-`type_bridge_proxy_connection_transaction(proxy, kind, &tx, &diagnostics)`
-opens the same transaction on a proxy connection. It fetches the server's
-staged advertisement at open; commit is one signed exchange that carries every
-staged plan. The transaction may outlive the connection.
+Each constant is `TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_` plus the name. Compare
+`code` bytes to tell refusals apart; codes are stable, messages may change.
+A value read from the database that breaks a schema rule, such as a hydrated
+snapshot repeating an ordered-distinct member, is
+`stored_value_constraint_violation` (`INTEGRITY`) with the rule's code in the
+`TEXT` detail `rule`; the same rule broken by a caller's value keeps its own
+code and `INVALID_INPUT`.
+Administration, migration and raw calls report contract diagnostics JSON
+(`type_bridge_diagnostics_json`) with the same thirteen categories spelled in
+snake case.
 
 ### Typed failures
 
@@ -314,26 +545,121 @@ failure of one diagnostic into `type_bridge_execution_failure_v1_t`: outcome
 constraint, other), lock kind for a conflict, annotation for a constraint,
 `retry_safe`, the staged `op_index` and the provider code. A diagnostic
 without a typed failure reports `TYPE_BRIDGE_FAILURE_OUTCOME_NONE`. Two
-purchases racing for the last item end with one commit and one rejected
-commit whose failure is a retry-safe `STC2` conflict with
-`TYPE_BRIDGE_FAILURE_LOCK_EXCLUSIVE`; see [Concurrency](concurrency.md).
+purchases racing for the last item end with one commit and one
+`TYPE_BRIDGE_STATUS_COMMIT_CONFLICT` whose failure is a retry-safe `STC2`
+conflict with `TYPE_BRIDGE_FAILURE_LOCK_EXCLUSIVE`; see
+[Concurrency](concurrency.md).
 
-### Require ABI 1.7
+<a id="require-abi-17"></a>
 
-The 1.7 runtime serves 1.6 consumers unchanged: CMake accepts
-`find_package(TypeBridge 1.6.0 EXACT)` and pkg-config keeps
-`type-bridge = 1.6.0` resolving. Applications that use the 1.7 surface
-require it explicitly:
+### Require ABI 3.0
+
+ABI 3.0 is a breaking target. Rebuild consumers and regenerate schema packages;
+1.x and 2.0 descriptors and binaries are not supported by this header/runtime
+pair. ABI minors are additive: a runtime serves packages of its own major up to
+its own minor, so a later 3.x runtime keeps serving 3.0 packages. The runtime
+refuses a package of another major or a newer minor before I/O with
+`c_schema_descriptor_abi_unsupported`, and its admission cause names both the
+package's ABI and the runtime's. Generated packages require the runtime the
+same way: CMake finds any 3.x runtime at least as new as the package, and
+pkg-config requires `type-bridge-abi >= 3.0.0, type-bridge-abi < 4.0.0`.
 
 ```cmake
-find_package(TypeBridge 1.7 CONFIG REQUIRED)
+find_package(TypeBridge 3.0.0 EXACT CONFIG REQUIRED)
 ```
 
 ```text
-Requires: type-bridge-abi >= 1.7.0
+Requires: type-bridge = 3.0.0
 ```
 
-The runtime's pkg-config file keeps `Version: 1.6.0` and provides
-`type-bridge-abi` at the native ABI version (pkgconf, the Ubuntu 24.04
-`pkg-config`, resolves provided modules). At run time,
-`type_bridge_c_abi_minor()` reports the loaded runtime's minor.
+Check `type_bridge_c_abi_major()` and `type_bridge_c_abi_minor()` when inspecting
+the loaded runtime. C policies default to 60,000 ms; a nonpositive signed
+execution timeout means no deadline. Pass `NULL` policy pointers for defaults.
+
+ABI 3.0 drops the 2.x surfaces: managers, exact CRUD, projected batches, eager
+transactions, the query session, the plan recording and its answer cursors,
+and per-transaction options. `type_bridge.h` and the shipped runtime declare
+and export only the statements of steps above; see
+[the upgrade guide](upgrade-3.0.md#c-statements-of-steps).
+
+### Explain and database debug callbacks
+
+Caller values travel as parameters. Embedded plan constants remain visible
+in the explanation text. See [Fire a statement](#fire-a-statement).
+
+`type_bridge_debug_listener_set(database, callback, context)` receives that
+handle's stage, commit, provider and answer records as borrowed JSON bytes.
+Keep the context alive until clearing the callback or closing the database.
+The callback must not retain the byte pointer, unwind or reenter TypeBridge.
+Schema-only build events use tracing or `RUST_LOG`, since they have no database
+handle. A null callback clears the listener. A handle derived with
+`type_bridge_database_with_limits` has its own listener. See
+[Debugging plans](debugging.md) for examples and record fields.
+
+## Value ranges
+
+| Schema value | Exact SDK representation and range |
+| --- | --- |
+| `integer` | Signed 64-bit, −2⁶³ through 2⁶³−1 |
+| `double` | Finite IEEE-754 binary64, including signed zero |
+| `decimal` | Canonical decimal, −9223372036854775808 through 9223372036854775807.9999999999999999999, at most 19 fractional digits |
+| `boolean`, `string` | Boolean and Unicode scalar text (default maximum 1 MiB of UTF-8) |
+| `date` | Gregorian components, years −262143 through 262142 |
+| `datetime` | Date/time components with nanosecond precision, no leap seconds |
+| `datetime-tz` | Local components, effective offset, and optional IANA zone; nanosecond precision |
+| `duration` | Canonical month/day/second/nanosecond components; writes require nonnegative values, `u32` months/days and `u64` total time nanoseconds |
+| `vector(N, "float32")` | `N` finite IEEE-754 binary32 floats in a `type_bridge_float_view_t` |
+
+Temporal values stay canonical through hydration, codecs, and writes. Scalar
+results retain their exact components without conversion through a narrower
+native date type.
+
+
+## Direct raw transaction errors
+
+Direct raw transactions retain provider state after query errors. A caught error
+allows continuation and normal commit while the provider still reports the
+transaction open. If it has closed, further queries report
+`raw_transaction_failed`, commit reports it with a definite abort outcome, and
+earlier writes cannot commit.
+
+Raw errors are contract diagnostics JSON with the table code and its
+category and TypeDB's message verbatim. A provider refusal is
+`provider_operation_failed` (`provider`) with TypeDB's code in detail
+`provider_code`; a commit TypeDB rejected, such as a lost race (`STC2`),
+is `commit_definitely_aborted` (`transaction`) with TypeDB's code in
+`provider_code`; byte limits are `resource_limit`, lifecycle refusals such
+as `raw_transaction_failed` are `transaction`. Only a commit, or a proxy
+query that commits, has a commit outcome: it returns
+`TYPE_BRIDGE_STATUS_COMMIT_REJECTED` or
+`TYPE_BRIDGE_STATUS_COMMIT_OUTCOME_UNKNOWN`; raw calls do not tell a conflict
+apart from other rejections. A query on a raw transaction the provider
+closed returns `raw_transaction_failed` with
+`TYPE_BRIDGE_STATUS_EXECUTION_FAILED`, as do other raw errors; the commit
+that follows returns `COMMIT_REJECTED`.
+
+## Raw TypeQL
+
+Never compare an attribute variable with itself in raw TypeQL, such as
+`$x == $x`. TypeBridge rejects attribute self-comparisons in typed plans.
+Raw text bypasses this check. Bind two independent attribute witnesses or
+remove the redundant comparison.
+The upstream report is
+[typedb/typedb#7725](https://github.com/typedb/typedb/issues/7725).
+
+Raw TypeQL also bypasses the step layer's duration range check.
+Use equality or compare a derived numeric value.
+
+`type_bridge_database_execute_query` sends unchecked TypeQL to TypeDB.
+See [raw execution](queries.md#raw-typeql-execution) for transaction behavior.
+
+The C package prefix is `tb_` followed by the app label with hyphens written
+as underscores, so `my-shop` and `my_shop` both use `tb_my_shop`. Set
+`prefix` in the C binding (`bindings.c.prefix`) to choose another prefix.
+Names are unique within one generated package. Packages generated separately
+can share a symbol, which the linker reports as a duplicate: resolve a
+package-wide clash (apps `my-shop` and `my_shop`) with a distinct `prefix`,
+and a model clash (app `my` with entity `shop-item` against app `my-shop` with
+entity `item`, both `tb_my_shop_item`) with a `type-names` override. See
+[the generator guide](generator.md#c-package-prefix). An explicit override is
+used verbatim. Callers own its uniqueness across packages.

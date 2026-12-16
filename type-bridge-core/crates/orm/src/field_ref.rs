@@ -7,10 +7,10 @@
 //!
 //! ```text
 //! // Instead of stringly-typed:
-//! Expr::gte("age", AttributeValue::Long(18))
+//! Expr::ge("age", AttributeValue::Long(18))
 //!
 //! // Use type-safe field references:
-//! Person::fields().age.gte(Age(18))
+//! Person::fields().age.ge(Age(18))
 //! ```
 
 use std::marker::PhantomData;
@@ -69,8 +69,8 @@ impl<A: TypeBridgeAttribute> FieldRef<A> {
     }
 
     /// Greater than or equal: `attr >= value`.
-    pub fn gte(&self, value: A) -> Expr {
-        Expr::Gte {
+    pub fn ge(&self, value: A) -> Expr {
+        Expr::Ge {
             attr: self.attr_name.to_string(),
             value: value.to_value(),
         }
@@ -85,8 +85,8 @@ impl<A: TypeBridgeAttribute> FieldRef<A> {
     }
 
     /// Less than or equal: `attr <= value`.
-    pub fn lte(&self, value: A) -> Expr {
-        Expr::Lte {
+    pub fn le(&self, value: A) -> Expr {
+        Expr::Le {
             attr: self.attr_name.to_string(),
             value: value.to_value(),
         }
@@ -153,7 +153,7 @@ impl<A: TypeBridgeAttribute> FieldRef<A> {
 
     /// Range filter: `attr >= low AND attr <= high`.
     pub fn in_range(&self, low: A, high: A) -> Expr {
-        Expr::And(vec![self.gte(low), self.lte(high)])
+        Expr::And(vec![self.ge(low), self.le(high)])
     }
 
     /// String starts-with: `attr like "^prefix.*"`.
@@ -182,7 +182,7 @@ impl<A: TypeBridgeAttribute> FieldRef<A> {
 /// consumer's schema and therefore do not exist inside this crate's doctests.
 ///
 /// ```ignore
-/// Employment::fields().employee.attr::<Age>("age").gte(Age(30))
+/// Employment::fields().employee.attr::<Age>("age").ge(Age(30))
 /// ```
 pub struct RolePlayerFieldRef<A: TypeBridgeAttribute> {
     role_name: &'static str,
@@ -232,8 +232,8 @@ impl<A: TypeBridgeAttribute> RolePlayerFieldRef<A> {
     }
 
     /// Greater than or equal: `role_player.attr >= value`.
-    pub fn gte(&self, value: A) -> Expr {
-        self.wrap(Expr::Gte {
+    pub fn ge(&self, value: A) -> Expr {
+        self.wrap(Expr::Ge {
             attr: self.attr_name.to_string(),
             value: value.to_value(),
         })
@@ -248,8 +248,8 @@ impl<A: TypeBridgeAttribute> RolePlayerFieldRef<A> {
     }
 
     /// Less than or equal: `role_player.attr <= value`.
-    pub fn lte(&self, value: A) -> Expr {
-        self.wrap(Expr::Lte {
+    pub fn le(&self, value: A) -> Expr {
+        self.wrap(Expr::Le {
             attr: self.attr_name.to_string(),
             value: value.to_value(),
         })
@@ -274,11 +274,11 @@ impl<A: TypeBridgeAttribute> RolePlayerFieldRef<A> {
     /// Range filter: `role_player.attr >= low AND role_player.attr <= high`.
     pub fn in_range(&self, low: A, high: A) -> Expr {
         self.wrap(Expr::And(vec![
-            Expr::Gte {
+            Expr::Ge {
                 attr: self.attr_name.to_string(),
                 value: low.to_value(),
             },
-            Expr::Lte {
+            Expr::Le {
                 attr: self.attr_name.to_string(),
                 value: high.to_value(),
             },
@@ -311,7 +311,7 @@ impl<A: TypeBridgeAttribute> RolePlayerFieldRef<A> {
 ///
 /// ```ignore
 /// // Access a role player's attribute:
-/// Employment::fields().employee.attr::<Age>("age").gte(Age(30))
+/// Employment::fields().employee.attr::<Age>("age").ge(Age(30))
 /// ```
 pub struct RoleRef {
     role_name: &'static str,
@@ -355,8 +355,8 @@ mod tests {
         let field: FieldRef<TestAge> = FieldRef::new("age");
         assert!(matches!(field.gt(TestAge(1)), Expr::Gt { .. }));
         assert!(matches!(field.lt(TestAge(1)), Expr::Lt { .. }));
-        assert!(matches!(field.gte(TestAge(1)), Expr::Gte { .. }));
-        assert!(matches!(field.lte(TestAge(1)), Expr::Lte { .. }));
+        assert!(matches!(field.ge(TestAge(1)), Expr::Ge { .. }));
+        assert!(matches!(field.le(TestAge(1)), Expr::Le { .. }));
         assert!(matches!(field.neq(TestAge(1)), Expr::Neq { .. }));
     }
 
@@ -384,8 +384,8 @@ mod tests {
         match expr {
             Expr::And(children) => {
                 assert_eq!(children.len(), 2);
-                assert!(matches!(&children[0], Expr::Gte { attr, .. } if attr == "age"));
-                assert!(matches!(&children[1], Expr::Lte { attr, .. } if attr == "age"));
+                assert!(matches!(&children[0], Expr::Ge { attr, .. } if attr == "age"));
+                assert!(matches!(&children[1], Expr::Le { attr, .. } if attr == "age"));
             }
             _ => panic!("expected And"),
         }
@@ -435,8 +435,8 @@ mod tests {
         let rpf: RolePlayerFieldRef<TestAge> = RolePlayerFieldRef::new("employee", "age");
         assert!(matches!(rpf.gt(TestAge(1)), Expr::RolePlayer { .. }));
         assert!(matches!(rpf.lt(TestAge(1)), Expr::RolePlayer { .. }));
-        assert!(matches!(rpf.gte(TestAge(1)), Expr::RolePlayer { .. }));
-        assert!(matches!(rpf.lte(TestAge(1)), Expr::RolePlayer { .. }));
+        assert!(matches!(rpf.ge(TestAge(1)), Expr::RolePlayer { .. }));
+        assert!(matches!(rpf.le(TestAge(1)), Expr::RolePlayer { .. }));
         assert!(matches!(rpf.neq(TestAge(1)), Expr::RolePlayer { .. }));
     }
 
@@ -457,11 +457,11 @@ mod tests {
     fn role_ref_attr() {
         let role = RoleRef::new("employee");
         let field: RolePlayerFieldRef<TestAge> = role.attr("age");
-        let expr = field.gte(TestAge(18));
+        let expr = field.ge(TestAge(18));
         match expr {
             Expr::RolePlayer { role, inner } => {
                 assert_eq!(role, "employee");
-                assert!(matches!(*inner, Expr::Gte { ref attr, .. } if attr == "age"));
+                assert!(matches!(*inner, Expr::Ge { ref attr, .. } if attr == "age"));
             }
             _ => panic!("expected RolePlayer"),
         }

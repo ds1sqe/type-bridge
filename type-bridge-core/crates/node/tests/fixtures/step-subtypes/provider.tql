@@ -1,0 +1,27 @@
+define
+attribute code, value string;
+attribute title, value string;
+attribute nick, value string;
+attribute tag, value string;
+attribute weight, value integer;
+attribute at, value datetime;
+attribute badge, value string;
+attribute recorded-at, value datetime-tz;
+attribute exact, value string;
+
+relation roster, relates member @card(1..1);
+entity party @abstract,
+    owns code @key, owns title @card(1..1), owns nick @card(0..1),
+    owns tag @card(0..3), plays roster:member;
+entity staff sub party, owns weight @card(1..1), owns at @card(1..1);
+entity chief sub staff, owns badge @card(1..1);
+entity vendor sub party;
+entity robot, owns badge @key, plays roster:member;
+entity memo, owns nick @card(1..1);
+entity observation, owns recorded-at @key, owns exact @card(0..1);
+
+fun staff-weight($staff: staff) -> integer:
+    match
+        $staff has weight $weight;
+        let $value = $weight;
+    return first $value;

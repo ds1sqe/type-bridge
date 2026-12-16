@@ -101,7 +101,7 @@ def test_command_plan_runs_four_live_producers_then_exactly_one_comparator(
         "generated_rust_projected_live_producer_runs_when_explicitly_configured"
         in plan[10].arguments
     )
-    assert "generated_c17_projected_live_subset_round_trips_exact_3_12_1" in plan[13].arguments
+    assert "generated_c17_projected_live_subset_round_trips" in plan[13].arguments
     assert plan[-1].arguments[1] == str(runner.PROJECTED.COMPARATOR)
     assert plan[-1].arguments[2:] == reports
 
@@ -121,7 +121,7 @@ def test_command_plan_runs_producers_and_guards_on_the_requested_profile(
         assert command.environment is not None
         assert command.environment[SEMANTIC_PROFILE_ENV] == "typedb-3.13.6/v1"
     for command in guards:
-        assert command.arguments[6] == "3.13.6"
+        assert command.arguments[6] == "3.16.0-rc1"
     monkeypatch.setenv(SEMANTIC_PROFILE_ENV, "typedb-9.9.9/v1")
     with pytest.raises(ValueError, match="semantic_profile_mismatch"):
         runner.command_plan(layout, fixture)
@@ -153,7 +153,7 @@ def test_runner_validates_every_committed_producer_before_tools_or_staging() -> 
 def test_runner_uses_one_stage_and_makes_no_ordered_instance_claim() -> None:
     source = RUNNER_PATH.read_text(encoding="utf-8")
 
-    assert source.count("tempfile.TemporaryDirectory(") == 2
+    assert source.count("tempfile.TemporaryDirectory(") == 1
     assert "secrets.token_hex(12)" in source
     assert "compare_projected_live.py" in source
     assert "ordered_distinct_collections" not in source
@@ -175,6 +175,8 @@ def test_fixture_requires_caller_endpoint_and_rejects_runner_owned_overrides() -
     for owned in runner.PROJECTED.RUNNER_OWNED_ENV:
         with pytest.raises(runner.RunnerError, match="runner-owned"):
             runner._required_fixture({**valid, owned: "caller-value"})
+    with pytest.raises(runner.RunnerError, match="set CARGO_TARGET_DIR instead"):
+        runner._required_fixture({**valid, runner.ACCEPTANCE_TARGET_ENV: "caller-value"})
     for hostile in (
         {},
         {
@@ -297,7 +299,7 @@ def test_runner_cleans_owned_names_after_interrupt(
     monkeypatch.setattr(runner, "_require_tools", lambda: None)
     monkeypatch.setattr(runner, "_prepare", lambda layout: None)
     monkeypatch.setattr(
-        runner, "command_plan", lambda layout, fixture: (initial_guard, interrupted)
+        runner, "command_plan", lambda layout, fixture, **_kwargs: (initial_guard, interrupted)
     )
 
     def run_command(command):
@@ -365,7 +367,9 @@ def test_runner_never_cleans_when_process_group_termination_is_interrupted(
     monkeypatch.setattr(runner, "_validate_producer_sources", lambda *_args: None)
     monkeypatch.setattr(runner, "_require_tools", lambda: None)
     monkeypatch.setattr(runner, "_prepare", lambda layout: None)
-    monkeypatch.setattr(runner, "command_plan", lambda layout, fixture: (initial_guard, unsafe))
+    monkeypatch.setattr(
+        runner, "command_plan", lambda layout, fixture, **_kwargs: (initial_guard, unsafe)
+    )
     monkeypatch.setattr(runner.subprocess, "Popen", lambda *args, **kwargs: next(processes))
     monkeypatch.setattr(
         runner,
@@ -418,7 +422,7 @@ def test_runner_never_cleans_after_interrupted_popen_launch(
     monkeypatch.setattr(runner, "_require_tools", lambda: None)
     monkeypatch.setattr(runner, "_prepare", lambda layout: None)
     monkeypatch.setattr(
-        runner, "command_plan", lambda layout, fixture: (initial_guard, interrupted)
+        runner, "command_plan", lambda layout, fixture, **_kwargs: (initial_guard, interrupted)
     )
     monkeypatch.setattr(runner, "_process_group_exists", lambda process: False)
 
@@ -494,6 +498,6 @@ def test_check_local_integration_and_ci_persist_the_same_exact_live_gate() -> No
         "  # I6 single-band V2 legs", maxsplit=1
     )[0]
     assert "runs-on: ubuntu-24.04" in live_job
-    assert "image: typedb/typedb:3.12.3" in live_job
+    assert "image: typedb/typedb:3.16.0-rc1" in live_job
     assert "./scripts/check.sh projected-live" in live_job
     assert "docker logs ${{ job.services.typedb.id }}" in live_job

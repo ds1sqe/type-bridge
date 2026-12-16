@@ -2,8 +2,10 @@ use std::mem::size_of;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 use std::sync::Arc;
+use type_bridge_contract::diagnostic::Diagnostic;
 
-use type_bridge_contract::diagnostic::{DiagnosticCategory, DiagnosticPathSegment};
+use type_bridge_contract::diagnostic::DiagnosticPathSegment;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::limits::{
     MAX_CANONICAL_BYTES, MAX_CANONICAL_COLLECTION_LEN, MAX_CANONICAL_STRING_BYTES,
 };
@@ -11,12 +13,10 @@ use type_bridge_contract::projection::{
     RuntimeProjection, TYPE_BRIDGE_C_ABI_MAJOR, TYPE_BRIDGE_C_ABI_MINOR,
 };
 use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCode, SdkDiagnosticMessage, SdkExecutionDiagnostic,
-    SdkProjectionEvidenceSlotPresence,
+    SdkDiagnosticMessage, SdkExecutionDiagnostic, SdkProjectionEvidenceSlotPresence,
 };
 use type_bridge_schema::VerifiedSchemaAuthority;
 
-use crate::diagnostic::{diagnostics_handle, stable};
 use crate::execution_diagnostic::{TypeBridgeExecutionDiagnostics, return_execution_error};
 use crate::generated_preflight::{DirectOutputPreflight, direct_output_preflight};
 use crate::schema_package;
@@ -52,6 +52,11 @@ pub enum TypeBridgeStatus {
     CommitOutcomeUnknown = 7,
     /// A resource remains in use by an operation that prevents closing it.
     InUse = 8,
+    /// The provider proves the transaction did not commit.
+    CommitRejected = 9,
+    /// The transaction lost a concurrent commit and did not commit; running
+    /// it again on a fresh snapshot can succeed.
+    CommitConflict = 10,
     /// A Rust panic was contained at the ABI boundary.
     Panic = 255,
 }
@@ -64,6 +69,62 @@ pub struct TypeBridgeByteView {
     pub data: *const u8,
     /// Number of readable bytes.
     pub length: usize,
+}
+
+/// Borrowed 32-bit floats crossing the C ABI: a vector value's elements.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct TypeBridgeFloatView {
+    /// First element, or null only when `length` is zero.
+    pub data: *const f32,
+    /// Number of readable elements.
+    pub length: usize,
+}
+
+impl TypeBridgeFloatView {
+    pub(crate) const EMPTY: Self = Self {
+        data: ptr::null(),
+        length: 0,
+    };
+
+    /// Lend a canonical vector's elements; its bits are the floats.
+    pub(crate) fn from_bits(bits: &[u32]) -> Self {
+        Self {
+            data: bits.as_ptr().cast(),
+            length: bits.len(),
+        }
+    }
+
+    /// The borrowed bytes, for overlap checks; saturates rather than wraps.
+    pub(crate) fn byte_view(self) -> TypeBridgeByteView {
+        TypeBridgeByteView {
+            data: self.data.cast(),
+            length: self.length.saturating_mul(size_of::<f32>()),
+        }
+    }
+
+    /// Copy the elements into a canonical vector, which refuses an empty,
+    /// over-long or non-finite one.
+    ///
+    /// # Safety
+    /// `data..data+length` is readable for the call when `data` is not null.
+    pub(crate) unsafe fn snapshot(
+        self,
+    ) -> Result<
+        type_bridge_contract::value::CanonicalVector,
+        type_bridge_contract::diagnostic::Diagnostic,
+    > {
+        // A null or longer-than-any-vector view is refused unread, as empty.
+        let length = if self.data.is_null() || self.length > usize::from(u16::MAX) {
+            0
+        } else {
+            self.length
+        };
+        type_bridge_contract::value::CanonicalVector::new((0..length).map(|index| {
+            // SAFETY: caller contract; an unaligned caller array is read as such.
+            unsafe { self.data.add(index).read_unaligned() }
+        }))
+    }
 }
 
 impl TypeBridgeByteView {
@@ -97,9 +158,8 @@ impl TypeBridgeByteView {
             ));
         }
         if self.length > maximum {
-            let diagnostic = stable(
-                DiagnosticCategory::ResourceLimit,
-                "c_schema_descriptor_byte_limit_exceeded",
+            let diagnostic = Diagnostic::new(
+                ErrorCode::C_SCHEMA_DESCRIPTOR_BYTE_LIMIT_EXCEEDED,
                 "C schema descriptor byte view exceeds its stable limit",
             )
             .at(DiagnosticPathSegment::Field(field.to_owned()));
@@ -122,12 +182,8 @@ pub(crate) fn invalid_view(
     (
         TypeBridgeStatus::InvalidArgument,
         vec![
-            stable(
-                DiagnosticCategory::InvalidContract,
-                "c_schema_descriptor_invalid_view",
-                message,
-            )
-            .at(DiagnosticPathSegment::Field(field.to_owned())),
+            Diagnostic::new(ErrorCode::C_SCHEMA_DESCRIPTOR_INVALID_VIEW, message)
+                .at(DiagnosticPathSegment::Field(field.to_owned())),
         ],
     )
 }
@@ -221,6 +277,8 @@ pub(crate) struct SchemaPackageState {
     pub(crate) binding_fingerprint_json: Vec<u8>,
     pub(crate) managed_scope: Vec<u8>,
     pub(crate) semantic_profile: Vec<u8>,
+    /// 64 lowercase-hex authority fingerprint embedded in `authority_json`.
+    pub(crate) authority_fingerprint: Vec<u8>,
     pub(crate) _authority: VerifiedSchemaAuthority,
     pub(crate) _projection: RuntimeProjection,
     pub(crate) installed_projection: type_bridge_orm::InstalledRuntimeProjection,
@@ -330,7 +388,13 @@ fn flat_descriptor_layout_is_valid(descriptor: &TypeBridgeSchemaPackageDescripto
 }
 
 pub(crate) fn descriptor_abi_is_supported(abi_major: u32, abi_minor: u32) -> bool {
-    abi_major == ABI_MAJOR && (6..=ABI_MINOR).contains(&abi_minor)
+    runtime_admits((ABI_MAJOR, ABI_MINOR), (abi_major, abi_minor))
+}
+
+/// ABI minors are additive: a runtime serves its own major's packages up to
+/// its own minor, never another major or a newer minor.
+const fn runtime_admits(runtime: (u32, u32), descriptor: (u32, u32)) -> bool {
+    descriptor.0 == runtime.0 && descriptor.1 <= runtime.1
 }
 
 fn check_consumed_byte_view(
@@ -478,105 +542,13 @@ unsafe fn preflight_chunked_package_descriptor(
     Ok(())
 }
 
-/// Snapshot and verify a generated version-1 schema-package descriptor.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn type_bridge_schema_package_open_v1(
-    descriptor: *const TypeBridgeSchemaPackageDescriptorV1,
-    out_package: *mut *mut TypeBridgeSchemaPackage,
-    out_diagnostics: *mut *mut TypeBridgeDiagnostics,
-) -> TypeBridgeStatus {
-    let preflight = match package_open_output_preflight(out_package, out_diagnostics) {
-        Ok(value) => value,
-        Err(status) => return status,
-    };
-    // SAFETY: this performs only read-only exact-range checks before caller writes.
-    if let Err(status) = unsafe { preflight_legacy_package_descriptor(&preflight, descriptor) } {
-        return status;
-    }
-    // SAFETY: outputs are pairwise disjoint and disjoint from every consumed input range.
-    if let Err(status) = unsafe { initialize_package_open_outputs(out_package, out_diagnostics) } {
-        return status;
-    }
-    guarded(|| {
-        if descriptor.is_null() {
-            return TypeBridgeStatus::InvalidArgument;
-        }
-        // SAFETY: unaligned reads admit hostile-but-readable descriptor storage;
-        // nested byte views are validated and snapshotted before decoding.
-        let descriptor = unsafe { descriptor.read_unaligned() };
-        match schema_package::open(descriptor) {
-            Ok(package) => {
-                // SAFETY: output was initialized and remains caller-writable.
-                unsafe { out_package.write_unaligned(Box::into_raw(Box::new(package))) };
-                TypeBridgeStatus::Ok
-            }
-            Err((status, diagnostics)) => {
-                // SAFETY: output was initialized and remains caller-writable.
-                unsafe {
-                    out_diagnostics
-                        .write_unaligned(Box::into_raw(Box::new(diagnostics_handle(diagnostics))))
-                };
-                status
-            }
-        }
-    })
-}
-
-/// Snapshot, reassemble, and verify a generated chunked schema-package descriptor.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn type_bridge_schema_package_open_chunked_v1(
-    descriptor: *const TypeBridgeSchemaPackageChunkedDescriptorV1,
-    out_package: *mut *mut TypeBridgeSchemaPackage,
-    out_diagnostics: *mut *mut TypeBridgeDiagnostics,
-) -> TypeBridgeStatus {
-    let preflight = match package_open_output_preflight(out_package, out_diagnostics) {
-        Ok(value) => value,
-        Err(status) => return status,
-    };
-    // SAFETY: this performs only read-only bounded graph checks before caller writes.
-    if let Err(status) = unsafe { preflight_chunked_package_descriptor(&preflight, descriptor) } {
-        return status;
-    }
-    // SAFETY: outputs are pairwise disjoint and disjoint from every consumed input range.
-    if let Err(status) = unsafe { initialize_package_open_outputs(out_package, out_diagnostics) } {
-        return status;
-    }
-    guarded(|| {
-        if descriptor.is_null() {
-            return TypeBridgeStatus::InvalidArgument;
-        }
-        // SAFETY: preflight checked the complete top-level descriptor range.
-        let descriptor = unsafe { descriptor.read_unaligned() };
-        // SAFETY: preflight checked every table/data range that valid layout can consume.
-        match unsafe { schema_package::open_chunked(descriptor) } {
-            Ok(package) => {
-                // SAFETY: output was initialized and remains caller-writable.
-                unsafe { out_package.write_unaligned(Box::into_raw(Box::new(package))) };
-                TypeBridgeStatus::Ok
-            }
-            Err((status, diagnostics)) => {
-                // SAFETY: output was initialized and remains caller-writable.
-                unsafe {
-                    out_diagnostics
-                        .write_unaligned(Box::into_raw(Box::new(diagnostics_handle(diagnostics))))
-                };
-                status
-            }
-        }
-    })
-}
-
-fn sdk_code(value: &'static str) -> SdkDiagnosticCode {
-    SdkDiagnosticCode::new(value).expect("static C schema-package code is canonical")
-}
-
 fn sdk_message(value: &'static str) -> SdkDiagnosticMessage {
     SdkDiagnosticMessage::new(value).expect("static C schema-package message is valid")
 }
 
 fn schema_descriptor_null() -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::invalid_input(
-        sdk_code("c_schema_descriptor_null"),
+    SdkExecutionDiagnostic::new(
+        ErrorCode::C_SCHEMA_DESCRIPTOR_NULL,
         sdk_message("The schema package descriptor pointer is null"),
     )
 }
@@ -584,35 +556,35 @@ fn schema_descriptor_null() -> SdkExecutionDiagnostic {
 fn schema_descriptor_layout_invalid(chunked: bool) -> SdkExecutionDiagnostic {
     let (code, message) = if chunked {
         (
-            "c_schema_chunked_descriptor_layout_mismatch",
+            ErrorCode::C_SCHEMA_CHUNKED_DESCRIPTOR_LAYOUT_MISMATCH,
             "The chunked schema package descriptor layout is invalid",
         )
     } else {
         (
-            "c_schema_descriptor_layout_mismatch",
+            ErrorCode::C_SCHEMA_DESCRIPTOR_LAYOUT_MISMATCH,
             "The schema package descriptor layout is invalid",
         )
     };
-    SdkExecutionDiagnostic::invalid_input(sdk_code(code), sdk_message(message))
+    SdkExecutionDiagnostic::new(code, sdk_message(message))
 }
 
 fn schema_descriptor_view_invalid() -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::invalid_input(
-        sdk_code("c_schema_descriptor_invalid_view"),
+    SdkExecutionDiagnostic::new(
+        ErrorCode::C_SCHEMA_DESCRIPTOR_INVALID_VIEW,
         sdk_message("A schema package descriptor byte view is invalid"),
     )
 }
 
 fn schema_descriptor_abi_unsupported() -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::unsupported_capability(
-        sdk_code("c_schema_descriptor_abi_unsupported"),
+    SdkExecutionDiagnostic::new(
+        ErrorCode::C_SCHEMA_DESCRIPTOR_ABI_UNSUPPORTED,
         sdk_message("The schema package descriptor requires an unsupported ABI version"),
     )
 }
 
 fn schema_package_resource_limit() -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::resource_limit(
-        sdk_code("c_schema_package_resource_limit"),
+    SdkExecutionDiagnostic::new(
+        ErrorCode::C_SCHEMA_PACKAGE_RESOURCE_LIMIT,
         sdk_message("The schema package exceeds a stable admission resource limit"),
     )
 }
@@ -623,8 +595,9 @@ fn schema_package_admission_rejected(
     SdkExecutionDiagnostic::classify_detached_semantic_schema_fingerprint_rejection(presence)
 }
 
-fn return_schema_package_open_v2_error(
+pub(crate) fn return_schema_package_open_error(
     status: TypeBridgeStatus,
+    cause: Vec<type_bridge_contract::diagnostic::Diagnostic>,
     presence: SdkProjectionEvidenceSlotPresence,
     out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
 ) -> TypeBridgeStatus {
@@ -637,15 +610,29 @@ fn return_schema_package_open_v2_error(
         | TypeBridgeStatus::ExecutionFailed
         | TypeBridgeStatus::Cancelled
         | TypeBridgeStatus::CommitOutcomeUnknown
+        | TypeBridgeStatus::CommitRejected
+        | TypeBridgeStatus::CommitConflict
         | TypeBridgeStatus::InUse
         | TypeBridgeStatus::Ok => schema_package_admission_rejected(presence),
     };
-    return_execution_error(diagnostic, out_diagnostics)
+    return_admission_error(diagnostic, cause, out_diagnostics)
+}
+
+fn return_admission_error(
+    diagnostic: SdkExecutionDiagnostic,
+    cause: Vec<type_bridge_contract::diagnostic::Diagnostic>,
+    out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+) -> TypeBridgeStatus {
+    let status = crate::execution_diagnostic::status_for(&diagnostic);
+    let handle = crate::execution_diagnostic::admission_diagnostics_handle(diagnostic, cause);
+    // SAFETY: caller preflight checked and initialized the unique output slot.
+    unsafe { out_diagnostics.write_unaligned(Box::into_raw(Box::new(handle))) };
+    status
 }
 
 /// Snapshot and verify a generated schema-package descriptor with typed diagnostics.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn type_bridge_schema_package_open_v2(
+pub unsafe extern "C" fn type_bridge_schema_package_open(
     descriptor: *const TypeBridgeSchemaPackageDescriptorV1,
     out_package: *mut *mut TypeBridgeSchemaPackage,
     out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
@@ -668,44 +655,50 @@ pub unsafe extern "C" fn type_bridge_schema_package_open_v2(
         }
         // SAFETY: preflight checked the complete top-level descriptor range.
         let descriptor = unsafe { descriptor.read_unaligned() };
-        if !flat_descriptor_layout_is_valid(&descriptor) {
-            return return_execution_error(
-                schema_descriptor_layout_invalid(false),
-                out_diagnostics,
-            );
-        }
-        if !descriptor_abi_is_supported(descriptor.abi_major, descriptor.abi_minor) {
-            return return_execution_error(schema_descriptor_abi_unsupported(), out_diagnostics);
-        }
+        let layout_valid = flat_descriptor_layout_is_valid(&descriptor);
+        let abi_supported = descriptor_abi_is_supported(descriptor.abi_major, descriptor.abi_minor);
         let semantic_fingerprint_presence = if descriptor.semantic_fingerprint_json.length == 0 {
             SdkProjectionEvidenceSlotPresence::Absent
         } else {
             SdkProjectionEvidenceSlotPresence::Present
         };
-        if semantic_fingerprint_presence == SdkProjectionEvidenceSlotPresence::Absent {
-            return return_execution_error(
-                schema_package_admission_rejected(semantic_fingerprint_presence),
-                out_diagnostics,
-            );
-        }
         match schema_package::open(descriptor) {
             Ok(package) => {
                 // SAFETY: output was initialized and remains caller-writable.
                 unsafe { out_package.write_unaligned(Box::into_raw(Box::new(package))) };
                 TypeBridgeStatus::Ok
             }
-            Err((status, _legacy_diagnostics)) => return_schema_package_open_v2_error(
-                status,
-                semantic_fingerprint_presence,
-                out_diagnostics,
-            ),
+            Err((status, cause)) => {
+                let structural = if !layout_valid {
+                    Some(schema_descriptor_layout_invalid(false))
+                } else if !abi_supported {
+                    Some(schema_descriptor_abi_unsupported())
+                } else if semantic_fingerprint_presence == SdkProjectionEvidenceSlotPresence::Absent
+                {
+                    Some(schema_package_admission_rejected(
+                        semantic_fingerprint_presence,
+                    ))
+                } else {
+                    None
+                };
+                if let Some(diagnostic) = structural {
+                    return_admission_error(diagnostic, cause, out_diagnostics)
+                } else {
+                    return_schema_package_open_error(
+                        status,
+                        cause,
+                        semantic_fingerprint_presence,
+                        out_diagnostics,
+                    )
+                }
+            }
         }
     })
 }
 
 /// Reassemble and verify a generated chunked schema-package descriptor with typed diagnostics.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn type_bridge_schema_package_open_chunked_v2(
+pub unsafe extern "C" fn type_bridge_schema_package_open_chunked(
     descriptor: *const TypeBridgeSchemaPackageChunkedDescriptorV1,
     out_package: *mut *mut TypeBridgeSchemaPackage,
     out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
@@ -728,12 +721,8 @@ pub unsafe extern "C" fn type_bridge_schema_package_open_chunked_v2(
         }
         // SAFETY: preflight checked the complete top-level descriptor range.
         let descriptor = unsafe { descriptor.read_unaligned() };
-        if !chunked_descriptor_layout_is_valid(&descriptor) {
-            return return_execution_error(schema_descriptor_layout_invalid(true), out_diagnostics);
-        }
-        if !descriptor_abi_is_supported(descriptor.abi_major, descriptor.abi_minor) {
-            return return_execution_error(schema_descriptor_abi_unsupported(), out_diagnostics);
-        }
+        let layout_valid = chunked_descriptor_layout_is_valid(&descriptor);
+        let abi_supported = descriptor_abi_is_supported(descriptor.abi_major, descriptor.abi_minor);
         let semantic = descriptor.semantic_fingerprint_json;
         let semantic_fingerprint_presence = if semantic.total_length == 0
             && semantic.chunk_count == 0
@@ -744,12 +733,6 @@ pub unsafe extern "C" fn type_bridge_schema_package_open_chunked_v2(
         } else {
             SdkProjectionEvidenceSlotPresence::Present
         };
-        if semantic_fingerprint_presence == SdkProjectionEvidenceSlotPresence::Absent {
-            return return_execution_error(
-                schema_package_admission_rejected(semantic_fingerprint_presence),
-                out_diagnostics,
-            );
-        }
         // SAFETY: preflight checked every table and data range that valid layout can consume.
         match unsafe { schema_package::open_chunked(descriptor) } {
             Ok(package) => {
@@ -757,11 +740,30 @@ pub unsafe extern "C" fn type_bridge_schema_package_open_chunked_v2(
                 unsafe { out_package.write_unaligned(Box::into_raw(Box::new(package))) };
                 TypeBridgeStatus::Ok
             }
-            Err((status, _legacy_diagnostics)) => return_schema_package_open_v2_error(
-                status,
-                semantic_fingerprint_presence,
-                out_diagnostics,
-            ),
+            Err((status, cause)) => {
+                let structural = if !layout_valid {
+                    Some(schema_descriptor_layout_invalid(true))
+                } else if !abi_supported {
+                    Some(schema_descriptor_abi_unsupported())
+                } else if semantic_fingerprint_presence == SdkProjectionEvidenceSlotPresence::Absent
+                {
+                    Some(schema_package_admission_rejected(
+                        semantic_fingerprint_presence,
+                    ))
+                } else {
+                    None
+                };
+                if let Some(diagnostic) = structural {
+                    return_admission_error(diagnostic, cause, out_diagnostics)
+                } else {
+                    return_schema_package_open_error(
+                        status,
+                        cause,
+                        semantic_fingerprint_presence,
+                        out_diagnostics,
+                    )
+                }
+            }
         }
     })
 }
@@ -770,13 +772,13 @@ const _: unsafe extern "C" fn(
     *const TypeBridgeSchemaPackageDescriptorV1,
     *mut *mut TypeBridgeSchemaPackage,
     *mut *mut TypeBridgeExecutionDiagnostics,
-) -> TypeBridgeStatus = type_bridge_schema_package_open_v2;
+) -> TypeBridgeStatus = type_bridge_schema_package_open;
 
 const _: unsafe extern "C" fn(
     *const TypeBridgeSchemaPackageChunkedDescriptorV1,
     *mut *mut TypeBridgeSchemaPackage,
     *mut *mut TypeBridgeExecutionDiagnostics,
-) -> TypeBridgeStatus = type_bridge_schema_package_open_chunked_v2;
+) -> TypeBridgeStatus = type_bridge_schema_package_open_chunked;
 
 pub(crate) unsafe fn close_box<T>(slot: *mut *mut T) -> TypeBridgeStatus {
     guarded(|| {
@@ -839,6 +841,11 @@ package_view!(
     "Borrow exact canonical schema-authority bytes from a live package."
 );
 package_view!(
+    type_bridge_schema_package_authority_fingerprint,
+    authority_fingerprint,
+    "Borrow the 64 lowercase-hex fingerprint of the package's schema authority."
+);
+package_view!(
     type_bridge_schema_package_projection_json,
     projection_json,
     "Borrow exact canonical runtime-projection bytes from a live package."
@@ -898,7 +905,18 @@ pub unsafe extern "C" fn type_bridge_diagnostics_close(
 
 #[cfg(test)]
 mod tests {
-    use super::{TypeBridgeStatus, guarded};
+    use super::{TypeBridgeStatus, guarded, runtime_admits};
+
+    #[test]
+    fn a_runtime_admits_its_major_up_to_its_own_minor() {
+        // A later 3.1 runtime still serves 3.0 packages, but no 3.2 or other major.
+        assert!(runtime_admits((3, 1), (3, 0)));
+        assert!(runtime_admits((3, 1), (3, 1)));
+        assert!(!runtime_admits((3, 1), (3, 2)));
+        assert!(!runtime_admits((3, 1), (2, 0)));
+        assert!(!runtime_admits((3, 1), (4, 0)));
+        assert!(!runtime_admits((3, 0), (3, 1)));
+    }
 
     #[test]
     fn panic_guard_maps_unwinding_to_the_stable_status() {

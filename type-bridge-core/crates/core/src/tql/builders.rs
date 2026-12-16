@@ -1,4 +1,3 @@
-#![allow(deprecated)] // Legacy node bridges are removed in 3.0.
 use super::{Query, TqlError};
 use type_bridge_contract::value::{CanonicalValue, ValueTypeTag};
 use typeql::{
@@ -8,7 +7,10 @@ use typeql::{
     pattern,
     query::{
         self, QueryStructure,
-        stage::{self, delete, fetch, modifier, reduce},
+        stage::{
+            self, delete, fetch, modifier, reduce,
+            write_pattern::{WriteCondition, WritePattern, WritePatternIf},
+        },
     },
     schema::definable::function::Argument,
     statement::{self, comparison, thing},
@@ -85,6 +87,19 @@ pub fn string(value: &str) -> Result<Expr, TqlError> {
     literal_source(&serde_json::to_string(value).map_err(|_| TqlError::InvalidLiteral)?)
 }
 
+/// A named display-only scalar at a checked literal operand position.
+pub fn literal_placeholder(name: &str) -> Result<Expr, TqlError> {
+    variable(name)?;
+    Ok(Expr {
+        inner: Expression::Value(value::Literal {
+            span: None,
+            inner: value::ValueLiteral::String(StringLiteral {
+                value: format!("{{{name}}}"),
+            }),
+        }),
+    })
+}
+
 pub fn literal(value: &CanonicalValue) -> Result<Expr, TqlError> {
     let source = match value {
         CanonicalValue::String(value) => {
@@ -109,6 +124,17 @@ pub fn literal(value: &CanonicalValue) -> Result<Expr, TqlError> {
         },
         CanonicalValue::Decimal(value) => format!("{}dec", value.as_str()),
         CanonicalValue::Duration(value) => value.to_string(),
+        // Each element as the exact double it widens to, as TypeDB prints
+        // it; the debug form keeps the sign of zero and uses an exponent
+        // where TypeQL's double literal takes one.
+        CanonicalValue::Vector(value) => format!(
+            "vector([{}], \"float32\")",
+            value
+                .elements()
+                .map(|element| format!("{:?}", f64::from(element)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
     };
     let inner = typeql::parse_value(&source).map_err(|_| TqlError::InvalidLiteral)?;
     Ok(Expr {
@@ -225,6 +251,17 @@ pub fn iid(value: &str) -> Result<Constraint, TqlError> {
     })
 }
 
+/// Display-only IID operand in a value-free inspection tree.
+pub fn iid_placeholder(name: &str) -> Result<Constraint, TqlError> {
+    variable(name)?;
+    Ok(Constraint {
+        inner: thing::Constraint::Iid(thing::Iid {
+            span: None,
+            iid: format!("{{{name}}}"),
+        }),
+    })
+}
+
 pub fn has(name: &str, value: Expr) -> Result<Constraint, TqlError> {
     let value = match value.inner {
         Expression::Variable(v) => thing::HasValue::Variable(v),
@@ -304,6 +341,8 @@ pub fn let_value(names: &[&str], value: Expr, stream: bool) -> Result<Pattern, T
     })
 }
 
+/// An optional conjunction in a match (`try { .. }`). A write's block is
+/// [`write_optional`].
 pub fn optional(patterns: Vec<Pattern>) -> Pattern {
     Pattern {
         inner: pattern::Pattern::Optional(pattern::Optional {
@@ -311,6 +350,60 @@ pub fn optional(patterns: Vec<Pattern>) -> Pattern {
             patterns: patterns.into_iter().map(|v| v.inner).collect(),
         }),
     }
+}
+
+/// `isset $v;` for each guarded variable; `None` when nothing is guarded.
+fn conditions(guarded: &[&str]) -> Result<Option<Vec<WriteCondition>>, TqlError> {
+    if guarded.is_empty() {
+        return Ok(None);
+    }
+    guarded
+        .iter()
+        .map(|name| {
+            Ok(WriteCondition::IsSet(statement::IsSet::new(
+                None,
+                vec![variable(name)?],
+            )))
+        })
+        .collect::<Result<_, _>>()
+        .map(Some)
+}
+
+/// One item of an insert, put or update stage: a statement or a write block.
+#[derive(Clone, Debug)]
+pub struct WriteItem {
+    inner: WritePattern,
+}
+
+/// A statement of a write stage. A write stage holds statements and write
+/// blocks only; any other pattern (a match `try`, a negation, a disjunction,
+/// a bare conjunction) has no write meaning.
+pub fn write(pattern: Pattern) -> Result<WriteItem, TqlError> {
+    match pattern.inner {
+        pattern::Pattern::Statement(inner) => Ok(WriteItem {
+            inner: WritePattern::Statement(inner),
+        }),
+        _ => Err(TqlError::InvalidShape),
+    }
+}
+
+/// The write block of an insert or update: `pattern` runs only in the rows
+/// where every `guarded` variable (each optional variable it reads) is set.
+/// This is the one place that spells it; [`delete_optional`] is its delete
+/// form. With nothing guarded, the `if` form is the statement itself.
+pub fn write_optional(guarded: &[&str], pattern: Pattern) -> Result<WriteItem, TqlError> {
+    let pattern::Pattern::Statement(statement) = pattern.inner else {
+        return Err(TqlError::InvalidShape);
+    };
+    let inner = match conditions(guarded)? {
+        Some(conditions) => WritePattern::If(WritePatternIf::new(
+            None,
+            conditions,
+            vec![WritePattern::Statement(statement)],
+        )),
+        None => WritePattern::Statement(statement),
+    };
+    Ok(WriteItem { inner })
 }
 pub fn not(patterns: Vec<Pattern>) -> Pattern {
     Pattern {
@@ -340,27 +433,247 @@ pub fn match_stage(patterns: Vec<Pattern>) -> Stage {
         }),
     }
 }
-pub fn insert(patterns: Vec<Pattern>) -> Stage {
+
+/// A match stage whose statements may read `optional`, the variables that
+/// may be absent in a row (bound in an earlier `try`, an unset reduce
+/// output, an optional input). Each block that reads an optional variable
+/// starts with an `isset` guard for the variables its own statements read.
+pub fn match_reading(optional: &[&str], patterns: Vec<Pattern>) -> Stage {
+    let patterns = patterns.into_iter().map(|pattern| pattern.inner).collect();
+    Stage {
+        inner: stage::Stage::Match(stage::Match {
+            span: None,
+            patterns: isset_block(patterns, optional),
+        }),
+    }
+}
+
+fn isset_block(block: Vec<pattern::Pattern>, optional: &[&str]) -> Vec<pattern::Pattern> {
+    let mut read: Vec<Variable> = Vec::new();
+    let mut note = |variable: &Variable| {
+        if let Variable::Named { ident, .. } = variable
+            && optional.contains(&ident.as_str_unchecked())
+            && !read.iter().any(|seen| seen.name() == variable.name())
+        {
+            read.push(variable.clone());
+        }
+    };
+    let mut output = Vec::with_capacity(block.len() + 1);
+    for pattern in block {
+        match pattern {
+            pattern::Pattern::Statement(statement::Statement::IsSet(isset)) => {
+                isset.variables.iter().for_each(&mut note);
+            }
+            pattern::Pattern::Statement(statement) => {
+                if let statement::Statement::Comparison(comparison) = &statement
+                    && let Some(variable) = presence(comparison, optional)
+                {
+                    note(variable);
+                    continue;
+                }
+                statement_reads(&statement, &mut note);
+                output.push(pattern::Pattern::Statement(statement));
+            }
+            pattern::Pattern::Conjunction(conjunction) => {
+                output.push(pattern::Pattern::Conjunction(pattern::Conjunction {
+                    span: None,
+                    patterns: isset_block(conjunction.patterns, optional),
+                }))
+            }
+            pattern::Pattern::Negation(negation) => {
+                output.push(pattern::Pattern::Negation(pattern::Negation {
+                    span: None,
+                    patterns: isset_block(negation.patterns, optional),
+                }))
+            }
+            pattern::Pattern::Optional(block) => {
+                output.push(pattern::Pattern::Optional(pattern::Optional {
+                    span: None,
+                    patterns: isset_block(block.patterns, optional),
+                }))
+            }
+            pattern::Pattern::Disjunction(disjunction) => {
+                output.push(pattern::Pattern::Disjunction(pattern::Disjunction {
+                    span: None,
+                    branches: disjunction
+                        .branches
+                        .into_iter()
+                        .map(|branch| isset_block(branch, optional))
+                        .collect(),
+                }))
+            }
+        }
+    }
+    if !read.is_empty() {
+        output.insert(
+            0,
+            pattern::Pattern::Statement(statement::Statement::IsSet(statement::IsSet::new(
+                None, read,
+            ))),
+        );
+    }
+    output
+}
+
+/// The variable of a presence check `$v == $v` on an optional variable.
+fn presence<'a>(
+    comparison: &'a comparison::ComparisonStatement,
+    optional: &[&str],
+) -> Option<&'a Variable> {
+    match (&comparison.lhs, &comparison.comparison) {
+        (
+            Expression::Variable(left @ Variable::Named { ident, .. }),
+            comparison::Comparison {
+                comparator: token::Comparator::Eq,
+                rhs: Expression::Variable(right),
+                ..
+            },
+        ) if right.name() == left.name() && optional.contains(&ident.as_str_unchecked()) => {
+            Some(left)
+        }
+        _ => None,
+    }
+}
+
+/// Every variable `statement` reads; an assignment's targets are not read.
+fn statement_reads(statement: &statement::Statement, note: &mut impl FnMut(&Variable)) {
+    match statement {
+        statement::Statement::Is(is) => {
+            note(&is.lhs);
+            note(&is.rhs);
+        }
+        statement::Statement::InIterable(iterable) => expression_reads(&iterable.rhs, note),
+        statement::Statement::Comparison(comparison) => {
+            expression_reads(&comparison.lhs, note);
+            expression_reads(&comparison.comparison.rhs, note);
+        }
+        statement::Statement::Assignment(assignment) => expression_reads(&assignment.rhs, note),
+        statement::Statement::IsSet(isset) => isset.variables.iter().for_each(note),
+        statement::Statement::Thing(thing) => {
+            match &thing.head {
+                thing::Head::Variable(variable) => note(variable),
+                thing::Head::Relation(type_, relation) => {
+                    if let Some(TypeRef::Variable(variable)) = type_ {
+                        note(variable);
+                    }
+                    relation_reads(relation, note);
+                }
+            }
+            for constraint in &thing.constraints {
+                match constraint {
+                    thing::Constraint::Isa(isa) => {
+                        if let TypeRef::Variable(variable) = &isa.type_ {
+                            note(variable);
+                        }
+                        match &isa.constraint {
+                            Some(thing::isa::IsaInstanceConstraint::Relation(relation)) => {
+                                relation_reads(relation, note)
+                            }
+                            Some(thing::isa::IsaInstanceConstraint::Expression(expression)) => {
+                                expression_reads(expression, note)
+                            }
+                            Some(thing::isa::IsaInstanceConstraint::Comparison(comparison)) => {
+                                expression_reads(&comparison.rhs, note)
+                            }
+                            _ => {}
+                        }
+                    }
+                    thing::Constraint::Iid(_) => {}
+                    thing::Constraint::Has(has) => {
+                        if let Some(TypeRefAny::Type(TypeRef::Variable(variable))) = &has.type_ {
+                            note(variable);
+                        }
+                        match &has.value {
+                            thing::HasValue::Variable(variable) => note(variable),
+                            thing::HasValue::Expression(expression) => {
+                                expression_reads(expression, note)
+                            }
+                            thing::HasValue::Comparison(comparison) => {
+                                expression_reads(&comparison.rhs, note)
+                            }
+                        }
+                    }
+                    thing::Constraint::Links(links) => relation_reads(&links.relation, note),
+                }
+            }
+        }
+        statement::Statement::Type(type_) => {
+            if let TypeRef::Variable(variable) = &type_.type_ {
+                note(variable);
+            }
+        }
+    }
+}
+
+fn relation_reads(relation: &thing::Relation, note: &mut impl FnMut(&Variable)) {
+    for player in &relation.role_players {
+        match player {
+            thing::RolePlayer::Typed(role, variable) => {
+                if let TypeRefAny::Type(TypeRef::Variable(role)) = role {
+                    note(role);
+                }
+                note(variable);
+            }
+            thing::RolePlayer::Untyped(variable) => note(variable),
+        }
+    }
+}
+
+fn expression_reads(expression: &Expression, note: &mut impl FnMut(&Variable)) {
+    match expression {
+        Expression::Variable(variable) => note(variable),
+        Expression::ListIndex(index) => {
+            note(&index.variable);
+            expression_reads(&index.index, note);
+        }
+        Expression::Function(call) => {
+            for argument in &call.args {
+                expression_reads(argument, note);
+            }
+        }
+        Expression::Operation(operation) => {
+            expression_reads(&operation.left, note);
+            expression_reads(&operation.right, note);
+        }
+        Expression::Paren(paren) => expression_reads(&paren.inner, note),
+        Expression::List(list) => {
+            for item in &list.items {
+                expression_reads(item, note);
+            }
+        }
+        Expression::ListIndexRange(range) => {
+            note(&range.var);
+            expression_reads(&range.from, note);
+            expression_reads(&range.to, note);
+        }
+        Expression::Value(_) | Expression::ScopedLabel(_) | Expression::Label(_) => {}
+    }
+}
+
+fn write_patterns(items: Vec<WriteItem>) -> Vec<WritePattern> {
+    items.into_iter().map(|item| item.inner).collect()
+}
+pub fn insert(items: Vec<WriteItem>) -> Stage {
     Stage {
         inner: stage::Stage::Insert(stage::Insert {
             span: None,
-            patterns: patterns.into_iter().map(|v| v.inner).collect(),
+            patterns: write_patterns(items),
         }),
     }
 }
-pub fn put(patterns: Vec<Pattern>) -> Stage {
+pub fn put(items: Vec<WriteItem>) -> Stage {
     Stage {
         inner: stage::Stage::Put(stage::Put {
             span: None,
-            patterns: patterns.into_iter().map(|v| v.inner).collect(),
+            patterns: write_patterns(items),
         }),
     }
 }
-pub fn update(patterns: Vec<Pattern>) -> Stage {
+pub fn update(items: Vec<WriteItem>) -> Stage {
     Stage {
         inner: stage::Stage::Update(stage::Update {
             span: None,
-            patterns: patterns.into_iter().map(|v| v.inner).collect(),
+            patterns: write_patterns(items),
         }),
     }
 }
@@ -402,15 +715,18 @@ pub fn delete_links(relation: &str, players: Vec<(&str, &str)>) -> Result<Deleta
     })
 }
 
-pub fn delete_optional(items: Vec<Deletable>) -> Deletable {
-    Deletable {
-        inner: delete::Deletable::new(
-            None,
-            delete::DeletableKind::Optional {
-                deletables: items.into_iter().map(|value| value.inner).collect(),
-            },
-        ),
-    }
+/// The write block of a delete: see [`write_optional`].
+pub fn delete_optional(guarded: &[&str], item: Deletable) -> Result<Deletable, TqlError> {
+    let kind = match conditions(guarded)? {
+        Some(conditions) => delete::DeletableKind::If {
+            conditions,
+            deletables: vec![item.inner],
+        },
+        None => return Ok(item),
+    };
+    Ok(Deletable {
+        inner: delete::Deletable::new(None, kind),
+    })
 }
 
 pub fn delete(items: Vec<Deletable>) -> Stage {
@@ -428,11 +744,91 @@ pub fn fetch_expr(value: Expr) -> FetchValue {
     }
 }
 pub fn fetch_attributes(name: &str) -> Result<FetchValue, TqlError> {
+    fetch_read_attributes(name, false)
+}
+
+/// `{ $name.* }` over a variable that may be absent in the row
+/// (`optional`): see [`fetch_read`].
+pub fn fetch_read_attributes(name: &str, optional: bool) -> Result<FetchValue, TqlError> {
     Ok(FetchValue {
         inner: fetch::FetchSome::Object(fetch::FetchObject::new(
             None,
-            fetch::FetchObjectBody::AttributesAll(variable(name)?),
+            fetch::FetchObjectBody::AttributesAll(fetched(name, optional)?),
         )),
+    })
+}
+
+/// A fetch entry reading `name`. A variable that may be absent in the row
+/// (`optional`) is read as `$name?` and returns null when absent.
+pub fn fetch_read(name: &str, optional: bool) -> Result<FetchValue, TqlError> {
+    Ok(FetchValue {
+        inner: fetch::FetchSome::Single(fetch::FetchSingle::Expression(Expression::Variable(
+            fetched(name, optional)?,
+        ))),
+    })
+}
+
+/// A fetch entry `function($name)` (`iid`, `label`). Over a variable that
+/// may be absent, compute it in the block that binds `name` and read the
+/// result as `$value?`. TypeDB 3.16 warns even on `function($name?)`.
+pub fn fetch_function(
+    function: &str,
+    name: &str,
+    optional: bool,
+    value: &str,
+) -> Result<(Option<Pattern>, FetchValue), TqlError> {
+    let call = self::function(function, vec![var(name)?])?;
+    if optional {
+        Ok((
+            Some(let_value(&[value], call, false)?),
+            fetch_read(value, true)?,
+        ))
+    } else {
+        Ok((None, fetch_expr(call)))
+    }
+}
+
+fn fetched(name: &str, optional: bool) -> Result<Variable, TqlError> {
+    if !optional {
+        return variable(name);
+    }
+    // typeql has no public constructor for the `?` marker; take it from a
+    // parsed `$v?`.
+    static MARKED: std::sync::LazyLock<Option<Variable>> = std::sync::LazyLock::new(|| {
+        let query = typeql::parse_query("match let $v? = 1;").ok()?;
+        let QueryStructure::Pipeline(pipeline) = query.structure else {
+            return None;
+        };
+        let Some(stage::Stage::Match(stage::Match { patterns, .. })) =
+            pipeline.stages.into_iter().next()
+        else {
+            return None;
+        };
+        let Some(pattern::Pattern::Statement(statement::Statement::Assignment(
+            statement::Assignment {
+                lhs: statement::AssignmentPattern::Variables(variables),
+                ..
+            },
+        ))) = patterns.into_iter().next()
+        else {
+            return None;
+        };
+        variables.into_iter().next()
+    });
+    let (
+        Variable::Named { ident, .. },
+        Some(Variable::Named {
+            optional: optional @ Some(_),
+            ..
+        }),
+    ) = (variable(name)?, MARKED.clone())
+    else {
+        return Err(TqlError::InvalidShape);
+    };
+    Ok(Variable::Named {
+        span: None,
+        ident,
+        optional,
     })
 }
 pub fn fetch(entries: Vec<(&str, FetchValue)>) -> Result<Stage, TqlError> {
@@ -571,20 +967,35 @@ pub fn reduce_stage(assignments: Vec<(&str, Reducer)>, group: &[&str]) -> Result
     })
 }
 pub fn given(columns: &[(&str, ValueTypeTag)]) -> Result<Stage, TqlError> {
+    given_columns(columns.iter().map(|(name, domain)| (*name, *domain, false)))
+}
+
+/// Build a native given header retaining each scalar column's optionality.
+pub fn given_nullable(columns: &[(&str, ValueTypeTag, bool)]) -> Result<Stage, TqlError> {
+    given_columns(columns.iter().copied())
+}
+
+fn given_columns<'a>(
+    columns: impl Iterator<Item = (&'a str, ValueTypeTag, bool)>,
+) -> Result<Stage, TqlError> {
     let arguments = columns
-        .iter()
-        .map(|(name, domain)| {
-            Ok(Argument::new(
-                None,
-                variable(name)?,
-                builtin_value_type(*domain),
-            ))
+        .map(|(name, domain, optional)| {
+            let domain = if optional {
+                NamedTypeAny::Optional(type_::NamedTypeOptional::new(
+                    None,
+                    builtin_named_type(domain),
+                ))
+            } else {
+                builtin_value_type(domain)
+            };
+            Ok(Argument::new(None, variable(name)?, domain))
         })
         .collect::<Result<_, TqlError>>()?;
     Ok(Stage {
         inner: stage::Stage::Given(stage::Given::new(None, arguments)),
     })
 }
+
 pub fn pipeline(stages: Vec<Stage>) -> Query {
     pipeline_with_functions(Vec::new(), stages)
 }
@@ -846,19 +1257,46 @@ pub fn fetch_stream(stages: Vec<Stage>, names: &[&str]) -> Result<FetchValue, Tq
     })
 }
 
+/// A fetch entry `( ..; return first $name; )`: one value read by its own
+/// pipeline for each row. A match stage before the fetch would see equal
+/// rows once; this entry keeps every row.
+pub fn fetch_first(stages: Vec<Stage>, name: &str) -> Result<FetchValue, TqlError> {
+    use typeql::schema::definable::function as f;
+    Ok(FetchValue {
+        inner: fetch::FetchSome::Single(fetch::FetchSingle::FunctionBlock(f::FunctionBlock::new(
+            None,
+            stages.into_iter().map(|stage| stage.inner).collect(),
+            f::ReturnStatement::Single(f::ReturnSingle::new(
+                None,
+                f::SingleSelector::First,
+                vec![variable(name)?],
+            )),
+        ))),
+    })
+}
+
 fn builtin_value_type(domain: ValueTypeTag) -> NamedTypeAny {
     NamedTypeAny::Simple(builtin_named_type(domain))
 }
 
 pub(super) fn builtin_named_type(domain: ValueTypeTag) -> NamedType {
     let spelling = match domain {
-        ValueTypeTag::Long => "integer",
-        ValueTypeTag::DateTimeTz => "datetime-tz",
+        ValueTypeTag::Long => "integer".into(),
+        ValueTypeTag::DateTimeTz => "datetime-tz".into(),
+        ValueTypeTag::Vector { length } => {
+            return NamedType::Vector(type_::VectorType::new(
+                None,
+                value::IntegerLiteral {
+                    value: length.to_string(),
+                },
+                token::VectorPrecision::Float32,
+            ));
+        }
         other => other.as_str(),
     };
     NamedType::BuiltinValueType(type_::BuiltinValueType::new(
         None,
-        token::ValueType::from(spelling),
+        token::ValueType::from(&*spelling),
     ))
 }
 
@@ -880,7 +1318,7 @@ pub fn backfill_count_views(source: &str) -> Result<(Query, Query), TqlError> {
     let stage::Stage::Match(matched) = pipeline.stages.pop().unwrap() else {
         return Err(TqlError::InvalidShape);
     };
-    let [pattern::Pattern::Statement(statement::Statement::Thing(destination))] =
+    let [WritePattern::Statement(statement::Statement::Thing(destination))] =
         insert.patterns.as_slice()
     else {
         return Err(TqlError::InvalidShape);
@@ -965,4 +1403,90 @@ pub fn render_commented(query: &Query, comment: &str) -> Result<String, TqlError
 /// Join already-rendered complete queries for retained document-returning APIs.
 pub fn render_query_document(queries: &[String]) -> String {
     queries.join("\n\n")
+}
+
+/// Parse a fragment as exactly one official TypeQL match stage.
+pub fn parse_patterns(source: &str) -> Result<Vec<Pattern>, TqlError> {
+    let source = source.trim().trim_end_matches(';');
+    let query = super::parse(&format!("match {source};"))?;
+    if query.inner.has_explicit_end {
+        return Err(TqlError::InvalidShape);
+    }
+    let QueryStructure::Pipeline(mut pipeline) = query.inner.structure else {
+        return Err(TqlError::InvalidShape);
+    };
+    if !pipeline.preambles.is_empty() || pipeline.stages.len() != 1 {
+        return Err(TqlError::InvalidShape);
+    }
+    let stage::Stage::Match(value) = pipeline.stages.remove(0) else {
+        return Err(TqlError::InvalidShape);
+    };
+    Ok(value
+        .patterns
+        .into_iter()
+        .map(|inner| Pattern { inner })
+        .collect())
+}
+
+/// Lower a scalar from a binding's JSON value and declared TypeDB type.
+pub fn literal_from_json(value: &serde_json::Value, value_type: &str) -> Result<Expr, TqlError> {
+    if ![
+        "string",
+        "long",
+        "integer",
+        "double",
+        "decimal",
+        "boolean",
+        "date",
+        "datetime",
+        "datetime-tz",
+        "datetime_tz",
+        "duration",
+    ]
+    .contains(&value_type)
+    {
+        return Err(TqlError::InvalidLiteral);
+    }
+    let source = match value {
+        serde_json::Value::String(text) if value_type == "string" => {
+            serde_json::to_string(text).map_err(|_| TqlError::InvalidLiteral)?
+        }
+        serde_json::Value::String(text) if value_type == "decimal" => {
+            format!("{}dec", text.strip_suffix("dec").unwrap_or(text))
+        }
+        serde_json::Value::String(text) => text.clone(),
+        serde_json::Value::Number(number) if value_type == "decimal" => {
+            format!("{number}dec")
+        }
+        serde_json::Value::Number(number) if value_type == "double" => {
+            let mut source = number.to_string();
+            if !source.contains(['.', 'e', 'E']) {
+                source.push_str(".0");
+            }
+            source
+        }
+        serde_json::Value::Number(number) => number.to_string(),
+        serde_json::Value::Bool(value) => value.to_string(),
+        _ => return Err(TqlError::InvalidLiteral),
+    };
+    let inner = typeql::parse_value(&source).map_err(|_| TqlError::InvalidLiteral)?;
+    use typeql::value::ValueLiteral as Literal;
+    let matches_domain = matches!(
+        (value_type, &inner),
+        ("string", Literal::String(_))
+            | ("long" | "integer", Literal::Integer(_))
+            | ("double", Literal::Double(_))
+            | ("decimal", Literal::Decimal(_))
+            | ("boolean", Literal::Boolean(_))
+            | ("date", Literal::Date(_))
+            | ("datetime", Literal::DateTime(_))
+            | ("datetime-tz" | "datetime_tz", Literal::DateTimeTz(_))
+            | ("duration", Literal::Duration(_))
+    );
+    if !matches_domain {
+        return Err(TqlError::InvalidLiteral);
+    }
+    Ok(Expr {
+        inner: Expression::Value(typeql::value::Literal { span: None, inner }),
+    })
 }

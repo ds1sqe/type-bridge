@@ -1,12 +1,16 @@
 from collections.abc import Awaitable, Callable, Iterable, Sequence
+from datetime import date, datetime, timedelta
+from decimal import Decimal
 from os import PathLike
-from typing import Literal, overload
+from typing import Generic, Literal, Protocol, overload, type_check_only
 
 from type_bridge_core import (
-    ProxyConnection as ProxyConnection,
+    Iid,
+    Pending,
+    PyRuntimeProjection,
 )
 from type_bridge_core import (
-    PyRuntimeProjection,
+    ProxyConnection as ProxyConnection,
 )
 from type_bridge_core import (
     QueryCancellation as QueryCancellation,
@@ -17,23 +21,38 @@ from type_bridge_core import (
 from type_bridge_core import (
     QueryLimits as QueryLimits,
 )
+from type_bridge_core import Transaction as StagedTransaction
+from typing_extensions import TypeVar, deprecated
 
+from type_bridge.migration import MigrationTransaction
+from type_bridge.plan import ExecutionProgramExplanation
 from type_bridge.session import Database, TransactionContext
 
 from ._runtime import (
     AttributeBase,
+    BooleanAttributeBase,
+    DateAttributeBase,
+    DateTimeAttributeBase,
+    DateTimeTzAttributeBase,
+    DecimalAttributeBase,
     DoubleAttributeBase,
+    DurationAttributeBase,
     FieldToken,
     FunctionRef,
     LongAttributeBase,
     ModelBase,
+    OrderedAttributeBase,
     RelationBase,
     RoleToken,
+    TextAttributeBase,
 )
+
+_Mode = TypeVar("_Mode", bound=bool, covariant=True, default=Literal[False])
 
 def install_projection(projection: PyRuntimeProjection) -> None: ...
 
 class Predicate:
+    def __bool__(self) -> bool: ...
     def and_(self, other: Predicate) -> Predicate: ...
     def or_(self, other: Predicate) -> Predicate: ...
     def not_(self) -> Predicate: ...
@@ -41,79 +60,63 @@ class Predicate:
     def __or__(self, other: Predicate) -> Predicate: ...
     def __invert__(self) -> Predicate: ...
 
+@type_check_only
+class _AbsenceComparison:
+    """Result of comparing a field with None; where() accepts no such value."""
+
 class FunctionInput[DomainT]:
     def native_argument(self) -> object: ...
 
 class FunctionCall[DomainT]:
     def eq_field[ValueT: AttributeBase](self, field: BoundField[ValueT]) -> Predicate: ...
-    def neq_field[ValueT: AttributeBase](self, field: BoundField[ValueT]) -> Predicate: ...
+    def ne_field[ValueT: AttributeBase](self, field: BoundField[ValueT]) -> Predicate: ...
     def lt_field[ValueT: AttributeBase](self, field: BoundField[ValueT]) -> Predicate: ...
-    def lte_field[ValueT: AttributeBase](self, field: BoundField[ValueT]) -> Predicate: ...
+    def le_field[ValueT: AttributeBase](self, field: BoundField[ValueT]) -> Predicate: ...
     def gt_field[ValueT: AttributeBase](self, field: BoundField[ValueT]) -> Predicate: ...
-    def gte_field[ValueT: AttributeBase](self, field: BoundField[ValueT]) -> Predicate: ...
+    def ge_field[ValueT: AttributeBase](self, field: BoundField[ValueT]) -> Predicate: ...
     def eq_value(self, value: FunctionInput[DomainT]) -> Predicate: ...
-    def neq_value(self, value: FunctionInput[DomainT]) -> Predicate: ...
+    def ne_value(self, value: FunctionInput[DomainT]) -> Predicate: ...
     def lt_value(self, value: FunctionInput[DomainT]) -> Predicate: ...
-    def lte_value(self, value: FunctionInput[DomainT]) -> Predicate: ...
+    def le_value(self, value: FunctionInput[DomainT]) -> Predicate: ...
     def gt_value(self, value: FunctionInput[DomainT]) -> Predicate: ...
-    def gte_value(self, value: FunctionInput[DomainT]) -> Predicate: ...
+    def ge_value(self, value: FunctionInput[DomainT]) -> Predicate: ...
     def eq_call(self, other: FunctionCall[DomainT]) -> Predicate: ...
-    def neq_call(self, other: FunctionCall[DomainT]) -> Predicate: ...
+    def ne_call(self, other: FunctionCall[DomainT]) -> Predicate: ...
     def lt_call(self, other: FunctionCall[DomainT]) -> Predicate: ...
-    def lte_call(self, other: FunctionCall[DomainT]) -> Predicate: ...
+    def le_call(self, other: FunctionCall[DomainT]) -> Predicate: ...
     def gt_call(self, other: FunctionCall[DomainT]) -> Predicate: ...
-    def gte_call(self, other: FunctionCall[DomainT]) -> Predicate: ...
+    def ge_call(self, other: FunctionCall[DomainT]) -> Predicate: ...
     def native_argument(self) -> object: ...
 
-class QueryOrder: ...
+_OrderOwner = TypeVar("_OrderOwner", covariant=True, default=ModelBase)
+
+class QueryOrder(Generic[_OrderOwner]):
+    """One ordering term over a field of a binding of model `_OrderOwner`."""
+    def _order_owner(self) -> _OrderOwner: ...
 class Aggregate[OutputT_co]: ...
 
-class _AggregateFactory:
-    def count(self) -> Aggregate[int]: ...
-    @overload
-    def sum[AttributeT: LongAttributeBase](
-        self,
-        field: BoundField[AttributeT],
-    ) -> Aggregate[int]: ...
-    @overload
-    def sum[AttributeT: DoubleAttributeBase](
-        self,
-        field: BoundField[AttributeT],
-    ) -> Aggregate[float]: ...
-    @overload
-    def min[AttributeT: LongAttributeBase](
-        self,
-        field: BoundField[AttributeT],
-    ) -> Aggregate[int | None]: ...
-    @overload
-    def min[AttributeT: DoubleAttributeBase](
-        self,
-        field: BoundField[AttributeT],
-    ) -> Aggregate[float | None]: ...
-    @overload
-    def max[AttributeT: LongAttributeBase](
-        self,
-        field: BoundField[AttributeT],
-    ) -> Aggregate[int | None]: ...
-    @overload
-    def max[AttributeT: DoubleAttributeBase](
-        self,
-        field: BoundField[AttributeT],
-    ) -> Aggregate[float | None]: ...
-    def mean[AttributeT: LongAttributeBase | DoubleAttributeBase](
-        self,
-        field: BoundField[AttributeT],
-    ) -> Aggregate[float | None]: ...
-    def median[AttributeT: LongAttributeBase | DoubleAttributeBase](
-        self,
-        field: BoundField[AttributeT],
-    ) -> Aggregate[float | None]: ...
-    def std[AttributeT: LongAttributeBase | DoubleAttributeBase](
-        self,
-        field: BoundField[AttributeT],
-    ) -> Aggregate[float | None]: ...
-
-aggregate: _AggregateFactory
+def count[ModelT: ModelBase](binding: BoundVar[ModelT]) -> Aggregate[int]: ...
+@overload
+def sum_[AttributeT: LongAttributeBase](field: BoundField[AttributeT]) -> Aggregate[int]: ...
+@overload
+def sum_[AttributeT: DoubleAttributeBase](field: BoundField[AttributeT]) -> Aggregate[float]: ...
+@overload
+def min_[AttributeT: LongAttributeBase](field: BoundField[AttributeT]) -> Aggregate[int | None]: ...
+@overload
+def min_[AttributeT: DoubleAttributeBase](field: BoundField[AttributeT]) -> Aggregate[float | None]: ...
+@overload
+def max_[AttributeT: LongAttributeBase](field: BoundField[AttributeT]) -> Aggregate[int | None]: ...
+@overload
+def max_[AttributeT: DoubleAttributeBase](field: BoundField[AttributeT]) -> Aggregate[float | None]: ...
+def mean[AttributeT: LongAttributeBase | DoubleAttributeBase](
+    field: BoundField[AttributeT],
+) -> Aggregate[float | None]: ...
+def median[AttributeT: LongAttributeBase | DoubleAttributeBase](
+    field: BoundField[AttributeT],
+) -> Aggregate[float | None]: ...
+def std[AttributeT: LongAttributeBase | DoubleAttributeBase](
+    field: BoundField[AttributeT],
+) -> Aggregate[float | None]: ...
 
 class Page[T](Sequence[T]):
     @property
@@ -125,39 +128,195 @@ class Page[T](Sequence[T]):
     @property
     def total(self) -> int | None: ...
 
-class BoundField[AttributeT: AttributeBase]:
-    def eq(self, value: AttributeT | BoundField[AttributeT]) -> Predicate: ...
-    def eq_field(self, field: BoundField[AttributeBase]) -> Predicate: ...
-    def neq(self, value: AttributeT | BoundField[AttributeT]) -> Predicate: ...
-    def neq_field(self, field: BoundField[AttributeBase]) -> Predicate: ...
-    def lt(self, value: AttributeT | BoundField[AttributeT]) -> Predicate: ...
-    def lt_field(self, field: BoundField[AttributeBase]) -> Predicate: ...
-    def lte(self, value: AttributeT | BoundField[AttributeT]) -> Predicate: ...
-    def lte_field(self, field: BoundField[AttributeBase]) -> Predicate: ...
-    def gt(self, value: AttributeT | BoundField[AttributeT]) -> Predicate: ...
-    def gt_field(self, field: BoundField[AttributeBase]) -> Predicate: ...
-    def gte(self, value: AttributeT | BoundField[AttributeT]) -> Predicate: ...
-    def gte_field(self, field: BoundField[AttributeBase]) -> Predicate: ...
-    def contains(self, value: AttributeT) -> Predicate: ...
-    def starts_with(self, value: AttributeT) -> Predicate: ...
-    def ends_with(self, value: AttributeT) -> Predicate: ...
-    def regex(self, value: AttributeT) -> Predicate: ...
+_ScalarDomain = TypeVar(
+    "_ScalarDomain",
+    LongAttributeBase,
+    DoubleAttributeBase,
+    BooleanAttributeBase,
+    TextAttributeBase,
+    DateAttributeBase,
+    DateTimeAttributeBase,
+    DateTimeTzAttributeBase,
+    DurationAttributeBase,
+    DecimalAttributeBase,
+)
+_OrderedDomain = TypeVar(
+    "_OrderedDomain",
+    LongAttributeBase,
+    DoubleAttributeBase,
+    DateAttributeBase,
+    DateTimeAttributeBase,
+    DateTimeTzAttributeBase,
+    DecimalAttributeBase,
+)
+
+class _FieldOperand[AttributeT: AttributeBase]:
+    def _operand_attribute(self) -> AttributeT: ...
+
+_FieldAttribute = TypeVar("_FieldAttribute", bound=AttributeBase, infer_variance=True)
+_FieldOwner = TypeVar("_FieldOwner", bound=ModelBase, default=ModelBase, infer_variance=True)
+
+class BoundField(_FieldOperand[_FieldAttribute], Generic[_FieldAttribute, _FieldOwner]):
+    @overload
+    def eq(self, value: _FieldAttribute | BoundField[_FieldAttribute]) -> Predicate: ...
+    @overload
+    def eq[T: LongAttributeBase](self: BoundField[T], value: int) -> Predicate: ...
+    @overload
+    def eq[T: DoubleAttributeBase](self: BoundField[T], value: float) -> Predicate: ...
+    @overload
+    def eq[T: BooleanAttributeBase](self: BoundField[T], value: bool) -> Predicate: ...
+    @overload
+    def eq[T: TextAttributeBase](self: BoundField[T], value: str) -> Predicate: ...
+    @overload
+    def eq[T: DecimalAttributeBase](self: BoundField[T], value: Decimal) -> Predicate: ...
+    @overload
+    def eq[T: DateAttributeBase](self: BoundField[T], value: date | str) -> Predicate: ...
+    @overload
+    def eq[T: DateTimeAttributeBase](self: BoundField[T], value: datetime | str) -> Predicate: ...
+    @overload
+    def eq[T: DateTimeTzAttributeBase](self: BoundField[T], value: datetime | str) -> Predicate: ...
+    @overload
+    def eq[T: DurationAttributeBase](self: BoundField[T], value: timedelta | str) -> Predicate: ...
+    def eq_field(self: _FieldOperand[_ScalarDomain], field: _FieldOperand[_ScalarDomain]) -> Predicate: ...
+    @overload
+    def ne(self, value: _FieldAttribute | BoundField[_FieldAttribute]) -> Predicate: ...
+    @overload
+    def ne[T: LongAttributeBase](self: BoundField[T], value: int) -> Predicate: ...
+    @overload
+    def ne[T: DoubleAttributeBase](self: BoundField[T], value: float) -> Predicate: ...
+    @overload
+    def ne[T: BooleanAttributeBase](self: BoundField[T], value: bool) -> Predicate: ...
+    @overload
+    def ne[T: TextAttributeBase](self: BoundField[T], value: str) -> Predicate: ...
+    @overload
+    def ne[T: DecimalAttributeBase](self: BoundField[T], value: Decimal) -> Predicate: ...
+    @overload
+    def ne[T: DateAttributeBase](self: BoundField[T], value: date | str) -> Predicate: ...
+    @overload
+    def ne[T: DateTimeAttributeBase](self: BoundField[T], value: datetime | str) -> Predicate: ...
+    @overload
+    def ne[T: DateTimeTzAttributeBase](self: BoundField[T], value: datetime | str) -> Predicate: ...
+    @overload
+    def ne[T: DurationAttributeBase](self: BoundField[T], value: timedelta | str) -> Predicate: ...
+    def ne_field(self: _FieldOperand[_ScalarDomain], field: _FieldOperand[_ScalarDomain]) -> Predicate: ...
+    @overload
+    def lt[T: OrderedAttributeBase](self: BoundField[T], value: T | BoundField[T]) -> Predicate: ...
+    @overload
+    def lt[T: LongAttributeBase](self: BoundField[T], value: int) -> Predicate: ...
+    @overload
+    def lt[T: DoubleAttributeBase](self: BoundField[T], value: float) -> Predicate: ...
+    @overload
+    def lt[T: DecimalAttributeBase](self: BoundField[T], value: Decimal) -> Predicate: ...
+    @overload
+    def lt[T: DateAttributeBase](self: BoundField[T], value: date | str) -> Predicate: ...
+    @overload
+    def lt[T: DateTimeAttributeBase](self: BoundField[T], value: datetime | str) -> Predicate: ...
+    @overload
+    def lt[T: DateTimeTzAttributeBase](self: BoundField[T], value: datetime | str) -> Predicate: ...
+    def lt_field(self: _FieldOperand[_OrderedDomain], field: _FieldOperand[_OrderedDomain]) -> Predicate: ...
+    @overload
+    def le[T: OrderedAttributeBase](self: BoundField[T], value: T | BoundField[T]) -> Predicate: ...
+    @overload
+    def le[T: LongAttributeBase](self: BoundField[T], value: int) -> Predicate: ...
+    @overload
+    def le[T: DoubleAttributeBase](self: BoundField[T], value: float) -> Predicate: ...
+    @overload
+    def le[T: DecimalAttributeBase](self: BoundField[T], value: Decimal) -> Predicate: ...
+    @overload
+    def le[T: DateAttributeBase](self: BoundField[T], value: date | str) -> Predicate: ...
+    @overload
+    def le[T: DateTimeAttributeBase](self: BoundField[T], value: datetime | str) -> Predicate: ...
+    @overload
+    def le[T: DateTimeTzAttributeBase](self: BoundField[T], value: datetime | str) -> Predicate: ...
+    def le_field(self: _FieldOperand[_OrderedDomain], field: _FieldOperand[_OrderedDomain]) -> Predicate: ...
+    @overload
+    def gt[T: OrderedAttributeBase](self: BoundField[T], value: T | BoundField[T]) -> Predicate: ...
+    @overload
+    def gt[T: LongAttributeBase](self: BoundField[T], value: int) -> Predicate: ...
+    @overload
+    def gt[T: DoubleAttributeBase](self: BoundField[T], value: float) -> Predicate: ...
+    @overload
+    def gt[T: DecimalAttributeBase](self: BoundField[T], value: Decimal) -> Predicate: ...
+    @overload
+    def gt[T: DateAttributeBase](self: BoundField[T], value: date | str) -> Predicate: ...
+    @overload
+    def gt[T: DateTimeAttributeBase](self: BoundField[T], value: datetime | str) -> Predicate: ...
+    @overload
+    def gt[T: DateTimeTzAttributeBase](self: BoundField[T], value: datetime | str) -> Predicate: ...
+    def gt_field(self: _FieldOperand[_OrderedDomain], field: _FieldOperand[_OrderedDomain]) -> Predicate: ...
+    @overload
+    def ge[T: OrderedAttributeBase](self: BoundField[T], value: T | BoundField[T]) -> Predicate: ...
+    @overload
+    def ge[T: LongAttributeBase](self: BoundField[T], value: int) -> Predicate: ...
+    @overload
+    def ge[T: DoubleAttributeBase](self: BoundField[T], value: float) -> Predicate: ...
+    @overload
+    def ge[T: DecimalAttributeBase](self: BoundField[T], value: Decimal) -> Predicate: ...
+    @overload
+    def ge[T: DateAttributeBase](self: BoundField[T], value: date | str) -> Predicate: ...
+    @overload
+    def ge[T: DateTimeAttributeBase](self: BoundField[T], value: datetime | str) -> Predicate: ...
+    @overload
+    def ge[T: DateTimeTzAttributeBase](self: BoundField[T], value: datetime | str) -> Predicate: ...
+    def ge_field(self: _FieldOperand[_OrderedDomain], field: _FieldOperand[_OrderedDomain]) -> Predicate: ...
+    def contains[T: TextAttributeBase](self: BoundField[T], value: T | str) -> Predicate: ...
+    def starts_with[T: TextAttributeBase](self: BoundField[T], value: T | str) -> Predicate: ...
+    def ends_with[T: TextAttributeBase](self: BoundField[T], value: T | str) -> Predicate: ...
+    def like[T: TextAttributeBase](self: BoundField[T], value: T | str) -> Predicate: ...
+    @overload
+    @deprecated("use is_missing() to test for absence")
+    def __eq__(self, other: None, /) -> _AbsenceComparison: ...
+    @overload
+    def __eq__[T: LongAttributeBase](self: BoundField[T], other: T | BoundField[T] | int, /) -> Predicate: ...
+    @overload
+    def __eq__[T: DoubleAttributeBase](self: BoundField[T], other: T | BoundField[T] | float, /) -> Predicate: ...
+    @overload
+    def __eq__[T: BooleanAttributeBase](self: BoundField[T], other: T | BoundField[T] | bool, /) -> Predicate: ...
+    @overload
+    def __eq__[T: TextAttributeBase](self: BoundField[T], other: T | BoundField[T] | str, /) -> Predicate: ...
+    @overload
+    def __eq__[T: DecimalAttributeBase](self: BoundField[T], other: T | BoundField[T] | Decimal, /) -> Predicate: ...
+    @overload
+    def __eq__[T: DateAttributeBase](self: BoundField[T], other: T | BoundField[T] | date | str, /) -> Predicate: ...
+    @overload
+    def __eq__[T: DateTimeAttributeBase](self: BoundField[T], other: T | BoundField[T] | datetime | str, /) -> Predicate: ...
+    @overload
+    def __eq__[T: DateTimeTzAttributeBase](self: BoundField[T], other: T | BoundField[T] | datetime | str, /) -> Predicate: ...
+    @overload
+    def __eq__[T: DurationAttributeBase](self: BoundField[T], other: T | BoundField[T] | timedelta | str, /) -> Predicate: ...  # pyright: ignore[reportIncompatibleMethodOverride]
+    @overload
+    @deprecated("use is_present() to test for presence")
+    def __ne__(self, other: None, /) -> _AbsenceComparison: ...
+    @overload
+    def __ne__[T: LongAttributeBase](self: BoundField[T], other: T | BoundField[T] | int, /) -> Predicate: ...
+    @overload
+    def __ne__[T: DoubleAttributeBase](self: BoundField[T], other: T | BoundField[T] | float, /) -> Predicate: ...
+    @overload
+    def __ne__[T: BooleanAttributeBase](self: BoundField[T], other: T | BoundField[T] | bool, /) -> Predicate: ...
+    @overload
+    def __ne__[T: TextAttributeBase](self: BoundField[T], other: T | BoundField[T] | str, /) -> Predicate: ...
+    @overload
+    def __ne__[T: DecimalAttributeBase](self: BoundField[T], other: T | BoundField[T] | Decimal, /) -> Predicate: ...
+    @overload
+    def __ne__[T: DateAttributeBase](self: BoundField[T], other: T | BoundField[T] | date | str, /) -> Predicate: ...
+    @overload
+    def __ne__[T: DateTimeAttributeBase](self: BoundField[T], other: T | BoundField[T] | datetime | str, /) -> Predicate: ...
+    @overload
+    def __ne__[T: DateTimeTzAttributeBase](self: BoundField[T], other: T | BoundField[T] | datetime | str, /) -> Predicate: ...
+    @overload
+    def __ne__[T: DurationAttributeBase](self: BoundField[T], other: T | BoundField[T] | timedelta | str, /) -> Predicate: ...  # pyright: ignore[reportIncompatibleMethodOverride]
+    __lt__ = lt
+    __le__ = le
+    __gt__ = gt
+    __ge__ = ge
+    def __hash__(self) -> int: ...
     def is_present(self) -> Predicate: ...
     def is_missing(self) -> Predicate: ...
-    def asc(
-        self,
-        *,
-        missing: Literal["reject", "first", "last"] = ...,
-    ) -> QueryOrder: ...
-    def desc(
-        self,
-        *,
-        missing: Literal["reject", "first", "last"] = ...,
-    ) -> QueryOrder: ...
+    def asc(self) -> QueryOrder[_FieldOwner]: ...
+    def desc(self) -> QueryOrder[_FieldOwner]: ...
 
 class BoundRole[CompatibleBindingT]:
-    def connects(self, player: CompatibleBindingT) -> Predicate: ...
-    def is_(self, player: CompatibleBindingT) -> Predicate: ...
+    def links(self, player: CompatibleBindingT) -> Predicate: ...
 
 class Selection[OutputT_co]: ...
 class _MatchBinding: ...
@@ -168,1610 +327,2879 @@ class BoundVar[ModelT: ModelBase](Selection[ModelT], _MatchBinding):
     def field[AttributeT: AttributeBase](
         self,
         token: FieldToken[ModelT, AttributeT],
-    ) -> BoundField[AttributeT]: ...
+    ) -> BoundField[AttributeT, ModelT]: ...
     def role[PlayerT: ModelBase, CompatibleBindingT](
         self,
         token: RoleToken[ModelT, PlayerT, CompatibleBindingT],
     ) -> BoundRole[CompatibleBindingT]: ...
-    def iid(self, iid: str) -> Predicate: ...
-    def iid_in(self, iids: Iterable[str]) -> Predicate: ...
+    def iid(self, iid: Iid) -> Predicate: ...
+    def iid_in(self, iids: Iterable[Iid]) -> Predicate: ...
     def collect(self) -> Collected[ModelT]: ...
 
 class SubtypeBoundVar[ModelT: ModelBase](BoundVar[ModelT]): ...
 
 class Collected[ModelT: ModelBase](Selection[tuple[ModelT, ...]]):
     def distinct(self, enabled: bool = ...) -> Collected[ModelT]: ...
-    def order_by(self, order: QueryOrder) -> Collected[ModelT]: ...
+    def sort(self, order: QueryOrder[ModelT]) -> Collected[ModelT]: ...
 
-class Query[*Slots]:
+type Query[*Slots] = _Query[Literal[False], *Slots]
+
+class _Query[ModeT: bool, *Slots]:
     @property
     def is_closed(self) -> bool: ...
     def close(self) -> None: ...
-    def clone(self) -> Query[*Slots]: ...
-    def match(self, *bindings: _MatchBinding) -> Query[*Slots]: ...
-    def where(self, *predicates: Predicate) -> Query[*Slots]: ...
+    def clone(self) -> _Query[ModeT, *Slots]: ...
+    @property
+    def explain(self) -> QueryExplain[*Slots]:
+        """This query's terminals, returning the program each would send."""
+        ...
+    def match(self, *bindings: _MatchBinding) -> _Query[ModeT, *Slots]: ...
+    def where(self, *predicates: Predicate) -> _Query[ModeT, *Slots]: ...
     def allow_cross_join[LeftT: ModelBase, RightT: ModelBase](
         self,
         left: BoundVar[LeftT],
         right: BoundVar[RightT],
-    ) -> Query[*Slots]: ...
+    ) -> _Query[ModeT, *Slots]: ...
+    # BEGIN GENERATED SORT OVERLOADS
     @overload
-    async def one[SlotT](self: Query[SlotT]) -> SlotT: ...
+    def sort[Slot1T](
+        self: _Query[ModeT, Slot1T],
+        order: QueryOrder[Slot1T],
+        /,
+        *orders: QueryOrder[Slot1T],
+    ) -> _Query[ModeT, Slot1T]: ...
+    @overload
+    def sort[Slot1T, Slot2T](
+        self: _Query[ModeT, Slot1T, Slot2T],
+        order: QueryOrder[Slot1T | Slot2T],
+        /,
+        *orders: QueryOrder[Slot1T | Slot2T],
+    ) -> _Query[ModeT, Slot1T, Slot2T]: ...
+    @overload
+    def sort[Slot1T, Slot2T, Slot3T](
+        self: _Query[ModeT, Slot1T, Slot2T, Slot3T],
+        order: QueryOrder[Slot1T | Slot2T | Slot3T],
+        /,
+        *orders: QueryOrder[Slot1T | Slot2T | Slot3T],
+    ) -> _Query[ModeT, Slot1T, Slot2T, Slot3T]: ...
+    @overload
+    def sort[Slot1T, Slot2T, Slot3T, Slot4T](
+        self: _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T],
+        order: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T],
+        /,
+        *orders: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T],
+    ) -> _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T]: ...
+    @overload
+    def sort[Slot1T, Slot2T, Slot3T, Slot4T, Slot5T](
+        self: _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T],
+        order: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T],
+        /,
+        *orders: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T],
+    ) -> _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T]: ...
+    @overload
+    def sort[Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T](
+        self: _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T],
+        order: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T],
+        /,
+        *orders: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T],
+    ) -> _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T]: ...
+    @overload
+    def sort[Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T](
+        self: _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T],
+        order: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T | Slot7T],
+        /,
+        *orders: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T | Slot7T],
+    ) -> _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T]: ...
+    @overload
+    def sort[Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T](
+        self: _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T],
+        order: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T | Slot7T | Slot8T],
+        /,
+        *orders: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T | Slot7T | Slot8T],
+    ) -> _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T]: ...
+    @overload
+    def sort[Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T](
+        self: _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T],
+        order: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T | Slot7T | Slot8T | Slot9T],
+        /,
+        *orders: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T | Slot7T | Slot8T | Slot9T],
+    ) -> _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T]: ...
+    @overload
+    def sort[Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T, Slot10T](
+        self: _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T, Slot10T],
+        order: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T | Slot7T | Slot8T | Slot9T | Slot10T],
+        /,
+        *orders: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T | Slot7T | Slot8T | Slot9T | Slot10T],
+    ) -> _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T, Slot10T]: ...
+    @overload
+    def sort[Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T, Slot10T, Slot11T](
+        self: _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T, Slot10T, Slot11T],
+        order: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T | Slot7T | Slot8T | Slot9T | Slot10T | Slot11T],
+        /,
+        *orders: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T | Slot7T | Slot8T | Slot9T | Slot10T | Slot11T],
+    ) -> _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T, Slot10T, Slot11T]: ...
+    @overload
+    def sort[Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T, Slot10T, Slot11T, Slot12T](
+        self: _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T, Slot10T, Slot11T, Slot12T],
+        order: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T | Slot7T | Slot8T | Slot9T | Slot10T | Slot11T | Slot12T],
+        /,
+        *orders: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T | Slot7T | Slot8T | Slot9T | Slot10T | Slot11T | Slot12T],
+    ) -> _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T, Slot10T, Slot11T, Slot12T]: ...
+    @overload
+    def sort[Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T, Slot10T, Slot11T, Slot12T, Slot13T](
+        self: _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T, Slot10T, Slot11T, Slot12T, Slot13T],
+        order: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T | Slot7T | Slot8T | Slot9T | Slot10T | Slot11T | Slot12T | Slot13T],
+        /,
+        *orders: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T | Slot7T | Slot8T | Slot9T | Slot10T | Slot11T | Slot12T | Slot13T],
+    ) -> _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T, Slot10T, Slot11T, Slot12T, Slot13T]: ...
+    @overload
+    def sort[Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T, Slot10T, Slot11T, Slot12T, Slot13T, Slot14T](
+        self: _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T, Slot10T, Slot11T, Slot12T, Slot13T, Slot14T],
+        order: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T | Slot7T | Slot8T | Slot9T | Slot10T | Slot11T | Slot12T | Slot13T | Slot14T],
+        /,
+        *orders: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T | Slot7T | Slot8T | Slot9T | Slot10T | Slot11T | Slot12T | Slot13T | Slot14T],
+    ) -> _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T, Slot10T, Slot11T, Slot12T, Slot13T, Slot14T]: ...
+    @overload
+    def sort[Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T, Slot10T, Slot11T, Slot12T, Slot13T, Slot14T, Slot15T](
+        self: _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T, Slot10T, Slot11T, Slot12T, Slot13T, Slot14T, Slot15T],
+        order: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T | Slot7T | Slot8T | Slot9T | Slot10T | Slot11T | Slot12T | Slot13T | Slot14T | Slot15T],
+        /,
+        *orders: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T | Slot7T | Slot8T | Slot9T | Slot10T | Slot11T | Slot12T | Slot13T | Slot14T | Slot15T],
+    ) -> _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T, Slot10T, Slot11T, Slot12T, Slot13T, Slot14T, Slot15T]: ...
+    @overload
+    def sort[Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T, Slot10T, Slot11T, Slot12T, Slot13T, Slot14T, Slot15T, Slot16T](
+        self: _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T, Slot10T, Slot11T, Slot12T, Slot13T, Slot14T, Slot15T, Slot16T],
+        order: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T | Slot7T | Slot8T | Slot9T | Slot10T | Slot11T | Slot12T | Slot13T | Slot14T | Slot15T | Slot16T],
+        /,
+        *orders: QueryOrder[Slot1T | Slot2T | Slot3T | Slot4T | Slot5T | Slot6T | Slot7T | Slot8T | Slot9T | Slot10T | Slot11T | Slot12T | Slot13T | Slot14T | Slot15T | Slot16T],
+    ) -> _Query[ModeT, Slot1T, Slot2T, Slot3T, Slot4T, Slot5T, Slot6T, Slot7T, Slot8T, Slot9T, Slot10T, Slot11T, Slot12T, Slot13T, Slot14T, Slot15T, Slot16T]: ...
+    # END GENERATED SORT OVERLOADS
+    @overload
+    async def one[SlotT](self: _Query[Literal[False], SlotT]) -> SlotT: ...
+    @overload
+    async def one[SlotT](self: _Query[Literal[True], SlotT]) -> Pending[SlotT]: ...
     @overload
     async def one[Slot1T, Slot2T, *RestT](
-        self: Query[Slot1T, Slot2T, *RestT],
+        self: _Query[Literal[False], Slot1T, Slot2T, *RestT],
     ) -> tuple[Slot1T, Slot2T, *RestT]: ...
     @overload
+    async def one[Slot1T, Slot2T, *RestT](
+        self: _Query[Literal[True], Slot1T, Slot2T, *RestT],
+    ) -> Pending[tuple[Slot1T, Slot2T, *RestT]]: ...
+    @overload
     async def first[SlotT](
-        self: Query[SlotT],
-        *,
-        order_by: Iterable[QueryOrder] = ...,
+        self: _Query[Literal[False], SlotT],
     ) -> SlotT | None: ...
     @overload
+    async def first[SlotT](
+        self: _Query[Literal[True], SlotT],
+    ) -> Pending[SlotT | None]: ...
+    @overload
     async def first[Slot1T, Slot2T, *RestT](
-        self: Query[Slot1T, Slot2T, *RestT],
-        *,
-        order_by: Iterable[QueryOrder] = ...,
+        self: _Query[Literal[False], Slot1T, Slot2T, *RestT],
     ) -> tuple[Slot1T, Slot2T, *RestT] | None: ...
     @overload
+    async def first[Slot1T, Slot2T, *RestT](
+        self: _Query[Literal[True], Slot1T, Slot2T, *RestT],
+    ) -> Pending[tuple[Slot1T, Slot2T, *RestT] | None]: ...
+    @overload
     async def rows[SlotT](
-        self: Query[SlotT],
+        self: _Query[Literal[False], SlotT],
         *,
         limit: int,
         offset: int = ...,
-        order_by: Iterable[QueryOrder] = ...,
     ) -> list[SlotT]: ...
     @overload
-    async def rows[Slot1T, Slot2T, *RestT](
-        self: Query[Slot1T, Slot2T, *RestT],
+    async def rows[SlotT](
+        self: _Query[Literal[True], SlotT],
         *,
         limit: int,
         offset: int = ...,
-        order_by: Iterable[QueryOrder] = ...,
+    ) -> Pending[list[SlotT]]: ...
+    @overload
+    async def rows[Slot1T, Slot2T, *RestT](
+        self: _Query[Literal[False], Slot1T, Slot2T, *RestT],
+        *,
+        limit: int,
+        offset: int = ...,
     ) -> list[tuple[Slot1T, Slot2T, *RestT]]: ...
+    @overload
+    async def rows[Slot1T, Slot2T, *RestT](
+        self: _Query[Literal[True], Slot1T, Slot2T, *RestT],
+        *,
+        limit: int,
+        offset: int = ...,
+    ) -> Pending[list[tuple[Slot1T, Slot2T, *RestT]]]: ...
     # BEGIN GENERATED PAGE OVERLOADS
     @overload
     async def page_by[SlotT, RootT: ModelBase](
-        self: Query[SlotT],
+        self: _Query[Literal[False], SlotT],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[SlotT]: ...
+    @overload
+    async def page_by[SlotT, RootT: ModelBase](
+        self: _Query[Literal[True], SlotT],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[SlotT]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected2T: ModelBase](
-        self: Query[RootT, tuple[Collected2T, ...]],
+        self: _Query[Literal[False], RootT, tuple[Collected2T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[RootT, tuple[Collected2T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected2T: ModelBase](
+        self: _Query[Literal[True], RootT, tuple[Collected2T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[RootT, tuple[Collected2T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase](
-        self: Query[tuple[Collected1T, ...], RootT],
+        self: _Query[Literal[False], tuple[Collected1T, ...], RootT],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], RootT]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], RootT],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], RootT]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase](
-        self: Query[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...]],
+        self: _Query[Literal[False], RootT, tuple[Collected2T, ...], tuple[Collected3T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase](
+        self: _Query[Literal[True], RootT, tuple[Collected2T, ...], tuple[Collected3T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected3T: ModelBase](
-        self: Query[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], RootT, tuple[Collected3T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected3T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], RootT, tuple[Collected3T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], RootT],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], RootT],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase](
-        self: Query[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...]],
+        self: _Query[Literal[False], RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase](
+        self: _Query[Literal[True], RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase](
-        self: Query[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected4T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected4T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase](
-        self: Query[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...]],
+        self: _Query[Literal[False], RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase](
+        self: _Query[Literal[True], RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase](
-        self: Query[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected5T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected5T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase](
-        self: Query[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...]],
+        self: _Query[Literal[False], RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase](
+        self: _Query[Literal[True], RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase](
-        self: Query[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected6T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected6T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase](
-        self: Query[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...]],
+        self: _Query[Literal[False], RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase](
+        self: _Query[Literal[True], RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase](
-        self: Query[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected7T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected7T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase](
-        self: Query[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...]],
+        self: _Query[Literal[False], RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase](
+        self: _Query[Literal[True], RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase](
-        self: Query[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected8T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected8T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase](
-        self: Query[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...]],
+        self: _Query[Literal[False], RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase](
+        self: _Query[Literal[True], RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase](
-        self: Query[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected9T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected9T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase](
-        self: Query[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]],
+        self: _Query[Literal[False], RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase](
+        self: _Query[Literal[True], RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase](
-        self: Query[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected10T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected10T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase](
-        self: Query[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]],
+        self: _Query[Literal[False], RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase](
+        self: _Query[Literal[True], RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase](
-        self: Query[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...], tuple[Collected11T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...], tuple[Collected11T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...], tuple[Collected11T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...], tuple[Collected11T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...], tuple[Collected11T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected11T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT, tuple[Collected11T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT, tuple[Collected11T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT, tuple[Collected11T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected11T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT, tuple[Collected11T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT, tuple[Collected11T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], RootT],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], RootT],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], RootT]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], RootT],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], RootT]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase](
-        self: Query[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]],
+        self: _Query[Literal[False], RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase](
+        self: _Query[Literal[True], RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase](
-        self: Query[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT, tuple[Collected11T, ...], tuple[Collected12T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT, tuple[Collected11T, ...], tuple[Collected12T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT, tuple[Collected11T, ...], tuple[Collected12T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT, tuple[Collected11T, ...], tuple[Collected12T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT, tuple[Collected11T, ...], tuple[Collected12T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected12T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], RootT, tuple[Collected12T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], RootT, tuple[Collected12T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], RootT, tuple[Collected12T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected12T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], RootT, tuple[Collected12T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], RootT, tuple[Collected12T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], RootT],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], RootT],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], RootT]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], RootT],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], RootT]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase](
-        self: Query[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]],
+        self: _Query[Literal[False], RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase](
+        self: _Query[Literal[True], RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase](
-        self: Query[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT, tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT, tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT, tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT, tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT, tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], RootT, tuple[Collected12T, ...], tuple[Collected13T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], RootT, tuple[Collected12T, ...], tuple[Collected13T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], RootT, tuple[Collected12T, ...], tuple[Collected13T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], RootT, tuple[Collected12T, ...], tuple[Collected13T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], RootT, tuple[Collected12T, ...], tuple[Collected13T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected13T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], RootT, tuple[Collected13T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], RootT, tuple[Collected13T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], RootT, tuple[Collected13T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected13T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], RootT, tuple[Collected13T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], RootT, tuple[Collected13T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], RootT],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], RootT],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], RootT]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], RootT],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], RootT]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase](
-        self: Query[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]],
+        self: _Query[Literal[False], RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase](
+        self: _Query[Literal[True], RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase](
-        self: Query[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT, tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT, tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT, tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT, tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT, tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], RootT, tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], RootT, tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], RootT, tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], RootT, tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], RootT, tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], RootT, tuple[Collected13T, ...], tuple[Collected14T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], RootT, tuple[Collected13T, ...], tuple[Collected14T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], RootT, tuple[Collected13T, ...], tuple[Collected14T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], RootT, tuple[Collected13T, ...], tuple[Collected14T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], RootT, tuple[Collected13T, ...], tuple[Collected14T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected14T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], RootT, tuple[Collected14T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], RootT, tuple[Collected14T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], RootT, tuple[Collected14T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected14T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], RootT, tuple[Collected14T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], RootT, tuple[Collected14T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], RootT],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], RootT],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], RootT]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], RootT],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], RootT]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase](
-        self: Query[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]],
+        self: _Query[Literal[False], RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase](
+        self: _Query[Literal[True], RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase](
-        self: Query[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT, tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT, tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT, tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT, tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT, tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], RootT, tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], RootT, tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], RootT, tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], RootT, tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], RootT, tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], RootT, tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], RootT, tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], RootT, tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], RootT, tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], RootT, tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], RootT, tuple[Collected14T, ...], tuple[Collected15T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], RootT, tuple[Collected14T, ...], tuple[Collected15T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], RootT, tuple[Collected14T, ...], tuple[Collected15T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], RootT, tuple[Collected14T, ...], tuple[Collected15T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], RootT, tuple[Collected14T, ...], tuple[Collected15T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected15T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], RootT, tuple[Collected15T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], RootT, tuple[Collected15T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], RootT, tuple[Collected15T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected15T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], RootT, tuple[Collected15T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], RootT, tuple[Collected15T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], RootT],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], RootT],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], RootT]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], RootT],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], RootT]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase, Collected16T: ModelBase](
-        self: Query[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]],
+        self: _Query[Literal[False], RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase, Collected16T: ModelBase](
+        self: _Query[Literal[True], RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[RootT, tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase, Collected16T: ModelBase](
-        self: Query[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase, Collected16T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], RootT, tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase, Collected16T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase, Collected16T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], RootT, tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase, Collected16T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase, Collected16T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], RootT, tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase, Collected16T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase, Collected16T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], RootT, tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase, Collected16T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase, Collected16T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], RootT, tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase, Collected16T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase, Collected16T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], RootT, tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase, Collected16T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase, Collected16T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], RootT, tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase, Collected16T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase, Collected16T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], RootT, tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase, Collected16T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT, tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT, tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT, tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase, Collected16T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT, tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], RootT, tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase, Collected16T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], RootT, tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], RootT, tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], RootT, tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase, Collected16T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], RootT, tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], RootT, tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase, Collected16T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], RootT, tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], RootT, tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], RootT, tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase, Collected16T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], RootT, tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], RootT, tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase, Collected16T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], RootT, tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], RootT, tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], RootT, tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase, Collected16T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], RootT, tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], RootT, tuple[Collected14T, ...], tuple[Collected15T, ...], tuple[Collected16T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected15T: ModelBase, Collected16T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], RootT, tuple[Collected15T, ...], tuple[Collected16T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], RootT, tuple[Collected15T, ...], tuple[Collected16T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], RootT, tuple[Collected15T, ...], tuple[Collected16T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected15T: ModelBase, Collected16T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], RootT, tuple[Collected15T, ...], tuple[Collected16T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], RootT, tuple[Collected15T, ...], tuple[Collected16T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected16T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], RootT, tuple[Collected16T, ...]],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], RootT, tuple[Collected16T, ...]],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], RootT, tuple[Collected16T, ...]]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected16T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], RootT, tuple[Collected16T, ...]],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], RootT, tuple[Collected16T, ...]]]]: ...
 
     @overload
     async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase](
-        self: Query[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], RootT],
+        self: _Query[Literal[False], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], RootT],
         root: BoundVar[RootT],
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
     ) -> Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], RootT]]: ...
+    @overload
+    async def page_by[RootT: ModelBase, Collected1T: ModelBase, Collected2T: ModelBase, Collected3T: ModelBase, Collected4T: ModelBase, Collected5T: ModelBase, Collected6T: ModelBase, Collected7T: ModelBase, Collected8T: ModelBase, Collected9T: ModelBase, Collected10T: ModelBase, Collected11T: ModelBase, Collected12T: ModelBase, Collected13T: ModelBase, Collected14T: ModelBase, Collected15T: ModelBase](
+        self: _Query[Literal[True], tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], RootT],
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> Pending[Page[tuple[tuple[Collected1T, ...], tuple[Collected2T, ...], tuple[Collected3T, ...], tuple[Collected4T, ...], tuple[Collected5T, ...], tuple[Collected6T, ...], tuple[Collected7T, ...], tuple[Collected8T, ...], tuple[Collected9T, ...], tuple[Collected10T, ...], tuple[Collected11T, ...], tuple[Collected12T, ...], tuple[Collected13T, ...], tuple[Collected14T, ...], tuple[Collected15T, ...], RootT]]]: ...
 
     # END GENERATED PAGE OVERLOADS
-    async def count_by[RootT: ModelBase](self, root: BoundVar[RootT]) -> int: ...
-    async def exists_by[RootT: ModelBase](self, root: BoundVar[RootT]) -> bool: ...
+    @overload
+    async def count[RootT: ModelBase](self: _Query[Literal[False], RootT]) -> int: ...
+    @overload
+    async def count[RootT: ModelBase](self: _Query[Literal[True], RootT]) -> Pending[int]: ...
+    @overload
+    async def exists[RootT: ModelBase](self: _Query[Literal[False], RootT]) -> bool: ...
+    @overload
+    async def exists[RootT: ModelBase](self: _Query[Literal[True], RootT]) -> Pending[bool]: ...
+    @overload
+    async def count_by[RootT: ModelBase](self: _Query[Literal[False], *Slots], root: BoundVar[RootT]) -> int: ...
+    @overload
+    async def count_by[RootT: ModelBase](self: _Query[Literal[True], *Slots], root: BoundVar[RootT]) -> Pending[int]: ...
+    @overload
+    async def exists_by[RootT: ModelBase](self: _Query[Literal[False], *Slots], root: BoundVar[RootT]) -> bool: ...
+    @overload
+    async def exists_by[RootT: ModelBase](self: _Query[Literal[True], *Slots], root: BoundVar[RootT]) -> Pending[bool]: ...
     # BEGIN GENERATED AGGREGATE OVERLOADS
     @overload
-    async def aggregate[RootT: ModelBase, Output1T](
-        self,
-        root: BoundVar[RootT],
+    async def reduce[RootT: ModelBase, Output1T](
+        self: _Query[Literal[False], RootT],
         term1: Aggregate[Output1T],
         /,
     ) -> tuple[Output1T]: ...
+    @overload
+    async def reduce[RootT: ModelBase, Output1T](
+        self: _Query[Literal[True], RootT],
+        term1: Aggregate[Output1T],
+        /,
+    ) -> Pending[tuple[Output1T]]: ...
 
     @overload
-    async def aggregate[RootT: ModelBase, Output1T, Output2T](
-        self,
-        root: BoundVar[RootT],
+    async def reduce[RootT: ModelBase, Output1T, Output2T](
+        self: _Query[Literal[False], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         /,
     ) -> tuple[Output1T, Output2T]: ...
+    @overload
+    async def reduce[RootT: ModelBase, Output1T, Output2T](
+        self: _Query[Literal[True], RootT],
+        term1: Aggregate[Output1T],
+        term2: Aggregate[Output2T],
+        /,
+    ) -> Pending[tuple[Output1T, Output2T]]: ...
 
     @overload
-    async def aggregate[RootT: ModelBase, Output1T, Output2T, Output3T](
-        self,
-        root: BoundVar[RootT],
+    async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T](
+        self: _Query[Literal[False], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
         /,
     ) -> tuple[Output1T, Output2T, Output3T]: ...
+    @overload
+    async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T](
+        self: _Query[Literal[True], RootT],
+        term1: Aggregate[Output1T],
+        term2: Aggregate[Output2T],
+        term3: Aggregate[Output3T],
+        /,
+    ) -> Pending[tuple[Output1T, Output2T, Output3T]]: ...
 
     @overload
-    async def aggregate[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T](
-        self,
-        root: BoundVar[RootT],
+    async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T](
+        self: _Query[Literal[False], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
         term4: Aggregate[Output4T],
         /,
     ) -> tuple[Output1T, Output2T, Output3T, Output4T]: ...
+    @overload
+    async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T](
+        self: _Query[Literal[True], RootT],
+        term1: Aggregate[Output1T],
+        term2: Aggregate[Output2T],
+        term3: Aggregate[Output3T],
+        term4: Aggregate[Output4T],
+        /,
+    ) -> Pending[tuple[Output1T, Output2T, Output3T, Output4T]]: ...
 
     @overload
-    async def aggregate[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T](
-        self,
-        root: BoundVar[RootT],
+    async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T](
+        self: _Query[Literal[False], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -1779,11 +3207,20 @@ class Query[*Slots]:
         term5: Aggregate[Output5T],
         /,
     ) -> tuple[Output1T, Output2T, Output3T, Output4T, Output5T]: ...
+    @overload
+    async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T](
+        self: _Query[Literal[True], RootT],
+        term1: Aggregate[Output1T],
+        term2: Aggregate[Output2T],
+        term3: Aggregate[Output3T],
+        term4: Aggregate[Output4T],
+        term5: Aggregate[Output5T],
+        /,
+    ) -> Pending[tuple[Output1T, Output2T, Output3T, Output4T, Output5T]]: ...
 
     @overload
-    async def aggregate[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T](
-        self,
-        root: BoundVar[RootT],
+    async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T](
+        self: _Query[Literal[False], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -1792,11 +3229,21 @@ class Query[*Slots]:
         term6: Aggregate[Output6T],
         /,
     ) -> tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T]: ...
+    @overload
+    async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T](
+        self: _Query[Literal[True], RootT],
+        term1: Aggregate[Output1T],
+        term2: Aggregate[Output2T],
+        term3: Aggregate[Output3T],
+        term4: Aggregate[Output4T],
+        term5: Aggregate[Output5T],
+        term6: Aggregate[Output6T],
+        /,
+    ) -> Pending[tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T]]: ...
 
     @overload
-    async def aggregate[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T](
-        self,
-        root: BoundVar[RootT],
+    async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T](
+        self: _Query[Literal[False], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -1806,11 +3253,22 @@ class Query[*Slots]:
         term7: Aggregate[Output7T],
         /,
     ) -> tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T]: ...
+    @overload
+    async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T](
+        self: _Query[Literal[True], RootT],
+        term1: Aggregate[Output1T],
+        term2: Aggregate[Output2T],
+        term3: Aggregate[Output3T],
+        term4: Aggregate[Output4T],
+        term5: Aggregate[Output5T],
+        term6: Aggregate[Output6T],
+        term7: Aggregate[Output7T],
+        /,
+    ) -> Pending[tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T]]: ...
 
     @overload
-    async def aggregate[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T](
-        self,
-        root: BoundVar[RootT],
+    async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T](
+        self: _Query[Literal[False], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -1821,11 +3279,23 @@ class Query[*Slots]:
         term8: Aggregate[Output8T],
         /,
     ) -> tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T]: ...
+    @overload
+    async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T](
+        self: _Query[Literal[True], RootT],
+        term1: Aggregate[Output1T],
+        term2: Aggregate[Output2T],
+        term3: Aggregate[Output3T],
+        term4: Aggregate[Output4T],
+        term5: Aggregate[Output5T],
+        term6: Aggregate[Output6T],
+        term7: Aggregate[Output7T],
+        term8: Aggregate[Output8T],
+        /,
+    ) -> Pending[tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T]]: ...
 
     @overload
-    async def aggregate[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T](
-        self,
-        root: BoundVar[RootT],
+    async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T](
+        self: _Query[Literal[False], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -1837,11 +3307,24 @@ class Query[*Slots]:
         term9: Aggregate[Output9T],
         /,
     ) -> tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T]: ...
+    @overload
+    async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T](
+        self: _Query[Literal[True], RootT],
+        term1: Aggregate[Output1T],
+        term2: Aggregate[Output2T],
+        term3: Aggregate[Output3T],
+        term4: Aggregate[Output4T],
+        term5: Aggregate[Output5T],
+        term6: Aggregate[Output6T],
+        term7: Aggregate[Output7T],
+        term8: Aggregate[Output8T],
+        term9: Aggregate[Output9T],
+        /,
+    ) -> Pending[tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T]]: ...
 
     @overload
-    async def aggregate[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T](
-        self,
-        root: BoundVar[RootT],
+    async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T](
+        self: _Query[Literal[False], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -1854,11 +3337,25 @@ class Query[*Slots]:
         term10: Aggregate[Output10T],
         /,
     ) -> tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T]: ...
+    @overload
+    async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T](
+        self: _Query[Literal[True], RootT],
+        term1: Aggregate[Output1T],
+        term2: Aggregate[Output2T],
+        term3: Aggregate[Output3T],
+        term4: Aggregate[Output4T],
+        term5: Aggregate[Output5T],
+        term6: Aggregate[Output6T],
+        term7: Aggregate[Output7T],
+        term8: Aggregate[Output8T],
+        term9: Aggregate[Output9T],
+        term10: Aggregate[Output10T],
+        /,
+    ) -> Pending[tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T]]: ...
 
     @overload
-    async def aggregate[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T](
-        self,
-        root: BoundVar[RootT],
+    async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T](
+        self: _Query[Literal[False], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -1872,11 +3369,26 @@ class Query[*Slots]:
         term11: Aggregate[Output11T],
         /,
     ) -> tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T]: ...
+    @overload
+    async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T](
+        self: _Query[Literal[True], RootT],
+        term1: Aggregate[Output1T],
+        term2: Aggregate[Output2T],
+        term3: Aggregate[Output3T],
+        term4: Aggregate[Output4T],
+        term5: Aggregate[Output5T],
+        term6: Aggregate[Output6T],
+        term7: Aggregate[Output7T],
+        term8: Aggregate[Output8T],
+        term9: Aggregate[Output9T],
+        term10: Aggregate[Output10T],
+        term11: Aggregate[Output11T],
+        /,
+    ) -> Pending[tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T]]: ...
 
     @overload
-    async def aggregate[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T](
-        self,
-        root: BoundVar[RootT],
+    async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T](
+        self: _Query[Literal[False], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -1891,11 +3403,27 @@ class Query[*Slots]:
         term12: Aggregate[Output12T],
         /,
     ) -> tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T]: ...
+    @overload
+    async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T](
+        self: _Query[Literal[True], RootT],
+        term1: Aggregate[Output1T],
+        term2: Aggregate[Output2T],
+        term3: Aggregate[Output3T],
+        term4: Aggregate[Output4T],
+        term5: Aggregate[Output5T],
+        term6: Aggregate[Output6T],
+        term7: Aggregate[Output7T],
+        term8: Aggregate[Output8T],
+        term9: Aggregate[Output9T],
+        term10: Aggregate[Output10T],
+        term11: Aggregate[Output11T],
+        term12: Aggregate[Output12T],
+        /,
+    ) -> Pending[tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T]]: ...
 
     @overload
-    async def aggregate[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T](
-        self,
-        root: BoundVar[RootT],
+    async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T](
+        self: _Query[Literal[False], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -1911,11 +3439,28 @@ class Query[*Slots]:
         term13: Aggregate[Output13T],
         /,
     ) -> tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T]: ...
+    @overload
+    async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T](
+        self: _Query[Literal[True], RootT],
+        term1: Aggregate[Output1T],
+        term2: Aggregate[Output2T],
+        term3: Aggregate[Output3T],
+        term4: Aggregate[Output4T],
+        term5: Aggregate[Output5T],
+        term6: Aggregate[Output6T],
+        term7: Aggregate[Output7T],
+        term8: Aggregate[Output8T],
+        term9: Aggregate[Output9T],
+        term10: Aggregate[Output10T],
+        term11: Aggregate[Output11T],
+        term12: Aggregate[Output12T],
+        term13: Aggregate[Output13T],
+        /,
+    ) -> Pending[tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T]]: ...
 
     @overload
-    async def aggregate[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T, Output14T](
-        self,
-        root: BoundVar[RootT],
+    async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T, Output14T](
+        self: _Query[Literal[False], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -1932,11 +3477,29 @@ class Query[*Slots]:
         term14: Aggregate[Output14T],
         /,
     ) -> tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T, Output14T]: ...
+    @overload
+    async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T, Output14T](
+        self: _Query[Literal[True], RootT],
+        term1: Aggregate[Output1T],
+        term2: Aggregate[Output2T],
+        term3: Aggregate[Output3T],
+        term4: Aggregate[Output4T],
+        term5: Aggregate[Output5T],
+        term6: Aggregate[Output6T],
+        term7: Aggregate[Output7T],
+        term8: Aggregate[Output8T],
+        term9: Aggregate[Output9T],
+        term10: Aggregate[Output10T],
+        term11: Aggregate[Output11T],
+        term12: Aggregate[Output12T],
+        term13: Aggregate[Output13T],
+        term14: Aggregate[Output14T],
+        /,
+    ) -> Pending[tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T, Output14T]]: ...
 
     @overload
-    async def aggregate[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T, Output14T, Output15T](
-        self,
-        root: BoundVar[RootT],
+    async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T, Output14T, Output15T](
+        self: _Query[Literal[False], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -1954,11 +3517,30 @@ class Query[*Slots]:
         term15: Aggregate[Output15T],
         /,
     ) -> tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T, Output14T, Output15T]: ...
+    @overload
+    async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T, Output14T, Output15T](
+        self: _Query[Literal[True], RootT],
+        term1: Aggregate[Output1T],
+        term2: Aggregate[Output2T],
+        term3: Aggregate[Output3T],
+        term4: Aggregate[Output4T],
+        term5: Aggregate[Output5T],
+        term6: Aggregate[Output6T],
+        term7: Aggregate[Output7T],
+        term8: Aggregate[Output8T],
+        term9: Aggregate[Output9T],
+        term10: Aggregate[Output10T],
+        term11: Aggregate[Output11T],
+        term12: Aggregate[Output12T],
+        term13: Aggregate[Output13T],
+        term14: Aggregate[Output14T],
+        term15: Aggregate[Output15T],
+        /,
+    ) -> Pending[tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T, Output14T, Output15T]]: ...
 
     @overload
-    async def aggregate[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T, Output14T, Output15T, Output16T](
-        self,
-        root: BoundVar[RootT],
+    async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T, Output14T, Output15T, Output16T](
+        self: _Query[Literal[False], RootT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -1977,77 +3559,97 @@ class Query[*Slots]:
         term16: Aggregate[Output16T],
         /,
     ) -> tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T, Output14T, Output15T, Output16T]: ...
+    @overload
+    async def reduce[RootT: ModelBase, Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T, Output14T, Output15T, Output16T](
+        self: _Query[Literal[True], RootT],
+        term1: Aggregate[Output1T],
+        term2: Aggregate[Output2T],
+        term3: Aggregate[Output3T],
+        term4: Aggregate[Output4T],
+        term5: Aggregate[Output5T],
+        term6: Aggregate[Output6T],
+        term7: Aggregate[Output7T],
+        term8: Aggregate[Output8T],
+        term9: Aggregate[Output9T],
+        term10: Aggregate[Output10T],
+        term11: Aggregate[Output11T],
+        term12: Aggregate[Output12T],
+        term13: Aggregate[Output13T],
+        term14: Aggregate[Output14T],
+        term15: Aggregate[Output15T],
+        term16: Aggregate[Output16T],
+        /,
+    ) -> Pending[tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T, Output14T, Output15T, Output16T]]: ...
 
     # END GENERATED AGGREGATE OVERLOADS
     # BEGIN GENERATED GROUP BY OVERLOADS
     @overload
     def group_by[RootT: ModelBase, GroupT: ModelBase](
-        self,
-        root: BoundVar[RootT],
+        self: _Query[ModeT, RootT],
         group: BoundVar[GroupT],
-    ) -> GroupedQuery[GroupT]: ...
+        /,
+    ) -> _GroupedQuery[ModeT, GroupT]: ...
 
     @overload
     def group_by[RootT: ModelBase, GroupT: AttributeBase](
-        self,
-        root: BoundVar[RootT],
+        self: _Query[ModeT, RootT],
         group: BoundField[GroupT],
-    ) -> GroupedQuery[GroupT]: ...
+        /,
+    ) -> _GroupedQuery[ModeT, GroupT]: ...
 
     @overload
     def group_by[RootT: ModelBase, Group1T: AttributeBase, Group2T: AttributeBase](
-        self,
-        root: BoundVar[RootT],
+        self: _Query[ModeT, RootT],
         group1: BoundField[Group1T],
         group2: BoundField[Group2T],
-    ) -> GroupedQuery[tuple[Group1T, Group2T]]: ...
+        /,
+    ) -> _GroupedQuery[ModeT, tuple[Group1T, Group2T]]: ...
 
     @overload
     def group_by[RootT: ModelBase, Group1T: AttributeBase, Group2T: AttributeBase, Group3T: AttributeBase](
-        self,
-        root: BoundVar[RootT],
+        self: _Query[ModeT, RootT],
         group1: BoundField[Group1T],
         group2: BoundField[Group2T],
         group3: BoundField[Group3T],
-    ) -> GroupedQuery[tuple[Group1T, Group2T, Group3T]]: ...
+        /,
+    ) -> _GroupedQuery[ModeT, tuple[Group1T, Group2T, Group3T]]: ...
 
     @overload
     def group_by[RootT: ModelBase, Group1T: AttributeBase, Group2T: AttributeBase, Group3T: AttributeBase, Group4T: AttributeBase](
-        self,
-        root: BoundVar[RootT],
+        self: _Query[ModeT, RootT],
         group1: BoundField[Group1T],
         group2: BoundField[Group2T],
         group3: BoundField[Group3T],
         group4: BoundField[Group4T],
-    ) -> GroupedQuery[tuple[Group1T, Group2T, Group3T, Group4T]]: ...
+        /,
+    ) -> _GroupedQuery[ModeT, tuple[Group1T, Group2T, Group3T, Group4T]]: ...
 
     @overload
     def group_by[RootT: ModelBase, Group1T: AttributeBase, Group2T: AttributeBase, Group3T: AttributeBase, Group4T: AttributeBase, Group5T: AttributeBase](
-        self,
-        root: BoundVar[RootT],
+        self: _Query[ModeT, RootT],
         group1: BoundField[Group1T],
         group2: BoundField[Group2T],
         group3: BoundField[Group3T],
         group4: BoundField[Group4T],
         group5: BoundField[Group5T],
-    ) -> GroupedQuery[tuple[Group1T, Group2T, Group3T, Group4T, Group5T]]: ...
+        /,
+    ) -> _GroupedQuery[ModeT, tuple[Group1T, Group2T, Group3T, Group4T, Group5T]]: ...
 
     @overload
     def group_by[RootT: ModelBase, Group1T: AttributeBase, Group2T: AttributeBase, Group3T: AttributeBase, Group4T: AttributeBase, Group5T: AttributeBase, Group6T: AttributeBase](
-        self,
-        root: BoundVar[RootT],
+        self: _Query[ModeT, RootT],
         group1: BoundField[Group1T],
         group2: BoundField[Group2T],
         group3: BoundField[Group3T],
         group4: BoundField[Group4T],
         group5: BoundField[Group5T],
         group6: BoundField[Group6T],
-    ) -> GroupedQuery[tuple[Group1T, Group2T, Group3T, Group4T, Group5T, Group6T]]: ...
+        /,
+    ) -> _GroupedQuery[ModeT, tuple[Group1T, Group2T, Group3T, Group4T, Group5T, Group6T]]: ...
 
     @overload
     def group_by[RootT: ModelBase, Group1T: AttributeBase, Group2T: AttributeBase, Group3T: AttributeBase, Group4T: AttributeBase, Group5T: AttributeBase, Group6T: AttributeBase, Group7T: AttributeBase](
-        self,
-        root: BoundVar[RootT],
+        self: _Query[ModeT, RootT],
         group1: BoundField[Group1T],
         group2: BoundField[Group2T],
         group3: BoundField[Group3T],
@@ -2055,12 +3657,12 @@ class Query[*Slots]:
         group5: BoundField[Group5T],
         group6: BoundField[Group6T],
         group7: BoundField[Group7T],
-    ) -> GroupedQuery[tuple[Group1T, Group2T, Group3T, Group4T, Group5T, Group6T, Group7T]]: ...
+        /,
+    ) -> _GroupedQuery[ModeT, tuple[Group1T, Group2T, Group3T, Group4T, Group5T, Group6T, Group7T]]: ...
 
     @overload
     def group_by[RootT: ModelBase, Group1T: AttributeBase, Group2T: AttributeBase, Group3T: AttributeBase, Group4T: AttributeBase, Group5T: AttributeBase, Group6T: AttributeBase, Group7T: AttributeBase, Group8T: AttributeBase](
-        self,
-        root: BoundVar[RootT],
+        self: _Query[ModeT, RootT],
         group1: BoundField[Group1T],
         group2: BoundField[Group2T],
         group3: BoundField[Group3T],
@@ -2069,12 +3671,12 @@ class Query[*Slots]:
         group6: BoundField[Group6T],
         group7: BoundField[Group7T],
         group8: BoundField[Group8T],
-    ) -> GroupedQuery[tuple[Group1T, Group2T, Group3T, Group4T, Group5T, Group6T, Group7T, Group8T]]: ...
+        /,
+    ) -> _GroupedQuery[ModeT, tuple[Group1T, Group2T, Group3T, Group4T, Group5T, Group6T, Group7T, Group8T]]: ...
 
     @overload
     def group_by[RootT: ModelBase, Group1T: AttributeBase, Group2T: AttributeBase, Group3T: AttributeBase, Group4T: AttributeBase, Group5T: AttributeBase, Group6T: AttributeBase, Group7T: AttributeBase, Group8T: AttributeBase, Group9T: AttributeBase](
-        self,
-        root: BoundVar[RootT],
+        self: _Query[ModeT, RootT],
         group1: BoundField[Group1T],
         group2: BoundField[Group2T],
         group3: BoundField[Group3T],
@@ -2084,12 +3686,12 @@ class Query[*Slots]:
         group7: BoundField[Group7T],
         group8: BoundField[Group8T],
         group9: BoundField[Group9T],
-    ) -> GroupedQuery[tuple[Group1T, Group2T, Group3T, Group4T, Group5T, Group6T, Group7T, Group8T, Group9T]]: ...
+        /,
+    ) -> _GroupedQuery[ModeT, tuple[Group1T, Group2T, Group3T, Group4T, Group5T, Group6T, Group7T, Group8T, Group9T]]: ...
 
     @overload
     def group_by[RootT: ModelBase, Group1T: AttributeBase, Group2T: AttributeBase, Group3T: AttributeBase, Group4T: AttributeBase, Group5T: AttributeBase, Group6T: AttributeBase, Group7T: AttributeBase, Group8T: AttributeBase, Group9T: AttributeBase, Group10T: AttributeBase](
-        self,
-        root: BoundVar[RootT],
+        self: _Query[ModeT, RootT],
         group1: BoundField[Group1T],
         group2: BoundField[Group2T],
         group3: BoundField[Group3T],
@@ -2100,12 +3702,12 @@ class Query[*Slots]:
         group8: BoundField[Group8T],
         group9: BoundField[Group9T],
         group10: BoundField[Group10T],
-    ) -> GroupedQuery[tuple[Group1T, Group2T, Group3T, Group4T, Group5T, Group6T, Group7T, Group8T, Group9T, Group10T]]: ...
+        /,
+    ) -> _GroupedQuery[ModeT, tuple[Group1T, Group2T, Group3T, Group4T, Group5T, Group6T, Group7T, Group8T, Group9T, Group10T]]: ...
 
     @overload
     def group_by[RootT: ModelBase, Group1T: AttributeBase, Group2T: AttributeBase, Group3T: AttributeBase, Group4T: AttributeBase, Group5T: AttributeBase, Group6T: AttributeBase, Group7T: AttributeBase, Group8T: AttributeBase, Group9T: AttributeBase, Group10T: AttributeBase, Group11T: AttributeBase](
-        self,
-        root: BoundVar[RootT],
+        self: _Query[ModeT, RootT],
         group1: BoundField[Group1T],
         group2: BoundField[Group2T],
         group3: BoundField[Group3T],
@@ -2117,12 +3719,12 @@ class Query[*Slots]:
         group9: BoundField[Group9T],
         group10: BoundField[Group10T],
         group11: BoundField[Group11T],
-    ) -> GroupedQuery[tuple[Group1T, Group2T, Group3T, Group4T, Group5T, Group6T, Group7T, Group8T, Group9T, Group10T, Group11T]]: ...
+        /,
+    ) -> _GroupedQuery[ModeT, tuple[Group1T, Group2T, Group3T, Group4T, Group5T, Group6T, Group7T, Group8T, Group9T, Group10T, Group11T]]: ...
 
     @overload
     def group_by[RootT: ModelBase, Group1T: AttributeBase, Group2T: AttributeBase, Group3T: AttributeBase, Group4T: AttributeBase, Group5T: AttributeBase, Group6T: AttributeBase, Group7T: AttributeBase, Group8T: AttributeBase, Group9T: AttributeBase, Group10T: AttributeBase, Group11T: AttributeBase, Group12T: AttributeBase](
-        self,
-        root: BoundVar[RootT],
+        self: _Query[ModeT, RootT],
         group1: BoundField[Group1T],
         group2: BoundField[Group2T],
         group3: BoundField[Group3T],
@@ -2135,12 +3737,12 @@ class Query[*Slots]:
         group10: BoundField[Group10T],
         group11: BoundField[Group11T],
         group12: BoundField[Group12T],
-    ) -> GroupedQuery[tuple[Group1T, Group2T, Group3T, Group4T, Group5T, Group6T, Group7T, Group8T, Group9T, Group10T, Group11T, Group12T]]: ...
+        /,
+    ) -> _GroupedQuery[ModeT, tuple[Group1T, Group2T, Group3T, Group4T, Group5T, Group6T, Group7T, Group8T, Group9T, Group10T, Group11T, Group12T]]: ...
 
     @overload
     def group_by[RootT: ModelBase, Group1T: AttributeBase, Group2T: AttributeBase, Group3T: AttributeBase, Group4T: AttributeBase, Group5T: AttributeBase, Group6T: AttributeBase, Group7T: AttributeBase, Group8T: AttributeBase, Group9T: AttributeBase, Group10T: AttributeBase, Group11T: AttributeBase, Group12T: AttributeBase, Group13T: AttributeBase](
-        self,
-        root: BoundVar[RootT],
+        self: _Query[ModeT, RootT],
         group1: BoundField[Group1T],
         group2: BoundField[Group2T],
         group3: BoundField[Group3T],
@@ -2154,12 +3756,12 @@ class Query[*Slots]:
         group11: BoundField[Group11T],
         group12: BoundField[Group12T],
         group13: BoundField[Group13T],
-    ) -> GroupedQuery[tuple[Group1T, Group2T, Group3T, Group4T, Group5T, Group6T, Group7T, Group8T, Group9T, Group10T, Group11T, Group12T, Group13T]]: ...
+        /,
+    ) -> _GroupedQuery[ModeT, tuple[Group1T, Group2T, Group3T, Group4T, Group5T, Group6T, Group7T, Group8T, Group9T, Group10T, Group11T, Group12T, Group13T]]: ...
 
     @overload
     def group_by[RootT: ModelBase, Group1T: AttributeBase, Group2T: AttributeBase, Group3T: AttributeBase, Group4T: AttributeBase, Group5T: AttributeBase, Group6T: AttributeBase, Group7T: AttributeBase, Group8T: AttributeBase, Group9T: AttributeBase, Group10T: AttributeBase, Group11T: AttributeBase, Group12T: AttributeBase, Group13T: AttributeBase, Group14T: AttributeBase](
-        self,
-        root: BoundVar[RootT],
+        self: _Query[ModeT, RootT],
         group1: BoundField[Group1T],
         group2: BoundField[Group2T],
         group3: BoundField[Group3T],
@@ -2174,12 +3776,12 @@ class Query[*Slots]:
         group12: BoundField[Group12T],
         group13: BoundField[Group13T],
         group14: BoundField[Group14T],
-    ) -> GroupedQuery[tuple[Group1T, Group2T, Group3T, Group4T, Group5T, Group6T, Group7T, Group8T, Group9T, Group10T, Group11T, Group12T, Group13T, Group14T]]: ...
+        /,
+    ) -> _GroupedQuery[ModeT, tuple[Group1T, Group2T, Group3T, Group4T, Group5T, Group6T, Group7T, Group8T, Group9T, Group10T, Group11T, Group12T, Group13T, Group14T]]: ...
 
     @overload
     def group_by[RootT: ModelBase, Group1T: AttributeBase, Group2T: AttributeBase, Group3T: AttributeBase, Group4T: AttributeBase, Group5T: AttributeBase, Group6T: AttributeBase, Group7T: AttributeBase, Group8T: AttributeBase, Group9T: AttributeBase, Group10T: AttributeBase, Group11T: AttributeBase, Group12T: AttributeBase, Group13T: AttributeBase, Group14T: AttributeBase, Group15T: AttributeBase](
-        self,
-        root: BoundVar[RootT],
+        self: _Query[ModeT, RootT],
         group1: BoundField[Group1T],
         group2: BoundField[Group2T],
         group3: BoundField[Group3T],
@@ -2195,12 +3797,12 @@ class Query[*Slots]:
         group13: BoundField[Group13T],
         group14: BoundField[Group14T],
         group15: BoundField[Group15T],
-    ) -> GroupedQuery[tuple[Group1T, Group2T, Group3T, Group4T, Group5T, Group6T, Group7T, Group8T, Group9T, Group10T, Group11T, Group12T, Group13T, Group14T, Group15T]]: ...
+        /,
+    ) -> _GroupedQuery[ModeT, tuple[Group1T, Group2T, Group3T, Group4T, Group5T, Group6T, Group7T, Group8T, Group9T, Group10T, Group11T, Group12T, Group13T, Group14T, Group15T]]: ...
 
     @overload
     def group_by[RootT: ModelBase, Group1T: AttributeBase, Group2T: AttributeBase, Group3T: AttributeBase, Group4T: AttributeBase, Group5T: AttributeBase, Group6T: AttributeBase, Group7T: AttributeBase, Group8T: AttributeBase, Group9T: AttributeBase, Group10T: AttributeBase, Group11T: AttributeBase, Group12T: AttributeBase, Group13T: AttributeBase, Group14T: AttributeBase, Group15T: AttributeBase, Group16T: AttributeBase](
-        self,
-        root: BoundVar[RootT],
+        self: _Query[ModeT, RootT],
         group1: BoundField[Group1T],
         group2: BoundField[Group2T],
         group3: BoundField[Group3T],
@@ -2217,62 +3819,156 @@ class Query[*Slots]:
         group14: BoundField[Group14T],
         group15: BoundField[Group15T],
         group16: BoundField[Group16T],
-    ) -> GroupedQuery[tuple[Group1T, Group2T, Group3T, Group4T, Group5T, Group6T, Group7T, Group8T, Group9T, Group10T, Group11T, Group12T, Group13T, Group14T, Group15T, Group16T]]: ...
+        /,
+    ) -> _GroupedQuery[ModeT, tuple[Group1T, Group2T, Group3T, Group4T, Group5T, Group6T, Group7T, Group8T, Group9T, Group10T, Group11T, Group12T, Group13T, Group14T, Group15T, Group16T]]: ...
 
     # END GENERATED GROUP BY OVERLOADS
 
-class GroupedQuery[GroupT]:
-    @property
-    def is_closed(self) -> bool: ...
-    def close(self) -> None: ...
-    def match(
-        self,
-        *bindings: _MatchBinding,
-    ) -> GroupedQuery[GroupT]: ...
-    def where(self, *predicates: Predicate) -> GroupedQuery[GroupT]: ...
+class _NamedQuery[ModeT: bool, RowT](_Query[ModeT, RowT]):
+    """A `query_as` query. Its slot models are not part of its type, so
+    `sort` checks each order's binding at run time only."""
+    def clone(self) -> _NamedQuery[ModeT, RowT]: ...
+    def match(self, *bindings: _MatchBinding) -> _NamedQuery[ModeT, RowT]: ...
+    def where(self, *predicates: Predicate) -> _NamedQuery[ModeT, RowT]: ...
     def allow_cross_join[LeftT: ModelBase, RightT: ModelBase](
         self,
         left: BoundVar[LeftT],
         right: BoundVar[RightT],
-    ) -> GroupedQuery[GroupT]: ...
+    ) -> _NamedQuery[ModeT, RowT]: ...
+    def sort(  # pyright: ignore[reportIncompatibleMethodOverride]
+        self,
+        order: QueryOrder[object],
+        /,
+        *orders: QueryOrder[object],
+    ) -> _NamedQuery[ModeT, RowT]: ...
+
+type NamedQuery[RowT] = _NamedQuery[Literal[False], RowT]
+
+class QueryExplain[*Slots]:
+    """The terminals of one query, explained instead of executed.
+
+    Each method takes its terminal's arguments and returns the ordered
+    program that terminal would send on the query's connection, without
+    provider I/O. Sort comes from the query, as for the terminals.
+    """
+    def one(self) -> ExecutionProgramExplanation: ...
+    def first(self) -> ExecutionProgramExplanation: ...
+    def rows(self, *, limit: int, offset: int = ...) -> ExecutionProgramExplanation: ...
+    def page_by[RootT: ModelBase](
+        self,
+        root: BoundVar[RootT],
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> ExecutionProgramExplanation: ...
+    def count_by[RootT: ModelBase](self, root: BoundVar[RootT]) -> ExecutionProgramExplanation: ...
+    def exists_by[RootT: ModelBase](self, root: BoundVar[RootT]) -> ExecutionProgramExplanation: ...
+    def count[RootT: ModelBase](self: QueryExplain[RootT]) -> ExecutionProgramExplanation: ...
+    def exists[RootT: ModelBase](self: QueryExplain[RootT]) -> ExecutionProgramExplanation: ...
+    def reduce[RootT: ModelBase](
+        self: QueryExplain[RootT],
+        term: Aggregate[object],
+        /,
+        *terms: Aggregate[object],
+    ) -> ExecutionProgramExplanation: ...
+
+class GroupedQueryExplain:
+    """The `reduce` terminal of one grouped query, explained instead of executed."""
+    def reduce(
+        self,
+        term: Aggregate[object],
+        /,
+        *terms: Aggregate[object],
+    ) -> ExecutionProgramExplanation: ...
+type GroupedQuery[GroupT] = _GroupedQuery[Literal[False], GroupT]
+
+class _GroupedQuery[ModeT: bool, GroupT]:
+    @property
+    def is_closed(self) -> bool: ...
+    def close(self) -> None: ...
+    @property
+    def explain(self) -> GroupedQueryExplain:
+        """This grouped query's `reduce`, returning the program it would send."""
+        ...
+    def match(
+        self,
+        *bindings: _MatchBinding,
+    ) -> _GroupedQuery[ModeT, GroupT]: ...
+    def where(self, *predicates: Predicate) -> _GroupedQuery[ModeT, GroupT]: ...
+    def allow_cross_join[LeftT: ModelBase, RightT: ModelBase](
+        self,
+        left: BoundVar[LeftT],
+        right: BoundVar[RightT],
+    ) -> _GroupedQuery[ModeT, GroupT]: ...
     # BEGIN GENERATED GROUPED AGGREGATE OVERLOADS
     @overload
-    async def aggregate[Output1T](
-        self,
+    async def reduce[Output1T](
+        self: _GroupedQuery[Literal[False], GroupT],
         term1: Aggregate[Output1T],
         /,
     ) -> tuple[tuple[GroupT, tuple[Output1T]], ...]: ...
+    @overload
+    async def reduce[Output1T](
+        self: _GroupedQuery[Literal[True], GroupT],
+        term1: Aggregate[Output1T],
+        /,
+    ) -> Pending[tuple[tuple[GroupT, tuple[Output1T]], ...]]: ...
 
     @overload
-    async def aggregate[Output1T, Output2T](
-        self,
+    async def reduce[Output1T, Output2T](
+        self: _GroupedQuery[Literal[False], GroupT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         /,
     ) -> tuple[tuple[GroupT, tuple[Output1T, Output2T]], ...]: ...
+    @overload
+    async def reduce[Output1T, Output2T](
+        self: _GroupedQuery[Literal[True], GroupT],
+        term1: Aggregate[Output1T],
+        term2: Aggregate[Output2T],
+        /,
+    ) -> Pending[tuple[tuple[GroupT, tuple[Output1T, Output2T]], ...]]: ...
 
     @overload
-    async def aggregate[Output1T, Output2T, Output3T](
-        self,
+    async def reduce[Output1T, Output2T, Output3T](
+        self: _GroupedQuery[Literal[False], GroupT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
         /,
     ) -> tuple[tuple[GroupT, tuple[Output1T, Output2T, Output3T]], ...]: ...
+    @overload
+    async def reduce[Output1T, Output2T, Output3T](
+        self: _GroupedQuery[Literal[True], GroupT],
+        term1: Aggregate[Output1T],
+        term2: Aggregate[Output2T],
+        term3: Aggregate[Output3T],
+        /,
+    ) -> Pending[tuple[tuple[GroupT, tuple[Output1T, Output2T, Output3T]], ...]]: ...
 
     @overload
-    async def aggregate[Output1T, Output2T, Output3T, Output4T](
-        self,
+    async def reduce[Output1T, Output2T, Output3T, Output4T](
+        self: _GroupedQuery[Literal[False], GroupT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
         term4: Aggregate[Output4T],
         /,
     ) -> tuple[tuple[GroupT, tuple[Output1T, Output2T, Output3T, Output4T]], ...]: ...
+    @overload
+    async def reduce[Output1T, Output2T, Output3T, Output4T](
+        self: _GroupedQuery[Literal[True], GroupT],
+        term1: Aggregate[Output1T],
+        term2: Aggregate[Output2T],
+        term3: Aggregate[Output3T],
+        term4: Aggregate[Output4T],
+        /,
+    ) -> Pending[tuple[tuple[GroupT, tuple[Output1T, Output2T, Output3T, Output4T]], ...]]: ...
 
     @overload
-    async def aggregate[Output1T, Output2T, Output3T, Output4T, Output5T](
-        self,
+    async def reduce[Output1T, Output2T, Output3T, Output4T, Output5T](
+        self: _GroupedQuery[Literal[False], GroupT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -2280,10 +3976,20 @@ class GroupedQuery[GroupT]:
         term5: Aggregate[Output5T],
         /,
     ) -> tuple[tuple[GroupT, tuple[Output1T, Output2T, Output3T, Output4T, Output5T]], ...]: ...
+    @overload
+    async def reduce[Output1T, Output2T, Output3T, Output4T, Output5T](
+        self: _GroupedQuery[Literal[True], GroupT],
+        term1: Aggregate[Output1T],
+        term2: Aggregate[Output2T],
+        term3: Aggregate[Output3T],
+        term4: Aggregate[Output4T],
+        term5: Aggregate[Output5T],
+        /,
+    ) -> Pending[tuple[tuple[GroupT, tuple[Output1T, Output2T, Output3T, Output4T, Output5T]], ...]]: ...
 
     @overload
-    async def aggregate[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T](
-        self,
+    async def reduce[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T](
+        self: _GroupedQuery[Literal[False], GroupT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -2292,10 +3998,21 @@ class GroupedQuery[GroupT]:
         term6: Aggregate[Output6T],
         /,
     ) -> tuple[tuple[GroupT, tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T]], ...]: ...
+    @overload
+    async def reduce[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T](
+        self: _GroupedQuery[Literal[True], GroupT],
+        term1: Aggregate[Output1T],
+        term2: Aggregate[Output2T],
+        term3: Aggregate[Output3T],
+        term4: Aggregate[Output4T],
+        term5: Aggregate[Output5T],
+        term6: Aggregate[Output6T],
+        /,
+    ) -> Pending[tuple[tuple[GroupT, tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T]], ...]]: ...
 
     @overload
-    async def aggregate[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T](
-        self,
+    async def reduce[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T](
+        self: _GroupedQuery[Literal[False], GroupT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -2305,10 +4022,22 @@ class GroupedQuery[GroupT]:
         term7: Aggregate[Output7T],
         /,
     ) -> tuple[tuple[GroupT, tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T]], ...]: ...
+    @overload
+    async def reduce[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T](
+        self: _GroupedQuery[Literal[True], GroupT],
+        term1: Aggregate[Output1T],
+        term2: Aggregate[Output2T],
+        term3: Aggregate[Output3T],
+        term4: Aggregate[Output4T],
+        term5: Aggregate[Output5T],
+        term6: Aggregate[Output6T],
+        term7: Aggregate[Output7T],
+        /,
+    ) -> Pending[tuple[tuple[GroupT, tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T]], ...]]: ...
 
     @overload
-    async def aggregate[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T](
-        self,
+    async def reduce[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T](
+        self: _GroupedQuery[Literal[False], GroupT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -2319,10 +4048,23 @@ class GroupedQuery[GroupT]:
         term8: Aggregate[Output8T],
         /,
     ) -> tuple[tuple[GroupT, tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T]], ...]: ...
+    @overload
+    async def reduce[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T](
+        self: _GroupedQuery[Literal[True], GroupT],
+        term1: Aggregate[Output1T],
+        term2: Aggregate[Output2T],
+        term3: Aggregate[Output3T],
+        term4: Aggregate[Output4T],
+        term5: Aggregate[Output5T],
+        term6: Aggregate[Output6T],
+        term7: Aggregate[Output7T],
+        term8: Aggregate[Output8T],
+        /,
+    ) -> Pending[tuple[tuple[GroupT, tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T]], ...]]: ...
 
     @overload
-    async def aggregate[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T](
-        self,
+    async def reduce[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T](
+        self: _GroupedQuery[Literal[False], GroupT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -2334,10 +4076,24 @@ class GroupedQuery[GroupT]:
         term9: Aggregate[Output9T],
         /,
     ) -> tuple[tuple[GroupT, tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T]], ...]: ...
+    @overload
+    async def reduce[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T](
+        self: _GroupedQuery[Literal[True], GroupT],
+        term1: Aggregate[Output1T],
+        term2: Aggregate[Output2T],
+        term3: Aggregate[Output3T],
+        term4: Aggregate[Output4T],
+        term5: Aggregate[Output5T],
+        term6: Aggregate[Output6T],
+        term7: Aggregate[Output7T],
+        term8: Aggregate[Output8T],
+        term9: Aggregate[Output9T],
+        /,
+    ) -> Pending[tuple[tuple[GroupT, tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T]], ...]]: ...
 
     @overload
-    async def aggregate[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T](
-        self,
+    async def reduce[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T](
+        self: _GroupedQuery[Literal[False], GroupT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -2350,10 +4106,25 @@ class GroupedQuery[GroupT]:
         term10: Aggregate[Output10T],
         /,
     ) -> tuple[tuple[GroupT, tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T]], ...]: ...
+    @overload
+    async def reduce[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T](
+        self: _GroupedQuery[Literal[True], GroupT],
+        term1: Aggregate[Output1T],
+        term2: Aggregate[Output2T],
+        term3: Aggregate[Output3T],
+        term4: Aggregate[Output4T],
+        term5: Aggregate[Output5T],
+        term6: Aggregate[Output6T],
+        term7: Aggregate[Output7T],
+        term8: Aggregate[Output8T],
+        term9: Aggregate[Output9T],
+        term10: Aggregate[Output10T],
+        /,
+    ) -> Pending[tuple[tuple[GroupT, tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T]], ...]]: ...
 
     @overload
-    async def aggregate[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T](
-        self,
+    async def reduce[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T](
+        self: _GroupedQuery[Literal[False], GroupT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -2367,10 +4138,26 @@ class GroupedQuery[GroupT]:
         term11: Aggregate[Output11T],
         /,
     ) -> tuple[tuple[GroupT, tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T]], ...]: ...
+    @overload
+    async def reduce[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T](
+        self: _GroupedQuery[Literal[True], GroupT],
+        term1: Aggregate[Output1T],
+        term2: Aggregate[Output2T],
+        term3: Aggregate[Output3T],
+        term4: Aggregate[Output4T],
+        term5: Aggregate[Output5T],
+        term6: Aggregate[Output6T],
+        term7: Aggregate[Output7T],
+        term8: Aggregate[Output8T],
+        term9: Aggregate[Output9T],
+        term10: Aggregate[Output10T],
+        term11: Aggregate[Output11T],
+        /,
+    ) -> Pending[tuple[tuple[GroupT, tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T]], ...]]: ...
 
     @overload
-    async def aggregate[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T](
-        self,
+    async def reduce[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T](
+        self: _GroupedQuery[Literal[False], GroupT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -2385,10 +4172,27 @@ class GroupedQuery[GroupT]:
         term12: Aggregate[Output12T],
         /,
     ) -> tuple[tuple[GroupT, tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T]], ...]: ...
+    @overload
+    async def reduce[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T](
+        self: _GroupedQuery[Literal[True], GroupT],
+        term1: Aggregate[Output1T],
+        term2: Aggregate[Output2T],
+        term3: Aggregate[Output3T],
+        term4: Aggregate[Output4T],
+        term5: Aggregate[Output5T],
+        term6: Aggregate[Output6T],
+        term7: Aggregate[Output7T],
+        term8: Aggregate[Output8T],
+        term9: Aggregate[Output9T],
+        term10: Aggregate[Output10T],
+        term11: Aggregate[Output11T],
+        term12: Aggregate[Output12T],
+        /,
+    ) -> Pending[tuple[tuple[GroupT, tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T]], ...]]: ...
 
     @overload
-    async def aggregate[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T](
-        self,
+    async def reduce[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T](
+        self: _GroupedQuery[Literal[False], GroupT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -2404,10 +4208,28 @@ class GroupedQuery[GroupT]:
         term13: Aggregate[Output13T],
         /,
     ) -> tuple[tuple[GroupT, tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T]], ...]: ...
+    @overload
+    async def reduce[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T](
+        self: _GroupedQuery[Literal[True], GroupT],
+        term1: Aggregate[Output1T],
+        term2: Aggregate[Output2T],
+        term3: Aggregate[Output3T],
+        term4: Aggregate[Output4T],
+        term5: Aggregate[Output5T],
+        term6: Aggregate[Output6T],
+        term7: Aggregate[Output7T],
+        term8: Aggregate[Output8T],
+        term9: Aggregate[Output9T],
+        term10: Aggregate[Output10T],
+        term11: Aggregate[Output11T],
+        term12: Aggregate[Output12T],
+        term13: Aggregate[Output13T],
+        /,
+    ) -> Pending[tuple[tuple[GroupT, tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T]], ...]]: ...
 
     @overload
-    async def aggregate[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T, Output14T](
-        self,
+    async def reduce[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T, Output14T](
+        self: _GroupedQuery[Literal[False], GroupT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -2424,10 +4246,29 @@ class GroupedQuery[GroupT]:
         term14: Aggregate[Output14T],
         /,
     ) -> tuple[tuple[GroupT, tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T, Output14T]], ...]: ...
+    @overload
+    async def reduce[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T, Output14T](
+        self: _GroupedQuery[Literal[True], GroupT],
+        term1: Aggregate[Output1T],
+        term2: Aggregate[Output2T],
+        term3: Aggregate[Output3T],
+        term4: Aggregate[Output4T],
+        term5: Aggregate[Output5T],
+        term6: Aggregate[Output6T],
+        term7: Aggregate[Output7T],
+        term8: Aggregate[Output8T],
+        term9: Aggregate[Output9T],
+        term10: Aggregate[Output10T],
+        term11: Aggregate[Output11T],
+        term12: Aggregate[Output12T],
+        term13: Aggregate[Output13T],
+        term14: Aggregate[Output14T],
+        /,
+    ) -> Pending[tuple[tuple[GroupT, tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T, Output14T]], ...]]: ...
 
     @overload
-    async def aggregate[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T, Output14T, Output15T](
-        self,
+    async def reduce[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T, Output14T, Output15T](
+        self: _GroupedQuery[Literal[False], GroupT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -2445,10 +4286,30 @@ class GroupedQuery[GroupT]:
         term15: Aggregate[Output15T],
         /,
     ) -> tuple[tuple[GroupT, tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T, Output14T, Output15T]], ...]: ...
+    @overload
+    async def reduce[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T, Output14T, Output15T](
+        self: _GroupedQuery[Literal[True], GroupT],
+        term1: Aggregate[Output1T],
+        term2: Aggregate[Output2T],
+        term3: Aggregate[Output3T],
+        term4: Aggregate[Output4T],
+        term5: Aggregate[Output5T],
+        term6: Aggregate[Output6T],
+        term7: Aggregate[Output7T],
+        term8: Aggregate[Output8T],
+        term9: Aggregate[Output9T],
+        term10: Aggregate[Output10T],
+        term11: Aggregate[Output11T],
+        term12: Aggregate[Output12T],
+        term13: Aggregate[Output13T],
+        term14: Aggregate[Output14T],
+        term15: Aggregate[Output15T],
+        /,
+    ) -> Pending[tuple[tuple[GroupT, tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T, Output14T, Output15T]], ...]]: ...
 
     @overload
-    async def aggregate[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T, Output14T, Output15T, Output16T](
-        self,
+    async def reduce[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T, Output14T, Output15T, Output16T](
+        self: _GroupedQuery[Literal[False], GroupT],
         term1: Aggregate[Output1T],
         term2: Aggregate[Output2T],
         term3: Aggregate[Output3T],
@@ -2467,13 +4328,54 @@ class GroupedQuery[GroupT]:
         term16: Aggregate[Output16T],
         /,
     ) -> tuple[tuple[GroupT, tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T, Output14T, Output15T, Output16T]], ...]: ...
+    @overload
+    async def reduce[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T, Output14T, Output15T, Output16T](
+        self: _GroupedQuery[Literal[True], GroupT],
+        term1: Aggregate[Output1T],
+        term2: Aggregate[Output2T],
+        term3: Aggregate[Output3T],
+        term4: Aggregate[Output4T],
+        term5: Aggregate[Output5T],
+        term6: Aggregate[Output6T],
+        term7: Aggregate[Output7T],
+        term8: Aggregate[Output8T],
+        term9: Aggregate[Output9T],
+        term10: Aggregate[Output10T],
+        term11: Aggregate[Output11T],
+        term12: Aggregate[Output12T],
+        term13: Aggregate[Output13T],
+        term14: Aggregate[Output14T],
+        term15: Aggregate[Output15T],
+        term16: Aggregate[Output16T],
+        /,
+    ) -> Pending[tuple[tuple[GroupT, tuple[Output1T, Output2T, Output3T, Output4T, Output5T, Output6T, Output7T, Output8T, Output9T, Output10T, Output11T, Output12T, Output13T, Output14T, Output15T, Output16T]], ...]]: ...
 
     # END GENERATED GROUPED AGGREGATE OVERLOADS
 
-class QuerySession:
+def install_binding_members(model: type[ModelBase], fields: list[str], roles: list[str]) -> None: ...
+
+class _ExactModel[B: _MatchBinding](Protocol):
+    @property
+    def __query_exact_binding__(self) -> type[B]: ...
+
+class _SubtypeModel[B: _MatchBinding](Protocol):
+    @property
+    def __query_subtypes_binding__(self) -> type[B]: ...
+
+class QuerySession(Generic[_Mode]):
+    @overload
     def __init__(
-        self,
-        connection: QueryConnection,
+        self: QuerySession[Literal[True]],
+        connection: StagedTransaction,
+        *,
+        resources: QueryExecutionResourceLimits | None = ...,
+        cancellation: QueryCancellation | None = ...,
+        query_limits: QueryLimits | None = ...,
+    ) -> None: ...
+    @overload
+    def __init__(
+        self: QuerySession[Literal[False]],
+        connection: DirectQueryConnection,
         *,
         resources: QueryExecutionResourceLimits | None = ...,
         cancellation: QueryCancellation | None = ...,
@@ -2496,8 +4398,8 @@ class QuerySession:
         *,
         subtypes: Literal[True],
     ) -> SubtypeBoundVar[ModelT]: ...
-    def exact[ModelT: ModelBase](self, model: type[ModelT]) -> BoundVar[ModelT]: ...
-    def subtypes[ModelT: ModelBase](self, model: type[ModelT]) -> SubtypeBoundVar[ModelT]: ...
+    def exact[B: _MatchBinding](self, model: _ExactModel[B]) -> B: ...
+    def subtypes[B: _MatchBinding](self, model: _SubtypeModel[B]) -> B: ...
     def _function_input[DomainT](
         self, value: AttributeBase, domain: type[DomainT]
     ) -> FunctionInput[DomainT]: ...
@@ -2508,16 +4410,16 @@ class QuerySession:
         domain: type[DomainT],
     ) -> FunctionCall[DomainT]: ...
     def reachable[
-        SourceT: ModelBase,
-        TargetT: ModelBase,
+        SourceBindingT: _MatchBinding,
+        TargetBindingT: _MatchBinding,
         RelationT: RelationBase,
     ](
         self,
-        source: BoundVar[SourceT],
-        target: BoundVar[TargetT],
+        source: SourceBindingT,
+        target: TargetBindingT,
         relation: type[RelationT],
-        role_from: RoleToken[RelationT, SourceT, BoundVar[SourceT]],
-        role_to: RoleToken[RelationT, TargetT, BoundVar[TargetT]],
+        role_from: RoleToken[RelationT, ModelBase, SourceBindingT],
+        role_to: RoleToken[RelationT, ModelBase, TargetBindingT],
         *,
         min_depth: int,
         max_depth: int,
@@ -2527,44 +4429,44 @@ class QuerySession:
         declaration: type[DeclaredRowT],
         /,
         **selections: Selection[ModelBase | tuple[ModelBase, ...]],
-    ) -> Query[DeclaredRowT]: ...
+    ) -> _NamedQuery[_Mode, DeclaredRowT]: ...
     # BEGIN GENERATED QUERY OVERLOADS
     @overload
-    def query[T1](
+    def select[T1](
         self,
         selection1: Selection[T1],
         /,
-    ) -> Query[T1]: ...
+    ) -> _Query[_Mode, T1]: ...
 
     @overload
-    def query[T1, T2](
+    def select[T1, T2](
         self,
         selection1: Selection[T1],
         selection2: Selection[T2],
         /,
-    ) -> Query[T1, T2]: ...
+    ) -> _Query[_Mode, T1, T2]: ...
 
     @overload
-    def query[T1, T2, T3](
+    def select[T1, T2, T3](
         self,
         selection1: Selection[T1],
         selection2: Selection[T2],
         selection3: Selection[T3],
         /,
-    ) -> Query[T1, T2, T3]: ...
+    ) -> _Query[_Mode, T1, T2, T3]: ...
 
     @overload
-    def query[T1, T2, T3, T4](
+    def select[T1, T2, T3, T4](
         self,
         selection1: Selection[T1],
         selection2: Selection[T2],
         selection3: Selection[T3],
         selection4: Selection[T4],
         /,
-    ) -> Query[T1, T2, T3, T4]: ...
+    ) -> _Query[_Mode, T1, T2, T3, T4]: ...
 
     @overload
-    def query[T1, T2, T3, T4, T5](
+    def select[T1, T2, T3, T4, T5](
         self,
         selection1: Selection[T1],
         selection2: Selection[T2],
@@ -2572,10 +4474,10 @@ class QuerySession:
         selection4: Selection[T4],
         selection5: Selection[T5],
         /,
-    ) -> Query[T1, T2, T3, T4, T5]: ...
+    ) -> _Query[_Mode, T1, T2, T3, T4, T5]: ...
 
     @overload
-    def query[T1, T2, T3, T4, T5, T6](
+    def select[T1, T2, T3, T4, T5, T6](
         self,
         selection1: Selection[T1],
         selection2: Selection[T2],
@@ -2584,10 +4486,10 @@ class QuerySession:
         selection5: Selection[T5],
         selection6: Selection[T6],
         /,
-    ) -> Query[T1, T2, T3, T4, T5, T6]: ...
+    ) -> _Query[_Mode, T1, T2, T3, T4, T5, T6]: ...
 
     @overload
-    def query[T1, T2, T3, T4, T5, T6, T7](
+    def select[T1, T2, T3, T4, T5, T6, T7](
         self,
         selection1: Selection[T1],
         selection2: Selection[T2],
@@ -2597,10 +4499,10 @@ class QuerySession:
         selection6: Selection[T6],
         selection7: Selection[T7],
         /,
-    ) -> Query[T1, T2, T3, T4, T5, T6, T7]: ...
+    ) -> _Query[_Mode, T1, T2, T3, T4, T5, T6, T7]: ...
 
     @overload
-    def query[T1, T2, T3, T4, T5, T6, T7, T8](
+    def select[T1, T2, T3, T4, T5, T6, T7, T8](
         self,
         selection1: Selection[T1],
         selection2: Selection[T2],
@@ -2611,10 +4513,10 @@ class QuerySession:
         selection7: Selection[T7],
         selection8: Selection[T8],
         /,
-    ) -> Query[T1, T2, T3, T4, T5, T6, T7, T8]: ...
+    ) -> _Query[_Mode, T1, T2, T3, T4, T5, T6, T7, T8]: ...
 
     @overload
-    def query[T1, T2, T3, T4, T5, T6, T7, T8, T9](
+    def select[T1, T2, T3, T4, T5, T6, T7, T8, T9](
         self,
         selection1: Selection[T1],
         selection2: Selection[T2],
@@ -2626,10 +4528,10 @@ class QuerySession:
         selection8: Selection[T8],
         selection9: Selection[T9],
         /,
-    ) -> Query[T1, T2, T3, T4, T5, T6, T7, T8, T9]: ...
+    ) -> _Query[_Mode, T1, T2, T3, T4, T5, T6, T7, T8, T9]: ...
 
     @overload
-    def query[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10](
+    def select[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10](
         self,
         selection1: Selection[T1],
         selection2: Selection[T2],
@@ -2642,10 +4544,10 @@ class QuerySession:
         selection9: Selection[T9],
         selection10: Selection[T10],
         /,
-    ) -> Query[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10]: ...
+    ) -> _Query[_Mode, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10]: ...
 
     @overload
-    def query[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11](
+    def select[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11](
         self,
         selection1: Selection[T1],
         selection2: Selection[T2],
@@ -2659,10 +4561,10 @@ class QuerySession:
         selection10: Selection[T10],
         selection11: Selection[T11],
         /,
-    ) -> Query[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11]: ...
+    ) -> _Query[_Mode, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11]: ...
 
     @overload
-    def query[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12](
+    def select[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12](
         self,
         selection1: Selection[T1],
         selection2: Selection[T2],
@@ -2677,10 +4579,10 @@ class QuerySession:
         selection11: Selection[T11],
         selection12: Selection[T12],
         /,
-    ) -> Query[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12]: ...
+    ) -> _Query[_Mode, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12]: ...
 
     @overload
-    def query[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13](
+    def select[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13](
         self,
         selection1: Selection[T1],
         selection2: Selection[T2],
@@ -2696,10 +4598,10 @@ class QuerySession:
         selection12: Selection[T12],
         selection13: Selection[T13],
         /,
-    ) -> Query[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13]: ...
+    ) -> _Query[_Mode, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13]: ...
 
     @overload
-    def query[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14](
+    def select[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14](
         self,
         selection1: Selection[T1],
         selection2: Selection[T2],
@@ -2716,10 +4618,10 @@ class QuerySession:
         selection13: Selection[T13],
         selection14: Selection[T14],
         /,
-    ) -> Query[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14]: ...
+    ) -> _Query[_Mode, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14]: ...
 
     @overload
-    def query[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15](
+    def select[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15](
         self,
         selection1: Selection[T1],
         selection2: Selection[T2],
@@ -2737,10 +4639,10 @@ class QuerySession:
         selection14: Selection[T14],
         selection15: Selection[T15],
         /,
-    ) -> Query[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15]: ...
+    ) -> _Query[_Mode, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15]: ...
 
     @overload
-    def query[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16](
+    def select[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16](
         self,
         selection1: Selection[T1],
         selection2: Selection[T2],
@@ -2759,9 +4661,10 @@ class QuerySession:
         selection15: Selection[T15],
         selection16: Selection[T16],
         /,
-    ) -> Query[T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16]: ...
+    ) -> _Query[_Mode, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, T12, T13, T14, T15, T16]: ...
 
     # END GENERATED QUERY OVERLOADS
+
 
 class ExchangeConnection:
     def __init__(
@@ -2778,7 +4681,8 @@ class ExchangeConnection:
     @property
     def answer_limits(self) -> QueryExecutionResourceLimits | None: ...
 
-type QueryConnection = Database | TransactionContext | ProxyConnection | ExchangeConnection
+type DirectQueryConnection = Database | TransactionContext | MigrationTransaction | ProxyConnection | ExchangeConnection
+type QueryConnection = DirectQueryConnection | StagedTransaction
 
 def connect_proxy(
     endpoint: str,
@@ -2789,39 +4693,8 @@ def connect_proxy(
     advertisement: bytes | None = ...,
     connection_limits: QueryExecutionResourceLimits | None = ...,
     answer_limits: QueryExecutionResourceLimits | None = ...,
+    query_limits: QueryLimits | None = ...,
     cancellation: QueryCancellation | None = ...,
 ) -> ProxyConnection: ...
 
-# Deprecated 2.2 remote-session names, removed in 3.0. They warn at runtime
-# (`DeprecationWarning`) rather than here, so 2.2 code still type-checks
-# under strict settings.
-
-RemoteQuery = Query
-RemoteGroupedQuery = GroupedQuery
-
-class RemoteQueryLimits:
-    """Deprecated: use `QueryExecutionResourceLimits`; removed in 3.0."""
-
-    def __new__(
-        cls,
-        *,
-        max_items: int,
-        max_bytes: int,
-        max_collection_members: int,
-        max_graph_nodes: int,
-        max_attribute_values: int,
-        max_role_players: int,
-        deadline_ms: int | None = ...,
-    ) -> QueryExecutionResourceLimits: ...
-
-class RemoteQuerySession(QuerySession):
-    """Deprecated: use `QuerySession(ExchangeConnection(...), resources=...)`; removed in 3.0."""
-
-    def __init__(
-        self,
-        advertisement: bytes,
-        exchange: Callable[[bytes], Awaitable[bytes]],
-        limits: QueryExecutionResourceLimits,
-        *,
-        cancellation: QueryCancellation | None = ...,
-    ) -> None: ...
+query = QuerySession

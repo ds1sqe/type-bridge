@@ -1,17 +1,22 @@
+import { Iid } from "@type-bridge/node";
 import assert from "node:assert/strict";
-import { Aliases, Archive, Marker, Name, NameValue } from "./generated_blockers/dist/index.js";
+import { Aliases, Archive, Marker, Name, NameValue, TemporalStats } from "./generated_blockers/dist/index.js";
+
+const temporalStruct = TemporalStats({ occurred: "2024-01-01T00:00:00.123456789" });
+assert.throws(() => TemporalStats.decode(TemporalStats.encode(temporalStruct)), {
+  name: "TypeBridgeError",
+  code: "temporal_native_view_unrepresentable",
+  message: "struct temporal-stats.occurred datetime native view loses sub-millisecond precision; struct fields do not retain canonical text",
+});
 
 const name = Name.create("marker");
 const values = { name_: name, nameValue: NameValue.create("label"), aliases: [], revision: null };
 const marker = Marker.create(values);
 assert.equal(marker.name_, name);
-assert.equal(Marker.name, "Marker");
-assert.equal(Marker.name_.multiplicity.cardinality.max, "1");
-assert.equal(Marker.aliases.multiplicity.cardinality.max, "unbounded");
 assert.equal(Marker.create({ ...values, aliases: Array(5).fill(Aliases.create("alias")) }).aliases.length, 5);
-const reference = Marker.reference("marker-iid", { name_: name });
+const reference = Marker.reference(new Iid("0xa1"), { name_: name });
 assert.equal(reference.name_, name);
-assert.equal(reference.iid, "marker-iid");
+assert.equal(reference.iid.toString(), "0xa1");
 assert.equal(Marker.reference(null, { name_: name }).name_, name);
 const optional = Marker.create({ name_: name, nameValue: values.nameValue });
 assert.deepEqual(optional.aliases, []);
@@ -22,34 +27,14 @@ assert.throws(() => Archive.create({ ...roles, name_: [] }), { code: "missing_re
 assert.throws(() => Archive.create({ ...roles, reference_: [marker, marker, marker] }), { code: "role_cardinality_violation" });
 assert.equal(Archive.create({ ...roles, reference_: [marker, marker] }).reference_.length, 2);
 assert.throws(() => Marker.create({ ...values, name_: null }), { code: "missing_required_field" });
-const hydrateComplete = Object.getOwnPropertySymbols(Marker).find(
-  (symbol) => symbol.description === "typebridge.hydrate-complete",
-);
-assert(hydrateComplete);
-const hydrated = Marker[hydrateComplete]("marker-iid", values);
-assert.equal(hydrated.name_, name);
-assert.equal(hydrated.iid, "marker-iid");
-const hydratedArchive = Archive[hydrateComplete]("archive-iid", {
-  name_: [hydrated, hydrated, hydrated], nameValue: [], reference_: [],
-});
-assert.equal(hydratedArchive.name_.length, 3);
-assert.equal(hydratedArchive.name_[0].name_, name);
-assert(Object.isFrozen(hydratedArchive));
 console.log("TypeScript generation blocker regressions passed");
 
 const { Powertrain, PowertrainReferenceValue } = await import("./generated_blockers/dist/index.js");
 const engineValue = PowertrainReferenceValue.create("engine-1");
 const engine = Powertrain.create({ powertrainRef: engineValue });
-const engineReference = Powertrain.reference("0x501", { powertrainRef: engineValue });
+const engineReference = Powertrain.reference(new Iid("0x501"), { powertrainRef: engineValue });
 assert.equal(engine.powertrainRef.value, "engine-1");
 assert.equal(engineReference.powertrainRef.value, "engine-1");
-const engineHydrator = Object.getOwnPropertySymbols(Powertrain).find(
-  (symbol) => symbol.description === "typebridge.hydrate-complete",
-);
-assert(engineHydrator);
-const hydratedEngine = Powertrain[engineHydrator]("0x501", { powertrainRef: engineValue });
-assert.equal(hydratedEngine.powertrainRef.value, "engine-1");
-assert.equal(hydratedEngine.iid, "0x501");
 const engineBytes = Powertrain.encodeCreate(engine);
 const engineJson = new TextDecoder().decode(engineBytes);
 assert(engineJson.includes('"powertrain_ref"'));

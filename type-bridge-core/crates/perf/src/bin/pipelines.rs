@@ -14,7 +14,8 @@
 //!
 //! Every pipeline gets a fresh database whose schema the in-process CLI
 //! migration applies, then runs warmup plus measured iterations one at a
-//! time. The report holds each measured iteration's wall time and the
+//! time. The pipelines fire typed step values (`type_bridge::step`) of the
+//! purchase package's step layer. The report holds each measured iteration's wall time and the
 //! exclusive time of every stage span inside it (see
 //! `type_bridge_perf::stages`); `python -m perf.harness.pipeline` derives
 //! the percentiles. Databases are deleted when their pipeline ends.
@@ -25,6 +26,8 @@
 
 #[path = "../../../rust/tests/support/purchase_models.rs"]
 mod purchase_models;
+#[path = "../../../rust/tests/support/step_models.rs"]
+mod step_models;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -32,21 +35,23 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
-use purchase_models::{
-    Account, AccountType, Doctor, DoctorType, Item, ItemType, Purchase, PurchaseType, Shop,
-};
+use purchase_models::Shop;
 use serde_json::{Value as Json, json};
-use type_bridge::plan::Plan;
-use type_bridge::staged::{PlanAnswer, TransactionKind, TransactionOptions};
-use type_bridge::{ConnectionOptions, Database, SchemaPackage};
+use step_models::{
+    AccountFields, AccountInsert, Doctor, DoctorFields, DoctorInsert, ItemFields, ItemInsert,
+    PurchaseInsert,
+};
+use type_bridge::step::{self, IntoPlan, RowStage, Rows, Selected, Write};
+use type_bridge::{ConnectionOptions, Database};
 use type_bridge_perf::stages::{self, StageTimes};
 
 /// The report format `perf.harness.pipeline` reads.
 const FORMAT: &str = "type-bridge-perf-pipelines/v1";
 const BINDING_FORMAT: &str = "type-bridge-perf-binding/v1";
-/// The offline `--binding` ops, in report order: build the purchase plan,
-/// build the 1k-row insert (encoding its given rows), and encode that plan's
-/// canonical bytes. None opens a database: staging needs a connected one.
+/// The offline `--binding` ops, in report order: the plan bytes of the
+/// purchase and of the 1k-row insert, built from their values, and the
+/// insert's plan bytes again from its statement value. None opens a
+/// database: staging needs a connected one.
 const BINDING_OPS: [&str; 3] = ["build_purchase", "build_rows_1k", "encode_rows_1k"];
 /// Items seeded for the key, filter, update pipelines.
 const SEEDED_ITEMS: i64 = 1_000;
@@ -73,7 +78,6 @@ const PIPELINES: [(&str, usize); 8] = [
 enum Failure {
     Usage(String),
     Sdk(type_bridge::Error),
-    Orm(type_bridge_orm::OrmError),
     Migration(String),
     Answer(String),
     Io(std::io::Error),
@@ -84,7 +88,6 @@ impl fmt::Display for Failure {
         match self {
             Self::Usage(message) => write!(formatter, "usage: {message}"),
             Self::Sdk(error) => write!(formatter, "sdk: {error}"),
-            Self::Orm(error) => write!(formatter, "database admin: {error}"),
             Self::Migration(message) => write!(formatter, "migration: {message}"),
             Self::Answer(message) => write!(formatter, "unexpected answer: {message}"),
             Self::Io(error) => write!(formatter, "io: {error}"),
@@ -95,24 +98,6 @@ impl fmt::Display for Failure {
 impl From<type_bridge::Error> for Failure {
     fn from(error: type_bridge::Error) -> Self {
         Self::Sdk(error)
-    }
-}
-
-impl From<type_bridge::staged::PendingError> for Failure {
-    fn from(error: type_bridge::staged::PendingError) -> Self {
-        Self::Sdk(error.into())
-    }
-}
-
-impl From<type_bridge::staged::CommitError> for Failure {
-    fn from(error: type_bridge::staged::CommitError) -> Self {
-        Self::Sdk(error.into())
-    }
-}
-
-impl From<type_bridge_orm::OrmError> for Failure {
-    fn from(error: type_bridge_orm::OrmError) -> Self {
-        Self::Orm(error)
     }
 }
 
@@ -233,7 +218,7 @@ impl Workspace {
         )?;
         std::fs::write(
             root.join("schema/fragments/purchase.yaml"),
-            purchase_models::SOURCE,
+            purchase_models::keyed_source(),
         )?;
         let workspace = Self { root };
         workspace.point_at(config, "unused")?;
@@ -304,69 +289,93 @@ environments:
     }
 }
 
-/// Delete a managed database and its migration journal.
+fn connect_options(config: &Config, database: &str) -> ConnectionOptions {
+    ConnectionOptions::new(config.address.clone(), database.to_owned())
+        .credentials(config.username.clone(), config.password.clone())
+        .http_port(config.http_port)
+}
+
+/// Delete a managed database and its migration journal, if they exist:
+/// only a connection bound to the package deletes the pair.
 async fn drop_databases(config: &Config, database: &str) -> Result<()> {
-    for name in [database.to_owned(), format!("{database}__tbv2_journal")] {
-        let admin = type_bridge_orm::Database::connect_with_options(
-            &config.address,
-            &name,
-            &config.username,
-            &config.password,
-            type_bridge_orm::ConnectOptions {
-                http_port: config.http_port,
-                ..type_bridge_orm::ConnectOptions::default()
-            },
-        )
+    Database::connect(connect_options(config, database))
+        .await?
+        .with_schema(purchase_models::package())?
+        .delete_database()
         .await?;
-        if admin.database_exists().await? {
-            admin.delete_database().await?;
-        }
-    }
     Ok(())
 }
 
-/// The connected SDK database and the package plans build against.
-struct Target {
-    db: Database<Shop>,
-    package: SchemaPackage<Shop>,
+/// One new item, counted.
+fn insert_one(number: i64) -> step::Plan<u64, Write, Shop> {
+    step_models::Item::insert()
+        .item_id(format!("new-{number}"))
+        .price(5_i64)
+        .stock(number)
+        .count()
 }
 
-type Built = Plan<Shop>;
-
-fn write_kind() -> TransactionOptions {
-    TransactionOptions::default().with_kind(TransactionKind::Write)
+/// Items `{prefix}{n}` with stock `n`: one statement over given rows,
+/// answering the inserted items.
+fn insert_rows(
+    prefix: &str,
+    numbers: impl Iterator<Item = i64>,
+) -> step::Plan<Vec<step_models::Item>, Write, Shop> {
+    step_models::Item::insert_many(numbers.map(|number| {
+        step_models::Item::insert()
+            .item_id(format!("{prefix}{number}"))
+            .price(5_i64)
+            .stock(number)
+    }))
 }
 
-fn read_kind() -> TransactionOptions {
-    TransactionOptions::default().with_kind(TransactionKind::Read)
+type Pair<A, B> = Selected<(A, B), step::Read, Shop>;
+
+fn fetch_key(key: String) -> Pair<Option<i64>, Option<i64>> {
+    let item = step_models::Item::where_(step_models::Item::ITEM_ID.eq(key));
+    step::select((item.stock(), item.price()))
 }
 
-/// Stage `plans` in one transaction, commit, and return their answers.
-async fn commit(
-    target: &Target,
-    options: TransactionOptions,
-    plans: &[&Built],
-) -> Result<Vec<PlanAnswer>> {
-    let mut tx = target.db.transaction(options);
-    let pending = plans
-        .iter()
-        .map(|plan| tx.stage(plan))
-        .collect::<Result<Vec<_>, _>>()?;
-    tx.commit().await?;
-    pending
-        .iter()
-        .map(|answer| Ok((*answer.get()?).clone()))
-        .collect()
+fn fetch_stocked() -> Pair<String, Option<i64>> {
+    let item = step_models::Item::where_(step_models::Item::STOCK.ge(FILTER_STOCK));
+    step::select((item.item_id(), item.stock()))
 }
 
-fn expect(answer: &PlanAnswer, rows: usize) -> Result<()> {
-    let actual = match answer {
-        PlanAnswer::Matched(count) | PlanAnswer::Count(count) => {
-            usize::try_from(*count).unwrap_or(usize::MAX)
-        }
-        PlanAnswer::Rows(found) => found.len(),
-        other => return Err(Failure::Answer(format!("{other:?}"))),
-    };
+fn restock_key(key: String) -> step::Plan<u64, Write, Shop> {
+    let item = step_models::Item::where_(step_models::Item::ITEM_ID.eq(key));
+    item.set(step_models::Item::STOCK, item.stock() + 1).count()
+}
+
+fn delete_key(key: String) -> step::Plan<u64, Write, Shop> {
+    step_models::Item::where_(step_models::Item::ITEM_ID.eq(key))
+        .delete()
+        .count()
+}
+
+/// The one-statement purchase of `I1` by `A1`, the binding ops' purchase.
+fn buy(order: &str) -> Rows<step_models::Purchase, Write, Shop> {
+    let item = step_models::Item::get("I1").where_(step_models::Item::STOCK.gt(0_i64));
+    let buyer =
+        step_models::Account::get("A1").where_(step_models::Account::BALANCE.ge(item.price()));
+    step::plan((
+        buyer.clone(),
+        item.set(step_models::Item::STOCK, item.stock() - 1_i64),
+        buyer.set(
+            step_models::Account::BALANCE,
+            buyer.balance() - item.price(),
+        ),
+        step_models::Purchase::insert()
+            .order_id(order)
+            .buyer(&buyer)
+            .item(&item),
+    ))
+}
+
+fn counted(count: u64) -> usize {
+    usize::try_from(count).unwrap_or(usize::MAX)
+}
+
+fn expect(actual: usize, rows: usize) -> Result<()> {
     if actual == rows {
         Ok(())
     } else {
@@ -374,230 +383,91 @@ fn expect(answer: &PlanAnswer, rows: usize) -> Result<()> {
     }
 }
 
-/// Insert items `{prefix}{n}` with stock `n` for each `n` in `numbers`.
-fn insert_items(
-    package: &SchemaPackage<Shop>,
-    prefix: &str,
-    numbers: impl Iterator<Item = i64>,
-) -> Result<Built> {
-    let mut plan = Plan::builder();
-    let id = plan.input::<String>("item_id");
-    let stock = plan.input::<i64>("stock");
-    let price = plan.input::<i64>("price");
-    plan.insert::<Item>()
-        .field(ItemType::item_id, id)
-        .field(ItemType::stock, stock)
-        .field(ItemType::price, price);
-    for number in numbers {
-        plan.row([
-            id.value(format!("{prefix}{number}")),
-            stock.value(number),
-            price.value(5),
-        ]);
-    }
-    Ok(plan.build(package)?)
-}
-
-fn fetch_by_key(package: &SchemaPackage<Shop>, key: String) -> Result<Built> {
-    let mut plan = Plan::builder();
-    let item = plan.exact::<Item>();
-    let id = plan.input::<String>("item_id");
-    let item_key = plan.field(item, ItemType::item_id);
-    let stock = plan.field(item, ItemType::stock);
-    let price = plan.field(item, ItemType::price);
-    plan.where_(item_key.eq(id)).returning([stock, price]);
-    plan.row([id.value(key)]);
-    Ok(plan.build(package)?)
-}
-
-fn fetch_filtered(package: &SchemaPackage<Shop>) -> Result<Built> {
-    let mut plan = Plan::builder();
-    let item = plan.exact::<Item>();
-    let item_key = plan.field(item, ItemType::item_id);
-    let stock = plan.field(item, ItemType::stock);
-    plan.where_(stock.ge(FILTER_STOCK))
-        .returning([item_key, stock]);
-    Ok(plan.build(package)?)
-}
-
-fn restock(package: &SchemaPackage<Shop>, key: String) -> Result<Built> {
-    let mut plan = Plan::builder();
-    let item = plan.exact::<Item>();
-    let id = plan.input::<String>("item_id");
-    let item_key = plan.field(item, ItemType::item_id);
-    let stock = plan.field(item, ItemType::stock);
-    plan.where_(item_key.eq(id));
-    let next = plan.let_("next_stock", stock + 1_i64);
-    plan.update(item, ItemType::stock, next);
-    plan.row([id.value(key)]);
-    Ok(plan.build(package)?)
-}
-
-fn delete_item(package: &SchemaPackage<Shop>, key: String) -> Result<Built> {
-    let mut plan = Plan::builder();
-    let item = plan.exact::<Item>();
-    let id = plan.input::<String>("item_id");
-    let item_key = plan.field(item, ItemType::item_id);
-    plan.where_(item_key.eq(id)).delete(item);
-    plan.row([id.value(key)]);
-    Ok(plan.build(package)?)
-}
-
-/// One stocked item and one funded account, enough for every purchase.
-fn owners(package: &SchemaPackage<Shop>) -> Result<Built> {
-    let mut plan = Plan::builder();
-    plan.insert::<Item>()
-        .field(ItemType::item_id, "I1".to_owned())
-        .field(ItemType::stock, 1_000_000_i64)
-        .field(ItemType::price, 1_i64);
-    plan.insert::<Account>()
-        .field(AccountType::account_id, "A1".to_owned())
-        .field(AccountType::balance, 1_000_000_000_i64);
-    Ok(plan.build(package)?)
-}
-
-/// The on-call doctors the touch rewrites.
-fn doctors(package: &SchemaPackage<Shop>) -> Result<Built> {
-    let mut plan = Plan::builder();
-    let name = plan.input::<String>("name");
-    plan.insert::<Doctor>()
-        .field(DoctorType::name, name)
-        .field(DoctorType::on_call, true);
-    for number in 0..DOCTORS {
-        plan.row([name.value(format!("D{number}"))]);
-    }
-    Ok(plan.build(package)?)
-}
-
-/// The one-query purchase of `I1` by `A1`.
-fn purchase(package: &SchemaPackage<Shop>, order: String) -> Result<Built> {
-    let mut plan = Plan::builder();
-    let item = plan.exact::<Item>();
-    let buyer = plan.exact::<Account>();
-    let order_input = plan.input::<String>("order_id");
-    let item_key = plan.field(item, ItemType::item_id);
-    let buyer_key = plan.field(buyer, AccountType::account_id);
-    let stock = plan.field(item, ItemType::stock);
-    let price = plan.field(item, ItemType::price);
-    let balance = plan.field(buyer, AccountType::balance);
-    plan.where_(item_key.eq("I1".to_owned()))
-        .where_(buyer_key.eq("A1".to_owned()))
-        .where_(stock.gt(0_i64))
-        .where_(balance.ge(price));
-    let next_stock = plan.let_("next_stock", stock - 1_i64);
-    let next_balance = plan.let_("next_balance", balance - price);
-    plan.update(item, ItemType::stock, next_stock).update(
-        buyer,
-        AccountType::balance,
-        next_balance,
-    );
-    plan.insert::<Purchase>()
-        .field(PurchaseType::order_id, order_input)
-        .player(PurchaseType::buyer, buyer)
-        .player(PurchaseType::item, item);
-    plan.row([order_input.value(order)]);
-    Ok(plan.build(package)?)
-}
-
 /// Rewrite every doctor's on-call value with itself, taking its lock.
-fn touch(package: &SchemaPackage<Shop>) -> Result<Built> {
-    let mut plan = Plan::builder();
-    let doctor = plan.exact::<Doctor>();
-    let on_call = plan.field(doctor, DoctorType::on_call);
-    plan.update(doctor, DoctorType::on_call, on_call);
-    Ok(plan.build(package)?)
+fn touch() -> step::Plan<u64, Write, Shop> {
+    let doctor = Doctor::all();
+    doctor.set(Doctor::ON_CALL, doctor.on_call()).count()
 }
 
-/// Orders `{prefix}{n}` of `I1` by `A1`, one given row each.
-fn orders(package: &SchemaPackage<Shop>, prefix: &str, rows: usize) -> Result<Built> {
-    let mut plan = Plan::builder();
-    let item = plan.exact::<Item>();
-    let buyer = plan.exact::<Account>();
-    let order_input = plan.input::<String>("order_id");
-    let item_key = plan.field(item, ItemType::item_id);
-    plan.where_(item_key.eq("I1".to_owned()));
-    let buyer_key = plan.field(buyer, AccountType::account_id);
-    plan.where_(buyer_key.eq("A1".to_owned()));
-    plan.insert::<Purchase>()
-        .field(PurchaseType::order_id, order_input)
-        .player(PurchaseType::buyer, buyer)
-        .player(PurchaseType::item, item);
-    for number in 0..rows {
-        plan.row([order_input.value(format!("{prefix}{number}"))]);
-    }
-    Ok(plan.build(package)?)
+/// Orders `{prefix}{n}` of `I1` by `A1`: one statement over given rows
+/// with their players.
+fn orders(prefix: &str, rows: usize) -> step::Plan<u64, Write, Shop> {
+    step_models::Purchase::insert_many((0..rows).map(|number| {
+        step_models::Purchase::insert()
+            .order_id(format!("{prefix}{number}"))
+            .buyer(&step_models::Account::get("A1"))
+            .item(&step_models::Item::get("I1"))
+    }))
+    .count()
 }
 
 /// Seed what the pipeline's iterations read, change or delete.
-async fn seed(name: &str, target: &Target, iterations: usize) -> Result<()> {
-    let package = &target.package;
+async fn seed(name: &str, db: &Database<Shop>, iterations: usize) -> Result<()> {
     match name {
         "fetch_by_key" | "fetch_filtered" | "update" => {
-            let items = insert_items(package, "item-", 0..SEEDED_ITEMS)?;
-            commit(target, write_kind(), &[&items]).await?;
+            db.write(insert_rows("item-", 0..SEEDED_ITEMS)).await?;
         }
         "delete" => {
             let count = i64::try_from(iterations).unwrap_or(i64::MAX);
-            let items = insert_items(package, "doomed-", 0..count)?;
-            commit(target, write_kind(), &[&items]).await?;
+            db.write(insert_rows("doomed-", 0..count)).await?;
         }
         "staged_mixed" => {
-            let owners = owners(package)?;
-            let doctors = doctors(package)?;
-            commit(target, write_kind(), &[&owners, &doctors]).await?;
+            // One stocked item and one funded account, enough for every
+            // purchase, and the on-call doctors the touch rewrites.
+            let item = step_models::Item::insert()
+                .item_id("I1")
+                .price(1_i64)
+                .stock(1_000_000_i64);
+            db.write(item).await?;
+            let account = step_models::Account::insert()
+                .account_id("A1")
+                .balance(1_000_000_000_i64);
+            db.write(account).await?;
+            let doctors = (0..DOCTORS)
+                .map(|number| Doctor::insert().name(format!("D{number}")).on_call(true));
+            db.write(Doctor::insert_many(doctors)).await?;
         }
         _ => {}
     }
     Ok(())
 }
 
-/// One iteration of a data pipeline: build its plans, stage, commit and
+/// One iteration of a data pipeline: build its statements, fire them and
 /// check the answers. Iteration numbers are unique within a pipeline.
-async fn iteration(name: &str, target: &Target, number: usize) -> Result<()> {
-    let package = &target.package;
+async fn iteration(name: &str, db: &Database<Shop>, number: usize) -> Result<()> {
     let key = |prefix: &str| {
         let seeded = usize::try_from(SEEDED_ITEMS).unwrap_or(usize::MAX);
         format!("{prefix}{}", number % seeded)
     };
+    let at = i64::try_from(number).unwrap_or(i64::MAX);
     match name {
-        "insert_one" => {
-            let at = i64::try_from(number).unwrap_or(i64::MAX);
-            let plan = insert_items(package, "new-", at..at + 1)?;
-            expect(&commit(target, write_kind(), &[&plan]).await?[0], 1)
-        }
-        "fetch_by_key" => {
-            let plan = fetch_by_key(package, key("item-"))?;
-            expect(&commit(target, read_kind(), &[&plan]).await?[0], 1)
-        }
+        "insert_one" => expect(counted(db.write(insert_one(at)).await?), 1),
+        "fetch_by_key" => expect(db.read(fetch_key(key("item-"))).await?.len(), 1),
         "fetch_filtered" => {
-            let plan = fetch_filtered(package)?;
             let rows = usize::try_from(SEEDED_ITEMS - FILTER_STOCK).unwrap_or(0);
-            expect(&commit(target, read_kind(), &[&plan]).await?[0], rows)
+            expect(db.read(fetch_stocked()).await?.len(), rows)
         }
-        "update" => {
-            let plan = restock(package, key("item-"))?;
-            expect(&commit(target, write_kind(), &[&plan]).await?[0], 1)
-        }
-        "delete" => {
-            let plan = delete_item(package, format!("doomed-{number}"))?;
-            expect(&commit(target, write_kind(), &[&plan]).await?[0], 1)
-        }
+        "update" => expect(counted(db.write(restock_key(key("item-"))).await?), 1),
+        "delete" => expect(
+            counted(db.write(delete_key(format!("doomed-{number}"))).await?),
+            1,
+        ),
         "batch_given_rows_1k" => {
             let rows = i64::try_from(BATCH_ROWS).unwrap_or(i64::MAX);
-            let plan = insert_items(package, &format!("batch-{number}-"), 0..rows)?;
-            expect(
-                &commit(target, write_kind(), &[&plan]).await?[0],
-                BATCH_ROWS,
-            )
+            let written = db
+                .write(insert_rows(&format!("batch-{number}-"), 0..rows).count())
+                .await?;
+            expect(counted(written), BATCH_ROWS)
         }
         "staged_mixed" => {
-            let bought = purchase(package, format!("O{number}"))?;
-            let touched = touch(package)?;
-            let batch = orders(package, &format!("B{number}-"), MIXED_BATCH_ROWS)?;
-            let answers = commit(target, write_kind(), &[&bought, &touched, &batch]).await?;
-            expect(&answers[0], 1)?;
-            expect(&answers[1], DOCTORS)?;
-            expect(&answers[2], MIXED_BATCH_ROWS)
+            let mut tx = db.write_transaction().await?;
+            let bought = tx.stage(buy(&format!("O{number}")).count())?;
+            let touched = tx.stage(touch())?;
+            let batch = tx.stage(orders(&format!("B{number}-"), MIXED_BATCH_ROWS))?;
+            tx.commit().await?;
+            expect(counted(bought.result()?), 1)?;
+            expect(counted(touched.result()?), DOCTORS)?;
+            expect(counted(batch.result()?), MIXED_BATCH_ROWS)
         }
         other => Err(Failure::Usage(format!("{other} is not a data pipeline"))),
     }
@@ -648,20 +518,14 @@ fn data_pipeline(
 ) -> Result<Vec<Sample>> {
     let database = database_name(name);
     let measured = async {
-        let options = ConnectionOptions::new(config.address.clone(), database.clone())
-            .credentials(config.username.clone(), config.password.clone())
-            .http_port(config.http_port);
-        let target = Target {
-            db: Database::connect(options)
-                .await?
-                .with_schema(purchase_models::package())?,
-            package: purchase_models::package(),
-        };
-        seed(name, &target, config.warmup + config.iterations).await?;
+        let db = Database::connect(connect_options(config, &database))
+            .await?
+            .with_schema(purchase_models::package())?;
+        seed(name, &db, config.warmup + config.iterations).await?;
         let mut iterations = Iterations::new(times, config.warmup);
         for number in 0..config.warmup + config.iterations {
             let started = iterations.begin();
-            iteration(name, &target, number).await?;
+            iteration(name, &db, number).await?;
             iterations.end(number, started);
         }
         Ok::<_, Failure>(iterations.samples)
@@ -756,17 +620,15 @@ fn run(config: &Config) -> Result<()> {
     write_report(&config.out, &report(config, results))
 }
 
-/// One offline op; `rows` is the prebuilt 1k-row plan `encode_rows_1k` encodes.
-fn binding_op(name: &str, package: &SchemaPackage<Shop>, rows: &Built) -> Result<()> {
-    match name {
-        "build_purchase" => drop(std::hint::black_box(purchase(package, "O0".into())?)),
-        "build_rows_1k" => drop(std::hint::black_box(insert_items(
-            package,
-            "batch-",
-            0..BATCH_ROWS as i64,
-        )?)),
-        _ => drop(std::hint::black_box(rows.canonical_bytes()?)),
-    }
+/// One offline op; `rows` is the prebuilt 1k-row statement `encode_rows_1k`
+/// takes the plan bytes of.
+fn binding_op(name: &str, rows: &step::Plan<Vec<step_models::Item>, Write, Shop>) -> Result<()> {
+    let bytes = match name {
+        "build_purchase" => buy("O0").plan_bytes()?,
+        "build_rows_1k" => insert_rows("batch-", 0..BATCH_ROWS as i64).plan_bytes()?,
+        _ => rows.plan_bytes()?,
+    };
+    drop(std::hint::black_box(bytes));
     Ok(())
 }
 
@@ -775,14 +637,13 @@ fn binding_op(name: &str, package: &SchemaPackage<Shop>, rows: &Built) -> Result
 fn binding(config: &Config) -> Result<()> {
     let _times = stages::install()
         .map_err(|error| Failure::Usage(format!("cannot install the stage layer: {error}")))?;
-    let package = purchase_models::package();
-    let rows = insert_items(&package, "batch-", 0..BATCH_ROWS as i64)?;
+    let rows = insert_rows("batch-", 0..BATCH_ROWS as i64);
     let mut ops = Vec::new();
     for name in BINDING_OPS {
         let mut samples = Vec::with_capacity(config.iterations);
         for number in 0..config.warmup + config.iterations {
             let started = Instant::now();
-            binding_op(name, &package, &rows)?;
+            binding_op(name, &rows)?;
             let elapsed = nanos(started);
             if number >= config.warmup {
                 samples.push(elapsed);

@@ -1,4 +1,4 @@
-"""Staged plans raced from three processes on a live TypeDB 3.13.6 (#253).
+"""Staged statements raced from three processes on a live TypeDB 3.16 (#253).
 
 Each scenario runs TB_RACE_ROUNDS rounds (default 5) on a fresh database
 per round and reproduces the outcomes in the conditional-write race
@@ -14,13 +14,15 @@ import os
 import shutil
 import subprocess
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import ModuleType
 
 import pytest
-from type_bridge_core import PyRustDatabase
+from type_bridge_core import PyDatabase
 
-from type_bridge.failure import CommitConflict, CommitOutcomeUnknown, CommitRejected
+from type_bridge import CommitConflict, CommitOutcomeUnknown, CommitRejected
+from type_bridge.steps import ReadPlan
 
 from . import driver
 from .driver import Outcome, Target
@@ -40,10 +42,30 @@ pytestmark = [
 ]
 
 
-def _export_declared(directory: Path) -> bytes:
-    """The workspace's canonical declared schema, from the CLI."""
+@pytest.fixture(scope="module")
+def base(generated_stage: Path) -> Iterator[Target]:
+    assert ADDRESS is not None and HTTP_PORT is not None
+    probe = PyDatabase.connect(ADDRESS, "tb_race_probe", http_port=int(HTTP_PORT))
+    try:
+        version = probe.server_version() or ""
+    finally:
+        probe.close()
+    if PROFILE != "typedb-3.13.6/v1" or not version.startswith("3.16."):
+        pytest.skip(f"the race outcomes are measured on TypeDB 3.16, not {version!r}")
+    with pytest.MonkeyPatch.context() as paths:
+        paths.syspath_prepend(str(generated_stage))
+        yield Target(ADDRESS, int(HTTP_PORT), "")
+
+
+@pytest.fixture(scope="module")
+def generated_stage(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    directory = tmp_path_factory.mktemp("race-models")
     workspace = directory / "workspace"
     shutil.copytree(driver.WORKSPACE, workspace)
+    manifest = workspace / "typebridge.yaml"
+    manifest.write_text(
+        manifest.read_text() + "\nbindings:\n  python:\n    output: generated/race_models\n"
+    )
     cli = os.environ.get("TB_RACE_CLI")
     command = (
         [cli]
@@ -60,31 +82,39 @@ def _export_declared(directory: Path) -> bytes:
             "--",
         ]
     )
-    subprocess.run([*command, "schema", "export-declared"], cwd=workspace, check=True)
-    return (workspace / "declared-schema.json").read_bytes()
+    subprocess.run([*command, "schema", "generate"], cwd=workspace, check=True)
+    return workspace / "generated"
 
 
-@pytest.fixture(scope="module")
-def base(tmp_path_factory: pytest.TempPathFactory) -> Target:
-    assert ADDRESS is not None and HTTP_PORT is not None
-    probe = PyRustDatabase.connect(ADDRESS, "tb_race_probe", http_port=int(HTTP_PORT))
-    try:
-        version = probe.server_version() or ""
-    finally:
-        probe.close()
-    if PROFILE != "typedb-3.13.6/v1" or not version.startswith("3.13.6"):
-        pytest.skip(f"the race outcomes are pinned to TypeDB 3.13.6, not {version!r}")
-    declared = _export_declared(tmp_path_factory.mktemp("races"))
-    return Target(ADDRESS, int(HTTP_PORT), "", declared, PROFILE)
+@pytest.mark.parametrize("mode", driver.ORDINARY_MODES)
+def test_ordinary_commit_conflicts_keep_the_commit_exception(base: Target, mode: str) -> None:
+    tallies = []
+    for number in range(driver.rounds(os.environ)):
+        target = driver.fresh_database(
+            base, mode, ['insert $i isa item, has item-id "I1", has stock 1, has price 40;']
+        )
+        try:
+            outcomes = driver.race(target, mode)
+            tally = driver.tally(outcomes)
+            print(f"{mode} round {number}: {dict(tally)} {outcomes}")
+            assert any(outcome.kind == "committed" for outcome in outcomes), outcomes
+            for outcome in outcomes:
+                if outcome.kind != "committed":
+                    _assert_conflict(outcome)
+            tallies.append(tally)
+        finally:
+            driver.drop_database(target)
+    _contended(tallies, "conflict:STC2")
 
 
 Check = Callable[[list[Outcome], dict[str, int]], None]
+State = dict[str, Callable[[ModuleType], ReadPlan[int]]]
 
 
 def _rounds(
     base: Target,
     scenario: str,
-    state: dict[str, Callable[[driver.QueryV2Authority], driver.Plan]],
+    state: State,
     check: Check,
 ) -> list[Counter[str]]:
     """Race `scenario` for every round; check each round; return the tallies."""
@@ -129,19 +159,17 @@ def test_purchase_sells_each_unit_once(base: Target) -> None:
         base,
         "purchase",
         {
-            "sold_out": lambda a: driver.count_of(a, driver.Item, item_id="I1", stock=0),
-            "purchases": lambda a: driver.count_of(a, driver.Purchase),
-            "charged": lambda a: driver.count_of(a, driver.Account, balance=60),
-            "untouched": lambda a: driver.count_of(a, driver.Account, balance=100),
+            "sold_out": lambda m: driver.count_of(m.Item, item_id="I1", stock=0),
+            "purchases": lambda m: driver.count_of(m.Purchase),
+            "charged": lambda m: driver.count_of(m.Account, balance=60),
+            "untouched": lambda m: driver.count_of(m.Account, balance=100),
         },
         check,
     )
     _contended(tallies, "conflict:STC2")
 
 
-ON_CALL: dict[str, Callable[[driver.QueryV2Authority], driver.Plan]] = {
-    "on_call": lambda a: driver.count_of(a, driver.Doctor, on_call=True),
-}
+ON_CALL: State = {"on_call": lambda m: driver.count_of(m.Doctor, on_call=True)}
 
 
 def test_a_touch_serialises_the_write_skew(base: Target) -> None:
@@ -167,7 +195,7 @@ def test_write_skew_without_a_touch_commits_every_racer(base: Target) -> None:
 
 
 def test_plays_card_serialises_then_rejects_a_late_assignment(base: Target) -> None:
-    assignments = {"assignments": lambda a: driver.count_of(a, driver.Assignment)}
+    assignments: State = {"assignments": lambda m: driver.count_of(m.Assignment)}
 
     def check(outcomes: list[Outcome], counts: dict[str, int]) -> None:
         assert driver.winners(outcomes) == 1, outcomes
@@ -184,9 +212,9 @@ def test_plays_card_serialises_then_rejects_a_late_assignment(base: Target) -> N
     # Later, with the first assignment committed, the card rejects outright.
     target = driver.fresh_database(base, "plays-card", driver.SCENARIOS["plays-card"].seed)
     try:
-        first = driver.commit_alone(target, lambda a: [driver.assign(a, "alice", "S0")])
+        first = driver.commit_alone(target, lambda: [driver.assign("alice", "S0")])
         assert first == Outcome("committed", matched=(1,)), first
-        late = driver.commit_alone(target, lambda a: [driver.assign(a, "alice", "S3")])
+        late = driver.commit_alone(target, lambda: [driver.assign("alice", "S3")])
         print(f"plays-card late: {late.label}")
         assert late.error_class == CommitRejected.__name__, late
         assert (late.kind, late.code, late.phase) == ("rejected", "CNT5", "commit"), late
@@ -196,7 +224,7 @@ def test_plays_card_serialises_then_rejects_a_late_assignment(base: Target) -> N
 
 
 def test_a_key_admits_one_racer(base: Target) -> None:
-    keys = {"k1": lambda a: driver.count_of(a, driver.Item, item_id="K1")}
+    keys: State = {"k1": lambda m: driver.count_of(m.Item, item_id="K1")}
 
     def check(outcomes: list[Outcome], counts: dict[str, int]) -> None:
         assert driver.winners(outcomes) == 1, outcomes
@@ -214,7 +242,7 @@ def test_a_key_admits_one_racer(base: Target) -> None:
 @pytest.mark.skipif(not CONTAINER, reason="requires TB_RACE_CONTAINER (paused mid-commit)")
 def test_a_server_paused_mid_commit_leaves_the_outcome_unknown(base: Target) -> None:
     assert CONTAINER is not None
-    items = {"items": lambda a: driver.count_of(a, driver.Item)}
+    items: State = {"items": lambda m: driver.count_of(m.Item)}
     target = driver.fresh_database(base, "pause-baseline", ())
     try:
         outcome, baseline = driver.timed_commit(target)

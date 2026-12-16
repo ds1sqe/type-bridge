@@ -1,68 +1,40 @@
-import asyncio
 import hashlib
 import importlib.util
 import json
 import os
 import struct
 import sys
-import warnings
+import threading
 import weakref
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-import generated_identical as identical
-import generated_v2._query as generated_query_module
-import generated_variant as variant
+import generated_identical.models as identical_inputs
+import generated_ordered
+import generated_package
+import generated_variant
+import generated_variant.models as variant_inputs
 import type_bridge_core
-from generated_ordered import CrudHook as OrderedCrudHook
-from generated_ordered import DirectConnectionPolicy as OrderedDirectConnectionPolicy
-from generated_ordered import Membership as OrderedMembership
-from generated_ordered import MembershipRef as OrderedMembershipRef
-from generated_ordered import Person as OrderedPerson
-from generated_ordered import PersonRef as OrderedPersonRef
-from generated_ordered import ProjectedModelManager as OrderedProjectedModelManager
 from generated_ordered import Tag as OrderedTag
-from generated_ordered import connect as ordered_connect
-from generated_v2 import (
+from generated_package import (
     PLAYING_FACTS,
     PROJECTION_FINGERPRINT_JSON,
     RUNTIME_PROJECTION_JSON,
     SEMANTIC_SCHEMA_FINGERPRINT_JSON,
-    Actor,
-    Aliases,
-    Container,
+    DirectConnectionPolicy,
     Employment,
     Event,
-    EventRef,
-    ExchangeConnection,
-    FieldToken,
     FooBar,
-    GroupedQuery,
     Identifier,
     Interaction,
-    Membership,
-    Nickname,
-    Party,
     Person,
-    PersonRef,
-    ProjectedManagerComparison,
-    ProjectedModelFilter,
-    ProjectedModelManager,
-    Query,
     QueryCancellation,
-    QueryExecutionResourceLimits,
-    QueryLimits,
-    QuerySession,
-    RemoteGroupedQuery,
-    RemoteQuery,
-    RemoteQueryLimits,
-    RemoteQuerySession,
     Robot,
     RobotId,
-    RoleToken,
     Score,
     ValBool,
     ValConstrained,
@@ -72,54 +44,168 @@ from generated_v2 import (
     ValDecimal,
     ValDouble,
     ValDuration,
-    aggregate,
-    integer_input,
-    qualifying_score,
+    connect,
+    schema_authority,
 )
-from generated_variant import Person as VariantPerson
-from type_bridge_core import MatchRequestError, blocking
+from type_bridge_core import QueryLimits, TypeBridgeError
 
-from type_bridge.query import QueryBuilder
-from type_bridge.session import Database
+from type_bridge.steps import StepConnection
 
-
-@dataclass(frozen=True, slots=True)
-class EmploymentRow:
-    person: Person
-    employment: Employment
-
-
-@dataclass
-class MutableRow:
-    person: Person
-
-
-def make_person(identifier: str, **values: object) -> Person:
-    fields: dict[str, object] = {
-        "identifier": Identifier(identifier),
-        "score": Score(3),
-        "foo__bar": FooBar(7),
-        "val_bool": ValBool(True),
-        "val_constrained": ValConstrained(20),
-        "val_date": ValDate(date(2026, 7, 29)),
-        "val_datetime": ValDatetime(datetime(2026, 7, 29)),
-        "val_datetime_tz": ValDatetimeTz(datetime(2026, 7, 29, tzinfo=UTC)),
-        "val_decimal": ValDecimal(Decimal("3.5")),
-        "val_double": ValDouble(3.5),
-        "val_duration": ValDuration(timedelta(seconds=3)),
-    }
-    fields.update(values)
-    return Person(**fields)
+RAW_INPUTS: dict[str, object] = {
+    "score": 3,
+    "foo__bar": 7,
+    "val_bool": True,
+    "val_constrained": 20,
+    "val_date": date(2026, 7, 29),
+    "val_datetime": datetime(2026, 7, 29),
+    "val_datetime_tz": datetime(2026, 7, 29, tzinfo=UTC),
+    "val_decimal": Decimal("3.5"),
+    "val_double": 3.5,
+    "val_duration": timedelta(seconds=3),
+}
 
 
-descriptor = Employment.__dict__["employee"]
-assert descriptor.name == "employee"
-assert isinstance(Employment.employee, RoleToken)
-assert isinstance(Person.identifier, FieldToken)
-assert Person.identifier.fact["key"] is True
-assert Person.aliases.fact["unique"] is True
+def make_person(identifier: str | Identifier, **values: object) -> Person:
+    return Person(identifier=identifier, **(RAW_INPUTS | values))
 
-direct_policy = OrderedDirectConnectionPolicy(
+
+def refused(operation: Callable[[], object], code: str) -> TypeBridgeError:
+    try:
+        operation()
+    except TypeBridgeError as error:
+        assert error.code == code, (error.code, code)
+        return error
+    raise AssertionError(f"accepted what {code} refuses")
+
+
+# Host values and the generated wrappers build the same create record; a
+# Python int is an exact Double only while it stays exact.
+wrapped = make_person(
+    Identifier("raw-host-types"),
+    score=Score(3),
+    foo__bar=FooBar(7),
+    val_bool=ValBool(True),
+    val_constrained=ValConstrained(20),
+    val_date=ValDate(date(2026, 7, 29)),
+    val_datetime=ValDatetime(datetime(2026, 7, 29)),
+    val_datetime_tz=ValDatetimeTz(datetime(2026, 7, 29, tzinfo=UTC)),
+    val_decimal=ValDecimal(Decimal("3.5")),
+    val_double=ValDouble(3.5),
+    val_duration=ValDuration(timedelta(seconds=3)),
+)
+assert make_person("raw-host-types").encode_create() == wrapped.encode_create()
+assert (
+    make_person("exact", val_double=3).encode_create()
+    == make_person("exact", val_double=3.0).encode_create()
+)
+assert make_person("exact-large", val_double=2**100).val_double.value == float(2**100)
+for field_name, wrong_input in (
+    ("val_date", datetime(2026, 7, 29)),
+    ("val_double", True),
+    ("val_double", 2**53 + 1),
+    ("val_double", 2**1024),
+    ("score", True),
+    ("val_datetime", datetime(2026, 7, 29, tzinfo=UTC)),
+    ("val_datetime_tz", datetime(2026, 7, 29)),
+):
+    refused(
+        lambda: make_person("invalid-host-type", **{field_name: wrong_input}), "wrong_scalar_domain"
+    )
+for invalid_scalar_value in (
+    lambda: Score(2**63),
+    lambda: ValDouble(float("inf")),
+    lambda: ValDouble(float("nan")),
+):
+    refused(invalid_scalar_value, "wrong_scalar_domain")
+
+# An owned value's range holds on construction and on assignment; a refused
+# assignment keeps the old value.
+person = make_person("person-1", nickname="alice", aliases=["a", "b"])
+for invalid_owner_value in (
+    lambda: make_person("person-range-low", val_constrained=ValConstrained(19)),
+    lambda: make_person("person-range-high", val_constrained=ValConstrained(81)),
+    lambda: Robot(robot_id=RobotId(1), val_constrained=ValConstrained(51)),
+):
+    try:
+        invalid_owner_value()
+    except TypeBridgeError as error:
+        assert error.category == "invalid_input"
+        assert error.code == "range_constraint_violation"
+    else:
+        raise AssertionError("generated ownership range was not enforced")
+assert make_person("person-range-valid", val_constrained=51).val_constrained.value == 51
+try:
+    person.val_constrained = ValConstrained(81)
+except TypeBridgeError as error:
+    assert error.category == "invalid_input"
+    assert error.code == "range_constraint_violation"
+else:
+    raise AssertionError("generated assignment bypassed its ownership range")
+assert person.val_constrained.value == 20
+assert [alias.value for alias in person.aliases] == ["a", "b"]
+assert weakref.ref(person)() is person
+
+# A role takes only its declared player, from this package, under its own name;
+# a many-valued field takes a list, never a string.
+event = Event(subject=person)
+assert event.subject is person
+assert Employment(employee=person).employee is person
+interaction = Interaction(identifier="interaction-1", actor=person, target=person)
+assert interaction.actor is person and interaction.target is person
+foreign_person = generated_variant.Person(identifier="foreign-person", **RAW_INPUTS)
+foreign_player = refused(
+    lambda: Employment(employee=foreign_person), "generated_token_package_mismatch"
+)
+assert foreign_player.category == "integrity"
+for invalid_construction in (
+    lambda: Employment(employee=event),
+    lambda: Employment(employee=person, member=person),
+    lambda: make_person("person-1", aliases="not-a-sequence-value"),
+):
+    try:
+        invalid_construction()
+    except ValueError:  # Pydantic's ValidationError
+        pass
+    else:
+        raise AssertionError("a model accepted a value its field does not declare")
+
+# Temporal values keep their fraction and their zone.
+fractional_datetime = datetime(2026, 7, 29, 1, 2, 3, 120000)
+fractional_utc = datetime(2026, 7, 29, 1, 2, 3, 120000, tzinfo=UTC)
+fractional_fixed = fractional_datetime.replace(tzinfo=timezone(timedelta(hours=5, minutes=30)))
+utc_person = make_person(
+    "person-temporal-utc", val_datetime=fractional_datetime, val_datetime_tz=fractional_utc
+)
+fixed_person = make_person("person-temporal-fixed", val_datetime_tz=fractional_fixed)
+assert utc_person.val_datetime.value == fractional_datetime
+assert utc_person.val_datetime_tz.value == fractional_utc
+assert fixed_person.val_datetime_tz.value == fractional_fixed
+
+# An ordered, distinct list keeps its order and refuses a duplicate on
+# construction and on assignment; a refused assignment keeps the old list.
+ordered_person = generated_ordered.Person(tag=["first", OrderedTag("second")])
+assert [tag.value for tag in ordered_person.tag] == ["first", "second"]
+assert (
+    ordered_person.encode_create()
+    == generated_ordered.Person(tag=[OrderedTag("first"), OrderedTag("second")]).encode_create()
+)
+refused(
+    lambda: generated_ordered.Person(tag=["duplicate", "duplicate"]), "ordered_distinct_duplicate"
+)
+ordered_person.tag = [OrderedTag("third"), OrderedTag("fourth")]
+previous_ordered_tags = ordered_person.tag
+duplicate_error = refused(
+    lambda: setattr(ordered_person, "tag", ["duplicate", "duplicate"]), "ordered_distinct_duplicate"
+)
+assert duplicate_error.details == {
+    "duplicate_index": {"kind": "count", "value": 1},
+    "first_index": {"kind": "count", "value": 0},
+}
+assert ordered_person.tag is previous_ordered_tags
+
+# A direct connection policy never prints its secrets, a connection takes only
+# this package's policy, and its query limits are checked before any I/O.
+direct_policy = DirectConnectionPolicy(
     "hostile-endpoint:1729",
     "hostile-database",
     username="hostile-user",
@@ -136,450 +222,20 @@ for secret in (
 ):
     assert secret not in repr(direct_policy)
 try:
-    ordered_connect(object())
+    connect(object())
 except TypeError as error:
     assert str(error) == "connect requires this generated package's DirectConnectionPolicy"
 else:
     raise AssertionError("connect accepted a foreign direct connection policy")
-
-
-class FakeCanonicalFilterNative:
-    def __init__(
-        self,
-        calls: tuple[tuple[object, str, str, str, object], ...] = (),
-        *,
-        rejected: bool = False,
-    ) -> None:
-        self.calls = calls
-        self.rejected = rejected
-
-    def where_field(
-        self,
-        owner: object,
-        field_name: str,
-        metadata_json: str,
-        comparison: str,
-        value: object,
-    ) -> "FakeCanonicalFilterNative":
-        return FakeCanonicalFilterNative(
-            (*self.calls, (owner, field_name, metadata_json, comparison, value))
-        )
-
-    def reject_unissued_field(self) -> "FakeCanonicalFilterNative":
-        return FakeCanonicalFilterNative(self.calls, rejected=True)
-
-    def all(self) -> list[object]:
-        return []
-
-    def first(self) -> object | None:
-        return None
-
-    def count(self) -> int:
-        return 0
-
-    def exists(self) -> bool:
-        return False
-
-
-class FakeCanonicalManagerNative:
-    def canonical_filter(self) -> FakeCanonicalFilterNative:
-        return FakeCanonicalFilterNative()
-
-
-canonical_manager = ProjectedModelManager.__new__(ProjectedModelManager)
-object.__setattr__(canonical_manager, "_model", Person)
-object.__setattr__(canonical_manager, "_native", FakeCanonicalManagerNative())
-object.__setattr__(canonical_manager, "_hooks", [])
-object.__setattr__(canonical_manager, "_filtered", False)
-issued_foo = Person.foo__bar
-object.__setattr__(issued_foo, "owner", Employment)
-object.__setattr__(issued_foo, "fact", {})
-canonical_filter = canonical_manager.where(
-    issued_foo,
-    ProjectedManagerComparison.GTE,
-    FooBar(7),
-)
-assert isinstance(canonical_filter, ProjectedModelFilter)
-assert canonical_filter._native.calls[0][0:2] == (Person, "foo__bar")
-assert canonical_filter._native.calls[0][3] == "gte"
-assert (
-    canonical_filter.where(
-        Person.identifier,
-        ProjectedManagerComparison.EQ,
-        Identifier("person-1"),
-    )._native.calls[:1]
-    == canonical_filter._native.calls
-)
-
-
-class SpoofManagerComparison:
-    value = "eq"
-
-
-prior_canonical_calls = canonical_filter._native.calls
 try:
-    canonical_filter.where(
-        Person.identifier,
-        SpoofManagerComparison(),
-        Identifier("person-spoof"),
-    )
-except TypeError as error:
-    assert str(error) == "canonical manager comparison must use ProjectedManagerComparison"
-else:
-    raise AssertionError("a spoof canonical manager comparison was accepted")
-assert canonical_filter._native.calls == prior_canonical_calls
-assert (
-    canonical_filter.where(
-        Person.identifier,
-        ProjectedManagerComparison.EQ,
-        Identifier("person-sibling"),
-    )._native.calls[:1]
-    == canonical_filter._native.calls
-)
-forged_field = FieldToken.__new__(FieldToken)
-forged_field.owner = Person
-forged_field.fact = Person.identifier.fact
-equality_target = Person.identifier
-
-
-class EqualityForgedField(FieldToken):
-    def __hash__(self) -> int:
-        return hash(equality_target)
-
-    def __eq__(self, other: object) -> bool:
-        return other is equality_target
-
-
-equality_forged_field = EqualityForgedField(Person, equality_target.fact)
-for unissued in (
-    forged_field,
-    equality_forged_field,
-    identical.Person.identifier,
-    variant.Person.identifier,
-):
-    rejected = canonical_manager.where(
-        unissued,
-        ProjectedManagerComparison.EQ,
-        Identifier("person-1"),
-    )
-    assert rejected._native.rejected is True
-
-person = make_person(
-    "person-1",
-    nickname=Nickname("alice"),
-    aliases=[Aliases("a"), Aliases("b")],
-)
-assert isinstance(person.identifier, Identifier)
-assert isinstance(person.nickname, Nickname)
-assert len(person.aliases) == 2
-assert all(isinstance(alias, Aliases) for alias in person.aliases)
-for invalid_owner_value in (
-    lambda: make_person("person-range-low", val_constrained=ValConstrained(19)),
-    lambda: make_person("person-range-high", val_constrained=ValConstrained(81)),
-    lambda: Robot(robot_id=RobotId(1), val_constrained=ValConstrained(51)),
-):
-    try:
-        invalid_owner_value()
-    except MatchRequestError as error:
-        assert error.category == "invalid_input"
-        assert error.sdk_category == "invalid_input"
-        assert error.code == "range_constraint_violation"
-    else:
-        raise AssertionError("generated ownership range was not enforced")
-
-assert (
-    make_person("person-range-valid", val_constrained=ValConstrained(51)).val_constrained.value
-    == 51
-)
-try:
-    person.val_constrained = ValConstrained(81)
-except MatchRequestError as error:
-    assert error.category == "invalid_input"
-    assert error.code == "range_constraint_violation"
-else:
-    raise AssertionError("generated assignment bypassed its ownership range")
-assert person.val_constrained.value == 20
-event = Event(subject=person)
-assert event.subject is person
-employment = Employment(employee=person)
-assert employment.employee is person
-interaction = Interaction(
-    identifier=Identifier("interaction-1"),
-    actor=person,
-    target=person,
-)
-assert interaction.actor is person
-assert interaction.target is person
-
-fractional_datetime = datetime(2026, 7, 29, 1, 2, 3, 120000)
-fractional_utc = datetime(2026, 7, 29, 1, 2, 3, 120000, tzinfo=UTC)
-fractional_fixed = datetime(
-    2026,
-    7,
-    29,
-    1,
-    2,
-    3,
-    120000,
-    tzinfo=timezone(timedelta(hours=5, minutes=30)),
-)
-utc_person = make_person(
-    "person-temporal-utc",
-    val_datetime=ValDatetime(fractional_datetime),
-    val_datetime_tz=ValDatetimeTz(fractional_utc),
-)
-fixed_person = make_person(
-    "person-temporal-fixed",
-    val_datetime_tz=ValDatetimeTz(fractional_fixed),
-)
-assert utc_person.val_datetime.value == fractional_datetime
-assert utc_person.val_datetime_tz.value == fractional_utc
-assert fixed_person.val_datetime_tz.value == fractional_fixed
-
-for invalid_scalar_value in (
-    lambda: Score(2**63),
-    lambda: ValDouble(float("inf")),
-    lambda: ValDouble(float("nan")),
-):
-    try:
-        invalid_scalar_value()
-    except MatchRequestError as error:
-        assert error.category == "invalid_input"
-        assert error.sdk_category == "invalid_input"
-        assert error.code == "wrong_scalar_domain"
-    else:
-        raise AssertionError("unconstrained scalar bypassed canonical conversion")
-
-container = Container(item=[EventRef("event-iid")])
-assert len(container.item) == 1
-
-try:
-    Container(
-        item=[
-            EventRef("event-1"),
-            EventRef("event-2"),
-            EventRef("event-3"),
-        ]
-    )
+    connect(DirectConnectionPolicy("127.0.0.1:1", "app", query_limits=QueryLimits(bindings=8)))
 except ValueError as error:
-    # The core's refusal: ProjectedCardinalityError is a ValueError.
-    assert type(error).__name__ == "ProjectedCardinalityError"
-    assert getattr(error, "code", None) == "role_cardinality_violation"
-    assert getattr(error, "details", {}).get("actual_count") == {"kind": "count", "value": 3}
+    assert "selected_slots" in str(error)
 else:
-    raise AssertionError("role maximum cardinality was not enforced")
+    raise AssertionError("generated direct policy did not forward staged query limits before I/O")
 
-try:
-    Employment(employee=event)
-except TypeError:
-    pass
-else:
-    raise AssertionError("wrong role-player type was not rejected")
-
-try:
-    Employment(
-        employee=make_person("person-1"),
-        member=make_person("person-2"),
-    )
-except TypeError:
-    pass
-else:
-    raise AssertionError("specialized-away keyword was accepted")
-
-reference = PersonRef("person-iid", identifier=Identifier("person-1"))
-assert reference.iid == "person-iid"
-assert reference.__model_form__ == "reference"
-assert person.iid is None
-assert person.identifier.value == "person-1"
-try:
-    weakref.ref(person)
-except TypeError:
-    pass
-else:
-    raise AssertionError("legacy unordered facade unexpectedly changed weakref layout")
-
-ordered_person = OrderedPerson(tag=[OrderedTag("first"), OrderedTag("second")])
-assert [tag.value for tag in ordered_person.tag] == ["first", "second"]
-ordered_person_weak = weakref.ref(ordered_person)
-assert ordered_person_weak() is ordered_person
-ordered_person_ref = OrderedPersonRef("0xa1")
-assert weakref.ref(ordered_person_ref)() is ordered_person_ref
-ordered_membership_ref = OrderedMembershipRef("0xb1")
-assert weakref.ref(ordered_membership_ref)() is ordered_membership_ref
-try:
-    OrderedPerson(tag=[OrderedTag("duplicate"), OrderedTag("duplicate")])
-except MatchRequestError as error:
-    assert error.category == "invalid_input"
-    assert error.sdk_category == "invalid_input"
-    assert error.code == "ordered_distinct_duplicate"
-else:
-    raise AssertionError("ordered create ownership accepted a duplicate scalar")
-ordered_person.tag = [OrderedTag("third"), OrderedTag("fourth")]
-assert [tag.value for tag in ordered_person.tag] == ["third", "fourth"]
-previous_ordered_tags = ordered_person.tag
-try:
-    duplicate_tag = OrderedTag("duplicate")
-    ordered_person.tag = [duplicate_tag, duplicate_tag]
-except MatchRequestError as error:
-    assert error.category == "invalid_input"
-    assert error.sdk_category == "invalid_input"
-    assert error.code == "ordered_distinct_duplicate"
-    assert error.details == {
-        "duplicate_index": {"kind": "count", "value": 1},
-        "first_index": {"kind": "count", "value": 0},
-    }
-else:
-    raise AssertionError("ordered ownership reassignment accepted a duplicate scalar")
-assert ordered_person.tag is previous_ordered_tags
-
-ordered_person.attach_runtime_iid("0xa")
-try:
-    OrderedMembership(member=[ordered_person, ordered_person])
-except MatchRequestError as error:
-    assert error.category == "invalid_input"
-    assert error.code == "ordered_distinct_duplicate"
-else:
-    raise AssertionError("ordered create role accepted a duplicate identity")
-other_ordered_person = OrderedPerson(tag=[OrderedTag("other")])
-other_ordered_person.attach_runtime_iid("0xc")
-ordered_membership = OrderedMembership(member=[ordered_person, other_ordered_person])
-previous_ordered_members = ordered_membership.member
-try:
-    ordered_membership.member = [ordered_person, ordered_person]
-except MatchRequestError as error:
-    assert error.category == "invalid_input"
-    assert error.code == "ordered_distinct_duplicate"
-else:
-    raise AssertionError("ordered role reassignment accepted a duplicate identity")
-assert ordered_membership.member is previous_ordered_members
-
-foreign_person = variant.Person(
-    identifier=variant.Identifier("foreign-person"),
-    score=variant.Score(3),
-    foo__bar=variant.FooBar(7),
-    val_bool=variant.ValBool(True),
-    val_constrained=variant.ValConstrained(20),
-    val_date=variant.ValDate(date(2026, 7, 29)),
-    val_datetime=variant.ValDatetime(datetime(2026, 7, 29)),
-    val_datetime_tz=variant.ValDatetimeTz(datetime(2026, 7, 29, tzinfo=UTC)),
-    val_decimal=variant.ValDecimal(Decimal("3.5")),
-    val_double=variant.ValDouble(3.5),
-    val_duration=variant.ValDuration(timedelta(seconds=3)),
-)
-foreign_person.attach_runtime_iid("0xb")
-try:
-    OrderedMembership(member=[foreign_person])
-except MatchRequestError as error:
-    assert error.category == "integrity"
-    assert error.sdk_category == "integrity"
-    assert error.code == "generated_token_package_mismatch"
-    assert [segment["kind"] for segment in error.path] == ["type", "role", "index"]
-else:
-    raise AssertionError("ordered create accepted a foreign-package role player")
-try:
-    ordered_membership.member = [foreign_person]
-except MatchRequestError as error:
-    assert error.category == "integrity"
-    assert error.sdk_category == "integrity"
-    assert error.code == "generated_token_package_mismatch"
-    assert [segment["kind"] for segment in error.path] == ["type", "role", "index"]
-    assert error.path[-1] == {"kind": "index", "value": 0}
-else:
-    raise AssertionError("ordered role reassignment accepted a foreign-package role player")
-assert ordered_membership.member is previous_ordered_members
-
-
-class MutatingOrderedUpdateHook(OrderedCrudHook[OrderedPerson]):
-    def __init__(self) -> None:
-        self.pre_update_calls = 0
-        self.post_update_calls = 0
-
-    def pre_update(
-        self,
-        sender: type[OrderedPerson],
-        instance: OrderedPerson,
-    ) -> None:
-        assert sender is OrderedPerson
-        self.pre_update_calls += 1
-        duplicate = OrderedTag("hook-duplicate")
-        instance.runtime_values()["tag"] = (duplicate, duplicate)
-
-    def post_update(
-        self,
-        sender: type[OrderedPerson],
-        instance: OrderedPerson,
-    ) -> None:
-        assert sender is OrderedPerson
-        assert isinstance(instance, OrderedPerson)
-        self.post_update_calls += 1
-
-
-class FakeOrderedUpdateNative:
-    def __init__(self) -> None:
-        self.resolve_iid_calls = 0
-        self.update_calls = 0
-
-    def resolve_iid(self, instance: OrderedPerson) -> str | None:
-        assert isinstance(instance, OrderedPerson)
-        self.resolve_iid_calls += 1
-        return "0xd"
-
-    def update(self, instance: OrderedPerson) -> OrderedPerson:
-        self.update_calls += 1
-        return instance
-
-
-detached_ordered_person = OrderedPerson(tag=[OrderedTag("detached")])
-fake_ordered_native = FakeOrderedUpdateNative()
-ordered_update_hook = MutatingOrderedUpdateHook()
-ordered_manager = OrderedProjectedModelManager.__new__(OrderedProjectedModelManager)
-object.__setattr__(ordered_manager, "_model", OrderedPerson)
-object.__setattr__(ordered_manager, "_native", fake_ordered_native)
-object.__setattr__(ordered_manager, "_hooks", [ordered_update_hook])
-object.__setattr__(ordered_manager, "_filtered", False)
-try:
-    ordered_manager.update(detached_ordered_person)
-except MatchRequestError as error:
-    assert error.category == "invalid_input"
-    assert error.code == "ordered_distinct_duplicate"
-else:
-    raise AssertionError("ordered detached update resolved before whole-create validation")
-assert ordered_update_hook.pre_update_calls == 1
-assert ordered_update_hook.post_update_calls == 0
-assert fake_ordered_native.resolve_iid_calls == 0
-assert fake_ordered_native.update_calls == 0
-
-entity_match = QueryBuilder.match_entity(
-    Person,
-    "$person",
-    identifier=Identifier("person-1"),
-).build()
-assert "$person isa person" in entity_match
-assert 'has identifier "person-1"' in entity_match
-entity_insert = QueryBuilder.insert_entity(person, "$person").build()
-assert "$person isa person" in entity_insert
-assert 'has identifier "person-1"' in entity_insert
-relation_match = QueryBuilder.match_relation(
-    Membership,
-    "$membership",
-    role_players={"member": "$person"},
-).build()
-assert "$membership isa membership" in relation_match
-assert "member: $person" in relation_match
-try:
-    QueryBuilder.match_entity(type("ForgedEntity", (), {}))
-except TypeError:
-    pass
-else:
-    raise AssertionError("raw QueryBuilder accepted an uninstalled model class")
-
-try:
-    make_person("person-1", aliases="not-a-sequence-value")
-except TypeError:
-    pass
-else:
-    raise AssertionError("string was accepted as a multi-cardinality owns value")
-
+# The package's facts: each role's players with their cardinality and docs,
+# and the fingerprints the runtime projection carries.
 assert len(PLAYING_FACTS) == 12
 membership_facts = [
     fact
@@ -593,7 +249,6 @@ assert membership_by_player["person"]["multiplicity"]["cardinality"]["max"] == "
 assert membership_by_player["robot"]["multiplicity"]["cardinality"]["max"] == "2"
 assert "membership player" in json.dumps(membership_by_player["person"])
 assert "robot membership player" in json.dumps(membership_by_player["robot"])
-
 event_subject_facts = [
     fact
     for fact in PLAYING_FACTS.values()
@@ -605,142 +260,11 @@ assert event_subject_fact["id"]["player"]["label"] == "person"
 assert event_subject_fact["multiplicity"]["cardinality"]["max"] == "1"
 assert "event subject player" in json.dumps(event_subject_fact)
 assert event_subject_fact["id"] != membership_by_player["person"]["id"]
-
 projection = json.loads(RUNTIME_PROJECTION_JSON)
 assert json.loads(SEMANTIC_SCHEMA_FINGERPRINT_JSON) == projection["semantic_fingerprint"]
 assert json.loads(PROJECTION_FINGERPRINT_JSON) == projection["projection_fingerprint"]
-
-match_session = Person.__runtime_projection__.match_session_with_resources(
-    QueryExecutionResourceLimits(), QueryCancellation()
-)
-assert match_session.exact("person")
-assert match_session.subtypes("party")
-try:
-    match_session.exact("unprojected-model")
-except Exception:
-    pass
-else:
-    raise AssertionError("projection match session accepted an unprojected type")
-
-query_session = Person.query(Database(address="localhost:1729", database="generated-query"))
-person_var = query_session.exact(Person)
-other_person_var = query_session.exact(Person)
-employment_var = query_session.exact(Employment)
-party_var = query_session.subtypes(Party)
-actor_var = query_session.subtypes(Actor)
-other_actor_var = query_session.subtypes(Actor)
-adult = person_var.field(Person.score).gte(Score(18))
-query = query_session.query(person_var).where(adult).match(party_var)
-assert query is not None
-employee = employment_var.role(Employment.employee).connects(person_var)
-named = query_session.query_as(
-    EmploymentRow,
-    person=person_var,
-    employment=employment_var,
-).where(employee)
-assert type(named).__module__ == "generated_v2._query"
-reachable = query_session.reachable(
-    person_var,
-    other_person_var,
-    Event,
-    Event.subject,
-    Event.subject,
-    min_depth=0,
-    max_depth=3,
-)
-assert query_session.query(person_var).match(other_person_var).where(reachable) is not None
-actor_reachable = query_session.reachable(
-    actor_var,
-    other_actor_var,
-    Interaction,
-    Interaction.actor,
-    Interaction.actor,
-    min_depth=0,
-    max_depth=3,
-)
-assert query_session.query(actor_var).match(other_actor_var).where(actor_reachable) is not None
-assert query_session.query(person_var, employment_var.collect()).where(employee).page_by is not None
-
-lifecycle_session = Person.query(Database(address="localhost:1729", database="lifecycle-only"))
-lifecycle_person = lifecycle_session.exact(Person)
-lifecycle_predicate = lifecycle_person.field(Person.score).gte(Score(1))
-lifecycle_source = lifecycle_session.query(lifecycle_person)
-lifecycle_clone = lifecycle_source.clone()
-lifecycle_derived = lifecycle_source.where(lifecycle_predicate)
-lifecycle_source.close()
-lifecycle_source.close()
-assert lifecycle_source.is_closed
-assert not lifecycle_clone.is_closed
-assert not lifecycle_derived.is_closed
-try:
-    lifecycle_source.where(lifecycle_predicate)
-except MatchRequestError as error:
-    assert error.code == "query_resource_closed"
-else:
-    raise AssertionError("closed Python query remained composable")
-assert lifecycle_clone.clone() is not None
-lifecycle_derived.close()
-assert not lifecycle_clone.is_closed
-lifecycle_session.close()
-lifecycle_session.close()
-assert lifecycle_session.is_closed
-assert lifecycle_clone.is_closed
-try:
-    lifecycle_clone.where(lifecycle_predicate)
-except MatchRequestError as error:
-    assert error.code == "query_resource_closed"
-else:
-    raise AssertionError("query remained composable after its session closed")
-for immutable in (query_session, person_var, employee, query, named):
-    try:
-        immutable.projection = object()
-    except AttributeError:
-        pass
-    else:
-        raise AssertionError("generated query wrapper was mutable")
-for rejected_same_package_query in (
-    lambda: person_var.field(Employment.employee),
-    lambda: person_var.field(Person.score).gte(Identifier("wrong-wrapper")),
-    lambda: (
-        query_session.exact(Employment)
-        .role(Employment.employee)
-        .connects(query_session.exact(Event))
-    ),
-    lambda: query_session.query_as(MutableRow, person=person_var),
-    lambda: query_session.query_as(
-        EmploymentRow,
-        employment=employment_var,
-        person=person_var,
-    ),
-    lambda: query_session.reachable(
-        person_var,
-        other_person_var,
-        Event,
-        Event.subject,
-        Event.subject,
-        min_depth=True,
-        max_depth=3,
-    ),
-):
-    try:
-        rejected_same_package_query()
-    except (TypeError, ValueError):
-        pass
-    else:
-        raise AssertionError("generated query accepted an invalid package-local token or value")
-try:
-    query_session.exact(VariantPerson)
-except TypeError:
-    pass
-else:
-    raise AssertionError("generated query accepted a foreign-package model")
-try:
-    person_var.field(VariantPerson.score)
-except TypeError:
-    pass
-else:
-    raise AssertionError("generated query accepted a foreign-package field token")
-
+assert schema_authority() is schema_authority()
+assert generated_ordered.schema_authority() is generated_ordered.schema_authority()
 
 _ED_FIELD = 2**255 - 19
 _ED_ORDER = 2**252 + 27742317777372353535851937790883648493
@@ -833,9 +357,9 @@ def _ed_sign(message: bytes) -> bytes:
 def _remote_fingerprint(domain: bytes, canonicalization: bytes, payload: bytes) -> str:
     digest = hashlib.sha256()
     digest.update(b"typebridge.fingerprint/v1\0")
-    for field in (domain, canonicalization):
-        digest.update(struct.pack(">Q", len(field)))
-        digest.update(field)
+    for part in (domain, canonicalization):
+        digest.update(struct.pack(">Q", len(part)))
+        digest.update(part)
     digest.update(b"\0")
     digest.update(struct.pack(">Q", len(payload)))
     digest.update(payload)
@@ -846,37 +370,43 @@ def _canonical(payload: dict[str, object]) -> bytes:
     return json.dumps(payload, separators=(",", ":"), sort_keys=True).encode()
 
 
-_REMOTE_CAPABILITIES = [
-    "query.execution.batch-identity-rebind",
-    "query.execution.same-snapshot-hydration",
-    "query.input.given-rows",
-    "query.operation.distinct-count",
-    "query.operation.distinct-exists",
-    "query.operation.exactly-one",
-    "query.operation.page",
-    "query.order.stable-collection",
-    "query.order.stable-root",
-    "query.order.stable-selected",
-    "query.output.collect",
-    "query.output.collect-distinct",
-    "query.output.hydrated",
-    "query.output.named",
-    "query.output.rows",
-    "query.pattern.has",
-    "query.pattern.iid",
-    "query.pattern.isa",
-    "query.pattern.isa-subtypes",
-    "query.plan",
-    "query.plan.v2",
-    "query.remote.envelope-v2",
-    "query.remote.structured-diagnostic",
-    "query.stage.distinct",
-    "query.stage.limit",
-    "query.stage.offset",
-    "query.stage.require",
-    "query.stage.select",
-    "query.stage.sort",
-]
+_REMOTE_CAPABILITIES = sorted(
+    [
+        "query.execution.batch-identity-rebind",
+        "query.execution.same-snapshot-hydration",
+        "query.input.given-rows",
+        "query.operation.distinct-count",
+        "query.operation.distinct-exists",
+        "query.operation.exactly-one",
+        "query.operation.page",
+        "query.output.collect",
+        "query.output.collect-distinct",
+        "query.output.hydrated",
+        "query.output.named",
+        "query.output.rows",
+        "query.pattern.has",
+        "query.pattern.iid",
+        "query.pattern.isa",
+        "query.pattern.isa-subtypes",
+        "query.plan",
+        "query.plan.v2",
+        "query.remote.envelope-v2",
+        "query.remote.structured-diagnostic",
+        "query.stage.distinct",
+        "query.stage.limit",
+        "query.stage.offset",
+        "query.stage.require",
+        "query.stage.select",
+        "query.stage.sort",
+        "query.fetch.thing",
+        "query.let",
+        "query.expr.iid",
+        "query.pipeline.rematch",
+        "query.plan.v3",
+        "query.remote.envelope-v3",
+        "query.remote.answer-dimensions",
+    ]
+)
 
 
 def _remote_advertisement() -> bytes:
@@ -913,128 +443,8 @@ def _remote_signed_reply(payload: dict[str, object], advertisement: bytes) -> by
     return prefix + payload_bytes + b',"signature":"' + _ed_sign(digest).hex().encode() + b'"}'
 
 
-generated_advertisement = _remote_advertisement()
-generated_remote_exchanges = 0
-generated_failure_reply: bytes | None = None
-
-
-async def generated_failure_exchange(request: bytes) -> bytes:
-    global generated_failure_reply, generated_remote_exchanges
-    generated_remote_exchanges += 1
-    decoded = json.loads(request)
-    assert _canonical(decoded) == request
-    generated_failure_reply = _remote_signed_reply(
-        {
-            "category": "integrity",
-            "code": "remote_application_failure",
-            "details": {
-                "attempt": {"kind": "long", "value": "-7"},
-                "expected": {"kind": "text_list", "value": ["person", "employee"]},
-                "retryable": {"kind": "boolean", "value": False},
-                "subject": {"kind": "text", "value": "person"},
-            },
-            "format": "typebridge.query-remote-failure/v2",
-            "message": "the remote application rejected this query",
-            "nonce": decoded["nonce"],
-            "path": [
-                {"kind": "field", "value": "plan"},
-                {"kind": "index", "value": 2},
-                {"kind": "identifier", "value": "person"},
-            ],
-            "request": _remote_fingerprint(
-                b"typebridge.query.remote-request",
-                b"typebridge.query-remote-request/v2",
-                request,
-            ),
-        },
-        generated_advertisement,
-    )
-    return generated_failure_reply
-
-
-generated_remote_session = QuerySession(
-    ExchangeConnection(generated_advertisement, generated_failure_exchange),
-    resources=QueryExecutionResourceLimits(
-        items=11,
-        bytes=1 << 20,
-        collection_members=12,
-        graph_nodes=13,
-        attribute_values=14,
-        role_players=15,
-    ),
-)
-generated_remote_person = generated_remote_session.exact(Person)
-captured_failure_pending: list[object] = []
-fetch_rows_terminal = getattr(generated_query_module, "_FETCH_ROWS")
-original_prepare_remote_rows = fetch_rows_terminal.prepare
-
-
-def capture_failure_pending(*args: object, **kwargs: object) -> object:
-    pending = original_prepare_remote_rows(*args, **kwargs)
-    captured_failure_pending.append(pending)
-    return pending
-
-
-fetch_rows_terminal.prepare = capture_failure_pending
-remote_diagnostic_observation: dict[str, object]
-try:
-    asyncio.run(generated_remote_session.query(generated_remote_person).one())
-except MatchRequestError as error:
-    assert error.category == "result_decode"
-    assert error.sdk_category == "integrity"
-    assert error.query_category == "result_decode"
-    assert error.code == "remote_application_failure"
-    assert error.message == "Typed query evidence does not match the validated request invocation"
-    assert error.path == [
-        {"kind": "contract_field", "value": "plan"},
-        {"kind": "index", "value": 2},
-        {"kind": "contract_identity", "value": "person"},
-    ]
-    assert error.details == {
-        "attempt": {"kind": "signed", "value": -7},
-        "expected": {"kind": "query_identity_list", "value": ["person", "employee"]},
-        "retryable": {"kind": "boolean", "value": False},
-        "subject": {"kind": "query_identity", "value": "person"},
-    }
-    attempt_detail = error.details["attempt"]
-    assert isinstance(attempt_detail, dict)
-    attempt_value = attempt_detail["value"]
-    assert type(attempt_value) is int
-    diagnostic_serialized = json.dumps(
-        {"message": error.message, "path": error.path, "details": error.details},
-        sort_keys=True,
-    )
-    remote_diagnostic_observation = {
-        "category": error.sdk_category,
-        "query_category": error.query_category,
-        "code": error.code,
-        "message": error.message,
-        "path": error.path,
-        "details": {
-            "attempt": {"kind": "signed", "value": str(attempt_value)},
-            "expected": error.details["expected"],
-            "retryable": error.details["retryable"],
-            "subject": error.details["subject"],
-        },
-        "redacted": all(
-            secret not in diagnostic_serialized
-            for secret in (
-                "the remote application rejected this query",
-                "localhost",
-                "password",
-            )
-        ),
-    }
-else:
-    raise AssertionError("generated remote query accepted an authenticated application failure")
-finally:
-    fetch_rows_terminal.prepare = original_prepare_remote_rows
-assert generated_remote_exchanges == 1
-assert len(captured_failure_pending) == 1
-
-# Query limits belong to the session. Rust admits them, and a lowered
-# boolean-term ceiling refuses a two-clause query before any exchange, naming
-# the limit it enforced and that the caller configured it.
+# Query limits are configuration the caller can read back: unknown names and
+# out-of-range values are refused.
 assert "boolean_terms" in QueryLimits.names()
 assert QueryLimits().get("boolean_terms") == 256
 assert QueryLimits(boolean_terms=1).get("boolean_terms") == 1
@@ -1045,470 +455,176 @@ for rejected_query_limits in ({"made_up": 1}, {"canonical_depth": 1000}, {"boole
         pass
     else:
         raise AssertionError("unknown or unsupported query limits must be refused")
-limited_remote_session = QuerySession(
-    ExchangeConnection(generated_advertisement, generated_failure_exchange),
-    resources=QueryExecutionResourceLimits(
-        items=11,
-        bytes=1 << 20,
-        collection_members=12,
-        graph_nodes=13,
-        attribute_values=14,
-        role_players=15,
-    ),
-    query_limits=QueryLimits(boolean_terms=1),
-)
-limited_remote_person = limited_remote_session.exact(Person)
-try:
-    asyncio.run(
-        limited_remote_session.query(limited_remote_person)
-        .where(
-            limited_remote_person.field(Person.score).gte(Score(1)),
-            limited_remote_person.field(Person.score).gte(Score(2)),
-        )
-        .rows(limit=1)
-    )
-except MatchRequestError as error:
-    assert error.category == "resource_limit"
-    assert error.code == "structural_limit_exceeded"
-    assert "boolean_terms" in repr(error.details["limit"])
-    assert "configured" in repr(error.details["source"])
-else:
-    raise AssertionError("a lowered session limit must refuse the wider query")
-assert generated_remote_exchanges == 1
-limited_remote_session.close()
 
 
-# Windows, selection and aggregate caps, group-by keys, and reachability
-# depth are core rules: the generated host only marshals, and every refusal
-# is the core's structured diagnostic, at the same call as before.
-core_rule_exchanges: list[bytes] = []
+# A remote read over the step proxy, against an in-process staged server that
+# signs its replies with a test key and only refuses: every read ends in the
+# server's signed application failure unless the caller cancels it first.
+@dataclass
+class _StagedServerState:
+    requests: list[bytes] = field(default_factory=list[bytes])
+    replies: list[bytes] = field(default_factory=list[bytes])
+    replay: bytes | None = None
+    before_reply: Callable[[], object] = lambda: None
 
 
-async def core_rule_exchange(request: bytes) -> bytes:
-    core_rule_exchanges.append(request)
-    return b"{}"
+staged_server = _StagedServerState()
+staged_advertisement = _remote_advertisement()
 
 
-def expect_core_refusal(
-    action: Callable[[], object], code: str, maximum: int | None = None
-) -> None:
-    try:
-        outcome = action()
-        if asyncio.iscoroutine(outcome):
-            asyncio.run(outcome)
-    except MatchRequestError as error:
-        assert (error.category, error.code) == ("invalid_plan", code), (error.category, error.code)
-        # 2.2 raised ValueError for these refusals; the core's class keeps it.
-        assert isinstance(error, ValueError), type(error)
-        assert type(error).__name__ == "InvalidQueryRequestError", type(error)
-        if maximum is not None:
-            assert error.details["maximum"] == {"kind": "count", "value": maximum}, error.details
-            assert error.details["limit"] == {
-                "kind": "query_identity",
-                "value": "selected_slots",
-            }, error.details
-    else:
-        raise AssertionError(f"expected the core refusal {code}")
-
-
-for session_slots in (None, 4):
-    core_rule_session = QuerySession(
-        ExchangeConnection(generated_advertisement, core_rule_exchange),
-        query_limits=None if session_slots is None else QueryLimits(selected_slots=session_slots),
-    )
-    slots = 16 if session_slots is None else session_slots
-    core_person = core_rule_session.exact(Person)
-    core_score = core_person.field(Person.score)
-    core_query = core_rule_session.query(core_person)
-    expect_core_refusal(
-        lambda: core_rule_session.query(
-            *(core_rule_session.exact(Person) for _ in range(slots + 1))
-        ),
-        "selection_cap_exceeded",
-        slots,
-    )
-    expect_core_refusal(
-        lambda: core_query.group_by(core_person, *(core_score for _ in range(slots + 1))),
-        "field_group_tuple_cap_exceeded",
-        slots,
-    )
-    expect_core_refusal(
-        lambda: core_query.aggregate(core_person, *(aggregate.count() for _ in range(slots + 1))),
-        "reducer_cap_exceeded",
-        slots,
-    )
-    expect_core_refusal(lambda: core_query.aggregate(core_person), "empty_reducers")
-    expect_core_refusal(lambda: core_query.rows(limit=0), "zero_window_limit")
-    expect_core_refusal(lambda: core_query.page_by(core_person, limit=0), "zero_window_limit")
-    expect_core_refusal(lambda: core_query.rows(offset=2**64 - 2, limit=2), "window_overflow")
-    core_other = core_rule_session.exact(Person)
-    for min_depth, max_depth, code in (
-        (3, 2, "reachable_bounds"),
-        (0, 65, "reachable_depth_limit"),
-    ):
-        expect_core_refusal(
-            lambda: core_rule_session.reachable(
-                core_person,
-                core_other,
-                Event,
-                Event.subject,
-                Event.subject,
-                min_depth=min_depth,
-                max_depth=max_depth,
-            ),
-            code,
-        )
-    # Marshalling stays a host error with the 2.2 classes: a bool is not an
-    # int (TypeError), and a depth outside 0..255 is a ValueError.
-    for hostile, error_type in ((True, TypeError), (-1, ValueError), (256, ValueError)):
-        try:
-            core_rule_session.reachable(
-                core_person,
-                core_other,
-                Event,
-                Event.subject,
-                Event.subject,
-                min_depth=0,
-                max_depth=hostile,
-            )
-        except error_type:
-            pass
-        else:
-            raise AssertionError(f"reachable depth {hostile!r} must raise {error_type.__name__}")
-    core_rule_session.close()
-assert core_rule_exchanges == []
-
-# Repeated where clauses are one flat conjunction, so a wide query adapts
-# under the default limits. Thirty-eight clauses used to nest past the
-# canonical encoding depth and were refused as a resource limit during
-# adaptation. This fixture's advertisement omits the field-comparison
-# capability, so preparation now ends one step later, at capability
-# negotiation, which only an adapted plan reaches.
-wide_remote_requests: list[int] = []
-
-
-async def wide_remote_exchange(request: bytes) -> bytes:
-    wide_remote_requests.append(len(request))
-    return b"{}"
-
-
-wide_remote_session = QuerySession(
-    ExchangeConnection(generated_advertisement, wide_remote_exchange),
-    resources=QueryExecutionResourceLimits(
-        items=11,
-        bytes=1 << 20,
-        collection_members=12,
-        graph_nodes=13,
-        attribute_values=14,
-        role_players=15,
-    ),
-)
-wide_remote_person = wide_remote_session.exact(Person)
-try:
-    asyncio.run(
-        wide_remote_session.query(wide_remote_person)
-        .where(*(wide_remote_person.field(Person.score).gte(Score(1)) for _ in range(38)))
-        .rows(limit=1)
-    )
-except MatchRequestError as error:
-    assert error.category == "unsupported_capability", (error.category, error.code)
-else:
-    raise AssertionError("the fixture advertisement cannot execute a field comparison")
-assert wide_remote_requests == []
-
-# Nesting the caller actually wrote is still bounded: alternating conjunction
-# and disjunction thirty-eight deep is refused during adaptation, before
-# capability negotiation, and the refusal names the limit to raise.
-nested_remote_predicate = wide_remote_person.field(Person.score).gte(Score(1))
-for depth in range(1, 38):
-    nested_remote_term = wide_remote_person.field(Person.score).gte(Score(1))
-    nested_remote_predicate = (
-        nested_remote_predicate.and_(nested_remote_term)
-        if depth % 2 == 0
-        else nested_remote_predicate.or_(nested_remote_term)
-    )
-try:
-    asyncio.run(
-        wide_remote_session.query(wide_remote_person).where(nested_remote_predicate).rows(limit=1)
-    )
-except MatchRequestError as error:
-    assert error.category == "resource_limit", (error.category, error.code)
-    assert error.code == "canonical_json_too_deep"
-else:
-    raise AssertionError("a predicate nested past the encoding depth must be refused")
-assert wide_remote_requests == []
-wide_remote_session.close()
-assert generated_failure_reply is not None
-try:
-    getattr(captured_failure_pending[0], "decode_reply")(generated_failure_reply)
-except MatchRequestError as error:
-    assert error.code == "query_remote_v2_reply_replayed", error.code
-else:
-    raise AssertionError("authenticated remote application failure did not consume its claim")
-remote_diagnostic_observation["claim_consumed"] = True
-
-
-async def _cancelled_before_remote_exchange() -> tuple[int, str, str]:
-    cancellation = QueryCancellation()
-    cancellation.cancel()
-    exchanges = 0
-
-    async def unexpected_exchange(_request: bytes) -> bytes:
-        nonlocal exchanges
-        exchanges += 1
-        raise AssertionError("pre-cancelled remote query reached caller transport")
-
-    session = QuerySession(
-        ExchangeConnection(generated_advertisement, unexpected_exchange),
-        cancellation=cancellation,
-    )
-    person = session.exact(Person)
-    try:
-        await session.query(person).one()
-    except MatchRequestError as error:
-        session.close()
-        return exchanges, error.sdk_category, error.code
-    raise AssertionError("pre-cancelled Python remote query returned a result")
-
-
-async def _cancelled_after_remote_exchange() -> tuple[int, bool, str, str]:
-    cancellation = QueryCancellation()
-    exchanges = 0
-    exchange_cancelled_after_send = False
-
-    async def completed_exchange(request: bytes) -> bytes:
-        nonlocal exchanges
-        exchanges += 1
-        decoded = json.loads(request)
-        reply = _remote_signed_reply(
-            {
-                "category": "integrity",
-                "code": "remote_application_failure",
-                "details": {},
-                "format": "typebridge.query-remote-failure/v2",
-                "message": "provider text must be redacted",
-                "nonce": decoded["nonce"],
-                "path": [],
-                "request": _remote_fingerprint(
-                    b"typebridge.query.remote-request",
-                    b"typebridge.query-remote-request/v2",
-                    request,
-                ),
+def _signed_application_failure(request: bytes) -> bytes:
+    """The staged reply refusing `request`, with a typed path and details."""
+    return _remote_signed_reply(
+        {
+            "answers": [],
+            "format": "typebridge.query-remote-response/v3",
+            "nonce": json.loads(request)["nonce"],
+            "outcome": {
+                "kind": "failed",
+                "diagnostic": {
+                    "version": 1,
+                    "category": "provider",
+                    "code": "remote_application_failure",
+                    "message": "the remote application rejected this query",
+                    "path": [
+                        {"kind": "contract_field", "value": "plan"},
+                        {"kind": "index", "value": 2},
+                        {"kind": "contract_identity", "value": "person"},
+                    ],
+                    "details": {
+                        "attempt": {"kind": "signed", "value": "-7"},
+                        "expected": {
+                            "kind": "query_identity_list",
+                            "value": ["person", "employee"],
+                        },
+                        "retryable": {"kind": "boolean", "value": False},
+                        "subject": {"kind": "query_identity", "value": "person"},
+                    },
+                },
             },
-            generated_advertisement,
-        )
-        asyncio.get_running_loop().call_soon(cancellation.cancel)
-        return reply
-
-    session = QuerySession(
-        ExchangeConnection(generated_advertisement, completed_exchange),
-        cancellation=cancellation,
+            "request": _remote_fingerprint(
+                b"typebridge.query.remote-request",
+                b"typebridge.query-remote-request/v3",
+                request,
+            ),
+        },
+        staged_advertisement,
     )
-    person = session.exact(Person)
-    try:
-        await session.query(person).one()
-    except MatchRequestError as error:
-        session.close()
-        return exchanges, exchange_cancelled_after_send, error.sdk_category, error.code
-    raise AssertionError("cancelled Python remote decode returned a result")
 
 
-async def _cancelled_remote_transport() -> tuple[bool, str, str]:
-    cancellation = QueryCancellation()
-    exchange_started = asyncio.Event()
-    exchange_cancelled = False
-
-    async def blocked_exchange(_request: bytes) -> bytes:
-        nonlocal exchange_cancelled
-        exchange_started.set()
-        try:
-            await asyncio.Future()
-        except asyncio.CancelledError:
-            exchange_cancelled = True
-            raise
-
-    session = QuerySession(
-        ExchangeConnection(generated_advertisement, blocked_exchange),
-        cancellation=cancellation,
-    )
-    person = session.exact(Person)
-    execution = asyncio.create_task(session.query(person).one())
-    await exchange_started.wait()
-    cancellation.cancel()
-    try:
-        await execution
-    except MatchRequestError as error:
-        return exchange_cancelled, error.category, error.code
-    raise AssertionError("cancelled Python remote transport returned a result")
-
-
-transport_cancelled, cancellation_category, cancellation_code = asyncio.run(
-    _cancelled_remote_transport()
-)
-assert transport_cancelled
-assert cancellation_category == "cancelled"
-assert cancellation_code == "provider_cancelled"
-before_exchange_count, before_exchange_category, before_exchange_code = asyncio.run(
-    _cancelled_before_remote_exchange()
-)
-assert before_exchange_count == 0
-assert before_exchange_category == "cancelled"
-assert before_exchange_code == "provider_cancelled"
-(
-    after_exchange_count,
-    exchange_cancelled_after_send,
-    after_exchange_category,
-    after_exchange_code,
-) = asyncio.run(_cancelled_after_remote_exchange())
-assert after_exchange_count == 1
-assert not exchange_cancelled_after_send
-assert after_exchange_category == "cancelled"
-assert after_exchange_code == "provider_cancelled"
-
-
-# An exchange connection given no answer limits is a proxy connection at the
-# wire defaults: a session given no resources sends the proxy defaults, not
-# the direct defaults its own `QueryExecutionResourceLimits()` holds.
-async def _default_exchange_request_limits() -> dict[str, int]:
-    sent: list[dict[str, int]] = []
-
-    async def capturing_exchange(request: bytes) -> bytes:
-        sent.append(json.loads(request)["limits"])
-        return b"{}"
-
-    session = QuerySession(ExchangeConnection(generated_advertisement, capturing_exchange))
-    try:
-        await session.query(session.exact(Person)).rows(limit=1)
-    except MatchRequestError:
+class _StagedHandler(BaseHTTPRequestHandler):
+    def log_message(self, format: str, *args: object) -> None:
         pass
-    session.close()
-    assert len(sent) == 1, sent
-    return sent[0]
 
+    def _answer(self, body: bytes) -> None:
+        self.send_response(200)
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
-default_exchange_limits = asyncio.run(_default_exchange_request_limits())
-assert default_exchange_limits["max_items"] == type_bridge_core.DEFAULT_PROXY_QUERY_ITEMS, (
-    default_exchange_limits
-)
-assert default_exchange_limits["max_bytes"] == type_bridge_core.DEFAULT_PROXY_QUERY_BYTES
-assert (
-    default_exchange_limits["max_graph_nodes"] == type_bridge_core.DEFAULT_PROXY_QUERY_GRAPH_NODES
-)
-assert QueryExecutionResourceLimits().items == type_bridge_core.DEFAULT_DIRECT_QUERY_ITEMS
-
-
-# The 2.2 remote-session names are deprecated aliases: the 2.2.4 typed-query
-# guide's remote example runs unchanged, warns, and sends the same request and
-# gets the same outcome as the 2.3 spelling.
-async def _remote_example_outcome(legacy: bool) -> tuple[dict[str, object], str, str]:
-    sent: list[dict[str, object]] = []
-
-    async def exchange(request: bytes) -> bytes:
-        decoded = json.loads(request)
-        # Drop the per-request nonce and clock readings; the rest must match.
-        assert 0 < decoded["limits"]["deadline_ms"] <= 30_000, decoded["limits"]
-        for clock in ("nonce", "prepared_at_unix_ms", "expires_at_unix_ms"):
-            del decoded[clock]
-        del decoded["limits"]["deadline_ms"]
-        sent.append(decoded)
-        return b"{}"
-
-    advertisement_bytes = generated_advertisement
-    try:
-        if legacy:
-            # Verbatim from the 2.2.4 guide (docs/guide/typed-queries.md).
-            remote = RemoteQuerySession(
-                advertisement_bytes,
-                exchange,
-                RemoteQueryLimits(
-                    max_items=100,
-                    max_bytes=8_388_608,
-                    max_collection_members=1_000,
-                    max_graph_nodes=1_000,
-                    max_attribute_values=1_000,
-                    max_role_players=1_000,
-                    deadline_ms=30_000,
-                ),
-            )
-            person = remote.exact(Person)
-            rows = await remote.query(person).rows(limit=50)
+    def do_GET(self) -> None:
+        if self.path == "/v3/capabilities":
+            self._answer(staged_advertisement)
         else:
-            remote = QuerySession(
-                ExchangeConnection(advertisement_bytes, exchange),
-                resources=QueryExecutionResourceLimits(
-                    timeout_milliseconds=30_000,
-                    items=100,
-                    bytes=8_388_608,
-                    collection_members=1_000,
-                    graph_nodes=1_000,
-                    attribute_values=1_000,
-                    role_players=1_000,
-                ),
-            )
-            person = remote.exact(Person)
-            rows = await remote.query(person).rows(limit=50)
-    except MatchRequestError as error:
-        assert len(sent) == 1, sent
-        return sent[0], error.category, error.code
-    raise AssertionError(f"the offline exchange cannot produce rows: {rows!r}")
+            self.send_error(404)
+
+    def do_POST(self) -> None:
+        if self.path != "/v3/staged":
+            self.send_error(404)
+            return
+        request = self.rfile.read(int(self.headers["content-length"]))
+        staged_server.requests.append(request)
+        reply = staged_server.replay or _signed_application_failure(request)
+        staged_server.replies.append(reply)
+        staged_server.before_reply()
+        self._answer(reply)
 
 
-with warnings.catch_warnings(record=True) as legacy_remote_warnings:
-    warnings.simplefilter("always")
-    legacy_remote_outcome = asyncio.run(_remote_example_outcome(legacy=True))
-assert sorted(
-    str(warning.message).split(" ", 1)[0]
-    for warning in legacy_remote_warnings
-    if warning.category is DeprecationWarning
-) == ["RemoteQueryLimits", "RemoteQuerySession"], [
-    str(warning.message) for warning in legacy_remote_warnings
-]
-assert all(warning.filename == __file__ for warning in legacy_remote_warnings), [
-    warning.filename for warning in legacy_remote_warnings
-]
-with warnings.catch_warnings():
-    warnings.simplefilter("error", DeprecationWarning)
-    current_remote_outcome = asyncio.run(_remote_example_outcome(legacy=False))
-assert legacy_remote_outcome == current_remote_outcome, (
-    legacy_remote_outcome,
-    current_remote_outcome,
+staged_http = ThreadingHTTPServer(("127.0.0.1", 0), _StagedHandler)
+threading.Thread(target=staged_http.serve_forever, daemon=True).start()
+remote_db = generated_package.connect_proxy(f"http://127.0.0.1:{staged_http.server_port}")
+remote_count = generated_package.Person.all().count()
+
+
+def _refused_remote_read(db: StepConnection) -> TypeBridgeError:
+    try:
+        db.read(remote_count)
+    except TypeBridgeError as error:
+        return error
+    raise AssertionError("the staged server answered a read it only refuses")
+
+
+# The signed failure arrives as its structured diagnostic, with the table's
+# message instead of the server's text. The request carries the proxy
+# defaults as its answer limits.
+remote_failure = _refused_remote_read(remote_db)
+assert len(staged_server.requests) == 1
+remote_request_limits = json.loads(staged_server.requests[0])["limits"]
+assert remote_request_limits["max_items"] == type_bridge_core.DEFAULT_PROXY_QUERY_ITEMS
+assert remote_request_limits["max_bytes"] == type_bridge_core.DEFAULT_PROXY_QUERY_BYTES
+assert remote_request_limits["max_graph_nodes"] == type_bridge_core.DEFAULT_PROXY_QUERY_GRAPH_NODES
+remote_attempt = remote_failure.details["attempt"]
+assert isinstance(remote_attempt, dict) and type(remote_attempt["value"]) is int
+remote_diagnostic_observation: dict[str, object] = {
+    "category": remote_failure.category,
+    "code": remote_failure.code,
+    "message": remote_failure.message,
+    "path": remote_failure.path,
+    "details": remote_failure.details
+    | {"attempt": {"kind": "signed", "value": str(remote_attempt["value"])}},
+    "redacted": "the remote application rejected this query"
+    not in json.dumps([remote_failure.message, remote_failure.path, remote_failure.details]),
+}
+# A signed reply answers its own request only: the same bytes sent back for
+# the next read are refused.
+staged_server.replay = staged_server.replies[0]
+remote_replayed = _refused_remote_read(remote_db)
+remote_diagnostic_observation["replayed_reply_refused"] = (
+    remote_replayed.code == "provider_operation_failed"
 )
-assert legacy_remote_outcome[0]["limits"]["max_items"] == 100, legacy_remote_outcome
-with warnings.catch_warnings():
-    warnings.simplefilter("ignore", DeprecationWarning)
-    legacy_limits = RemoteQueryLimits(
-        max_items=1,
-        max_bytes=2,
-        max_collection_members=3,
-        max_graph_nodes=4,
-        max_attribute_values=5,
-        max_role_players=6,
-    )
-    legacy_session = RemoteQuerySession(
-        generated_advertisement, wide_remote_exchange, legacy_limits
-    )
-assert type(legacy_limits) is QueryExecutionResourceLimits
-assert isinstance(legacy_limits, RemoteQueryLimits)
-assert legacy_limits.timeout_milliseconds == QueryExecutionResourceLimits().timeout_milliseconds
-assert isinstance(legacy_session, QuerySession)
-assert isinstance(legacy_session.query(legacy_session.exact(Person)), RemoteQuery)
-assert RemoteQuery is Query and RemoteGroupedQuery is GroupedQuery
-legacy_session.close()
+staged_server.replay = None
+
+# A cancellation ends the read wherever it lands: before the request is sent
+# (nothing reaches the server), after the server has answered, or while the
+# server is still working (the caller does not wait for it). Nothing more is
+# sent to the server once a sent read is cancelled.
+staged_server.requests.clear()
+before_exchange = QueryCancellation()
+before_exchange.cancel()
+before_exchange_error = _refused_remote_read(remote_db.with_cancellation(before_exchange))
+before_exchange_count = len(staged_server.requests)
+
+after_exchange = QueryCancellation()
+staged_server.before_reply = after_exchange.cancel
+after_exchange_error = _refused_remote_read(remote_db.with_cancellation(after_exchange))
+after_exchange_count = len(staged_server.requests) - before_exchange_count
+
+server_working = QueryCancellation()
+server_released = threading.Event()
+staged_server.before_reply = lambda: (server_working.cancel(), server_released.wait(30))
+server_working_error = _refused_remote_read(remote_db.with_cancellation(server_working))
+caller_did_not_wait = not server_released.is_set()
+server_released.set()
+staged_server.before_reply = lambda: None
+assert server_working_error.code == "provider_cancelled", server_working_error.code
+staged_http.shutdown()
+
 remote_cancellation_observation = {
     "before_exchange": {
-        "category": before_exchange_category,
-        "code": before_exchange_code,
+        "category": before_exchange_error.category,
+        "code": before_exchange_error.code,
         "exchange_count": before_exchange_count,
         "partial_result": False,
     },
-    "during_decode": {
-        "category": after_exchange_category,
-        "code": after_exchange_code,
+    "after_reply": {
+        "category": after_exchange_error.category,
+        "code": after_exchange_error.code,
         "exchange_count": after_exchange_count,
         "partial_result": False,
     },
-    "caller_transport_abort_supported": transport_cancelled,
-    "server_exchange_cancelled_after_send": exchange_cancelled_after_send,
+    "caller_transport_abort_supported": caller_did_not_wait,
+    "server_exchange_cancelled_after_send": len(staged_server.requests) != 2,
 }
 
 
@@ -1575,10 +691,10 @@ def _emit_sdk_queries_remote_proof_fragment() -> None:
     }
     producer_paths = sorted(
         (
-            "type-bridge-core/crates/python/src/match_runtime.rs",
-            "type-bridge-core/crates/python/src/query_v2_model_remote_runtime.rs",
-            "type-bridge-core/crates/schema-codegen/src/python/query.py",
+            "type-bridge-core/crates/orm/src/session/staged.rs",
+            "type-bridge-core/crates/python/src/proxy_connection_runtime.rs",
             "type-bridge-core/crates/schema-codegen/tests/acceptance/runtime_check.py",
+            "type_bridge/_step_connection.py",
         )
     )
     fragment = {
@@ -1703,7 +819,10 @@ def _emit_sdk_models_package_proof_fragment() -> None:
         "representative_diagnostic": {
             "category": "invalid_input",
             "code": "range_constraint_violation",
-            "path": [{"kind": "type", "value": "attribute:val_constrained"}],
+            "path": [
+                {"kind": "type", "value": "entity:person"},
+                {"kind": "field", "value": "person:val_constrained"},
+            ],
             "details": {
                 "actual": {"kind": "signed", "value": "81"},
                 "maximum": {"kind": "signed", "value": "80"},
@@ -1757,8 +876,8 @@ def _emit_sdk_models_package_proof_fragment() -> None:
                 "rejected_before_provider_io": True,
             },
             "hydration": {
-                "category": "integrity",
-                "code": "generated_token_package_mismatch",
+                "category": "invalid_input",
+                "code": "projected_record_schema_mismatch",
                 "public_result_published": False,
             },
         },
@@ -1811,217 +930,58 @@ def _emit_sdk_models_package_proof_fragment() -> None:
         os.fsync(output.fileno())
 
 
-remote_lifecycle = generated_remote_session.query(generated_remote_person)
-remote_lifecycle_clone = remote_lifecycle.clone()
-remote_lifecycle_derived = remote_lifecycle.where(
-    generated_remote_person.field(Person.score).gte(Score(1))
-)
-remote_lifecycle.close()
-remote_lifecycle.close()
-assert remote_lifecycle.is_closed
-assert not remote_lifecycle_clone.is_closed
-assert not remote_lifecycle_derived.is_closed
-remote_lifecycle_exchange_count = generated_remote_exchanges
-try:
-    asyncio.run(remote_lifecycle.one())
-except MatchRequestError as error:
-    assert error.code == "query_resource_closed"
-else:
-    raise AssertionError("closed Python remote query reached its terminal")
-assert generated_remote_exchanges == remote_lifecycle_exchange_count
-remote_lifecycle_derived.close()
-assert not remote_lifecycle_clone.is_closed
-generated_remote_session.close()
-generated_remote_session.close()
-assert generated_remote_session.is_closed
-assert remote_lifecycle_clone.is_closed
-try:
-    asyncio.run(remote_lifecycle_clone.one())
-except MatchRequestError as error:
-    assert error.code == "query_resource_closed"
-else:
-    raise AssertionError("Python remote query remained usable after session close")
-assert generated_remote_exchanges == remote_lifecycle_exchange_count
-
-
-class FakeRow:
-    pass
-
-
-class FakeRemoteResult:
-    def row_count(self) -> int:
-        return 1
-
-    def row(self, index: int) -> FakeRow:
-        assert index == 0
-        return FakeRow()
-
-    def page_entry_count(self) -> int:
-        return 1
-
-    def page_entry(self, index: int) -> FakeRow:
-        return self.row(index)
-
-    def page_offset(self) -> int:
-        return 0
-
-    def page_limit(self) -> int:
-        return 1
-
-    def page_total(self) -> int:
-        return 1
-
-    def count_value(self) -> int:
-        return 1
-
-    def exists_value(self) -> bool:
-        return True
-
-
-class FakePending:
-    def request_bytes(self) -> bytes:
-        return b"generated-remote-request"
-
-    def decode_reply(self, response: bytes) -> FakeRemoteResult:
-        assert response == b"generated-remote-response"
-        return FakeRemoteResult()
-
-
-async def fake_exchange(request: bytes) -> bytes:
-    assert request == b"generated-remote-request"
-    return b"generated-remote-response"
-
-
-for rejected_connection in (object(), "localhost:1729", None):
-    try:
-        QuerySession(rejected_connection)
-    except TypeError:
-        pass
-    else:
-        raise AssertionError("generated QuerySession accepted an unknown connection kind")
-for rejected_exchange in (
-    lambda: ExchangeConnection(bytearray(b"advertisement"), fake_exchange),
-    lambda: ExchangeConnection(b"advertisement", object()),
-):
-    try:
-        rejected_exchange()
-    except TypeError:
-        pass
-    else:
-        raise AssertionError("generated ExchangeConnection accepted an invalid argument")
-
-
-remote_terminals = {
-    name: getattr(generated_query_module, name)
-    for name in ("_FETCH_ROWS", "_PAGE_BY", "_COUNT_BY", "_EXISTS_BY", "_REDUCE_BY")
-}
-saved_prepare = {name: terminal.prepare for name, terminal in remote_terminals.items()}
-saved_context = generated_query_module.query_v2_remote_model_context_with_resources
-saved_row_materializer = generated_query_module.Query.materialize_row
-saved_page_materializer = generated_query_module.Query.materialize_page
-saved_reduction_materializer = generated_query_module.Query.materialize_reduction
-reduce_calls: list[tuple[object, ...]] = []
-try:
-    generated_query_module.query_v2_remote_model_context_with_resources = (
-        lambda *arguments, **keywords: object()
-    )
-    for terminal_name in ("_FETCH_ROWS", "_PAGE_BY", "_COUNT_BY", "_EXISTS_BY"):
-        remote_terminals[terminal_name].prepare = lambda *arguments: FakePending()
-    remote_terminals["_REDUCE_BY"].prepare = lambda *arguments: (
-        reduce_calls.append(arguments),
-        FakePending(),
-    )[1]
-    generated_query_module.Query.materialize_row = lambda self, row: person
-    generated_query_module.Query.materialize_page = lambda self, result: (
-        generated_query_module.Page(
-            (person,),
-            offset=0,
-            limit=1,
-            total=1,
-        )
-    )
-    generated_query_module.Query.materialize_reduction = lambda self, result, term_count, *, group: (
-        ((person, tuple(range(1, term_count + 1))),)
-        if group is not None
-        else tuple(range(1, term_count + 1))
-    )
-    remote_session = QuerySession(
-        ExchangeConnection(b"generated-advertisement", fake_exchange),
-        resources=QueryExecutionResourceLimits(
-            items=10,
-            bytes=1 << 20,
-            collection_members=10,
-            graph_nodes=10,
-            attribute_values=10,
-            role_players=10,
-        ),
-    )
-    remote_person = remote_session.exact(Person)
-    remote_minimum = integer_input(remote_session, Score(18))
-    remote_call = qualifying_score(remote_session, remote_person, remote_minimum)
-    remote_nested_call = qualifying_score(remote_session, remote_person, remote_call)
-    assert remote_call.gte_call(remote_nested_call) is not None
-    remote_query = remote_session.query(remote_person)
-    assert asyncio.run(remote_query.one()) is person
-    assert asyncio.run(remote_query.first()) is person
-    assert asyncio.run(remote_query.rows(limit=1)) == [person]
-    assert asyncio.run(remote_query.count_by(remote_person)) == 1
-    assert asyncio.run(remote_query.exists_by(remote_person)) is True
-    remote_page = asyncio.run(remote_query.page_by(remote_person, limit=1, include_total=True))
-    assert remote_page.items == (person,)
-    assert remote_page.total == 1
-    remote_score = remote_person.field(Person.score)
-    assert asyncio.run(
-        remote_query.aggregate(
-            remote_person,
-            aggregate.count(),
-            aggregate.sum(remote_score),
-        )
-    ) == (1, 2)
-    assert asyncio.run(
-        remote_query.group_by(remote_person, remote_person).aggregate(aggregate.count())
-    ) == ((person, (1,)),)
-    assert reduce_calls[0][3] is None
-    assert reduce_calls[0][4] == ["count", "sum"]
-    assert reduce_calls[1][3] is not None
-    # The host forwards any term count; the core refuses it (checked with a
-    # real native prepare above).
-    for invalid_terms in ((), tuple(aggregate.count() for _ in range(17))):
-        asyncio.run(remote_query.aggregate(remote_person, *invalid_terms))
-        assert len(reduce_calls[-1][4]) == len(invalid_terms)
-    # The blocking facade runs the same coroutine terminals to completion.
-    blocking_query = blocking(remote_session).query(remote_person)
-    assert blocking_query.one() is person
-    assert blocking_query.rows(limit=1) == [person]
-    assert blocking_query.count_by(remote_person) == 1
-    assert blocking_query.group_by(remote_person, remote_person).aggregate(aggregate.count()) == (
-        (person, (1,)),
-    )
-finally:
-    for name, prepare in saved_prepare.items():
-        remote_terminals[name].prepare = prepare
-    generated_query_module.query_v2_remote_model_context_with_resources = saved_context
-    generated_query_module.Query.materialize_row = saved_row_materializer
-    generated_query_module.Query.materialize_page = saved_page_materializer
-    generated_query_module.Query.materialize_reduction = saved_reduction_materializer
-
-
-# A generated package exposes its embedded authority for the plan builder,
-# in both runtime resource variants; the package's own tokens build a plan.
-from generated_ordered import schema_authority as ordered_schema_authority  # noqa: E402
-from generated_v2 import Person as PlanPerson  # noqa: E402
-from generated_v2 import schema_authority  # noqa: E402
-
-from type_bridge.plan import Plan  # noqa: E402
-
-assert schema_authority() is schema_authority()
-assert ordered_schema_authority() is ordered_schema_authority()
-_plan = Plan.builder()
-_planned = _plan.exact(PlanPerson)
-_score = _plan.field(_planned, PlanPerson.score)
-_plan.where_(_score.ge(20)).update(_planned, PlanPerson.score, _plan.let_("next_score", _score + 1))
-_built = _plan.build(schema_authority())
-assert _built.writes()
-assert json.loads(_built.canonical_bytes())["bindings"][0]["variable"] == "person"
-
 _emit_sdk_models_package_proof_fragment()
+
+# Temporal wrappers keep canonical text the native view cannot hold, and say so.
+for attribute_class, text in (
+    (ValDate, "-0001-01-01"),
+    (ValDatetime, "2024-01-01T00:00:00.123456789"),
+    (ValDatetimeTz, "2024-01-01T00:00:00.123456789+09:00[Asia/Seoul]"),
+    (ValDuration, "P1M"),
+    (ValDuration, "PT0.000000001S"),
+):
+    attribute = attribute_class(text)
+    assert attribute.canonical == text
+    try:
+        attribute.value
+    except ValueError as error:
+        assert "canonical" in str(error)
+    else:
+        raise AssertionError("unrepresentable temporal native view must be explicit")
+    assert attribute_class.decode_attribute(attribute.encode_attribute()).canonical == text
+precision_person = make_person(
+    "temporal-precision",
+    val_datetime=ValDatetime("2024-01-01T00:00:00.123456789"),
+    val_datetime_tz=ValDatetimeTz("2024-01-01T00:00:00.123456789+09:00[Asia/Seoul]"),
+)
+assert precision_person.val_datetime_tz.canonical.endswith(".123456789+09:00[Asia/Seoul]")
+precision_record = precision_person.encode_create().decode()
+assert precision_record.count(".123456789") == 2 and "Asia/Seoul" in precision_record
+
+for duration_text in ("PT0S", "P1M", "P2M3DT4.123456789S", "-PT1S"):
+    assert ValDuration(duration_text).canonical == duration_text
+for invalid_duration in ("P1Y", "PT1H", "P0D", "-PT0S", "PT0.000000000S", "PT1.0000000001S"):
+    try:
+        ValDuration(invalid_duration)
+    except (TypeBridgeError, ValueError):
+        pass
+    else:
+        raise AssertionError(f"noncanonical duration accepted: {invalid_duration}")
+assert ValDuration("-PT1S").value == timedelta(seconds=-1)
+assert ValDuration(timedelta(seconds=-1)).canonical == "-PT1S"
+
+
+def check_step_registry_isolation() -> None:
+    for condition in (
+        identical_inputs.Person.score > 0,
+        identical_inputs.Person.get("A").score > 0,
+    ):
+        try:
+            variant_inputs.Person.where(condition)
+        except TypeBridgeError as exc:
+            assert exc.code == "generated_token_package_mismatch"
+        else:
+            raise AssertionError("step accepted an operand from another registry")
+
+
+check_step_registry_isolation()

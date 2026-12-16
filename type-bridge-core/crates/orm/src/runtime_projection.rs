@@ -2,22 +2,22 @@
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
+use type_bridge_contract::error_code::ErrorCategory;
 
 use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{TypeId, TypeKind};
 use type_bridge_contract::projection::{ModelProjection, ProjectedAnnotation, RuntimeProjection};
 use type_bridge_contract::schema::{
     AnnotationKindId, DeclaredIdentityFingerprint, SchemaAnnotationValue,
 };
 use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCode, SdkDiagnosticDetailValue, SdkDiagnosticMessage, SdkDiagnosticName,
-    SdkDiagnosticPathSegment, SdkExecutionDiagnostic,
+    SdkDiagnosticDetailValue, SdkDiagnosticMessage, SdkDiagnosticName, SdkDiagnosticPathSegment,
+    SdkExecutionDiagnostic,
 };
-use type_bridge_contract::temporal::{
-    CanonicalDate, CanonicalDateTime, CanonicalDateTimeTz, CanonicalDuration, TimeZoneDesignator,
-};
+use type_bridge_contract::temporal::{CanonicalDate, CanonicalDateTime, CanonicalDuration};
 use type_bridge_contract::value::{
-    CanonicalDouble, CanonicalString, CanonicalValue, Cardinality, DecimalValue,
+    CanonicalDouble, CanonicalString, CanonicalValue, CanonicalVector, Cardinality, DecimalValue,
 };
 
 use crate::_attribute::ValueType;
@@ -37,14 +37,18 @@ pub struct InstalledRuntimeProjection {
     projection: Arc<RuntimeProjection>,
     declared_schema_identity: Option<DeclaredIdentityFingerprint>,
     descriptors: BTreeMap<TypeId, TypeDescriptor>,
-    schema_authority: Option<Arc<InstalledSchemaAuthority>>,
+    schema_authority: OnceLock<Arc<InstalledSchemaAuthority>>,
     /// The authority helper write plans validate against, from the verified
     /// package authority or built once from the projection.
     plan_authority: OnceLock<Arc<PlanAuthority>>,
+    manager_registry:
+        OnceLock<std::result::Result<Arc<DescriptorRegistry>, crate::match_request::MatchError>>,
+    /// The exact match registry, built on first use and shared.
+    match_registry: OnceLock<Arc<DescriptorRegistry>>,
 }
 
 impl InstalledRuntimeProjection {
-    /// Derive provider descriptors without registering them in the global V1 registry.
+    /// Derive provider descriptors without registering them in a shared registry.
     pub fn try_new(projection: RuntimeProjection) -> Result<Self> {
         let mut descriptors = BTreeMap::new();
         for (id, model) in projection.models() {
@@ -60,9 +64,11 @@ impl InstalledRuntimeProjection {
         Ok(Self {
             projection: Arc::new(projection),
             declared_schema_identity: None,
-            schema_authority: None,
+            schema_authority: OnceLock::new(),
             descriptors,
             plan_authority: OnceLock::new(),
+            manager_registry: OnceLock::new(),
+            match_registry: OnceLock::new(),
         })
     }
 
@@ -94,8 +100,11 @@ impl InstalledRuntimeProjection {
                 .declared_identity_fingerprint()
                 .clone(),
         );
-        self.schema_authority = Some(Arc::new(InstalledSchemaAuthority::from_verified(authority)));
+        self.schema_authority =
+            OnceLock::from(Arc::new(InstalledSchemaAuthority::from_verified(authority)));
         self.plan_authority = OnceLock::from(Arc::new(PlanAuthority::from_verified(authority)));
+        self.manager_registry = OnceLock::new();
+        self.match_registry = OnceLock::new();
         self
     }
 
@@ -136,6 +145,22 @@ impl InstalledRuntimeProjection {
         }
         let built = Arc::new(PlanAuthority::from_projection(&self.projection)?);
         Ok(Arc::clone(self.plan_authority.get_or_init(|| built)))
+    }
+
+    pub(crate) fn plan_authority_with_query_limits(
+        &self,
+        limits: Option<&Arc<type_bridge_contract::limits::QueryLimits>>,
+    ) -> std::result::Result<Arc<PlanAuthority>, Diagnostic> {
+        let authority = self.plan_authority()?;
+        Ok(match limits {
+            Some(limits) => Arc::new(
+                authority
+                    .as_ref()
+                    .clone()
+                    .with_query_limits(Arc::clone(limits)),
+            ),
+            None => authority,
+        })
     }
 
     /// Return the trusted source projection.
@@ -185,12 +210,32 @@ impl InstalledRuntimeProjection {
     /// executor instead of reconstructing schema authority from lossy dynamic
     /// descriptors.
     pub fn match_registry(&self) -> Result<DescriptorRegistry> {
+        self.registry_with_authority(self.schema_authority.get().cloned())
+    }
+
+    /// The exact match registry of [`Self::match_registry`], built once per
+    /// installation and shared by every session, plan and query on it.
+    ///
+    /// The installation is immutable, so one registry serves all of them; a
+    /// failed build is not kept and fails again on the next call.
+    pub fn shared_match_registry(&self) -> Result<Arc<DescriptorRegistry>> {
+        if let Some(registry) = self.match_registry.get() {
+            return Ok(Arc::clone(registry));
+        }
+        let built = Arc::new(self.match_registry()?);
+        Ok(Arc::clone(self.match_registry.get_or_init(|| built)))
+    }
+
+    fn registry_with_authority(
+        &self,
+        authority: Option<Arc<InstalledSchemaAuthority>>,
+    ) -> Result<DescriptorRegistry> {
         let registry = DescriptorRegistry::for_installed_projection(
             self.projection.semantic_fingerprint().clone(),
             self.projection.target(),
             self.projection.projection_fingerprint().clone(),
             self.projection.functions().clone(),
-            self.schema_authority.clone(),
+            authority,
         );
         for descriptor in self.descriptors.values().cloned() {
             match descriptor {
@@ -203,6 +248,67 @@ impl InstalledRuntimeProjection {
             }
         }
         Ok(registry)
+    }
+
+    /// Return the cached plan authority for generated manager execution.
+    ///
+    /// Schema-less released projections reconstruct manager authority here;
+    /// typed query admission continues to require the installed schema.
+    #[doc(hidden)]
+    pub fn manager_registry(&self) -> Result<Arc<DescriptorRegistry>> {
+        self.manager_registry
+            .get_or_init(|| {
+                (|| -> Result<Arc<DescriptorRegistry>> {
+                    let authority = self.match_schema_authority()?;
+                    self.registry_with_authority(Some(authority)).map(Arc::new)
+                })()
+                .map_err(|_| {
+                    crate::match_request::MatchError::new(
+                        ErrorCode::MANAGER_PLAN_AUTHORITY_UNAVAILABLE,
+                        "Projection cannot form manager schema authority",
+                    )
+                })
+            })
+            .as_ref()
+            .map(Arc::clone)
+            .map_err(|error| error.clone().into())
+    }
+
+    fn match_schema_authority(&self) -> Result<Arc<InstalledSchemaAuthority>> {
+        if let Some(authority) = self.schema_authority.get() {
+            return Ok(Arc::clone(authority));
+        }
+        let plan = self.plan_authority().map_err(|_| {
+            OrmError::QueryExecution("Projection cannot form manager schema authority".into())
+        })?;
+        let profile = plan
+            .managed_semantics()
+            .as_fingerprint()
+            .semantic_profile()
+            .cloned()
+            .ok_or_else(|| {
+                OrmError::QueryExecution("Projection plan authority has no semantic profile".into())
+            })?;
+        let context = type_bridge_schema::ManagedDeltaContext::new(
+            type_bridge_contract::managed_scope::ManagedScopeId::new(
+                "typebridge-projection-plan-authority",
+            )
+            .expect("static managed scope"),
+            profile,
+            type_bridge_schema::schema_authority_capability_vocabulary(),
+        );
+        let verified = type_bridge_schema::build_schema_authority(
+            plan.declared(),
+            plan.declared().required_capabilities(),
+            &context,
+        )
+        .map_err(|_| {
+            OrmError::QueryExecution(
+                "Projection cannot reconstruct manager schema authority".into(),
+            )
+        })?;
+        let authority = Arc::new(InstalledSchemaAuthority::from_verified(&verified));
+        Ok(authority)
     }
 
     /// Decode one fetched role player's raw provider attribute arrays against
@@ -243,7 +349,7 @@ impl InstalledRuntimeProjection {
             return Ok(());
         }
         let canonical = canonical_attribute_value(value)
-            .map_err(|code| projected_value_error(id, "value", code))?;
+            .map_err(|code| projected_value_error(id, "value", code.as_str()))?;
         self.validate_canonical_attribute_value(id, &canonical)
             .map_err(|diagnostic| projected_diagnostic_error(id, "value", diagnostic))
     }
@@ -282,7 +388,7 @@ impl InstalledRuntimeProjection {
             return Ok(());
         }
         let canonical = canonical_attribute_value(value)
-            .map_err(|code| projected_value_error(id, target_name, code))?;
+            .map_err(|code| projected_value_error(id, target_name, code.as_str()))?;
         self.validate_canonical_field_value(id, field.id(), &canonical)
             .map_err(|diagnostic| projected_diagnostic_error(id, target_name, diagnostic))
     }
@@ -293,32 +399,58 @@ impl InstalledRuntimeProjection {
         id: &TypeId,
         value: &CanonicalValue,
     ) -> std::result::Result<(), SdkExecutionDiagnostic> {
+        let model = self.value_type_model(id, value)?;
+        validate_canonical_annotations(
+            value,
+            model.declaration().value_annotations().values(),
+            vec![SdkDiagnosticPathSegment::Type(id.clone())],
+        )
+    }
+
+    /// Check that a canonical scalar has the value type of the projected
+    /// attribute `id`, a vector's length included; its rules are not
+    /// checked. A value of another type is `wrong_scalar_domain` at the
+    /// attribute.
+    pub fn validate_canonical_value_type(
+        &self,
+        id: &TypeId,
+        value: &CanonicalValue,
+    ) -> std::result::Result<(), SdkExecutionDiagnostic> {
+        self.value_type_model(id, value).map(|_| ())
+    }
+
+    /// The attribute `id`'s model, once `value` has its value type.
+    fn value_type_model(
+        &self,
+        id: &TypeId,
+        value: &CanonicalValue,
+    ) -> std::result::Result<&ModelProjection, SdkExecutionDiagnostic> {
         let path = vec![SdkDiagnosticPathSegment::Type(id.clone())];
         let model = self.projection.models().get(id).ok_or_else(|| {
-            invalid_input(
-                "attribute_not_projected",
+            diagnostic_at(
+                ErrorCode::ATTRIBUTE_NOT_PROJECTED,
                 "The attribute type is absent from the installed runtime projection",
                 path.clone(),
             )
         })?;
         if id.kind() != TypeKind::Attribute {
-            return Err(invalid_input(
-                "wrong_attribute_kind",
+            return Err(diagnostic_at(
+                ErrorCode::WRONG_ATTRIBUTE_KIND,
                 "Canonical scalar validation requires an attribute type",
                 path,
             ));
         }
         let expected = model.declaration().value_type().ok_or_else(|| {
-            integrity(
-                "projected_attribute_domain_missing",
+            stored_value_at(
+                ErrorCode::PROJECTED_ATTRIBUTE_DOMAIN_MISSING,
                 "The projected attribute omits its canonical scalar domain",
                 vec![SdkDiagnosticPathSegment::Type(id.clone())],
             )
         })?;
         if value.value_type() != expected {
-            return Err(invalid_input(
-                "wrong_scalar_domain",
-                "The canonical scalar belongs to a different attribute domain",
+            return Err(diagnostic_at(
+                ErrorCode::WRONG_SCALAR_DOMAIN,
+                "The canonical scalar must have the same scalar value type as its attribute, including numeric types; for cross-numeric-type comparisons use the generic Plan builder or raw TypeQL with TypeDB semantics",
                 vec![SdkDiagnosticPathSegment::Type(id.clone())],
             )
             .try_with_detail(
@@ -332,11 +464,45 @@ impl InstalledRuntimeProjection {
             )
             .expect("the static scalar-domain details fit the contract"));
         }
-        validate_canonical_annotations(
-            value,
-            model.declaration().value_annotations().values(),
-            vec![SdkDiagnosticPathSegment::Type(id.clone())],
-        )
+        Ok(model)
+    }
+
+    /// Check each literal `step` writes against the value type of its
+    /// field, as a binding checks a host value given for a field: a value
+    /// of another type (a vector of another length) is `wrong_scalar_domain`
+    /// at the written thing's own type and the field. TypeDB names the
+    /// instance's type (DVL15); a field this projection does not hold is
+    /// left to plan validation.
+    pub fn validate_written_literals(
+        &self,
+        step: &type_bridge_contract::query_steps::Step,
+    ) -> std::result::Result<(), SdkExecutionDiagnostic> {
+        for (owner, field, value) in step.written_literals() {
+            let Ok(attribute) =
+                TypeId::new(TypeKind::Attribute, field.attribute().label().as_str())
+            else {
+                continue;
+            };
+            if !self.projection.models().contains_key(&attribute) {
+                continue;
+            }
+            self.validate_canonical_value_type(&attribute, value)
+                .map_err(|diagnostic| {
+                    let field = type_bridge_contract::schema::OwnsFactId::new(
+                        owner.clone(),
+                        field.attribute().clone(),
+                    )
+                    .unwrap_or_else(|_| field.clone());
+                    replace_sdk_path(
+                        diagnostic,
+                        vec![
+                            SdkDiagnosticPathSegment::Type(owner.clone()),
+                            SdkDiagnosticPathSegment::Field(field),
+                        ],
+                    )
+                })?;
+        }
+        Ok(())
     }
 
     /// Validate one canonical scalar against an exact owner-branded field token.
@@ -351,22 +517,22 @@ impl InstalledRuntimeProjection {
             SdkDiagnosticPathSegment::Field(field_id.clone()),
         ];
         if field_id.owner() != owner {
-            return Err(invalid_input(
-                "field_owner_mismatch",
+            return Err(diagnostic_at(
+                ErrorCode::FIELD_OWNER_MISMATCH,
                 "The ownership token belongs to a different projected model",
                 path,
             ));
         }
         let model = self.projection.models().get(owner).ok_or_else(|| {
-            invalid_input(
-                "model_not_projected",
+            diagnostic_at(
+                ErrorCode::MODEL_NOT_PROJECTED,
                 "The model type is absent from the installed runtime projection",
                 path.clone(),
             )
         })?;
         let field = model.query_tokens().fields().get(field_id).ok_or_else(|| {
-            invalid_input(
-                "field_not_projected",
+            diagnostic_at(
+                ErrorCode::FIELD_NOT_PROJECTED,
                 "The ownership token is absent from the selected projected model",
                 path.clone(),
             )
@@ -374,8 +540,8 @@ impl InstalledRuntimeProjection {
         let attribute_id =
             TypeId::new(TypeKind::Attribute, field.id().attribute().label().as_str()).map_err(
                 |_| {
-                    integrity(
-                        "projected_attribute_identity_invalid",
+                    stored_value_at(
+                        ErrorCode::PROJECTED_ATTRIBUTE_IDENTITY_INVALID,
                         "The projected ownership has an invalid attribute identity",
                         path.clone(),
                     )
@@ -405,22 +571,22 @@ fn validate_canonical_annotations<'a>(
         match annotation.value() {
             SchemaAnnotationValue::Regex(pattern) => {
                 let CanonicalValue::String(text) = value else {
-                    return Err(integrity(
-                        "projected_regex_domain_mismatch",
+                    return Err(stored_value_at(
+                        ErrorCode::PROJECTED_REGEX_DOMAIN_MISMATCH,
                         "The installed regular-expression constraint has a different scalar domain",
                         path,
                     ));
                 };
                 let expression = regex::Regex::new(pattern.as_str()).map_err(|_| {
-                    integrity(
-                        "invalid_projected_regex",
+                    stored_value_at(
+                        ErrorCode::INVALID_PROJECTED_REGEX,
                         "The installed projection contains an invalid regular expression",
                         path.clone(),
                     )
                 })?;
                 if !expression.is_match(text.as_str()) {
-                    return Err(invalid_input(
-                        "regex_constraint_violation",
+                    return Err(diagnostic_at(
+                        ErrorCode::REGEX_CONSTRAINT_VIOLATION,
                         "The canonical scalar violates a projected regular expression",
                         path,
                     ));
@@ -429,8 +595,8 @@ fn validate_canonical_annotations<'a>(
             SchemaAnnotationValue::Range(range) => {
                 if let Some(lower) = range.lower() {
                     let ordering = value.semantic_cmp_same_domain(lower).ok_or_else(|| {
-                        integrity(
-                            "projected_range_domain_mismatch",
+                        stored_value_at(
+                            ErrorCode::PROJECTED_RANGE_DOMAIN_MISMATCH,
                             "The installed range constraint has a different scalar domain",
                             path.clone(),
                         )
@@ -441,8 +607,8 @@ fn validate_canonical_annotations<'a>(
                 }
                 if let Some(upper) = range.upper() {
                     let ordering = value.semantic_cmp_same_domain(upper).ok_or_else(|| {
-                        integrity(
-                            "projected_range_domain_mismatch",
+                        stored_value_at(
+                            ErrorCode::PROJECTED_RANGE_DOMAIN_MISMATCH,
                             "The installed range constraint has a different scalar domain",
                             path.clone(),
                         )
@@ -457,8 +623,8 @@ fn validate_canonical_annotations<'a>(
                     .iter()
                     .any(|candidate| candidate.value_type() != value.value_type())
                 {
-                    return Err(integrity(
-                        "projected_values_domain_mismatch",
+                    return Err(stored_value_at(
+                        ErrorCode::PROJECTED_VALUES_DOMAIN_MISMATCH,
                         "The installed allowed-values constraint has a different scalar domain",
                         path,
                     ));
@@ -468,8 +634,8 @@ fn validate_canonical_annotations<'a>(
                         || value == candidate
                 });
                 if !accepted {
-                    return Err(invalid_input(
-                        "values_constraint_violation",
+                    return Err(diagnostic_at(
+                        ErrorCode::VALUES_CONSTRAINT_VIOLATION,
                         "The canonical scalar is absent from the projected allowed values",
                         path,
                     ));
@@ -478,7 +644,8 @@ fn validate_canonical_annotations<'a>(
             SchemaAnnotationValue::Presence
             | SchemaAnnotationValue::Cardinality(_)
             | SchemaAnnotationValue::Doc(_)
-            | SchemaAnnotationValue::Meta(_) => {}
+            | SchemaAnnotationValue::Meta(_)
+            | SchemaAnnotationValue::Index(_) => {}
         }
     }
     Ok(())
@@ -490,8 +657,8 @@ fn range_violation(
     bound_name: &'static str,
     path: Vec<SdkDiagnosticPathSegment>,
 ) -> SdkExecutionDiagnostic {
-    let diagnostic = invalid_input(
-        "range_constraint_violation",
+    let diagnostic = diagnostic_at(
+        ErrorCode::RANGE_CONSTRAINT_VIOLATION,
         "The canonical scalar is outside a projected range",
         path,
     );
@@ -511,38 +678,45 @@ fn range_violation(
         .expect("the static range details fit the contract")
 }
 
-fn invalid_input(
-    code: &'static str,
+fn diagnostic_at(
+    code: ErrorCode,
     message: &'static str,
     path: Vec<SdkDiagnosticPathSegment>,
 ) -> SdkExecutionDiagnostic {
     sdk_path(
-        SdkExecutionDiagnostic::invalid_input(sdk_code(code), sdk_message(message)),
+        SdkExecutionDiagnostic::new(code, sdk_message(message)),
         path,
     )
 }
 
-fn integrity(
-    code: &'static str,
+fn stored_value_at(
+    code: ErrorCode,
     message: &'static str,
     path: Vec<SdkDiagnosticPathSegment>,
 ) -> SdkExecutionDiagnostic {
     sdk_path(
-        SdkExecutionDiagnostic::integrity(sdk_code(code), sdk_message(message)),
+        SdkExecutionDiagnostic::new(code, sdk_message(message)).stored_value(),
         path,
     )
 }
 
-fn replace_sdk_path(
+/// Root a value refusal at `path`, keeping its code, message and details.
+/// A binding uses it to name the field a value was given for, as
+/// [`InstalledRuntimeProjection::validate_canonical_field_value`] does.
+#[doc(hidden)]
+pub fn replace_sdk_path(
     diagnostic: SdkExecutionDiagnostic,
     path: Vec<SdkDiagnosticPathSegment>,
 ) -> SdkExecutionDiagnostic {
     let mut replaced = match diagnostic.category() {
-        type_bridge_contract::sdk_diagnostic::SdkDiagnosticCategory::InvalidInput => {
-            SdkExecutionDiagnostic::invalid_input(diagnostic.code().clone(), diagnostic.message())
-        }
-        type_bridge_contract::sdk_diagnostic::SdkDiagnosticCategory::Integrity => {
-            SdkExecutionDiagnostic::integrity(diagnostic.code().clone(), diagnostic.message())
+        ErrorCategory::InvalidInput
+        | ErrorCategory::InvalidPlan
+        | ErrorCategory::InvalidContract
+        | ErrorCategory::Cardinality
+        | ErrorCategory::Integrity
+        | ErrorCategory::StaleSchema
+        | ErrorCategory::ResultDecode => {
+            SdkExecutionDiagnostic::new(diagnostic.code(), diagnostic.message())
         }
         _ => return diagnostic,
     };
@@ -566,10 +740,6 @@ fn sdk_path(
     diagnostic
 }
 
-fn sdk_code(value: &'static str) -> SdkDiagnosticCode {
-    SdkDiagnosticCode::new(value).expect("static projected-value diagnostic code is canonical")
-}
-
 fn sdk_message(value: &'static str) -> SdkDiagnosticMessage {
     SdkDiagnosticMessage::new(value).expect("static projected-value diagnostic message is valid")
 }
@@ -580,36 +750,39 @@ fn sdk_name(value: &'static str) -> SdkDiagnosticName {
 
 pub(crate) fn canonical_attribute_value(
     value: &AttributeValue,
-) -> std::result::Result<CanonicalValue, &'static str> {
+) -> std::result::Result<CanonicalValue, ErrorCode> {
     match value {
         AttributeValue::String(value) => CanonicalString::new(value.clone())
             .map(CanonicalValue::String)
-            .map_err(|_| "wrong_scalar_domain"),
+            .map_err(|_| ErrorCode::WRONG_SCALAR_DOMAIN),
         AttributeValue::Long(value) => Ok(CanonicalValue::Long(*value)),
         AttributeValue::Double(value) => CanonicalDouble::new(*value)
             .map(CanonicalValue::Double)
-            .map_err(|_| "wrong_scalar_domain"),
+            .map_err(|_| ErrorCode::WRONG_SCALAR_DOMAIN),
         AttributeValue::Boolean(value) => Ok(CanonicalValue::Boolean(*value)),
         AttributeValue::Date(value) => value
             .parse::<CanonicalDate>()
             .map(CanonicalValue::Date)
-            .map_err(|_| "wrong_scalar_domain"),
+            .map_err(|_| ErrorCode::WRONG_SCALAR_DOMAIN),
         AttributeValue::DateTime(value) => value
             .parse::<CanonicalDateTime>()
             .map(CanonicalValue::DateTime)
-            .map_err(|_| "wrong_scalar_domain"),
+            .map_err(|_| ErrorCode::WRONG_SCALAR_DOMAIN),
         AttributeValue::DateTimeTZ(value) => {
             type_bridge_schema::parse_provider_datetime_tz_evidence(value)
                 .map(CanonicalValue::DateTimeTz)
-                .map_err(|_| "wrong_scalar_domain")
+                .map_err(|_| ErrorCode::WRONG_SCALAR_DOMAIN)
         }
         AttributeValue::Decimal(value) => DecimalValue::new(value)
             .map(CanonicalValue::Decimal)
-            .map_err(|_| "wrong_scalar_domain"),
+            .map_err(|_| ErrorCode::WRONG_SCALAR_DOMAIN),
         AttributeValue::Duration(value) => value
             .parse::<CanonicalDuration>()
             .map(CanonicalValue::Duration)
-            .map_err(|_| "wrong_scalar_domain"),
+            .map_err(|_| ErrorCode::WRONG_SCALAR_DOMAIN),
+        AttributeValue::Vector(elements) => CanonicalVector::new(elements.iter().copied())
+            .map(CanonicalValue::Vector)
+            .map_err(|error| error.code()),
     }
 }
 
@@ -621,38 +794,12 @@ pub(crate) fn attribute_value_from_canonical(value: &CanonicalValue) -> Attribut
         CanonicalValue::Boolean(value) => AttributeValue::Boolean(*value),
         CanonicalValue::Date(value) => AttributeValue::Date(value.to_string()),
         CanonicalValue::DateTime(value) => AttributeValue::DateTime(value.to_string()),
-        CanonicalValue::DateTimeTz(value) => {
-            AttributeValue::DateTimeTZ(datetime_tz_evidence(value))
-        }
+        CanonicalValue::DateTimeTz(value) => AttributeValue::DateTimeTZ(
+            type_bridge_schema::format_provider_datetime_tz_evidence(value),
+        ),
         CanonicalValue::Decimal(value) => AttributeValue::Decimal(value.as_str().to_owned()),
         CanonicalValue::Duration(value) => AttributeValue::Duration(value.to_string()),
-    }
-}
-
-fn datetime_tz_evidence(value: &CanonicalDateTimeTz) -> String {
-    let TimeZoneDesignator::Named(name) = value.zone() else {
-        return value.to_string();
-    };
-    format!(
-        "{}{}[{name}]",
-        value.local(),
-        canonical_offset(value.effective_offset_seconds())
-    )
-}
-
-fn canonical_offset(seconds: i32) -> String {
-    if seconds == 0 {
-        return "Z".to_owned();
-    }
-    let sign = if seconds < 0 { '-' } else { '+' };
-    let absolute = seconds.unsigned_abs();
-    let hours = absolute / 3_600;
-    let minutes = absolute % 3_600 / 60;
-    let seconds = absolute % 60;
-    if seconds == 0 {
-        format!("{sign}{hours:02}:{minutes:02}")
-    } else {
-        format!("{sign}{hours:02}:{minutes:02}:{seconds:02}")
+        CanonicalValue::Vector(value) => AttributeValue::Vector(value.elements().collect()),
     }
 }
 
@@ -700,7 +847,7 @@ fn decode_role_player_attributes(
             value => std::slice::from_ref(value),
         };
         for value in values {
-            let value = AttributeValue::from_json(value, descriptor.value_type.as_str())
+            let value = AttributeValue::from_json(value, &descriptor.value_type.as_str())
                 .ok_or_else(|| OrmError::Hydration {
                     type_name: id.label().as_str().to_owned(),
                     message: "role-player attribute has the wrong provider value type".into(),
@@ -871,7 +1018,7 @@ const fn kind_name(kind: TypeKind) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use type_bridge_contract::temporal::TimeZoneDesignator;
+    use type_bridge_contract::temporal::{CanonicalDateTimeTz, TimeZoneDesignator};
 
     #[test]
     fn provider_role_player_arrays_decode_once_in_the_orm() {
@@ -932,5 +1079,52 @@ mod tests {
             },
             TimeZoneDesignator::Named("Europe/London".to_owned())
         );
+    }
+}
+
+#[cfg(test)]
+mod canonical_label_tests {
+    use super::*;
+    use type_bridge_contract::projection::{
+        BindingTarget, CSymbolPrefix, ProjectionConfig, ProjectionHandler,
+    };
+    use type_bridge_contract::schema::DocumentId;
+    use type_bridge_schema::{SchemaDocumentSet, normalize_documents, project, resolve};
+
+    #[test]
+    fn count_attribute_forms_manager_authority_for_every_target() {
+        let documents = SchemaDocumentSet::parse([(DocumentId::new("count.yaml").unwrap(),
+            "format: typebridge.schema/v2\nattributes:\n  count: {value: integer}\nentities:\n  record:\n    owns: [count]\n")]).unwrap();
+        let declared = normalize_documents(&documents).unwrap();
+        let profile =
+            type_bridge_contract::fingerprint::SemanticProfileId::new("typedb-3.13.6/v1").unwrap();
+        let resolved = resolve(&declared, &profile).unwrap();
+        for (target, config, handler) in [
+            (
+                BindingTarget::Python,
+                ProjectionConfig::python(),
+                ProjectionHandler::python_v1(),
+            ),
+            (
+                BindingTarget::TypeScript,
+                ProjectionConfig::typescript(),
+                ProjectionHandler::typescript_v1(),
+            ),
+            (
+                BindingTarget::Rust,
+                ProjectionConfig::rust(),
+                ProjectionHandler::rust_v1(),
+            ),
+            (
+                BindingTarget::C,
+                ProjectionConfig::c(CSymbolPrefix::new("count_test").unwrap()),
+                ProjectionHandler::c_v1(),
+            ),
+        ] {
+            let projection = project(&resolved, target, &config, &[handler], &[]).unwrap();
+            let installed = InstalledRuntimeProjection::try_new(projection).unwrap();
+            let registry = installed.manager_registry().unwrap();
+            assert!(registry.entity("record").is_ok());
+        }
     }
 }

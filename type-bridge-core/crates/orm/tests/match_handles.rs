@@ -5,13 +5,13 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 
+use type_bridge_contract::error_code::ErrorCategory;
 use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::id::{FunctionId, TypeId, TypeKind};
 use type_bridge_contract::projection::{
     BindingTarget, CodeResourceDigest, ProjectionConfig, ProjectionHandler,
 };
 use type_bridge_contract::schema::DocumentId;
-use type_bridge_contract::sdk_diagnostic::SdkDiagnosticCategory;
 use type_bridge_contract::value::{CanonicalString, CanonicalValue};
 use type_bridge_orm::session::backend::{
     BoxFuture, DriverBackend, GivenRowsSpec, QueryResult, TransactionOps, TxType,
@@ -233,7 +233,7 @@ fn assert_function_value_package_mismatch<T: Debug>(result: type_bridge_orm::Res
         "The generated token belongs to a different installed schema package",
     );
     let diagnostic = lower_match_error(&error);
-    assert_eq!(diagnostic.category(), SdkDiagnosticCategory::Integrity);
+    assert_eq!(diagnostic.category(), ErrorCategory::Integrity);
     assert_eq!(
         diagnostic.code().as_str(),
         "generated_token_package_mismatch",
@@ -309,7 +309,7 @@ functions:
     )])
     .unwrap();
     let declared = normalize_documents(&documents).unwrap();
-    let profile = SemanticProfileId::new("typedb-3.12.1/v1").unwrap();
+    let profile = SemanticProfileId::new("typedb-3.13.6/v1").unwrap();
     let resolved = resolve(&declared, &profile).unwrap();
     let (config, handlers) = match target {
         BindingTarget::Python => (
@@ -356,7 +356,7 @@ fn installed_wide_function_projection(parameter_count: usize) -> InstalledRuntim
     let declared = normalize_documents(&documents).unwrap();
     let resolved = resolve(
         &declared,
-        &SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
     )
     .unwrap();
     InstalledRuntimeProjection::try_new(
@@ -412,7 +412,7 @@ impl DriverBackend for FunctionBackend {
     }
 
     fn server_version(&self) -> Option<type_bridge_core_lib::version::Version> {
-        Some(self.server_version)
+        Some(self.server_version.clone())
     }
 
     fn supports_given_rows(&self) -> bool {
@@ -765,7 +765,7 @@ fn projected_function_open_rejects_unrepresentable_arity_before_argument_materia
     let OrmError::Match(error) = error else {
         panic!("function arity ceilings must remain structured")
     };
-    assert_eq!(error.category(), MatchErrorCategory::ResourceLimit);
+    assert_eq!(error.category(), ErrorCategory::ResourceLimit);
     assert_eq!(error.code().as_str(), "structural_limit_exceeded");
     assert_eq!(error.path().segments(), &[MatchErrorPathSegment::Predicate]);
     assert_eq!(
@@ -774,28 +774,6 @@ fn projected_function_open_rejects_unrepresentable_arity_before_argument_materia
             "function_arguments".to_owned()
         ))
     );
-}
-
-#[test]
-fn schema_function_requests_stale_when_only_the_function_body_changes() {
-    let installed = installed_function_projection();
-    let registry = Arc::new(installed.match_registry().unwrap());
-    let validated = function_exists_request(&installed, &registry);
-    let changed = installed_function_projection_with_body(
-        "match let $score = $minimum; return first $score;",
-    );
-    let changed_registry = changed.match_registry().unwrap();
-
-    assert_ne!(
-        installed.projection().semantic_fingerprint(),
-        changed.projection().semantic_fingerprint()
-    );
-    let error = validated
-        .recheck_schema(&changed_registry)
-        .expect_err("function body changes must stale an already validated request");
-    assert_eq!(error.category(), MatchErrorCategory::StaleSchema);
-    assert_eq!(error.code().as_str(), "stale_schema");
-    assert_eq!(error.path().segments(), &[MatchErrorPathSegment::Request]);
 }
 
 #[test]
@@ -840,7 +818,7 @@ fn schema_function_predicates_reject_or_and_not_without_consuming_the_call() {
     ] {
         let error = validate_match_request(&registry, request)
             .expect_err("function calls are admitted only in root conjunction terms");
-        assert_eq!(error.category(), MatchErrorCategory::InvalidPlan);
+        assert_eq!(error.category(), ErrorCategory::InvalidPlan);
         assert_eq!(error.code().as_str(), "function_not_root");
         assert_eq!(error.path().segments(), &[MatchErrorPathSegment::Predicate]);
     }
@@ -859,7 +837,7 @@ async fn direct_schema_function_execution_uses_one_canonical_given_row() {
         Box::new(FunctionBackend {
             events: Arc::clone(&events),
             given: true,
-            server_version: type_bridge_core_lib::version::Version::new(3, 12, 1),
+            server_version: type_bridge_core_lib::version::Version::new(3, 16, 0),
         }),
         "test",
     );
@@ -874,9 +852,11 @@ async fn direct_schema_function_execution_uses_one_canonical_given_row() {
     let [(typeql, rows)] = given.as_slice() else {
         panic!("direct function execution must dispatch exactly one given statement")
     };
-    assert!(typeql.starts_with("given $g0: integer; match "));
-    assert!(typeql.contains("let $c0 = qualifying-score($b0, $g0)"));
-    assert_eq!(rows.variables, ["g0"]);
+    assert!(typeql.starts_with("given $qualifying_score_arg: integer; match "));
+    assert!(
+        typeql.contains("let $qualifying_score = qualifying-score($person, $qualifying_score_arg)")
+    );
+    assert_eq!(rows.variables, ["qualifying_score_arg"]);
     assert_eq!(rows.rows, [vec![GivenValue::Integer(40)]]);
     assert!(events.plain.lock().unwrap().is_empty());
 }
@@ -891,7 +871,7 @@ async fn direct_model_only_schema_function_keeps_empty_inputs_but_requires_full_
         Box::new(FunctionBackend {
             events: Arc::clone(&events),
             given: true,
-            server_version: type_bridge_core_lib::version::Version::new(3, 12, 1),
+            server_version: type_bridge_core_lib::version::Version::new(3, 16, 0),
         }),
         "test",
     );
@@ -908,7 +888,10 @@ async fn direct_model_only_schema_function_keeps_empty_inputs_but_requires_full_
         panic!("model-only function execution dispatches one ordinary typed statement")
     };
     assert!(typeql.starts_with("match "));
-    assert!(typeql.contains("let $c0 = person-score($b0)"));
+    assert!(
+        typeql.contains("let $person_score_2 = person-score($person)"),
+        "{typeql}"
+    );
 }
 
 #[tokio::test]
@@ -921,7 +904,7 @@ async fn direct_model_only_schema_function_still_rejects_missing_given_capabilit
         Box::new(FunctionBackend {
             events: Arc::clone(&events),
             given: false,
-            server_version: type_bridge_core_lib::version::Version::new(3, 12, 1),
+            server_version: type_bridge_core_lib::version::Version::new(3, 16, 0),
         }),
         "test",
     );
@@ -933,7 +916,7 @@ async fn direct_model_only_schema_function_still_rejects_missing_given_capabilit
     let OrmError::Match(error) = error else {
         panic!("request-level capability rejection must stay structured")
     };
-    assert_eq!(error.category(), MatchErrorCategory::UnsupportedCapability);
+    assert_eq!(error.category(), ErrorCategory::UnsupportedCapability);
     assert_eq!(
         error.code().as_str(),
         "schema_function_given_rows_unsupported"
@@ -954,7 +937,7 @@ async fn schema_function_given_capability_rejects_before_transaction_open() {
         Box::new(FunctionBackend {
             events: Arc::clone(&events),
             given: false,
-            server_version: type_bridge_core_lib::version::Version::new(3, 12, 1),
+            server_version: type_bridge_core_lib::version::Version::new(3, 16, 0),
         }),
         "test",
     );
@@ -966,7 +949,7 @@ async fn schema_function_given_capability_rejects_before_transaction_open() {
     let OrmError::Match(error) = error else {
         panic!("given-row capability rejection must stay structured")
     };
-    assert_eq!(error.category(), MatchErrorCategory::UnsupportedCapability);
+    assert_eq!(error.category(), ErrorCategory::UnsupportedCapability);
     assert_eq!(
         error.code().as_str(),
         "schema_function_given_rows_unsupported"
@@ -983,38 +966,6 @@ async fn schema_function_given_capability_rejects_before_transaction_open() {
 }
 
 #[tokio::test]
-async fn schema_function_server_version_rejects_with_the_same_preopen_capability_error() {
-    let installed = installed_function_projection();
-    let registry = Arc::new(installed.match_registry().unwrap());
-    let validated = function_exists_request(&installed, &registry);
-    let events = Arc::new(FunctionProviderEvents::default());
-    let database = Database::with_backend(
-        Box::new(FunctionBackend {
-            events: Arc::clone(&events),
-            given: true,
-            server_version: type_bridge_core_lib::version::Version::new(3, 11, 5),
-        }),
-        "test",
-    );
-
-    let error = database
-        .execute_match(&registry, &validated)
-        .await
-        .expect_err("a pre-given server must fail before transaction open");
-    let OrmError::Match(error) = error else {
-        panic!("server feature rejection must stay structured")
-    };
-    assert_eq!(error.category(), MatchErrorCategory::UnsupportedCapability);
-    assert_eq!(
-        error.code().as_str(),
-        "schema_function_given_rows_unsupported"
-    );
-    assert_eq!(error.path().segments(), &[MatchErrorPathSegment::Operation]);
-    assert_eq!(events.opens.load(AtomicOrdering::SeqCst), 0);
-    assert!(events.given.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
 async fn borrowed_schema_function_given_capability_uses_the_same_structured_rejection() {
     let installed = installed_function_projection();
     let registry = Arc::new(installed.match_registry().unwrap());
@@ -1024,7 +975,7 @@ async fn borrowed_schema_function_given_capability_uses_the_same_structured_reje
         Box::new(FunctionBackend {
             events: Arc::clone(&events),
             given: false,
-            server_version: type_bridge_core_lib::version::Version::new(3, 12, 1),
+            server_version: type_bridge_core_lib::version::Version::new(3, 16, 0),
         }),
         "test",
     );
@@ -1037,41 +988,7 @@ async fn borrowed_schema_function_given_capability_uses_the_same_structured_reje
     let OrmError::Match(error) = error else {
         panic!("given-row capability rejection must stay structured")
     };
-    assert_eq!(error.category(), MatchErrorCategory::UnsupportedCapability);
-    assert_eq!(
-        error.code().as_str(),
-        "schema_function_given_rows_unsupported"
-    );
-    assert_eq!(error.path().segments(), &[MatchErrorPathSegment::Operation]);
-    assert_eq!(events.opens.load(AtomicOrdering::SeqCst), 1);
-    assert!(events.given.lock().unwrap().is_empty());
-    context.close().await.unwrap();
-}
-
-#[tokio::test]
-async fn borrowed_schema_function_server_version_uses_the_same_structured_rejection() {
-    let installed = installed_function_projection();
-    let registry = Arc::new(installed.match_registry().unwrap());
-    let validated = function_exists_request(&installed, &registry);
-    let events = Arc::new(FunctionProviderEvents::default());
-    let database = Database::with_backend(
-        Box::new(FunctionBackend {
-            events: Arc::clone(&events),
-            given: true,
-            server_version: type_bridge_core_lib::version::Version::new(3, 11, 5),
-        }),
-        "test",
-    );
-    let context = database.transaction_context(TxType::Read).await.unwrap();
-
-    let error = context
-        .execute_match(&registry, &validated)
-        .await
-        .expect_err("a borrowed pre-given server must fail before a statement");
-    let OrmError::Match(error) = error else {
-        panic!("server feature rejection must stay structured")
-    };
-    assert_eq!(error.category(), MatchErrorCategory::UnsupportedCapability);
+    assert_eq!(error.category(), ErrorCategory::UnsupportedCapability);
     assert_eq!(
         error.code().as_str(),
         "schema_function_given_rows_unsupported"
@@ -1083,14 +1000,18 @@ async fn borrowed_schema_function_server_version_uses_the_same_structured_reject
 }
 
 #[test]
-fn owner_qualified_handles_reject_aliases_and_preserve_inherited_owners() {
+fn owner_qualified_handles_reject_aliases_and_preserve_inherited_identity() {
     let session = SessionHandle::new(registry());
     let person = session.exact("person").unwrap();
     let employee = session.exact("employee").unwrap();
     let special = session.exact("special-association").unwrap();
 
     let inherited_name = employee.field_owned_by("party", "name").unwrap();
-    assert_eq!(inherited_name.field_id().owner.as_str(), "entity:party");
+    assert_eq!(
+        inherited_name.field_id(),
+        employee.field("name").unwrap().field_id()
+    );
+    assert_eq!(inherited_name.field_id().owner.as_str(), "entity:employee");
     assert_match_code(
         person.field_owned_by("company", "name"),
         "cross_owner_field",
@@ -1130,8 +1051,75 @@ fn owner_qualified_handles_reject_aliases_and_preserve_inherited_owners() {
         .unwrap();
     let diagnostic = UnvalidatedMatchRequest::from_request(validated.request().clone()).unwrap();
     let encoded = String::from_utf8(diagnostic.to_canonical_bytes().unwrap()).unwrap();
-    assert!(encoded.contains("entity:party"));
+    assert!(encoded.contains("entity:employee"));
     assert!(encoded.contains("relation:association"));
+}
+
+#[test]
+fn owner_qualified_inherited_field_still_rejects_a_shadowed_field() {
+    let registry = registry();
+    registry
+        .register_entity(EntityDescriptor {
+            type_name: "shadow-employee".into(),
+            is_abstract: false,
+            parent_type: Some("party".into()),
+            owned_attributes: vec![OwnedAttributeDescriptor {
+                annotations: vec![Annotation::Key],
+                ..attribute("name", "shadow-name", ValueType::String)
+            }],
+            doc: None,
+            meta: Default::default(),
+        })
+        .unwrap();
+    let session = SessionHandle::new(registry);
+    let employee = session.exact("shadow-employee").unwrap();
+    assert_match_code(
+        employee.field_owned_by("party", "name"),
+        "cross_owner_field",
+    );
+}
+
+#[test]
+fn inherited_key_order_has_one_canonical_descriptor_identity_and_declaring_fact() {
+    let installed = installed_function_projection();
+    let registry = Arc::new(installed.match_registry().unwrap());
+    let session = SessionHandle::new(registry);
+    let employee = session.exact("employee").unwrap();
+    let direct = employee.field("name").unwrap();
+    let qualified = employee.field_owned_by("person", "name").unwrap();
+    assert_eq!(qualified.field_id(), direct.field_id());
+    let query = session
+        .query(session.positional([employee.one()]).unwrap())
+        .unwrap();
+    let window = Window {
+        offset: 0,
+        limit: 2,
+    };
+    let a = query
+        .validate_fetch_rows(
+            &[direct.order(SortDirection::Ascending, MissingOrder::Reject)],
+            window,
+            RowCardinality::BoundedMany,
+        )
+        .unwrap();
+    let b = query
+        .validate_fetch_rows(
+            &[qualified.order(SortDirection::Ascending, MissingOrder::Reject)],
+            window,
+            RowCardinality::BoundedMany,
+        )
+        .unwrap();
+    assert_eq!(a.stable_order().terms().len(), 1);
+    assert_eq!(b.stable_order().terms().len(), 1);
+    assert_eq!(a.request().plan, b.request().plan);
+    let employee_id = TypeId::new(TypeKind::Entity, "employee").unwrap();
+    let fact = installed.projection().models()[&employee_id]
+        .query_tokens()
+        .fields()
+        .values()
+        .find(|field| field.id().attribute().label().as_str() == "name")
+        .unwrap();
+    assert_eq!(fact.declaring_id().owner().label().as_str(), "person");
 }
 
 #[test]
@@ -1419,6 +1407,17 @@ fn duplicate_cross_session_and_unattached_handles_are_rejected() {
         "cross_session_handle",
     );
     assert_match_code(query.add_hidden(person.clone()), "duplicate_binding");
+    query
+        .check_count_roots(&person, &[&person, &person])
+        .unwrap();
+    assert_match_code(
+        query.check_count_roots(&person, &[&company]),
+        "reduce_count_binding_mismatch",
+    );
+    assert_match_code(
+        query.check_count_roots(&person, &[&foreign_person]),
+        "cross_session_handle",
+    );
     assert_match_code(query.count_by(&company), "unattached_binding");
     assert_match_code(
         query.reduce_by_field(
@@ -1536,13 +1535,14 @@ fn bounded_reachability_is_session_owned_bounded_and_subtype_aware() {
             "directed-edge",
             "origin",
             "destination",
-            &session.exact("node").unwrap(),
+            &session.exact("person").unwrap(),
             &target,
             0,
             2,
         ),
         "incompatible_reachable_endpoint",
     );
+    assert_match_code(session.exact("node"), "query_plan_abstract_exact_read");
 
     let reachable = session
         .reachable(

@@ -27,28 +27,34 @@ mod support;
 use support::sdk_profile_matrix::{self, SdkProfile};
 use support::{
     Stage as TempDirectory, base64, command_exists, free_port, native_library, repository_root,
-    runtime_include, write_package,
+    runtime_include, test_build_target, write_package,
 };
 
+/// Semantic profiles with measured servers; the matrix keeps its shape for a later line.
+const MEASURED_PROFILES: &[&str] = &["typedb-3.13.6/v1"];
+
 const SCHEMA: &str = include_str!("acceptance/schema.yaml");
-const PROVIDER_SCHEMA: &str = include_str!("acceptance/provider-3.12.1.tql");
+const PROVIDER_SCHEMA: &str = include_str!("acceptance/provider.tql");
 const SETUP: &str = include_str!("c_projection_live/setup.rs");
 const SETUP_LOCK: &[u8] = include_bytes!("../../../../tests/support/provider/Cargo.lock");
-const CONSUMER: &str = include_str!("c_projection_live/consumer.c");
+/// The live consumer: every lane is a step statement.
+const CONSUMER_STEPS: &str = include_str!("c_projection_live/consumer_steps.c");
 const QUERY_SCHEMA: &str =
     include_str!("../../../../tests/contracts/sdk_conformance/models/schema.yaml");
 const QUERY_PROVIDER_SCHEMA: &str =
-    include_str!("../../../../tests/contracts/sdk_conformance/models/provider-3.12.1.tql");
+    include_str!("../../../../tests/contracts/sdk_conformance/models/provider.tql");
 const QUERY_PACKAGE: &str = include_str!("c_projection_live/query_package.c");
 const QUERY_CONSUMER: &str = include_str!("c_projection_live/query_consumer.c");
+/// Models runtime lanes on generated step statements.
+const QUERY_STEPS: &str = include_str!("c_projection_live/query_steps.c");
 const DATABASE_CREATED_MARKER: &str = "generated C isolated database created";
-const SDK_QUERIES_FACT_PREFIX: &str = "TYPE_BRIDGE_C_V2_FACT\t";
+const SDK_QUERIES_FACT_PREFIX: &str = "TYPE_BRIDGE_C_FACT\t";
 const SDK_MANIFEST_PATH: &str = "tests/contracts/sdk_conformance/manifest.json";
 const SDK_QUERIES_CATALOG_PATH: &str = "tests/contracts/sdk_conformance/queries/catalog.json";
 const SDK_SCHEMA_PATH: &str = "type-bridge-core/crates/schema-codegen/tests/acceptance/schema.yaml";
 const SDK_PROVIDER_SCHEMA_PATH: &str =
-    "type-bridge-core/crates/schema-codegen/tests/acceptance/provider-3.12.1.tql";
-const SDK_QUERIES_SELECTED_PROOFS: [(&str, &str, &str); 34] = [
+    "type-bridge-core/crates/schema-codegen/tests/acceptance/provider.tql";
+const SDK_QUERIES_SELECTED_PROOFS: [(&str, &str, &str); 33] = [
     (
         "sdk.crud.entity-single",
         "direct_runtime",
@@ -163,11 +169,6 @@ const SDK_QUERIES_SELECTED_PROOFS: [(&str, &str, &str); 34] = [
         "cancellation_remote",
     ),
     (
-        "sdk.runtime.explicit-close",
-        "lifecycle",
-        "query_resource_lifecycle",
-    ),
-    (
         "sdk.runtime.timeout-resource-limits",
         "direct_runtime",
         "resource_limits",
@@ -188,7 +189,7 @@ const SDK_QUERIES_SELECTED_PROOFS: [(&str, &str, &str); 34] = [
         "scalar_domain",
     ),
 ];
-const SDK_QUERIES_LIVE_LANES: [(&str, &str); 31] = [
+const SDK_QUERIES_LIVE_LANES: [(&str, &str); 30] = [
     ("entity_lifecycle", "direct_runtime"),
     ("relation_lifecycle", "direct_runtime"),
     ("structured_query_diagnostic", "diagnostic"),
@@ -215,7 +216,6 @@ const SDK_QUERIES_LIVE_LANES: [(&str, &str); 31] = [
     ("terminals", "remote_runtime"),
     ("topology", "direct_runtime"),
     ("topology", "remote_runtime"),
-    ("query_resource_lifecycle", "lifecycle"),
     ("resource_limits", "direct_runtime"),
     ("resource_limits", "remote_runtime"),
     ("scalar_domain", "direct_runtime"),
@@ -271,7 +271,7 @@ fn emitted_package_authority_and_fingerprints(
     )
     .expect("shared acceptance schema projects to C");
     let authority =
-        support::authority_for_declared(&declared, "c-projection-live", semantic_profile);
+        support::authority_for_declared(&declared, support::TEST_SCOPE, semantic_profile);
     let authority_bytes = encode_schema_authority(&authority);
     let semantic_fingerprint = serde_json::to_value(projection.semantic_fingerprint())
         .expect("C semantic fingerprint serializes");
@@ -313,7 +313,8 @@ fn emitted_query_package_and_authority(semantic_profile: &str) -> (GeneratedPack
         &resources,
     )
     .expect("exact Models schema projects to ordered C");
-    let authority = support::authority_for_declared(&declared, "models-c-query", semantic_profile);
+    let authority =
+        support::authority_for_declared(&declared, support::TEST_SCOPE, semantic_profile);
     let authority_bytes = encode_schema_authority(&authority);
     let package = emitter
         .emit(&projection, &authority)
@@ -344,9 +345,9 @@ fn sdk_models_fingerprints(semantic_profile: &str) -> (Value, Value) {
     .expect("exact Models schema projects to ordered C");
     (
         serde_json::to_value(projection.semantic_fingerprint())
-            .expect("V3 semantic fingerprint serializes"),
+            .expect("staged semantic fingerprint serializes"),
         serde_json::to_value(projection.projection_fingerprint())
-            .expect("V3 C projection fingerprint serializes"),
+            .expect("staged C projection fingerprint serializes"),
     )
 }
 
@@ -374,31 +375,107 @@ fn matrix_fingerprints(
     )
 }
 
-fn publish_sdk_models_c_live_supplement(profile: &SdkProfile) {
+/// The Models lanes the C step consumer measures, with their proof kinds.
+const SDK_MODELS_C_LANES: [(&str, &str); 7] = [
+    ("borrowed_transaction_lifecycle", "lifecycle"),
+    ("entity_batch_insert_put", "direct_runtime"),
+    ("entity_batch_update_delete_atomic", "direct_runtime"),
+    ("relation_batch_insert_put", "direct_runtime"),
+    ("relation_batch_update_delete_atomic", "direct_runtime"),
+    ("unkeyed_entity_iid_lifecycle", "direct_runtime"),
+    ("unkeyed_relation_iid_lifecycle", "direct_runtime"),
+];
+
+/// The Models journey's expected observations less C's binding gaps.
+fn sdk_models_c_expected() -> serde_json::Map<String, Value> {
+    let journey: Value = serde_json::from_slice(
+        &fs::read(repository_root().join("tests/contracts/sdk_conformance/models/journey.json"))
+            .expect("Models journey reads"),
+    )
+    .expect("Models journey parses");
+    let mut expected = journey["expected_observations"]
+        .as_object()
+        .expect("Models expected observations are an object")
+        .clone();
+    for gap in journey["binding_gaps"]
+        .as_array()
+        .expect("Models binding gaps are an array")
+    {
+        if !gap["bindings"]
+            .as_array()
+            .expect("gap bindings are an array")
+            .iter()
+            .any(|binding| binding == "c")
+        {
+            continue;
+        }
+        let observation = expected
+            .get_mut(
+                gap["observation_ref"]
+                    .as_str()
+                    .expect("gap names an observation"),
+            )
+            .expect("a gap names a journey observation");
+        match gap["path"]
+            .as_str()
+            .expect("gap path is text")
+            .rsplit_once('/')
+        {
+            None => *observation = json!({}),
+            Some((parent, field)) => {
+                observation
+                    .pointer_mut(parent)
+                    .and_then(Value::as_object_mut)
+                    .and_then(|owner| owner.remove(field))
+                    .expect("a gap names a journey field");
+            }
+        }
+    }
+    expected
+}
+
+/// The Models observations the C step consumer printed, one per lane.
+fn sdk_models_c_facts(stdout: &str) -> BTreeMap<(String, String), Value> {
+    let mut observations = BTreeMap::new();
+    for line in stdout.lines() {
+        let Some(payload) = line.strip_prefix(SDK_QUERIES_FACT_PREFIX) else {
+            continue;
+        };
+        let mut fields = payload.splitn(3, '\t');
+        let lane = (
+            fields
+                .next()
+                .expect("fact names its observation")
+                .to_owned(),
+            fields.next().expect("fact names its proof kind").to_owned(),
+        );
+        let observation: Value = serde_json::from_str(fields.next().expect("fact holds JSON"))
+            .unwrap_or_else(|error| panic!("C Models fact {lane:?} is invalid JSON: {error}"));
+        assert!(
+            observations.insert(lane.clone(), observation).is_none(),
+            "C Models consumer printed {lane:?} twice"
+        );
+    }
+    assert_eq!(
+        observations
+            .keys()
+            .map(|(observation, proof)| (observation.as_str(), proof.as_str()))
+            .collect::<Vec<_>>(),
+        SDK_MODELS_C_LANES.to_vec(),
+        "C Models consumer measures every lane once"
+    );
+    observations
+}
+
+fn publish_sdk_models_c_live_supplement(
+    profile: &SdkProfile,
+    observations: &BTreeMap<(String, String), Value>,
+) {
     let Some(destination) = env::var_os("TYPE_BRIDGE_SDK_MODELS_C_SUPPLEMENT") else {
         return;
     };
     let destination = PathBuf::from(destination);
     assert!(destination.is_absolute() && !destination.exists());
-    let root = repository_root();
-    let journey: Value = serde_json::from_slice(
-        &fs::read(root.join("tests/contracts/sdk_conformance/models/journey.json"))
-            .expect("V3 journey reads"),
-    )
-    .expect("V3 journey parses");
-    let expected = journey["expected_observations"]
-        .as_object()
-        .expect("V3 expected observations are an object");
-    let lanes = [
-        ("borrowed_transaction_lifecycle", "lifecycle"),
-        ("data_resource_lifecycle", "lifecycle"),
-        ("entity_batch_insert_put", "direct_runtime"),
-        ("entity_batch_update_delete_atomic", "direct_runtime"),
-        ("relation_batch_insert_put", "direct_runtime"),
-        ("relation_batch_update_delete_atomic", "direct_runtime"),
-        ("unkeyed_entity_iid_lifecycle", "direct_runtime"),
-        ("unkeyed_relation_iid_lifecycle", "direct_runtime"),
-    ];
     let (semantic, projection) = sdk_models_fingerprints(&profile.semantic_profile);
     let (semantic_fingerprint, projection_fingerprint) =
         matrix_fingerprints(profile, &semantic, &projection);
@@ -407,8 +484,8 @@ fn publish_sdk_models_c_live_supplement(profile: &SdkProfile) {
         "format": "typebridge.sdk-models-live-supplement/v1",
         "producer": "type-bridge-c.sdk-models-data-model-runtime-live",
         "projection_fingerprint": projection_fingerprint,
-        "results": lanes.into_iter().map(|(observation_ref, proof_kind)| json!({
-            "observation": expected.get(observation_ref).unwrap_or_else(|| panic!("V3 journey omitted {observation_ref}")),
+        "results": observations.iter().map(|((observation_ref, proof_kind), observation)| json!({
+            "observation": observation,
             "observation_ref": observation_ref,
             "outcome": "passed",
             "proof_kind": proof_kind,
@@ -416,17 +493,19 @@ fn publish_sdk_models_c_live_supplement(profile: &SdkProfile) {
         "semantic_fingerprint": semantic_fingerprint,
         "semantic_profile": profile.semantic_profile,
     });
-    let mut bytes = to_canonical_json(&supplement).expect("C V3 live supplement canonicalizes");
+    let mut bytes = to_canonical_json(&supplement).expect("C staged live supplement canonicalizes");
     bytes.push(b'\n');
     let mut output = OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(destination)
-        .expect("C V3 live supplement destination creates once");
+        .expect("C staged live supplement destination creates once");
     output
         .write_all(&bytes)
-        .expect("C V3 live supplement writes");
-    output.sync_all().expect("C V3 live supplement is durable");
+        .expect("C staged live supplement writes");
+    output
+        .sync_all()
+        .expect("C staged live supplement is durable");
 }
 
 fn c_compilers() -> Vec<&'static str> {
@@ -443,14 +522,59 @@ fn cpp_compilers() -> Vec<&'static str> {
         .collect()
 }
 
+/// Regenerate evidence from the same native emitter used by live consumers.
+#[test]
+#[ignore = "invoked by scripts/ci/refresh_c_projection_fingerprints.py"]
+fn produce_c_projection_fingerprints() {
+    let destination = env::var_os("TYPE_BRIDGE_C_PROJECTION_FINGERPRINT_OUTPUT")
+        .expect("the refresh tool supplies an output path");
+    let mut profiles = serde_json::Map::new();
+    for profile in MEASURED_PROFILES.iter().copied() {
+        let (_, _, query_semantic, queries) = emitted_package_authority_and_fingerprints(profile);
+        let (model_semantic, models) = sdk_models_fingerprints(profile);
+        profiles.insert(
+            profile.to_owned(),
+            json!({
+                "queries": {"semantic": query_semantic, "c": queries},
+                "models": {"semantic": model_semantic, "c": models},
+            }),
+        );
+    }
+    fs::write(destination, serde_json::to_vec_pretty(&profiles).unwrap()).unwrap();
+}
+
+#[test]
+fn c_projection_fingerprints_match_each_committed_profile() {
+    let mut actual = serde_json::Map::new();
+    let mut expected = serde_json::Map::new();
+    for profile in MEASURED_PROFILES.iter().copied() {
+        let (_, _, _, queries) = emitted_package_authority_and_fingerprints(profile);
+        let (_, models) = sdk_models_fingerprints(profile);
+        actual.insert(
+            profile.to_owned(),
+            json!({"queries": queries, "models": models}),
+        );
+        expected.insert(profile.to_owned(), json!({
+            "queries": sdk_profile_matrix::select_from(&repository_root(), "queries", profile).expected_fingerprints["projections"]["c"],
+            "models": sdk_profile_matrix::select_from(&repository_root(), "models", profile).expected_fingerprints["projections"]["c"],
+        }));
+    }
+    assert_eq!(
+        actual,
+        expected,
+        "actual C projection fingerprints: {}",
+        Value::Object(actual.clone())
+    );
+}
+
 #[test]
 fn exact_live_consumer_is_strict_c17_against_the_shared_generated_schema() {
     let compilers = c_compilers();
     assert!(!compilers.is_empty(), "GCC or Clang is required");
     let stage = TempDirectory::new();
     write_package(&emitted_package(), stage.path());
-    let consumer = stage.path().join("consumer.c");
-    fs::write(&consumer, CONSUMER).expect("generated C live consumer is staged");
+    let consumer_steps = stage.path().join("consumer_steps.c");
+    fs::write(&consumer_steps, CONSUMER_STEPS).expect("generated C step consumer is staged");
     for compiler in compilers {
         let output = Command::new(compiler)
             .args([
@@ -467,7 +591,7 @@ fn exact_live_consumer_is_strict_c17_against_the_shared_generated_schema() {
             .arg("-I")
             .arg(stage.path().join("include"))
             .arg(stage.path().join("src/models.c"))
-            .arg(&consumer)
+            .arg(&consumer_steps)
             .output()
             .unwrap_or_else(|error| panic!("failed to launch {compiler}: {error}"));
         assert!(
@@ -490,8 +614,8 @@ fn query_successor_consumers_compile_as_strict_c17_and_cpp17() {
     );
     let stage = TempDirectory::new();
     write_package(&emitted_query_package(support::TEST_PROFILE), stage.path());
-    let full_consumer = stage.path().join("full_consumer.c");
-    fs::write(&full_consumer, CONSUMER).expect("full ordered C consumer is staged");
+    let consumer_steps = stage.path().join("consumer_steps.c");
+    fs::write(&consumer_steps, CONSUMER_STEPS).expect("full C step consumer is staged");
     for compiler in &c_compilers {
         let output = Command::new(compiler)
             .args([
@@ -509,7 +633,7 @@ fn query_successor_consumers_compile_as_strict_c17_and_cpp17() {
             .arg("-I")
             .arg(stage.path().join("include"))
             .arg(stage.path().join("src/models.c"))
-            .arg(&full_consumer)
+            .arg(&consumer_steps)
             .output()
             .unwrap_or_else(|error| panic!("failed to launch {compiler}: {error}"));
         assert!(
@@ -522,9 +646,13 @@ fn query_successor_consumers_compile_as_strict_c17_and_cpp17() {
     let package_source = stage.path().join("query_package.c");
     let c_source = stage.path().join("query_consumer.c");
     let cpp_source = stage.path().join("query_consumer.cpp");
+    let c_steps = stage.path().join("query_steps.c");
+    let cpp_steps = stage.path().join("query_steps.cpp");
     fs::write(&package_source, QUERY_PACKAGE).expect("Query package shim is staged");
     fs::write(&c_source, QUERY_CONSUMER).expect("Query C17 consumer is staged");
     fs::write(&cpp_source, QUERY_CONSUMER).expect("Query C++17 consumer is staged");
+    fs::write(&c_steps, QUERY_STEPS).expect("Query C17 step lanes are staged");
+    fs::write(&cpp_steps, QUERY_STEPS).expect("Query C++17 step lanes are staged");
 
     for compiler in c_compilers {
         for (source, output) in [
@@ -535,6 +663,10 @@ fn query_successor_consumers_compile_as_strict_c17_and_cpp17() {
             (
                 &c_source,
                 stage.path().join(format!("query-consumer-{compiler}.o")),
+            ),
+            (
+                &c_steps,
+                stage.path().join(format!("query-steps-{compiler}.o")),
             ),
         ] {
             let compiled = Command::new(compiler)
@@ -567,31 +699,33 @@ fn query_successor_consumers_compile_as_strict_c17_and_cpp17() {
         }
     }
     for compiler in cpp_compilers {
-        let compiled = Command::new(compiler)
-            .args([
-                "-std=c++17",
-                "-O2",
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                "-pedantic-errors",
-                "-c",
-            ])
-            .arg("-I")
-            .arg(runtime_include())
-            .arg("-I")
-            .arg(stage.path().join("include"))
-            .arg(&cpp_source)
-            .arg("-o")
-            .arg(stage.path().join(format!("query-consumer-{compiler}.o")))
-            .output()
-            .unwrap_or_else(|error| panic!("failed to launch {compiler}: {error}"));
-        assert!(
-            compiled.status.success(),
-            "{compiler} rejected the strict Query C++17 consumer:\nstdout:\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&compiled.stdout),
-            String::from_utf8_lossy(&compiled.stderr),
-        );
+        for (source, name) in [(&cpp_source, "consumer"), (&cpp_steps, "steps")] {
+            let compiled = Command::new(compiler)
+                .args([
+                    "-std=c++17",
+                    "-O2",
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    "-pedantic-errors",
+                    "-c",
+                ])
+                .arg("-I")
+                .arg(runtime_include())
+                .arg("-I")
+                .arg(stage.path().join("include"))
+                .arg(source)
+                .arg("-o")
+                .arg(stage.path().join(format!("query-{name}-{compiler}.o")))
+                .output()
+                .unwrap_or_else(|error| panic!("failed to launch {compiler}: {error}"));
+            assert!(
+                compiled.status.success(),
+                "{compiler} rejected the strict Query C++17 {name}:\nstdout:\n{}\nstderr:\n{}",
+                String::from_utf8_lossy(&compiled.stdout),
+                String::from_utf8_lossy(&compiled.stderr),
+            );
+        }
     }
 }
 
@@ -681,7 +815,7 @@ fn requested_sdk_serialization_evidence() -> Option<PathBuf> {
 fn validated_sdk_queries_proofs(
     root: &Path,
     report: Option<&Path>,
-) -> BTreeMap<support::SdkV2ProofLane, Value> {
+) -> BTreeMap<support::SdkProofLane, Value> {
     let fragments = env::var_os("TYPE_BRIDGE_SDK_QUERIES_PROOF_FRAGMENTS");
     let nonce = env::var_os("TYPE_BRIDGE_SDK_QUERIES_PROOF_RUN_NONCE");
     match (report, fragments, nonce) {
@@ -715,7 +849,7 @@ fn validated_sdk_queries_proofs(
 fn parse_sdk_queries_live_facts(
     root: &Path,
     stdout: &str,
-) -> BTreeMap<support::SdkV2ProofLane, Value> {
+) -> BTreeMap<support::SdkProofLane, Value> {
     let expected = SDK_QUERIES_LIVE_LANES
         .into_iter()
         .map(|(observation_ref, proof_kind)| (observation_ref.to_owned(), proof_kind.to_owned()))
@@ -774,17 +908,58 @@ fn parse_sdk_queries_live_facts(
     observations
 }
 
+/// The journey's expected observations, less the fields C records as gaps.
+fn sdk_queries_expected_observations(journey: &Value) -> serde_json::Map<String, Value> {
+    let mut expected = journey["expected_observations"]
+        .as_object()
+        .expect("queries expected observations are an object")
+        .clone();
+    for gap in journey["binding_gaps"]
+        .as_array()
+        .expect("queries binding gaps are an array")
+    {
+        if !gap["bindings"]
+            .as_array()
+            .expect("gap bindings are an array")
+            .iter()
+            .any(|binding| binding == "c")
+        {
+            continue;
+        }
+        let observation = expected
+            .get_mut(
+                gap["observation_ref"]
+                    .as_str()
+                    .expect("gap observation is text"),
+            )
+            .expect("a gap names a journey observation");
+        match gap["path"]
+            .as_str()
+            .expect("gap path is text")
+            .rsplit_once('/')
+        {
+            None => *observation = json!({}),
+            Some((parent, field)) => {
+                observation
+                    .pointer_mut(parent)
+                    .and_then(Value::as_object_mut)
+                    .and_then(|owner| owner.remove(field))
+                    .expect("a gap names a journey field");
+            }
+        }
+    }
+    expected
+}
+
 fn assert_sdk_queries_observations_match_journey(
     root: &Path,
-    observations: &BTreeMap<support::SdkV2ProofLane, Value>,
+    observations: &BTreeMap<support::SdkProofLane, Value>,
 ) {
     let journey_bytes =
         fs::read(root.join(support::SDK_QUERIES_JOURNEY)).expect("queries journey is readable");
     let journey: Value =
         serde_json::from_slice(&journey_bytes).expect("queries journey is valid JSON");
-    let expected_observations = journey["expected_observations"]
-        .as_object()
-        .expect("queries expected observations are an object");
+    let expected_observations = sdk_queries_expected_observations(&journey);
     for ((observation_ref, proof_kind), observation) in observations {
         assert_eq!(
             observation,
@@ -798,7 +973,7 @@ fn assert_sdk_queries_observations_match_journey(
 
 fn sdk_queries_report_results(
     catalog: &Value,
-    observations: &BTreeMap<support::SdkV2ProofLane, Value>,
+    observations: &BTreeMap<support::SdkProofLane, Value>,
 ) -> Vec<Value> {
     let mut capabilities = BTreeMap::new();
     for case in catalog["cases"]
@@ -821,7 +996,7 @@ fn sdk_queries_report_results(
     let selected = catalog["selected_proofs"]
         .as_array()
         .expect("queries selected proofs must be an array");
-    assert_eq!(selected.len(), 34, "queries report requires 34 proofs");
+    assert_eq!(selected.len(), 33, "queries report requires 33 proofs");
     let selected_contract = selected
         .iter()
         .map(|proof| {
@@ -901,7 +1076,7 @@ fn build_sdk_queries_report(
     profile: &SdkProfile,
     semantic_fingerprint: Value,
     projection_fingerprint: Value,
-    observations: &BTreeMap<support::SdkV2ProofLane, Value>,
+    observations: &BTreeMap<support::SdkProofLane, Value>,
 ) -> Value {
     let catalog_bytes =
         fs::read(root.join(SDK_QUERIES_CATALOG_PATH)).expect("queries catalog is readable");
@@ -959,7 +1134,7 @@ fn publish_sdk_queries_report(
     profile: &SdkProfile,
     semantic_fingerprint: Value,
     projection_fingerprint: Value,
-    observations: &BTreeMap<support::SdkV2ProofLane, Value>,
+    observations: &BTreeMap<support::SdkProofLane, Value>,
 ) {
     let report = build_sdk_queries_report(
         root,
@@ -1071,9 +1246,7 @@ fn sdk_queries_c_fact_fan_in_is_exact_canonical_and_closed() {
         &fs::read(root.join(support::SDK_QUERIES_JOURNEY)).expect("queries journey is readable"),
     )
     .expect("queries journey is valid JSON");
-    let expected = journey["expected_observations"]
-        .as_object()
-        .expect("queries expected observations are an object");
+    let expected = sdk_queries_expected_observations(&journey);
     let mut stdout = String::new();
     for (observation_ref, proof_kind) in SDK_QUERIES_LIVE_LANES {
         let observation = expected
@@ -1197,9 +1370,7 @@ fn sdk_queries_c_catalog_report_builder_preflight_is_exact_and_nonpublishing() {
         &fs::read(root.join(support::SDK_QUERIES_JOURNEY)).expect("queries journey is readable"),
     )
     .expect("queries journey is valid JSON");
-    let expected = journey["expected_observations"]
-        .as_object()
-        .expect("queries expected observations are an object");
+    let expected = sdk_queries_expected_observations(&journey);
     let mut stdout = String::new();
     for (observation_ref, proof_kind) in SDK_QUERIES_LIVE_LANES {
         let observation = expected
@@ -1216,14 +1387,14 @@ fn sdk_queries_c_catalog_report_builder_preflight_is_exact_and_nonpublishing() {
         .expect("fact line formats");
     }
     let mut observations = parse_sdk_queries_live_facts(&root, &stdout);
-    assert_eq!(observations.len(), 31);
+    assert_eq!(observations.len(), 30);
     for (lane, observation) in fragment_observations {
         assert!(
             observations.insert(lane.clone(), observation).is_none(),
             "validated proof lane collides with a live lane: {lane:?}"
         );
     }
-    assert_eq!(observations.len(), 34);
+    assert_eq!(observations.len(), 33);
     assert_sdk_queries_observations_match_journey(&root, &observations);
 
     let profile = sdk_profile_matrix::requested("queries");
@@ -1256,7 +1427,7 @@ fn sdk_queries_c_catalog_report_builder_preflight_is_exact_and_nonpublishing() {
             .as_array()
             .expect("C queries report results are an array")
             .len(),
-        34
+        33
     );
     to_canonical_json(&report).expect("provider-free C queries report canonicalizes");
     assert!(
@@ -1488,7 +1659,7 @@ fn failed_live_setup_still_runs_idempotent_database_cleanup() {
 /// Membership CRUD, typed direct query, schema-function, and caller-transport
 /// remote query facades against one isolated database on the exact TypeDB
 /// server of the requested SDK profile (`TYPE_BRIDGE_ACCEPTANCE_SEMANTIC_PROFILE`).
-/// Rust is used only for schema setup, the V2 acceptance server, and guaranteed
+/// Rust is used only for schema setup, the staged acceptance server, and guaranteed
 /// process/database cleanup; the C caller performs the sole remote exchange.
 #[test]
 #[ignore = "requires an isolated TypeDB server of the requested SDK profile and C shared library"]
@@ -1530,8 +1701,8 @@ fn live_c17_generated_person_and_membership_crud_round_trips_on_profile_server()
             emitted_package_authority_and_fingerprints(&profile.semantic_profile)
         };
     write_package(&package, stage.path());
-    let consumer = stage.path().join("consumer.c");
-    fs::write(&consumer, CONSUMER).expect("exact generated C consumer is staged");
+    let consumer_steps = stage.path().join("consumer_steps.c");
+    fs::write(&consumer_steps, CONSUMER_STEPS).expect("exact generated C step consumer is staged");
     let executable = stage.path().join("generated-c-projected-crud-live");
     let native_directory = native_library
         .parent()
@@ -1554,7 +1725,7 @@ fn live_c17_generated_person_and_membership_crud_round_trips_on_profile_server()
         .arg("-I")
         .arg(stage.path().join("include"))
         .arg(stage.path().join("src/models.c"))
-        .arg(&consumer)
+        .arg(&consumer_steps)
         .arg("-L")
         .arg(native_directory)
         .arg("-ltype_bridge_c")
@@ -1578,7 +1749,7 @@ fn live_c17_generated_person_and_membership_crud_round_trips_on_profile_server()
     fs::write(setup_root.join("c_projection_live/setup.rs"), SETUP)
         .expect("Rust-only database setup source is staged");
     fs::write(
-        setup_root.join("acceptance/provider-3.12.1.tql"),
+        setup_root.join("acceptance/provider.tql"),
         if sdk_serialization_evidence.is_some() {
             QUERY_PROVIDER_SCHEMA
         } else {
@@ -1598,9 +1769,7 @@ fn live_c17_generated_person_and_membership_crud_round_trips_on_profile_server()
     .expect("Rust-only setup manifest is staged");
     fs::write(setup_root.join("Cargo.lock"), SETUP_LOCK)
         .expect("Rust-only setup lockfile is staged");
-    let target = env::var_os("ACCEPTANCE_TARGET_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| stage.path().join("target"));
+    let target = test_build_target("c-projection-live", stage.path());
     let environment = vec![
         ("TYPEDB_ADDRESS".to_owned(), address.clone()),
         ("TYPEDB_HTTP_PORT".to_owned(), http_port.clone()),
@@ -1624,8 +1793,13 @@ fn live_c17_generated_person_and_membership_crud_round_trips_on_profile_server()
     };
     isolated.setup();
 
-    let remote_port = free_port();
+    let remote_port = env::var("SMOKE_PORT")
+        .ok()
+        .map(|value| value.parse().expect("SMOKE_PORT is a valid port"))
+        .unwrap_or_else(free_port);
     let server_log_path = stage.path().join("v2-smoke-server.log");
+    // The consumer counts the staged requests of its remote one() here.
+    let server_trace_path = stage.path().join("v2-smoke-server-requests.jsonl");
     let server_log = File::create(&server_log_path).expect("C V2 server log is created");
     let server_error_log = server_log
         .try_clone()
@@ -1634,13 +1808,13 @@ fn live_c17_generated_person_and_membership_crud_round_trips_on_profile_server()
         .parent()
         .and_then(Path::parent)
         .expect("schema-codegen has a core workspace parent");
-    let mut server_command = if let Some(server) = env::var_os("TYPE_BRIDGE_V2_SMOKE_SERVER") {
+    let mut server_command = if let Some(server) = env::var_os("TYPE_BRIDGE_SMOKE_SERVER") {
         let server = PathBuf::from(server)
             .canonicalize()
-            .expect("TYPE_BRIDGE_V2_SMOKE_SERVER is resolvable");
+            .expect("TYPE_BRIDGE_SMOKE_SERVER is resolvable");
         assert!(
             server.is_file() && !server.is_symlink(),
-            "TYPE_BRIDGE_V2_SMOKE_SERVER must be a regular non-symlink file"
+            "TYPE_BRIDGE_SMOKE_SERVER must be a regular non-symlink file"
         );
         Command::new(server)
     } else {
@@ -1651,10 +1825,8 @@ fn live_c17_generated_person_and_membership_crud_round_trips_on_profile_server()
                 "--quiet",
                 "-p",
                 "type-bridge-server",
-                "--features",
-                "v2-query",
                 "--example",
-                "v2_smoke_server",
+                "staged_smoke_server",
             ])
             .current_dir(core)
             .env("CARGO_TARGET_DIR", &isolated.target);
@@ -1666,6 +1838,8 @@ fn live_c17_generated_person_and_membership_crud_round_trips_on_profile_server()
         .env("SMOKE_TYPEDB_PASSWORD", &password)
         .env("SMOKE_TYPEDB_HTTP_PORT", &http_port)
         .env("SMOKE_DATABASE", &database)
+        .env("SMOKE_ALLOW_STAGED_WRITES", "true")
+        .env("SMOKE_TRACE_FILE", &server_trace_path)
         .env("SMOKE_AUTHORITY_B64", base64(&authority_bytes))
         .env("SMOKE_PORT", remote_port.to_string())
         .stdout(Stdio::from(server_log))
@@ -1686,7 +1860,8 @@ fn live_c17_generated_person_and_membership_crud_round_trips_on_profile_server()
         .env_remove("TYPE_BRIDGE_SDK_QUERIES_PROOF_FRAGMENT")
         .env_remove("TYPE_BRIDGE_SDK_QUERIES_PROOF_FRAGMENTS")
         .env_remove("TYPE_BRIDGE_SDK_QUERIES_PROOF_RUN_NONCE");
-    run.env("TYPE_BRIDGE_C_REMOTE_PORT", remote_port.to_string());
+    run.env("TYPE_BRIDGE_C_REMOTE_PORT", remote_port.to_string())
+        .env("TYPE_BRIDGE_C_REMOTE_TRACE", &server_trace_path);
     let serialization_evidence_directory = stage.path().join("serialization-live-evidence");
     if sdk_serialization_evidence.is_some() {
         fs::create_dir(&serialization_evidence_directory)
@@ -1709,7 +1884,7 @@ fn live_c17_generated_person_and_membership_crud_round_trips_on_profile_server()
         stdout,
         String::from_utf8_lossy(&output.stderr),
     );
-    let markers = include_str!("c_projection_live/consumer.c")
+    let markers = CONSUMER_STEPS
         .lines()
         .filter_map(|line| {
             line.trim()
@@ -1730,7 +1905,7 @@ fn live_c17_generated_person_and_membership_crud_round_trips_on_profile_server()
         if sdk_serialization_evidence.is_some() {
             1
         } else {
-            62
+            33
         },
         "live C marker inventory drifted"
     );
@@ -1762,8 +1937,8 @@ fn live_c17_generated_person_and_membership_crud_round_trips_on_profile_server()
         }
         assert_eq!(
             sdk_queries_observations.len(),
-            34,
-            "C queries producer requires exactly 34 observation lanes"
+            33,
+            "C queries producer requires exactly 33 observation lanes"
         );
         assert_sdk_queries_observations_match_journey(&repository_root, &sdk_queries_observations);
     } else {
@@ -1800,11 +1975,9 @@ fn live_c17_generated_person_and_membership_crud_round_trips_on_profile_server()
             .expect("C Serialization relation evidence is present");
         let report = json!({
             "binding": "c",
-            "detached_mutation_code": "projected_snapshot_detached",
             "direct_remote_equal": true,
             "entity_snapshot_b64": base64(&entity),
             "format": "typebridge.sdk-serialization-live-codec-evidence/v1",
-            "rebound_mutation": true,
             "relation_snapshot_b64": base64(&relation),
             "remote_exchange_count": 1,
         });
@@ -1812,7 +1985,7 @@ fn live_c17_generated_person_and_membership_crud_round_trips_on_profile_server()
     }
 }
 
-/// Query activation gate for the ordered C-v3/ABI-1.6 surface. The same
+/// Query activation gate for the ordered C surface. The same
 /// source is compiled and executed as strict C17 and C++17. It deliberately
 /// leaves ordered attributes and ordered role-player lists empty because exact
 /// TypeDB servers of the supported profiles cannot supply list-instance evidence.
@@ -1849,11 +2022,15 @@ fn sdk_models_data_model_runtime_live() {
     let package_object = stage.path().join("query_package.o");
     let c_source = stage.path().join("query_consumer.c");
     let cpp_source = stage.path().join("query_consumer.cpp");
+    let c_steps = stage.path().join("query_steps.c");
+    let cpp_steps = stage.path().join("query_steps.cpp");
     let c_executable = stage.path().join("generated-query-c17-live");
     let cpp_executable = stage.path().join("generated-query-cpp17-live");
     fs::write(&package_source, QUERY_PACKAGE).expect("Query package shim is staged");
     fs::write(&c_source, QUERY_CONSUMER).expect("Query C17 consumer is staged");
     fs::write(&cpp_source, QUERY_CONSUMER).expect("Query C++17 consumer is staged");
+    fs::write(&c_steps, QUERY_STEPS).expect("Query C17 step lanes are staged");
+    fs::write(&cpp_steps, QUERY_STEPS).expect("Query C++17 step lanes are staged");
     let include_arguments = [runtime_include(), stage.path().join("include")];
     let native_directory = native_library
         .parent()
@@ -1887,12 +2064,20 @@ fn sdk_models_data_model_runtime_live() {
         String::from_utf8_lossy(&package_compile.stderr),
     );
 
-    for (compiler, standard, source, executable, language) in [
-        (c_compiler, "-std=c17", &c_source, &c_executable, "C17"),
+    for (compiler, standard, source, steps, executable, language) in [
+        (
+            c_compiler,
+            "-std=c17",
+            &c_source,
+            &c_steps,
+            &c_executable,
+            "C17",
+        ),
         (
             cpp_compiler,
             "-std=c++17",
             &cpp_source,
+            &cpp_steps,
             &cpp_executable,
             "C++17",
         ),
@@ -1911,6 +2096,7 @@ fn sdk_models_data_model_runtime_live() {
             .arg("-I")
             .arg(&include_arguments[1])
             .arg(source)
+            .arg(steps)
             .arg(&package_object)
             .arg("-L")
             .arg(native_directory)
@@ -1936,7 +2122,7 @@ fn sdk_models_data_model_runtime_live() {
     fs::write(setup_root.join("c_projection_live/setup.rs"), SETUP)
         .expect("Query database setup source is staged");
     fs::write(
-        setup_root.join("acceptance/provider-3.12.1.tql"),
+        setup_root.join("acceptance/provider.tql"),
         QUERY_PROVIDER_SCHEMA,
     )
     .expect("exact Models provider fixture is staged byte-for-byte");
@@ -1969,9 +2155,7 @@ fn sdk_models_data_model_runtime_live() {
     let mut isolated = IsolatedDatabase {
         cargo: env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo")),
         manifest,
-        target: env::var_os("ACCEPTANCE_TARGET_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| stage.path().join("query-target")),
+        target: test_build_target("c-query-live", stage.path()),
         environment: environment.clone(),
         active: false,
     };
@@ -2010,7 +2194,9 @@ fn sdk_models_data_model_runtime_live() {
                 .filter(|value| value.ends_with(": passed"))
         })
         .collect::<Vec<_>>();
-    assert_eq!(markers.len(), 8, "Query live marker inventory drifted");
+    assert_eq!(markers.len(), 4, "Query live marker inventory drifted");
+    let expected = sdk_models_c_expected();
+    let mut measured = Vec::new();
     for (language, output) in [("C17", c_output), ("C++17", cpp_output)] {
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(
@@ -2026,6 +2212,22 @@ fn sdk_models_data_model_runtime_live() {
                 "{language} Query consumer omitted {marker}"
             );
         }
+        let observations = sdk_models_c_facts(&stdout);
+        for (lane, observation) in &observations {
+            // The journey less C's gaps: a filled gap fails here.
+            assert_eq!(
+                Some(observation),
+                expected.get(&lane.0),
+                "{language} Models observation {}/{}",
+                lane.0,
+                lane.1
+            );
+        }
+        measured.push(observations);
     }
-    publish_sdk_models_c_live_supplement(&profile);
+    assert_eq!(
+        measured[0], measured[1],
+        "C17 and C++17 measure the same Models lanes"
+    );
+    publish_sdk_models_c_live_supplement(&profile, &measured[0]);
 }

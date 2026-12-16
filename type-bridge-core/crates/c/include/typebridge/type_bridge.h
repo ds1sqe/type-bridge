@@ -1,6 +1,7 @@
 #ifndef TYPEBRIDGE_TYPE_BRIDGE_H
 #define TYPEBRIDGE_TYPE_BRIDGE_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -28,8 +29,8 @@
  * Native layout/behavior compatibility, independent from the TypeBridge
  * product version returned by type_bridge_runtime_version().
  */
-#define TYPE_BRIDGE_C_ABI_MAJOR 1u
-#define TYPE_BRIDGE_C_ABI_MINOR 7u
+#define TYPE_BRIDGE_C_ABI_MAJOR 3u
+#define TYPE_BRIDGE_C_ABI_MINOR 0u
 #define TYPE_BRIDGE_CHUNKED_BYTE_VIEW_VERSION 1u
 #define TYPE_BRIDGE_PROJECTED_TOKEN_VERSION 1u
 
@@ -48,12 +49,28 @@ typedef int32_t type_bridge_status_t;
 #define TYPE_BRIDGE_STATUS_CANCELLED ((type_bridge_status_t)6)
 #define TYPE_BRIDGE_STATUS_COMMIT_OUTCOME_UNKNOWN ((type_bridge_status_t)7)
 #define TYPE_BRIDGE_STATUS_IN_USE ((type_bridge_status_t)8)
+/* A failed commit: REJECTED when the provider proves it did not commit,
+ * CONFLICT when it lost a concurrent commit (a rejection that a rerun on a
+ * fresh snapshot can fix), OUTCOME_UNKNOWN when it may have applied. Direct,
+ * staged and proxy commits report all three. Raw errors carry no typed
+ * failure, so a raw commit reports a lost race as REJECTED, never CONFLICT. */
+#define TYPE_BRIDGE_STATUS_COMMIT_REJECTED ((type_bridge_status_t)9)
+#define TYPE_BRIDGE_STATUS_COMMIT_CONFLICT ((type_bridge_status_t)10)
 #define TYPE_BRIDGE_STATUS_PANIC ((type_bridge_status_t)255)
 
 typedef struct type_bridge_byte_view {
   const uint8_t *data;
   size_t length;
 } type_bridge_byte_view_t;
+
+/* A vector value's 32-bit floats. Passed in, it is borrowed for the call
+ * and copied (a plan literal: until the statement or condition that
+ * consumes it); handed out, it lives as long as its owner (the projected
+ * value, or the rows result of a cell or view). */
+typedef struct type_bridge_float_view {
+  const float *data;
+  size_t length;
+} type_bridge_float_view_t;
 
 #define TYPE_BRIDGE_PROJECTED_TOKEN_MODEL 1u
 #define TYPE_BRIDGE_PROJECTED_TOKEN_FIELD 2u
@@ -127,34 +144,15 @@ typedef struct type_bridge_projected_create type_bridge_projected_create_t;
 typedef struct type_bridge_projected_create_builder
     type_bridge_projected_create_builder_t;
 typedef struct type_bridge_projected_thing type_bridge_projected_thing_t;
+typedef struct type_bridge_iid type_bridge_iid_t;
+#define TYPE_BRIDGE_GENERATED_INPUT_IID ((uint32_t)45)
 typedef struct type_bridge_runtime type_bridge_runtime_t;
 typedef struct type_bridge_database type_bridge_database_t;
-typedef struct type_bridge_read_transaction type_bridge_read_transaction_t;
 typedef struct type_bridge_write_transaction type_bridge_write_transaction_t;
+typedef struct type_bridge_raw_result type_bridge_raw_result_t;
 typedef struct type_bridge_cancellation type_bridge_cancellation_t;
-typedef struct type_bridge_query_session type_bridge_query_session_t;
-typedef struct type_bridge_query_binding type_bridge_query_binding_t;
-typedef struct type_bridge_query_field type_bridge_query_field_t;
-typedef struct type_bridge_query_role type_bridge_query_role_t;
-typedef struct type_bridge_query_function type_bridge_query_function_t;
-typedef struct type_bridge_query_function_value
-    type_bridge_query_function_value_t;
-typedef struct type_bridge_query_function_call
-    type_bridge_query_function_call_t;
-typedef struct type_bridge_query_predicate type_bridge_query_predicate_t;
-typedef struct type_bridge_query_order type_bridge_query_order_t;
-typedef struct type_bridge_query_selection type_bridge_query_selection_t;
-typedef struct type_bridge_query type_bridge_query_t;
-typedef struct type_bridge_query_terminal type_bridge_query_terminal_t;
-typedef struct type_bridge_query_result type_bridge_query_result_t;
-typedef struct type_bridge_query_remote_context
-    type_bridge_query_remote_context_t;
-typedef struct type_bridge_query_remote_pending
-    type_bridge_query_remote_pending_t;
-typedef struct type_bridge_query_remote_claim type_bridge_query_remote_claim_t;
 
 #define TYPE_BRIDGE_RUNTIME_CONFIG_VERSION 1u
-#define TYPE_BRIDGE_DATABASE_CONFIG_VERSION 1u
 #define TYPE_BRIDGE_RUNTIME_WORKER_THREADS_MIN 1u
 #define TYPE_BRIDGE_RUNTIME_WORKER_THREADS_MAX 64u
 #define TYPE_BRIDGE_DATABASE_ADDRESS_BYTES_MAX 4096u
@@ -165,16 +163,8 @@ typedef struct type_bridge_query_remote_claim type_bridge_query_remote_claim_t;
 #define TYPE_BRIDGE_PROJECTED_CREATE_BUILDER_CHUNK_LEN_MAX 256u
 #define TYPE_BRIDGE_TLS_DISABLED 0u
 #define TYPE_BRIDGE_TLS_NATIVE_ROOTS 1u
-
-#define TYPE_BRIDGE_QUERY_DESCRIPTOR_VERSION 1u
 #define TYPE_BRIDGE_QUERY_EXECUTION_LIMITS_VERSION 1u
-#define TYPE_BRIDGE_QUERY_SELECTED_SLOT_MAX 16u
-#define TYPE_BRIDGE_QUERY_ORDER_TERM_MAX 16u
-#define TYPE_BRIDGE_QUERY_BOOLEAN_TERM_MAX 256u
-#define TYPE_BRIDGE_QUERY_FUNCTION_ARGUMENT_MAX 256u
-#define TYPE_BRIDGE_QUERY_FUNCTION_ARGUMENTS_BYTES_MAX 65535u
-#define TYPE_BRIDGE_QUERY_OUTPUT_NAME_BYTES_MAX 128u
-#define TYPE_BRIDGE_QUERY_DEFAULT_TIMEOUT_MILLISECONDS UINT64_C(30000)
+#define TYPE_BRIDGE_QUERY_DEFAULT_TIMEOUT_MILLISECONDS UINT64_C(60000)
 #define TYPE_BRIDGE_QUERY_DEFAULT_ITEMS UINT64_C(65536)
 #define TYPE_BRIDGE_QUERY_DEFAULT_BYTES UINT64_C(33554432)
 #define TYPE_BRIDGE_QUERY_DEFAULT_GRAPH_NODES UINT64_C(65536)
@@ -183,7 +173,7 @@ typedef struct type_bridge_query_remote_claim type_bridge_query_remote_claim_t;
 #define TYPE_BRIDGE_QUERY_DEFAULT_ROLE_PLAYERS UINT64_C(65536)
 #define TYPE_BRIDGE_QUERY_DEFAULT_STATEMENTS 3u
 /* ABI 1.7: the per-transport defaults. */
-#define TYPE_BRIDGE_QUERY_DIRECT_DEFAULT_TIMEOUT_MILLISECONDS UINT64_C(30000)
+#define TYPE_BRIDGE_QUERY_DIRECT_DEFAULT_TIMEOUT_MILLISECONDS UINT64_C(60000)
 #define TYPE_BRIDGE_QUERY_DIRECT_DEFAULT_ITEMS UINT64_C(100000)
 #define TYPE_BRIDGE_QUERY_DIRECT_DEFAULT_BYTES UINT64_C(67108864)
 #define TYPE_BRIDGE_QUERY_DIRECT_DEFAULT_GRAPH_NODES UINT64_C(1000000)
@@ -191,7 +181,7 @@ typedef struct type_bridge_query_remote_claim type_bridge_query_remote_claim_t;
 #define TYPE_BRIDGE_QUERY_DIRECT_DEFAULT_COLLECTION_MEMBERS UINT64_C(1000000)
 #define TYPE_BRIDGE_QUERY_DIRECT_DEFAULT_ROLE_PLAYERS UINT64_C(1000000)
 #define TYPE_BRIDGE_QUERY_DIRECT_DEFAULT_STATEMENTS 3u
-#define TYPE_BRIDGE_QUERY_PROXY_DEFAULT_TIMEOUT_MILLISECONDS UINT64_C(30000)
+#define TYPE_BRIDGE_QUERY_PROXY_DEFAULT_TIMEOUT_MILLISECONDS UINT64_C(60000)
 #define TYPE_BRIDGE_QUERY_PROXY_DEFAULT_ITEMS UINT64_C(65536)
 #define TYPE_BRIDGE_QUERY_PROXY_DEFAULT_BYTES UINT64_C(33554432)
 #define TYPE_BRIDGE_QUERY_PROXY_DEFAULT_GRAPH_NODES UINT64_C(65536)
@@ -199,266 +189,14 @@ typedef struct type_bridge_query_remote_claim type_bridge_query_remote_claim_t;
 #define TYPE_BRIDGE_QUERY_PROXY_DEFAULT_COLLECTION_MEMBERS UINT64_C(65536)
 #define TYPE_BRIDGE_QUERY_PROXY_DEFAULT_ROLE_PLAYERS UINT64_C(65536)
 #define TYPE_BRIDGE_QUERY_PROXY_DEFAULT_STATEMENTS 3u
-#define TYPE_BRIDGE_QUERY_REMOTE_ENVELOPE_BYTES_MAX 33554432u
-
-typedef uint32_t type_bridge_query_match_mode_t;
-#define TYPE_BRIDGE_QUERY_MATCH_EXACT ((type_bridge_query_match_mode_t)1)
-#define TYPE_BRIDGE_QUERY_MATCH_SUBTYPES ((type_bridge_query_match_mode_t)2)
-
-typedef uint32_t type_bridge_query_comparison_t;
-#define TYPE_BRIDGE_QUERY_COMPARE_EQUAL ((type_bridge_query_comparison_t)1)
-#define TYPE_BRIDGE_QUERY_COMPARE_NOT_EQUAL ((type_bridge_query_comparison_t)2)
-#define TYPE_BRIDGE_QUERY_COMPARE_LESS_THAN ((type_bridge_query_comparison_t)3)
-#define TYPE_BRIDGE_QUERY_COMPARE_LESS_THAN_OR_EQUAL                         \
-  ((type_bridge_query_comparison_t)4)
-#define TYPE_BRIDGE_QUERY_COMPARE_GREATER_THAN                              \
-  ((type_bridge_query_comparison_t)5)
-#define TYPE_BRIDGE_QUERY_COMPARE_GREATER_THAN_OR_EQUAL                     \
-  ((type_bridge_query_comparison_t)6)
-#define TYPE_BRIDGE_QUERY_COMPARE_CONTAINS ((type_bridge_query_comparison_t)7)
-#define TYPE_BRIDGE_QUERY_COMPARE_STARTS_WITH                              \
-  ((type_bridge_query_comparison_t)8)
-#define TYPE_BRIDGE_QUERY_COMPARE_ENDS_WITH ((type_bridge_query_comparison_t)9)
-#define TYPE_BRIDGE_QUERY_COMPARE_REGEX ((type_bridge_query_comparison_t)10)
-
-typedef uint32_t type_bridge_query_predicate_combine_t;
-#define TYPE_BRIDGE_QUERY_PREDICATE_AND                                    \
-  ((type_bridge_query_predicate_combine_t)1)
-#define TYPE_BRIDGE_QUERY_PREDICATE_OR                                     \
-  ((type_bridge_query_predicate_combine_t)2)
-#define TYPE_BRIDGE_QUERY_PREDICATE_NOT                                    \
-  ((type_bridge_query_predicate_combine_t)3)
-
-typedef uint32_t type_bridge_query_sort_direction_t;
-#define TYPE_BRIDGE_QUERY_SORT_ASCENDING                                   \
-  ((type_bridge_query_sort_direction_t)1)
-#define TYPE_BRIDGE_QUERY_SORT_DESCENDING                                  \
-  ((type_bridge_query_sort_direction_t)2)
-
-typedef uint32_t type_bridge_query_missing_order_t;
-#define TYPE_BRIDGE_QUERY_MISSING_REJECT ((type_bridge_query_missing_order_t)1)
-#define TYPE_BRIDGE_QUERY_MISSING_FIRST ((type_bridge_query_missing_order_t)2)
-#define TYPE_BRIDGE_QUERY_MISSING_LAST ((type_bridge_query_missing_order_t)3)
-
-typedef uint32_t type_bridge_query_selection_kind_t;
-#define TYPE_BRIDGE_QUERY_SELECTION_ONE                                    \
-  ((type_bridge_query_selection_kind_t)1)
-#define TYPE_BRIDGE_QUERY_SELECTION_COLLECT                                \
-  ((type_bridge_query_selection_kind_t)2)
-
-typedef uint32_t type_bridge_query_shape_kind_t;
-#define TYPE_BRIDGE_QUERY_SHAPE_POSITIONAL ((type_bridge_query_shape_kind_t)1)
-#define TYPE_BRIDGE_QUERY_SHAPE_NAMED ((type_bridge_query_shape_kind_t)2)
-
-typedef uint32_t type_bridge_query_terminal_kind_t;
-#define TYPE_BRIDGE_QUERY_TERMINAL_ROWS ((type_bridge_query_terminal_kind_t)1)
-#define TYPE_BRIDGE_QUERY_TERMINAL_PAGE ((type_bridge_query_terminal_kind_t)2)
-#define TYPE_BRIDGE_QUERY_TERMINAL_COUNT ((type_bridge_query_terminal_kind_t)3)
-#define TYPE_BRIDGE_QUERY_TERMINAL_EXISTS ((type_bridge_query_terminal_kind_t)4)
-#define TYPE_BRIDGE_QUERY_TERMINAL_REDUCE ((type_bridge_query_terminal_kind_t)5)
-#define TYPE_BRIDGE_QUERY_TERMINAL_REDUCE_FIELD                            \
-  ((type_bridge_query_terminal_kind_t)6)
-#define TYPE_BRIDGE_QUERY_TERMINAL_REDUCE_FIELDS                           \
-  ((type_bridge_query_terminal_kind_t)7)
-#define TYPE_BRIDGE_QUERY_TERMINAL_FIRST ((type_bridge_query_terminal_kind_t)8)
-
-typedef uint32_t type_bridge_query_row_cardinality_t;
-#define TYPE_BRIDGE_QUERY_ROWS_EXACTLY_ONE                                 \
-  ((type_bridge_query_row_cardinality_t)1)
-#define TYPE_BRIDGE_QUERY_ROWS_BOUNDED_MANY                                \
-  ((type_bridge_query_row_cardinality_t)2)
-
-typedef uint32_t type_bridge_query_reducer_kind_t;
-#define TYPE_BRIDGE_QUERY_REDUCER_COUNT ((type_bridge_query_reducer_kind_t)1)
-#define TYPE_BRIDGE_QUERY_REDUCER_SUM ((type_bridge_query_reducer_kind_t)2)
-#define TYPE_BRIDGE_QUERY_REDUCER_MIN ((type_bridge_query_reducer_kind_t)3)
-#define TYPE_BRIDGE_QUERY_REDUCER_MAX ((type_bridge_query_reducer_kind_t)4)
-#define TYPE_BRIDGE_QUERY_REDUCER_MEAN ((type_bridge_query_reducer_kind_t)5)
-#define TYPE_BRIDGE_QUERY_REDUCER_MEDIAN ((type_bridge_query_reducer_kind_t)6)
-#define TYPE_BRIDGE_QUERY_REDUCER_STD ((type_bridge_query_reducer_kind_t)7)
-
-typedef uint32_t type_bridge_query_result_kind_t;
-#define TYPE_BRIDGE_QUERY_RESULT_ROWS ((type_bridge_query_result_kind_t)1)
-#define TYPE_BRIDGE_QUERY_RESULT_PAGE ((type_bridge_query_result_kind_t)2)
-#define TYPE_BRIDGE_QUERY_RESULT_COUNT ((type_bridge_query_result_kind_t)3)
-#define TYPE_BRIDGE_QUERY_RESULT_REDUCTION ((type_bridge_query_result_kind_t)4)
-#define TYPE_BRIDGE_QUERY_RESULT_FIELD_REDUCTION                            \
-  ((type_bridge_query_result_kind_t)5)
-#define TYPE_BRIDGE_QUERY_RESULT_FIELD_TUPLE_REDUCTION                      \
-  ((type_bridge_query_result_kind_t)6)
-#define TYPE_BRIDGE_QUERY_RESULT_EXISTS ((type_bridge_query_result_kind_t)7)
-
-typedef uint32_t type_bridge_query_reduction_group_kind_t;
-#define TYPE_BRIDGE_QUERY_REDUCTION_GROUP_NONE                              \
-  ((type_bridge_query_reduction_group_kind_t)0)
-#define TYPE_BRIDGE_QUERY_REDUCTION_GROUP_THING                             \
-  ((type_bridge_query_reduction_group_kind_t)1)
-#define TYPE_BRIDGE_QUERY_REDUCTION_GROUP_FIELD                             \
-  ((type_bridge_query_reduction_group_kind_t)2)
-#define TYPE_BRIDGE_QUERY_REDUCTION_GROUP_FIELDS                            \
-  ((type_bridge_query_reduction_group_kind_t)3)
-
-typedef uint32_t type_bridge_query_reduced_value_kind_t;
-#define TYPE_BRIDGE_QUERY_REDUCED_COUNT                                     \
-  ((type_bridge_query_reduced_value_kind_t)1)
-#define TYPE_BRIDGE_QUERY_REDUCED_LONG                                      \
-  ((type_bridge_query_reduced_value_kind_t)2)
-#define TYPE_BRIDGE_QUERY_REDUCED_DOUBLE                                    \
-  ((type_bridge_query_reduced_value_kind_t)3)
-
-typedef uint32_t type_bridge_query_function_argument_kind_t;
-#define TYPE_BRIDGE_QUERY_FUNCTION_ARGUMENT_BINDING                         \
-  ((type_bridge_query_function_argument_kind_t)1)
-#define TYPE_BRIDGE_QUERY_FUNCTION_ARGUMENT_VALUE                           \
-  ((type_bridge_query_function_argument_kind_t)2)
-#define TYPE_BRIDGE_QUERY_FUNCTION_ARGUMENT_CALL                            \
-  ((type_bridge_query_function_argument_kind_t)3)
-
 /*
- * Every generated nominal argument witness is ABI-layout-identical to this
- * common descriptor. Binding, projected scalar, and prior scalar-call operands
- * are checked by retained session and actual value domain; they do not claim
- * originating-function provenance.
+ * A `statements` value that leaves the statement ceiling unset, as an
+ * omitted ceiling does in the other SDKs: a typed read or write may send the
+ * statements its program needs (at least TYPE_BRIDGE_QUERY_DEFAULT_STATEMENTS),
+ * and a user-authored plan runs under TYPE_BRIDGE_QUERY_DEFAULT_STATEMENTS.
+ * Zero stays a zero ceiling.
  */
-typedef struct type_bridge_query_function_argument_v1 {
-  uint32_t struct_size;
-  uint32_t version;
-  type_bridge_query_function_argument_kind_t kind;
-  uint32_t reserved0;
-  const type_bridge_query_binding_t *binding;
-  const type_bridge_query_function_value_t *value;
-  const type_bridge_query_function_call_t *call;
-  uint64_t reserved[4];
-} type_bridge_query_function_argument_v1_t;
-
-/*
- * `members` is a static table in projected FunctionSignature parameter order.
- * Each strictly increasing, non-overlapping offset identifies one by-value
- * common-layout nominal witness within `args`; native code byte-reads those
- * witnesses directly, so generated wrappers need no schema-sized local array.
- */
-typedef struct type_bridge_query_function_argument_member_v1 {
-  uint32_t struct_size;
-  uint32_t version;
-  size_t args_offset;
-  uint64_t reserved[4];
-} type_bridge_query_function_argument_member_v1_t;
-
-/* Common prefix of every generated per-function arguments struct. */
-typedef struct type_bridge_query_function_arguments_header_v1 {
-  uint32_t struct_size;
-  uint32_t version;
-  uint64_t reserved[4];
-} type_bridge_query_function_arguments_header_v1_t;
-
-typedef struct type_bridge_query_function_arguments_graph_v1 {
-  uint32_t struct_size;
-  uint32_t version;
-  const void *args;
-  size_t args_size;
-  const type_bridge_query_function_argument_member_v1_t *members;
-  size_t member_count;
-  uint64_t reserved[3];
-} type_bridge_query_function_arguments_graph_v1_t;
-
-/*
- * Graphs through TYPE_BRIDGE_QUERY_FUNCTION_ARGUMENT_MAX members are fully
- * traversed and alias-fenced. A larger member table or hosted object exceeds
- * the safe traversal ceiling and returns RESOURCE_LIMIT read-only: output
- * slots and diagnostics are not initialized, so unwalked input bytes cannot
- * be corrupted through a hostile output alias.
- */
-
-typedef struct type_bridge_query_order_descriptor_v1 {
-  uint32_t struct_size;
-  uint32_t version;
-  const type_bridge_query_field_t *field;
-  const type_bridge_projected_token_v1_t *expected_field;
-  type_bridge_query_sort_direction_t direction;
-  type_bridge_query_missing_order_t missing;
-  uint32_t reserved0;
-  uint64_t reserved[4];
-} type_bridge_query_order_descriptor_v1_t;
-
-typedef struct type_bridge_query_selection_descriptor_v1 {
-  uint32_t struct_size;
-  uint32_t version;
-  const type_bridge_query_binding_t *binding;
-  const type_bridge_projected_token_v1_t *expected_model;
-  type_bridge_query_match_mode_t expected_mode;
-  type_bridge_query_selection_kind_t kind;
-  uint8_t distinct;
-  uint8_t reserved0[7];
-  const type_bridge_query_order_t *const *orders;
-  size_t order_count;
-  uint64_t reserved[4];
-} type_bridge_query_selection_descriptor_v1_t;
-
-typedef struct type_bridge_query_shape_slot_v1 {
-  uint32_t struct_size;
-  uint32_t version;
-  const type_bridge_query_selection_t *selection;
-  const type_bridge_projected_token_v1_t *expected_model;
-  type_bridge_query_match_mode_t expected_mode;
-  type_bridge_query_selection_kind_t expected_kind;
-  uint32_t reserved0;
-  type_bridge_byte_view_t name;
-  uint64_t reserved[4];
-} type_bridge_query_shape_slot_v1_t;
-
-typedef struct type_bridge_query_descriptor_v1 {
-  uint32_t struct_size;
-  uint32_t version;
-  type_bridge_query_shape_kind_t shape_kind;
-  uint32_t reserved0;
-  const type_bridge_query_shape_slot_v1_t *slots;
-  size_t slot_count;
-  uint64_t reserved[4];
-} type_bridge_query_descriptor_v1_t;
-
-typedef struct type_bridge_query_reducer_v1 {
-  uint32_t struct_size;
-  uint32_t version;
-  type_bridge_query_reducer_kind_t kind;
-  uint32_t reserved0;
-  const type_bridge_query_field_t *input;
-  const type_bridge_projected_token_v1_t *expected_field;
-  uint64_t reserved[4];
-} type_bridge_query_reducer_v1_t;
-
-typedef struct type_bridge_query_field_reference_v1 {
-  uint32_t struct_size;
-  uint32_t version;
-  const type_bridge_query_field_t *field;
-  const type_bridge_projected_token_v1_t *expected_field;
-  uint64_t reserved[4];
-} type_bridge_query_field_reference_v1_t;
-
-typedef struct type_bridge_query_terminal_descriptor_v1 {
-  uint32_t struct_size;
-  uint32_t version;
-  type_bridge_query_terminal_kind_t kind;
-  type_bridge_query_row_cardinality_t cardinality;
-  const type_bridge_query_binding_t *root;
-  const type_bridge_projected_token_v1_t *expected_root_model;
-  type_bridge_query_match_mode_t expected_root_mode;
-  uint32_t reserved1;
-  const type_bridge_query_order_t *const *orders;
-  size_t order_count;
-  uint64_t offset;
-  uint64_t limit;
-  uint8_t include_total;
-  uint8_t reserved0[7];
-  const type_bridge_query_binding_t *group_binding;
-  const type_bridge_projected_token_v1_t *expected_group_model;
-  type_bridge_query_match_mode_t expected_group_mode;
-  uint32_t reserved2;
-  const type_bridge_query_field_reference_v1_t *group_fields;
-  size_t group_field_count;
-  const type_bridge_query_reducer_v1_t *reducers;
-  size_t reducer_count;
-  uint64_t reserved[4];
-} type_bridge_query_terminal_descriptor_v1_t;
+#define TYPE_BRIDGE_QUERY_STATEMENTS_UNSET UINT32_C(0xFFFFFFFF)
 
 /*
  * ABI 1.7: one named override of a canonical query limit. `name` is
@@ -475,7 +213,8 @@ typedef struct type_bridge_query_limit_override_v1 {
 typedef struct type_bridge_query_execution_limits_v1 {
   uint32_t struct_size;
   uint32_t version;
-  uint64_t timeout_milliseconds;
+  /* Per-call timeout; zero or negative means no execution deadline. */
+  int64_t timeout_milliseconds;
   uint64_t items;
   uint64_t bytes;
   uint64_t graph_nodes;
@@ -483,7 +222,8 @@ typedef struct type_bridge_query_execution_limits_v1 {
   uint64_t collection_members;
   uint64_t role_players;
   uint32_t statements;
-  uint32_t reserved0;
+  /* 0 disables collection, 1 collects phases without a subscriber. */
+  uint32_t collect_phase_timestamps;
   uint64_t reserved[4];
 } type_bridge_query_execution_limits_v1_t;
 
@@ -492,13 +232,15 @@ typedef struct type_bridge_query_execution_limits_v1 {
  * database, transaction, or call takes TYPE_BRIDGE_QUERY_DIRECT_DEFAULT_*,
  * a proxy connection or remote context TYPE_BRIDGE_QUERY_PROXY_DEFAULT_*
  * (what one remote envelope carries). TYPE_BRIDGE_QUERY_DEFAULT_* and this
- * initializer keep their 2.2 values, which are the proxy defaults. A
- * non-NULL descriptor's values are kept as given, never clamped: a
- * dimension may tighten or raise its default, and a value past its
- * supported maximum (a timeout past one day, more than 3 statements) is
+ * initializer keep their 2.2 values, which are the proxy defaults, except
+ * that the initializer leaves the statement ceiling unset
+ * (TYPE_BRIDGE_QUERY_STATEMENTS_UNSET). A non-NULL descriptor's values are
+ * kept as given, never clamped: a dimension may tighten or raise its
+ * default, and a value past its supported maximum (more than 4,096
+ * statements, other than TYPE_BRIDGE_QUERY_STATEMENTS_UNSET) is
  * refused. A connection's answer limits are a ceiling every call on it is
- * constrained by. Every zero field is an actual zero ceiling, never a
- * request to substitute a default.
+ * constrained by. Timeout zero or negative means no deadline; other zero
+ * resource fields are actual zero ceilings, never requests for defaults.
  * Direct execution reports the shared statement-limit diagnostic before its
  * first provider statement. Remote preparation preserves zero through the
  * authenticated request when the executor advertises that capability.
@@ -514,28 +256,8 @@ typedef struct type_bridge_query_execution_limits_v1 {
         TYPE_BRIDGE_QUERY_DEFAULT_ATTRIBUTE_VALUES,                            \
         TYPE_BRIDGE_QUERY_DEFAULT_COLLECTION_MEMBERS,                          \
         TYPE_BRIDGE_QUERY_DEFAULT_ROLE_PLAYERS,                                \
-        TYPE_BRIDGE_QUERY_DEFAULT_STATEMENTS, 0u, {0u, 0u, 0u, 0u}            \
+        TYPE_BRIDGE_QUERY_STATEMENTS_UNSET, 0u, {0u, 0u, 0u, 0u}              \
   }
-
-typedef struct type_bridge_query_page_metadata_v1 {
-  uint32_t struct_size;
-  uint32_t version;
-  uint64_t offset;
-  uint64_t limit;
-  uint8_t has_total;
-  uint8_t reserved0[7];
-  uint64_t total;
-  uint64_t reserved[4];
-} type_bridge_query_page_metadata_v1_t;
-
-typedef struct type_bridge_query_reduced_value_metadata_v1 {
-  uint32_t struct_size;
-  uint32_t version;
-  type_bridge_query_reduced_value_kind_t kind;
-  uint8_t present;
-  uint8_t reserved0[3];
-  uint64_t reserved[4];
-} type_bridge_query_reduced_value_metadata_v1_t;
 
 typedef struct type_bridge_runtime_config_v1 {
   uint32_t struct_size;
@@ -545,37 +267,10 @@ typedef struct type_bridge_runtime_config_v1 {
   uint64_t reserved[4];
 } type_bridge_runtime_config_v1_t;
 
-/*
- * All byte views are copied during database_open_v1. Address, database, and
- * username are non-empty; password may be empty. `address` is exactly one
- * canonical credential-free host:port or [IPv6]:port endpoint. Version 1
- * rejects comma-delimited endpoint lists until a per-endpoint HTTP probe
- * policy is defined. `http_port` is the authoritative TypeDB HTTP
- * version-probe port. The C ABI never accepts a caller-claimed server version
- * and enforces the verified package's semantic profile: 3.12.3+ on the 3.12
- * line for typedb-3.12.1/v1; 3.13.6+, 3.14.0+, and newer lines for
- * typedb-3.13.6/v1.
- * Newer lines are not tested or supported by this TypeBridge release;
- * each connection to one emits a warning.
- * Other verified profiles return TYPE_BRIDGE_STATUS_UNSUPPORTED before
- * provider I/O.
- */
-typedef struct type_bridge_database_config_v1 {
-  uint32_t struct_size;
-  uint32_t version;
-  type_bridge_byte_view_t address;
-  type_bridge_byte_view_t database;
-  type_bridge_byte_view_t username;
-  type_bridge_byte_view_t password;
-  uint32_t http_port;
-  uint32_t tls_mode;
-  uint64_t reserved[4];
-} type_bridge_database_config_v1_t;
-
 typedef int32_t type_bridge_projected_value_kind_t;
 #define TYPE_BRIDGE_PROJECTED_VALUE_STRING                                    \
   ((type_bridge_projected_value_kind_t)1)
-#define TYPE_BRIDGE_PROJECTED_VALUE_LONG                                      \
+#define TYPE_BRIDGE_PROJECTED_VALUE_INTEGER                                   \
   ((type_bridge_projected_value_kind_t)2)
 #define TYPE_BRIDGE_PROJECTED_VALUE_DOUBLE                                    \
   ((type_bridge_projected_value_kind_t)3)
@@ -591,6 +286,8 @@ typedef int32_t type_bridge_projected_value_kind_t;
   ((type_bridge_projected_value_kind_t)8)
 #define TYPE_BRIDGE_PROJECTED_VALUE_DURATION                                  \
   ((type_bridge_projected_value_kind_t)9)
+#define TYPE_BRIDGE_PROJECTED_VALUE_VECTOR                                    \
+  ((type_bridge_projected_value_kind_t)10)
 
 #define TYPE_BRIDGE_PROJECTED_MODEL_INPUT_VERSION 1u
 #define TYPE_BRIDGE_PROJECTED_COLLECTION_LEN_MAX 65536u
@@ -607,8 +304,6 @@ typedef uint32_t type_bridge_generated_opaque_input_kind_t;
   ((type_bridge_generated_opaque_input_kind_t)4)
 #define TYPE_BRIDGE_GENERATED_INPUT_DATABASE                                  \
   ((type_bridge_generated_opaque_input_kind_t)5)
-#define TYPE_BRIDGE_GENERATED_INPUT_READ_TRANSACTION                          \
-  ((type_bridge_generated_opaque_input_kind_t)6)
 #define TYPE_BRIDGE_GENERATED_INPUT_WRITE_TRANSACTION                         \
   ((type_bridge_generated_opaque_input_kind_t)7)
 #define TYPE_BRIDGE_GENERATED_INPUT_CANCELLATION                              \
@@ -631,38 +326,6 @@ typedef uint32_t type_bridge_generated_opaque_input_kind_t;
   ((type_bridge_generated_opaque_input_kind_t)16)
 #define TYPE_BRIDGE_GENERATED_INPUT_CREATE_ARGS_GRAPH                         \
   ((type_bridge_generated_opaque_input_kind_t)17)
-#define TYPE_BRIDGE_GENERATED_INPUT_QUERY_SESSION                             \
-  ((type_bridge_generated_opaque_input_kind_t)18)
-#define TYPE_BRIDGE_GENERATED_INPUT_QUERY_BINDING                             \
-  ((type_bridge_generated_opaque_input_kind_t)19)
-#define TYPE_BRIDGE_GENERATED_INPUT_QUERY_FIELD                               \
-  ((type_bridge_generated_opaque_input_kind_t)20)
-#define TYPE_BRIDGE_GENERATED_INPUT_QUERY_ROLE                                \
-  ((type_bridge_generated_opaque_input_kind_t)21)
-#define TYPE_BRIDGE_GENERATED_INPUT_QUERY_PREDICATE                           \
-  ((type_bridge_generated_opaque_input_kind_t)22)
-#define TYPE_BRIDGE_GENERATED_INPUT_QUERY_ORDER                               \
-  ((type_bridge_generated_opaque_input_kind_t)23)
-#define TYPE_BRIDGE_GENERATED_INPUT_QUERY_SELECTION                           \
-  ((type_bridge_generated_opaque_input_kind_t)24)
-#define TYPE_BRIDGE_GENERATED_INPUT_QUERY                                     \
-  ((type_bridge_generated_opaque_input_kind_t)25)
-#define TYPE_BRIDGE_GENERATED_INPUT_QUERY_TERMINAL                            \
-  ((type_bridge_generated_opaque_input_kind_t)26)
-#define TYPE_BRIDGE_GENERATED_INPUT_QUERY_RESULT                              \
-  ((type_bridge_generated_opaque_input_kind_t)27)
-#define TYPE_BRIDGE_GENERATED_INPUT_QUERY_REMOTE_CONTEXT                      \
-  ((type_bridge_generated_opaque_input_kind_t)28)
-#define TYPE_BRIDGE_GENERATED_INPUT_QUERY_REMOTE_PENDING                      \
-  ((type_bridge_generated_opaque_input_kind_t)29)
-#define TYPE_BRIDGE_GENERATED_INPUT_QUERY_REMOTE_CLAIM                        \
-  ((type_bridge_generated_opaque_input_kind_t)30)
-#define TYPE_BRIDGE_GENERATED_INPUT_QUERY_FUNCTION                            \
-  ((type_bridge_generated_opaque_input_kind_t)31)
-#define TYPE_BRIDGE_GENERATED_INPUT_QUERY_FUNCTION_VALUE                      \
-  ((type_bridge_generated_opaque_input_kind_t)32)
-#define TYPE_BRIDGE_GENERATED_INPUT_QUERY_FUNCTION_CALL                       \
-  ((type_bridge_generated_opaque_input_kind_t)33)
 
 #define TYPE_BRIDGE_GENERATED_CREATE_GRAPH_VERSION 1u
 #define TYPE_BRIDGE_GENERATED_CREATE_MEMBER_COUNT_MAX 1020u
@@ -779,6 +442,8 @@ typedef struct type_bridge_projected_thing_descriptor_v1 {
   uint64_t reserved[4];
 } type_bridge_projected_thing_descriptor_v1_t;
 
+/* The code's category in the shared error code table, the same in every SDK;
+ * contract diagnostics JSON spells the same thirteen in snake case. */
 typedef int32_t type_bridge_execution_diagnostic_category_t;
 #define TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_INVALID_INPUT                         \
   ((type_bridge_execution_diagnostic_category_t)1)
@@ -796,6 +461,16 @@ typedef int32_t type_bridge_execution_diagnostic_category_t;
   ((type_bridge_execution_diagnostic_category_t)7)
 #define TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_INTERNAL                              \
   ((type_bridge_execution_diagnostic_category_t)8)
+#define TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_INVALID_CONTRACT                      \
+  ((type_bridge_execution_diagnostic_category_t)9)
+#define TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_INVALID_PLAN                          \
+  ((type_bridge_execution_diagnostic_category_t)10)
+#define TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_CARDINALITY                           \
+  ((type_bridge_execution_diagnostic_category_t)11)
+#define TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_STALE_SCHEMA                          \
+  ((type_bridge_execution_diagnostic_category_t)12)
+#define TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_RESULT_DECODE                         \
+  ((type_bridge_execution_diagnostic_category_t)13)
 
 typedef int32_t type_bridge_execution_diagnostic_path_kind_t;
 #define TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_PATH_ARGUMENT                         \
@@ -864,14 +539,47 @@ typedef int32_t type_bridge_execution_diagnostic_detail_kind_t;
   ((type_bridge_execution_diagnostic_detail_kind_t)10)
 #define TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_DETAIL_COMMIT_OUTCOME                 \
   ((type_bridge_execution_diagnostic_detail_kind_t)11)
+/* TEXT: a bounded identity, or an error code such as a stored-value
+ * refusal's rule, in primary. */
 #define TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_DETAIL_TEXT                           \
   ((type_bridge_execution_diagnostic_detail_kind_t)12)
 #define TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_DETAIL_SIGNED                         \
   ((type_bridge_execution_diagnostic_detail_kind_t)13)
 #define TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_DETAIL_TEXT_LIST                      \
   ((type_bridge_execution_diagnostic_detail_kind_t)14)
+#define TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_DETAIL_EXECUTION_TIMELINE ((type_bridge_execution_diagnostic_detail_kind_t)15)
+/* Key admission_cause; primary is canonical JSON: an array of diagnostic
+ * objects containing category, code, message, path, and details. */
+#define TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_DETAIL_ADMISSION_CAUSE ((type_bridge_execution_diagnostic_detail_kind_t)16)
 #define TYPE_BRIDGE_EXECUTION_DIAGNOSTIC_DETAIL_UNKNOWN                        \
   ((type_bridge_execution_diagnostic_detail_kind_t)255)
+
+/* Read-only diagnostic timeline. Phase text remains valid until diagnostics closes. */
+typedef struct type_bridge_execution_timeline_view_v1 {
+  uint32_t struct_size;
+  uint32_t reserved0;
+  uint64_t anchor_unix_milliseconds;
+  size_t stamp_count;
+} type_bridge_execution_timeline_view_v1_t;
+typedef struct type_bridge_execution_phase_view_v1 {
+  uint32_t struct_size;
+  uint32_t has_statement_index;
+  uint64_t offset_milliseconds;
+  uint32_t statement_index;
+  uint32_t reserved0;
+  type_bridge_byte_view_t phase;
+  type_bridge_byte_view_t failing_phase;
+} type_bridge_execution_phase_view_v1_t;
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_execution_diagnostics_timeline_get_v1(
+    const type_bridge_execution_diagnostics_t *diagnostics,
+    size_t diagnostic_index, size_t detail_index,
+    type_bridge_execution_timeline_view_v1_t *out_value);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_execution_diagnostics_phase_get_v1(
+    const type_bridge_execution_diagnostics_t *diagnostics,
+    size_t diagnostic_index, size_t detail_index, size_t stamp_index,
+    type_bridge_execution_phase_view_v1_t *out_value);
 
 typedef struct type_bridge_execution_diagnostic_view_v1 {
   uint32_t struct_size;
@@ -914,41 +622,28 @@ typedef struct type_bridge_execution_diagnostic_detail_view_v1 {
  * multiple ownership slots, pass it to a different handle family's close
  * function, or race access with close. Borrowed byte views remain valid only
  * while their originating handle remains open.
+ * Before each call, output ownership slots (including diagnostics) must be NULL
+ * or have been closed through their matching close function. Calls initialize
+ * output slots to NULL; overwriting an existing owner leaks that owner.
  */
 
 TYPE_BRIDGE_API uint32_t TYPE_BRIDGE_CALL type_bridge_c_abi_major(void);
 TYPE_BRIDGE_API uint32_t TYPE_BRIDGE_CALL type_bridge_c_abi_minor(void);
+
+/* ABI 1.9: borrowed JSON, valid only during the callback. Do not retain the
+ * pointer, unwind, or reenter TypeBridge. The context must remain live
+ * until cleared or database close. NULL clears the listener. This database's
+ * stage/commit/provider/answer events are isolated from other handles;
+ * schema-only build events use tracing or the RUST_LOG stderr fallback. */
+typedef void (TYPE_BRIDGE_CALL *type_bridge_debug_listener_t)(
+    type_bridge_byte_view_t event_json, void *user_data);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+    type_bridge_debug_listener_set(const type_bridge_database_t *database,
+                                  type_bridge_debug_listener_t callback,
+                                  void *user_data);
+
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_runtime_version(type_bridge_byte_view_t *out_version);
-
-/*
- * Snapshot and verify a generated schema package. Every non-NULL output slot
- * is initialized before validation, including when the other slot is NULL.
- * The two output slot addresses must be distinct.
- * On success, *out_package is owned by the caller and *out_diagnostics is
- * NULL. On ordinary failure, *out_package is NULL and *out_diagnostics
- * contains canonical structured diagnostics.
- */
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_schema_package_open_v1(
-    const type_bridge_schema_package_descriptor_v1_t *descriptor,
-    type_bridge_schema_package_t **out_package,
-    type_bridge_diagnostics_t **out_diagnostics);
-/*
- * Generated large-package entry point. The aggregate chunk count across all
- * seven resources is bounded by TYPE_BRIDGE_PROJECTED_COLLECTION_LEN_MAX.
- * Each flat chunk table is one hosted object of at most 65,535 bytes and every
- * chunk contains at most 32,768 bytes. With this ABI's 16-byte byte-view layout,
- * a valid table therefore contains at most 4,095 chunks; the aggregate ceiling
- * remains an overflow and defense-in-depth bound across all seven tables.
- * An aggregate excess returns RESOURCE_LIMIT read-only and leaves both outputs
- * untouched because bounded data/output disjointness cannot be established.
- */
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_schema_package_open_chunked_v1(
-    const type_bridge_schema_package_chunked_descriptor_v1_t *descriptor,
-    type_bridge_schema_package_t **out_package,
-    type_bridge_diagnostics_t **out_diagnostics);
 
 /* Idempotent for a non-NULL slot whose current value is NULL. */
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
@@ -956,6 +651,14 @@ type_bridge_schema_package_close(type_bridge_schema_package_t **package);
 
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_schema_package_authority_json(
+    const type_bridge_schema_package_t *package,
+    type_bridge_byte_view_t *out_value);
+/* 64 lowercase hexadecimal ASCII bytes, not NUL-terminated: the authority
+ * fingerprint embedded in schema_package_authority_json (the
+ * typebridge.fingerprint/v1 digest of its content), comparable with
+ * type_bridge_proxy_connection_authority_fingerprint. */
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_schema_package_authority_fingerprint(
     const type_bridge_schema_package_t *package,
     type_bridge_byte_view_t *out_value);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
@@ -982,7 +685,10 @@ type_bridge_schema_package_semantic_profile(
 /*
  * Diagnostics are an opaque Rust-owned allocation. The JSON view is borrowed
  * until diagnostics_close and is canonical UTF-8 containing an ordered array
- * of Diagnostic objects (category, code, message, path, and details).
+ * of Diagnostic objects (category, code, message, path, and details). The
+ * category is the code's: invalid_input, invalid_plan, invalid_contract,
+ * cardinality, unsupported_capability, stale_schema, resource_limit,
+ * integrity, result_decode, provider, transaction, cancelled or internal.
  */
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_diagnostics_json(
@@ -1045,7 +751,9 @@ type_bridge_execution_diagnostics_close(
  * commit's. The ABI 1.6 detail set above is unchanged; these fields are read
  * only here. A diagnostic without a typed failure reports
  * TYPE_BRIDGE_FAILURE_OUTCOME_NONE with every other field zero. retry_safe is
- * one when repeating the whole transaction cannot duplicate a commit;
+ * one when repeating the whole transaction cannot duplicate a commit.
+ * Safe to retry does not mean likely to succeed: deterministic rejections
+ * (type inference, validation, constraints) fail again unchanged.
  * op_index (when has_op_index is one) names the failed staged plan in staging
  * order. code borrows the diagnostics handle and is empty when unknown.
  */
@@ -1104,7 +812,7 @@ type_bridge_execution_diagnostics_failure_get_v1(
  * owns database children and a database owns transaction children. Parent
  * close returns TYPE_BRIDGE_STATUS_IN_USE without changing the owner pointer
  * while any child remains. A database retains its verified package evidence,
- * so the original schema-package handle may close after database_open_v1.
+ * so the original schema-package handle may close after database_open.
  * Child open/access/terminal calls must not race their parent close.
  */
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
@@ -1119,9 +827,8 @@ type_bridge_runtime_close(
 
 /*
  * Cancellation is thread-safe and sticky. Every operation checks it before
- * provider dispatch. Typed-query execution additionally propagates it to the
- * provider's in-flight answer stream. CRUD operations remain pre-dispatch
- * only and never relabel a provider result that won the dispatch race.
+ * provider dispatch. Step statements also propagate cancellation of their
+ * database or proxy handle to the provider during execution.
  */
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_cancellation_open(type_bridge_cancellation_t **out_cancellation);
@@ -1136,14 +843,6 @@ TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_cancellation_close(type_bridge_cancellation_t **cancellation);
 
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_database_open_v1(
-    const type_bridge_runtime_t *runtime,
-    const type_bridge_schema_package_t *package,
-    const type_bridge_database_config_v1_t *config,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_database_t **out_database,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_database_server_version(
     const type_bridge_database_t *database,
     type_bridge_byte_view_t *out_version);
@@ -1151,124 +850,42 @@ TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_database_close(
     type_bridge_database_t **database,
     type_bridge_execution_diagnostics_t **out_diagnostics);
-
-/*
- * Transaction opens borrow the exact package authority retained by the
- * database; the original package handle may already be closed. Read and write
- * handles are distinct C types. Model operations will borrow these handles;
- * commit, rollback and close consume them; rollback_keep preserves them on
- * success. A commit cancelled before
- * dispatch leaves the write handle live. Once commit dispatch begins, success
- * or the classified provider outcome consumes the handle. Active write close
- * rolls back; read close closes without commit. Every operation on one mutable
- * transaction handle, including its terminal, requires exclusive serialized
- * caller access. If a borrowed provider operation panics, the ABI contains the
- * panic and poisons that C transaction handle. A poisoned handle rejects all
- * later CRUD and write commit before provider I/O; read close and write
- * rollback/close remain permitted and consume the handle normally.
- */
+/* A handle over the same connection whose statements and transactions run
+ * under `limits`, clamped dimension by dimension to this handle's own: a
+ * derived handle never widens its parent. It has its own debug listener and
+ * closes with type_bridge_database_close, before or after its parent. */
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_read_transaction_open(
+type_bridge_database_with_limits(
+    const type_bridge_database_t *database,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    type_bridge_database_t **out_database,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+/* A handle over the same connection whose step reads, writes and
+ * transactions stop when `cancellation`, or a token this handle was derived
+ * with, is requested: a statement cancelled before it is sent sends nothing,
+ * and a read cancelled while TypeDB answers answers provider_cancelled. It
+ * keeps this handle's limits, has its own debug listener and closes with
+ * type_bridge_database_close, before or after its parent; the cancellation
+ * may close first. */
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_database_with_cancellation(
     const type_bridge_database_t *database,
     const type_bridge_cancellation_t *cancellation,
-    type_bridge_read_transaction_t **out_transaction,
+    type_bridge_database_t **out_database,
     type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_read_transaction_close(
-    type_bridge_read_transaction_t **transaction,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_write_transaction_open(
-    const type_bridge_database_t *database,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_write_transaction_t **out_transaction,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_write_transaction_commit(
-    type_bridge_write_transaction_t **transaction,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_write_transaction_rollback(
-    type_bridge_write_transaction_t **transaction,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-/* ABI 1.7: successful rollback preserves the same handle for more work.
- * Provider rollback failure consumes the handle; preflight failure retains it.
- * A null owner slot is an idempotent success.
- * A successful rollback also clears a prior borrowed-operation poison state.
- */
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_write_transaction_rollback_keep(
-    type_bridge_write_transaction_t **transaction,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_write_transaction_close(
-    type_bridge_write_transaction_t **transaction,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-
-/*
- * ABI 1.7: deferred transactions. A plan is decoded from canonical
- * query-plan/v3 bytes under declared schema bytes; C never serializes plans.
- * Staging sends nothing. A staged transaction is a reusable logical
- * transaction: commit sends every staged plan in one provider transaction,
- * and commit and rollback keep the handle usable until close, the only
- * release. After every commit outcome the handle stages new work;
- * committing with nothing staged is a no-op success. After
- * TYPE_BRIDGE_STATUS_COMMIT_OUTCOME_UNKNOWN (such as a lost proxy reply) the
- * writes may have applied, and the caller reads the database to find out.
- * Rollback discards staged plans. Stage, commit and rollback on a null handle
- * return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT; close and the frees accept a
- * null owner and clear the owner they release. The open handle keeps its
- * database busy (TYPE_BRIDGE_STATUS_IN_USE on database close) until close.
- * A contained panic during commit poisons the handle: stage and commit
- * then return TYPE_BRIDGE_STATUS_EXECUTION_FAILED with
- * c_transaction_poisoned; rollback recovers it and close releases it.
- * Pending answers and plans outlive the transaction that staged them.
- *
- * Output slots may be unaligned. Outputs that overlap each other, an input
- * buffer, an input handle or bytes it retains return
- * TYPE_BRIDGE_STATUS_INVALID_ARGUMENT before anything is written; otherwise
- * every non-null output is cleared first.
- */
-typedef struct type_bridge_plan type_bridge_plan_t;
 typedef struct type_bridge_staged_transaction type_bridge_staged_transaction_t;
-typedef struct type_bridge_pending type_bridge_pending_t;
 
 #define TYPE_BRIDGE_TRANSACTION_READ 1u
 #define TYPE_BRIDGE_TRANSACTION_WRITE 2u
 
-typedef enum type_bridge_plan_answer_kind {
-    TYPE_BRIDGE_PLAN_ANSWER_ROWS = 1,
-    TYPE_BRIDGE_PLAN_ANSWER_COUNT = 2,
-    TYPE_BRIDGE_PLAN_ANSWER_EXISTS = 3,
-    TYPE_BRIDGE_PLAN_ANSWER_MATCHED = 4
-} type_bridge_plan_answer_kind_t;
-
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_v3_decode(
-    const uint8_t *schema, size_t schema_len,
-    const uint8_t *plan, size_t plan_len,
-    type_bridge_plan_t **out_plan,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-/* Reports the canonical length in out_len; a null or short buffer returns
- * TYPE_BRIDGE_STATUS_RESOURCE_LIMIT without writing bytes. */
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_v3_canonical_bytes(
-    const type_bridge_plan_t *plan, uint8_t *buffer, size_t capacity,
-    size_t *out_len);
-TYPE_BRIDGE_API void TYPE_BRIDGE_CALL
-type_bridge_plan_free(type_bridge_plan_t **plan);
-
+/* A transaction's deadline and phase collection come from its database's
+ * answer limits (timeout_milliseconds, collect_phase_timestamps): set them
+ * in the config, or on a handle derived with type_bridge_database_with_limits.
+ * Without answer limits the deadline is 60000 ms and collection is off. */
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_database_transaction(
     const type_bridge_database_t *database, uint32_t kind,
     type_bridge_staged_transaction_t **out_transaction,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_staged_transaction_stage(
-    type_bridge_staged_transaction_t *transaction,
-    const type_bridge_plan_t *plan,
-    type_bridge_pending_t **out_pending,
     type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_staged_transaction_commit(
@@ -1281,476 +898,302 @@ TYPE_BRIDGE_API void TYPE_BRIDGE_CALL
 type_bridge_staged_transaction_close(
     type_bridge_staged_transaction_t **transaction);
 
-/* Rows report the row count as the value; exists reports 0 or 1. Before a
- * commit this returns TYPE_BRIDGE_STATUS_IN_USE; after a failed commit,
- * rollback or close it returns TYPE_BRIDGE_STATUS_EXECUTION_FAILED. A
- * non-OK status leaves both outputs zero. */
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_pending_answer(
-    const type_bridge_pending_t *pending,
-    type_bridge_plan_answer_kind_t *out_kind, uint64_t *out_value);
-TYPE_BRIDGE_API void TYPE_BRIDGE_CALL
-type_bridge_pending_free(type_bridge_pending_t **pending);
-
-/*
- * ABI 1.7: the plan builder. It forwards to the one core builder every SDK
- * uses, so a program gives the same canonical query-plan/v3 bytes in C,
- * Rust, Python and TypeScript:
- * - Binding ids are dense in creation order. exact, subtypes, field, links,
- *   compare and let add to the plan's single leading match in call order.
- * - Write calls append stages in call order; consecutive update, insert, put
- *   or delete calls share one stage.
- * - Derived variable names come from labels (item, item_stock) with _2, _3,
- *   ... on collision. input and let names are explicit and must be fresh.
- * - A plan with writes answers MATCHED, or ROWS once returning names
- *   columns. A read answers ROWS, or COUNT / EXISTS.
- *
- * Identities (types, owned fields, roles), values and expressions are
- * registered once and named by dense ids in their own spaces. Operands are
- * (kind, id) pairs: a binding, an input column, a registered value or, where
- * an expression is accepted (let, expr_arith, expr_call), a registered
- * expression. Labels, names and text values are UTF-8 views copied during
- * the call. Doubles use exact IEEE-754 bits, Booleans exactly zero or one,
- * and temporal and decimal values their canonical lexical forms.
- *
- * Calls never fail on content: an invalid label, constant, value or id still
- * returns an id, and build reports the first such argument, else the core
- * builder's first invalid call, else any plan validation failure, through
- * its diagnostics. A call returns TYPE_BRIDGE_STATUS_INVALID_ARGUMENT only
- * for a null builder or output slot, a view or array with null data and a
- * non-zero length, or an output that overlaps the builder handle or an
- * input. Output slots may be unaligned; a fenced output is cleared first.
- * build returns a plan handle and leaves the builder usable. Builders are
- * not thread-safe.
- */
+/* A plan builder owns registered types, fields, roles and immutable step
+ * values. Builders are single-threaded. Free a builder only after the last
+ * use of its borrowed carriers. */
 typedef struct type_bridge_plan_builder type_bridge_plan_builder_t;
+/* Generated <package>_plan_open captures the verified package and limits. */
+#define TYPE_BRIDGE_PLAN_OPTIONS_VERSION 1u
+typedef struct type_bridge_plan_options {
+  uint32_t struct_size;
+  uint32_t version;
+  const type_bridge_query_limit_override_v1_t *query_limits;
+  size_t query_limit_count;
+  uint64_t reserved[4];
+} type_bridge_plan_options_t;
+#define TYPE_BRIDGE_PLAN_OPTIONS_VERSION_INIT { \
+  (uint32_t)sizeof(type_bridge_plan_options_t), TYPE_BRIDGE_PLAN_OPTIONS_VERSION, \
+  NULL, 0u, {0u, 0u, 0u, 0u} }
+/* Generated packages supply the shared view-layout digest. A mismatch returns
+ * c_plan_view_layout_mismatch before a view can be allocated. */
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_builder_new_with_layout(
+    const type_bridge_schema_package_t *package,
+    const type_bridge_plan_options_t *options, type_bridge_byte_view_t digest,
+    type_bridge_plan_builder_t **out_builder,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_builder_type_token(type_bridge_plan_builder_t *builder,
+                                    const type_bridge_projected_token_v1_t *model,
+                                    type_bridge_byte_view_t package_opener,
+                                    uint32_t *out_type);
 
-#define TYPE_BRIDGE_PLAN_THING_ENTITY 1u
-#define TYPE_BRIDGE_PLAN_THING_RELATION 2u
-
-#define TYPE_BRIDGE_PLAN_OPERAND_NONE 0u
-#define TYPE_BRIDGE_PLAN_OPERAND_BINDING 1u
-#define TYPE_BRIDGE_PLAN_OPERAND_INPUT 2u
-#define TYPE_BRIDGE_PLAN_OPERAND_VALUE 3u
-#define TYPE_BRIDGE_PLAN_OPERAND_EXPR 4u
+/* O(1) lookup in the recording's admitted model metadata; no allocation or recording.
+ * Invalid members return UINT32_MAX and retain a typed builder diagnostic. */
+TYPE_BRIDGE_API uint32_t TYPE_BRIDGE_CALL
+type_bridge_plan_builder_model_field(type_bridge_plan_builder_t *builder,
+                                     uint32_t model_ordinal, uint32_t field_index);
+TYPE_BRIDGE_API uint32_t TYPE_BRIDGE_CALL
+type_bridge_plan_builder_model_role(type_bridge_plan_builder_t *builder,
+                                    uint32_t model_ordinal, uint32_t role_index);
 
 #define TYPE_BRIDGE_PLAN_COMPARE_EQUAL 1u
 #define TYPE_BRIDGE_PLAN_COMPARE_NOT_EQUAL 2u
 #define TYPE_BRIDGE_PLAN_COMPARE_LESS 3u
-#define TYPE_BRIDGE_PLAN_COMPARE_LESS_OR_EQUAL 4u
+#define TYPE_BRIDGE_PLAN_COMPARE_LE 4u
 #define TYPE_BRIDGE_PLAN_COMPARE_GREATER 5u
-#define TYPE_BRIDGE_PLAN_COMPARE_GREATER_OR_EQUAL 6u
+#define TYPE_BRIDGE_PLAN_COMPARE_GE 6u
 
-#define TYPE_BRIDGE_PLAN_ARITH_ADD 1u
-#define TYPE_BRIDGE_PLAN_ARITH_SUB 2u
-#define TYPE_BRIDGE_PLAN_ARITH_MUL 3u
-#define TYPE_BRIDGE_PLAN_ARITH_DIV 4u
-#define TYPE_BRIDGE_PLAN_ARITH_MOD 5u
-#define TYPE_BRIDGE_PLAN_ARITH_POW 6u
-
-/* min and max take two arguments; the others take one and a second
- * argument of kind TYPE_BRIDGE_PLAN_OPERAND_NONE. */
-#define TYPE_BRIDGE_PLAN_CALL_ABS 1u
-#define TYPE_BRIDGE_PLAN_CALL_CEIL 2u
-#define TYPE_BRIDGE_PLAN_CALL_FLOOR 3u
-#define TYPE_BRIDGE_PLAN_CALL_ROUND 4u
-#define TYPE_BRIDGE_PLAN_CALL_MIN 5u
-#define TYPE_BRIDGE_PLAN_CALL_MAX 6u
-#define TYPE_BRIDGE_PLAN_CALL_LENGTH 7u
-
-/* A row cell left absent (an optional input column). */
+/* The carrier kind of tb_<domain>_none() in a set. */
 #define TYPE_BRIDGE_PLAN_VALUE_ABSENT 0xFFFFFFFFu
-
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_builder_new(type_bridge_plan_builder_t **out_builder);
 TYPE_BRIDGE_API void TYPE_BRIDGE_CALL
 type_bridge_plan_builder_free(type_bridge_plan_builder_t **builder);
 
-/* Identities: kind is TYPE_BRIDGE_PLAN_THING_*; owns and role take a
- * registered type id (role takes the declaring relation). */
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_builder_type(type_bridge_plan_builder_t *builder,
-                              uint32_t kind, type_bridge_byte_view_t label,
-                              uint32_t *out_type);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_builder_owns(type_bridge_plan_builder_t *builder,
-                              uint32_t owner_type,
-                              type_bridge_byte_view_t attribute,
-                              uint32_t *out_field);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_builder_role(type_bridge_plan_builder_t *builder,
-                              uint32_t relation_type,
-                              type_bridge_byte_view_t role,
-                              uint32_t *out_role);
-
-/* Values: ids usable as TYPE_BRIDGE_PLAN_OPERAND_VALUE and as row cells. */
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_builder_value_string(type_bridge_plan_builder_t *builder,
-                                      type_bridge_byte_view_t input,
-                                      uint32_t *out_value);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_builder_value_long(type_bridge_plan_builder_t *builder,
-                                    int64_t input, uint32_t *out_value);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_builder_value_double(type_bridge_plan_builder_t *builder,
-                                      uint64_t input_bits,
-                                      uint32_t *out_value);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_builder_value_boolean(type_bridge_plan_builder_t *builder,
-                                       uint8_t input, uint32_t *out_value);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_builder_value_date(type_bridge_plan_builder_t *builder,
-                                    type_bridge_byte_view_t input,
-                                    uint32_t *out_value);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_builder_value_datetime(type_bridge_plan_builder_t *builder,
-                                        type_bridge_byte_view_t input,
-                                        uint32_t *out_value);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_builder_value_datetime_tz(type_bridge_plan_builder_t *builder,
-                                           type_bridge_byte_view_t input,
-                                           uint32_t *out_value);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_builder_value_decimal(type_bridge_plan_builder_t *builder,
-                                       type_bridge_byte_view_t input,
-                                       uint32_t *out_value);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_builder_value_duration(type_bridge_plan_builder_t *builder,
-                                        type_bridge_byte_view_t input,
-                                        uint32_t *out_value);
-
-/* Match. */
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_builder_exact(type_bridge_plan_builder_t *builder,
-                               uint32_t type, uint32_t *out_binding);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_builder_subtypes(type_bridge_plan_builder_t *builder,
-                                  uint32_t type, uint32_t *out_binding);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_builder_field(type_bridge_plan_builder_t *builder,
-                               uint32_t owner, uint32_t field,
-                               uint32_t *out_binding);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_builder_links(type_bridge_plan_builder_t *builder,
-                               uint32_t relation, uint32_t role,
-                               uint32_t player);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_builder_compare(type_bridge_plan_builder_t *builder,
-                                 uint32_t left_kind, uint32_t left,
-                                 uint32_t comparator, uint32_t right_kind,
-                                 uint32_t right);
-/* value_type is a type_bridge_projected_value_kind_t; optional is 0 or 1. */
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_builder_input(type_bridge_plan_builder_t *builder,
-                               type_bridge_byte_view_t name,
-                               type_bridge_projected_value_kind_t value_type,
-                               uint8_t optional, uint32_t *out_input);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_builder_let(type_bridge_plan_builder_t *builder,
-                             type_bridge_byte_view_t name, uint32_t kind,
-                             uint32_t id, uint32_t *out_binding);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_builder_expr_arith(type_bridge_plan_builder_t *builder,
-                                    uint32_t op, uint32_t left_kind,
-                                    uint32_t left, uint32_t right_kind,
-                                    uint32_t right, uint32_t *out_expr);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_builder_expr_call(type_bridge_plan_builder_t *builder,
-                                   uint32_t function, uint32_t first_kind,
-                                   uint32_t first, uint32_t second_kind,
-                                   uint32_t second, uint32_t *out_expr);
-
-/* Write. Field and player calls on a thing require an insert or put
- * binding; update and thing_field take a plain operand. */
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_builder_update(type_bridge_plan_builder_t *builder,
-                                uint32_t owner, uint32_t field,
-                                uint32_t operand_kind, uint32_t operand);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_builder_update_player(type_bridge_plan_builder_t *builder,
-                                       uint32_t relation, uint32_t role,
-                                       uint32_t player);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_builder_insert(type_bridge_plan_builder_t *builder,
-                                uint32_t type, uint32_t *out_binding);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_builder_put(type_bridge_plan_builder_t *builder,
-                             uint32_t type, uint32_t *out_binding);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_builder_thing_field(type_bridge_plan_builder_t *builder,
-                                     uint32_t thing, uint32_t field,
-                                     uint32_t operand_kind, uint32_t operand);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_builder_thing_player(type_bridge_plan_builder_t *builder,
-                                      uint32_t thing, uint32_t role,
-                                      uint32_t player);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_builder_delete(type_bridge_plan_builder_t *builder,
-                                uint32_t thing);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_builder_delete_field(type_bridge_plan_builder_t *builder,
-                                      uint32_t owner, uint32_t field);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_builder_delete_player(type_bridge_plan_builder_t *builder,
-                                       uint32_t relation, uint32_t role,
-                                       uint32_t player);
-
-/* Rows, output and build. A row holds one value id (or
- * TYPE_BRIDGE_PLAN_VALUE_ABSENT) per input column, in column order. */
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_builder_row(type_bridge_plan_builder_t *builder,
-                             const uint32_t *values, size_t count);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_builder_returning(type_bridge_plan_builder_t *builder,
-                                   const uint32_t *bindings, size_t count);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_builder_count(type_bridge_plan_builder_t *builder);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_builder_exists(type_bridge_plan_builder_t *builder);
-/* Validates against the package's compiled declared schema and managed
- * semantics, as the Rust SDK builds against its generated package. */
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_builder_build(const type_bridge_plan_builder_t *builder,
-                               const type_bridge_schema_package_t *package,
-                               type_bridge_plan_t **out_plan,
-                               type_bridge_execution_diagnostics_t **out_diagnostics);
-
-/*
- * Immutable typed queries accept generated tokens only and keep all plans
- * opaque. TYPE_BRIDGE_QUERY_TERMINAL_FIRST is an explicit bounded-many
- * fetch with offset zero and limit one; it returns a rows result containing
- * zero or one row. TYPE_BRIDGE_QUERY_TERMINAL_ROWS with cardinality
- * TYPE_BRIDGE_QUERY_ROWS_EXACTLY_ONE is the distinct exactly-one terminal.
+/* Typed plan authoring. Values borrow their builder until it is freed.
+ * Literal byte views remain readable until consumed by a condition or statement.
+ * A zero value omits a field in a generated setter. Do not inspect or change
+ * the private carrier fields. Arithmetic/conditions take their builder from a
+ * builder-bearing operand; two literal operands return an allocation-free
+ * poison sentinel. Applying poison records a sticky constructor diagnostic.
+ * Write literal-only constants with tb_integer_64(), tb_double_64(), etc. directly.
  */
+typedef struct type_bridge_plan_value_base {
+  type_bridge_plan_builder_t *_builder;
+  uint32_t _kind;
+  uint32_t _id;
+  uint32_t _owner;
+  uint32_t _field;
+} type_bridge_plan_value_base_t;
+typedef struct tb_cond {
+  type_bridge_plan_builder_t *_builder;
+  uint32_t _kind;
+  uint32_t _id;
+} tb_cond_t;
+typedef struct tb_integer_64 { type_bridge_plan_value_base_t _value; int64_t _literal; } tb_integer_64_t;
+TYPE_BRIDGE_API tb_integer_64_t TYPE_BRIDGE_CALL type_bridge_plan_integer_64_literal(int64_t value);
+static inline tb_integer_64_t tb_integer_64(int64_t value) { return type_bridge_plan_integer_64_literal(value); }
+static inline tb_integer_64_t tb_integer_64_none(void) { tb_integer_64_t value = {{NULL, TYPE_BRIDGE_PLAN_VALUE_ABSENT, 0u, 0u, 0u}, 0}; return value; }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_integer_64_eq(tb_integer_64_t left, tb_integer_64_t right);
+static inline tb_cond_t tb_integer_64_eq(tb_integer_64_t left, tb_integer_64_t right) { return type_bridge_plan_integer_64_eq(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_integer_64_ne(tb_integer_64_t left, tb_integer_64_t right);
+static inline tb_cond_t tb_integer_64_ne(tb_integer_64_t left, tb_integer_64_t right) { return type_bridge_plan_integer_64_ne(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_integer_64_lt(tb_integer_64_t left, tb_integer_64_t right);
+static inline tb_cond_t tb_integer_64_lt(tb_integer_64_t left, tb_integer_64_t right) { return type_bridge_plan_integer_64_lt(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_integer_64_le(tb_integer_64_t left, tb_integer_64_t right);
+static inline tb_cond_t tb_integer_64_le(tb_integer_64_t left, tb_integer_64_t right) { return type_bridge_plan_integer_64_le(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_integer_64_gt(tb_integer_64_t left, tb_integer_64_t right);
+static inline tb_cond_t tb_integer_64_gt(tb_integer_64_t left, tb_integer_64_t right) { return type_bridge_plan_integer_64_gt(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_integer_64_ge(tb_integer_64_t left, tb_integer_64_t right);
+static inline tb_cond_t tb_integer_64_ge(tb_integer_64_t left, tb_integer_64_t right) { return type_bridge_plan_integer_64_ge(left, right); }
+typedef struct tb_double_64 { type_bridge_plan_value_base_t _value; double _literal; } tb_double_64_t;
+TYPE_BRIDGE_API tb_double_64_t TYPE_BRIDGE_CALL type_bridge_plan_double_64_literal(double value);
+static inline tb_double_64_t tb_double_64(double value) { return type_bridge_plan_double_64_literal(value); }
+static inline tb_double_64_t tb_double_64_none(void) { tb_double_64_t value = {{NULL, TYPE_BRIDGE_PLAN_VALUE_ABSENT, 0u, 0u, 0u}, 0}; return value; }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_double_64_eq(tb_double_64_t left, tb_double_64_t right);
+static inline tb_cond_t tb_double_64_eq(tb_double_64_t left, tb_double_64_t right) { return type_bridge_plan_double_64_eq(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_double_64_ne(tb_double_64_t left, tb_double_64_t right);
+static inline tb_cond_t tb_double_64_ne(tb_double_64_t left, tb_double_64_t right) { return type_bridge_plan_double_64_ne(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_double_64_lt(tb_double_64_t left, tb_double_64_t right);
+static inline tb_cond_t tb_double_64_lt(tb_double_64_t left, tb_double_64_t right) { return type_bridge_plan_double_64_lt(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_double_64_le(tb_double_64_t left, tb_double_64_t right);
+static inline tb_cond_t tb_double_64_le(tb_double_64_t left, tb_double_64_t right) { return type_bridge_plan_double_64_le(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_double_64_gt(tb_double_64_t left, tb_double_64_t right);
+static inline tb_cond_t tb_double_64_gt(tb_double_64_t left, tb_double_64_t right) { return type_bridge_plan_double_64_gt(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_double_64_ge(tb_double_64_t left, tb_double_64_t right);
+static inline tb_cond_t tb_double_64_ge(tb_double_64_t left, tb_double_64_t right) { return type_bridge_plan_double_64_ge(left, right); }
+typedef struct tb_bool { type_bridge_plan_value_base_t _value; uint8_t _literal; } tb_bool_t;
+TYPE_BRIDGE_API tb_bool_t TYPE_BRIDGE_CALL type_bridge_plan_bool_literal(uint8_t value);
+static inline tb_bool_t tb_bool(uint8_t value) { return type_bridge_plan_bool_literal(value); }
+static inline tb_bool_t tb_bool_none(void) { tb_bool_t value = {{NULL, TYPE_BRIDGE_PLAN_VALUE_ABSENT, 0u, 0u, 0u}, 0}; return value; }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_bool_eq(tb_bool_t left, tb_bool_t right);
+static inline tb_cond_t tb_bool_eq(tb_bool_t left, tb_bool_t right) { return type_bridge_plan_bool_eq(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_bool_ne(tb_bool_t left, tb_bool_t right);
+static inline tb_cond_t tb_bool_ne(tb_bool_t left, tb_bool_t right) { return type_bridge_plan_bool_ne(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_bool_lt(tb_bool_t left, tb_bool_t right);
+static inline tb_cond_t tb_bool_lt(tb_bool_t left, tb_bool_t right) { return type_bridge_plan_bool_lt(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_bool_le(tb_bool_t left, tb_bool_t right);
+static inline tb_cond_t tb_bool_le(tb_bool_t left, tb_bool_t right) { return type_bridge_plan_bool_le(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_bool_gt(tb_bool_t left, tb_bool_t right);
+static inline tb_cond_t tb_bool_gt(tb_bool_t left, tb_bool_t right) { return type_bridge_plan_bool_gt(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_bool_ge(tb_bool_t left, tb_bool_t right);
+static inline tb_cond_t tb_bool_ge(tb_bool_t left, tb_bool_t right) { return type_bridge_plan_bool_ge(left, right); }
+typedef struct tb_string { type_bridge_plan_value_base_t _value; type_bridge_byte_view_t _literal; } tb_string_t;
+TYPE_BRIDGE_API tb_string_t TYPE_BRIDGE_CALL type_bridge_plan_string_literal(type_bridge_byte_view_t value);
+static inline tb_string_t tb_string(type_bridge_byte_view_t value) { return type_bridge_plan_string_literal(value); }
+static inline tb_string_t tb_string_none(void) { tb_string_t value = {{NULL, TYPE_BRIDGE_PLAN_VALUE_ABSENT, 0u, 0u, 0u}, {NULL, 0u}}; return value; }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_string_eq(tb_string_t left, tb_string_t right);
+static inline tb_cond_t tb_string_eq(tb_string_t left, tb_string_t right) { return type_bridge_plan_string_eq(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_string_ne(tb_string_t left, tb_string_t right);
+static inline tb_cond_t tb_string_ne(tb_string_t left, tb_string_t right) { return type_bridge_plan_string_ne(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_string_lt(tb_string_t left, tb_string_t right);
+static inline tb_cond_t tb_string_lt(tb_string_t left, tb_string_t right) { return type_bridge_plan_string_lt(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_string_le(tb_string_t left, tb_string_t right);
+static inline tb_cond_t tb_string_le(tb_string_t left, tb_string_t right) { return type_bridge_plan_string_le(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_string_gt(tb_string_t left, tb_string_t right);
+static inline tb_cond_t tb_string_gt(tb_string_t left, tb_string_t right) { return type_bridge_plan_string_gt(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_string_ge(tb_string_t left, tb_string_t right);
+static inline tb_cond_t tb_string_ge(tb_string_t left, tb_string_t right) { return type_bridge_plan_string_ge(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_string_contains(tb_string_t left, tb_string_t right);
+static inline tb_cond_t tb_string_contains(tb_string_t left, tb_string_t right) { return type_bridge_plan_string_contains(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_string_starts_with(tb_string_t left, tb_string_t right);
+static inline tb_cond_t tb_string_starts_with(tb_string_t left, tb_string_t right) { return type_bridge_plan_string_starts_with(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_string_ends_with(tb_string_t left, tb_string_t right);
+static inline tb_cond_t tb_string_ends_with(tb_string_t left, tb_string_t right) { return type_bridge_plan_string_ends_with(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_string_like(tb_string_t left, tb_string_t right);
+static inline tb_cond_t tb_string_like(tb_string_t left, tb_string_t right) { return type_bridge_plan_string_like(left, right); }
+typedef struct tb_date { type_bridge_plan_value_base_t _value; type_bridge_byte_view_t _literal; } tb_date_t;
+TYPE_BRIDGE_API tb_date_t TYPE_BRIDGE_CALL type_bridge_plan_date_literal(type_bridge_byte_view_t value);
+static inline tb_date_t tb_date(type_bridge_byte_view_t value) { return type_bridge_plan_date_literal(value); }
+static inline tb_date_t tb_date_none(void) { tb_date_t value = {{NULL, TYPE_BRIDGE_PLAN_VALUE_ABSENT, 0u, 0u, 0u}, {NULL, 0u}}; return value; }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_date_eq(tb_date_t left, tb_date_t right);
+static inline tb_cond_t tb_date_eq(tb_date_t left, tb_date_t right) { return type_bridge_plan_date_eq(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_date_ne(tb_date_t left, tb_date_t right);
+static inline tb_cond_t tb_date_ne(tb_date_t left, tb_date_t right) { return type_bridge_plan_date_ne(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_date_lt(tb_date_t left, tb_date_t right);
+static inline tb_cond_t tb_date_lt(tb_date_t left, tb_date_t right) { return type_bridge_plan_date_lt(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_date_le(tb_date_t left, tb_date_t right);
+static inline tb_cond_t tb_date_le(tb_date_t left, tb_date_t right) { return type_bridge_plan_date_le(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_date_gt(tb_date_t left, tb_date_t right);
+static inline tb_cond_t tb_date_gt(tb_date_t left, tb_date_t right) { return type_bridge_plan_date_gt(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_date_ge(tb_date_t left, tb_date_t right);
+static inline tb_cond_t tb_date_ge(tb_date_t left, tb_date_t right) { return type_bridge_plan_date_ge(left, right); }
+typedef struct tb_datetime { type_bridge_plan_value_base_t _value; type_bridge_byte_view_t _literal; } tb_datetime_t;
+TYPE_BRIDGE_API tb_datetime_t TYPE_BRIDGE_CALL type_bridge_plan_datetime_literal(type_bridge_byte_view_t value);
+static inline tb_datetime_t tb_datetime(type_bridge_byte_view_t value) { return type_bridge_plan_datetime_literal(value); }
+static inline tb_datetime_t tb_datetime_none(void) { tb_datetime_t value = {{NULL, TYPE_BRIDGE_PLAN_VALUE_ABSENT, 0u, 0u, 0u}, {NULL, 0u}}; return value; }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_datetime_eq(tb_datetime_t left, tb_datetime_t right);
+static inline tb_cond_t tb_datetime_eq(tb_datetime_t left, tb_datetime_t right) { return type_bridge_plan_datetime_eq(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_datetime_ne(tb_datetime_t left, tb_datetime_t right);
+static inline tb_cond_t tb_datetime_ne(tb_datetime_t left, tb_datetime_t right) { return type_bridge_plan_datetime_ne(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_datetime_lt(tb_datetime_t left, tb_datetime_t right);
+static inline tb_cond_t tb_datetime_lt(tb_datetime_t left, tb_datetime_t right) { return type_bridge_plan_datetime_lt(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_datetime_le(tb_datetime_t left, tb_datetime_t right);
+static inline tb_cond_t tb_datetime_le(tb_datetime_t left, tb_datetime_t right) { return type_bridge_plan_datetime_le(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_datetime_gt(tb_datetime_t left, tb_datetime_t right);
+static inline tb_cond_t tb_datetime_gt(tb_datetime_t left, tb_datetime_t right) { return type_bridge_plan_datetime_gt(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_datetime_ge(tb_datetime_t left, tb_datetime_t right);
+static inline tb_cond_t tb_datetime_ge(tb_datetime_t left, tb_datetime_t right) { return type_bridge_plan_datetime_ge(left, right); }
+typedef struct tb_datetime_tz { type_bridge_plan_value_base_t _value; type_bridge_byte_view_t _literal; } tb_datetime_tz_t;
+TYPE_BRIDGE_API tb_datetime_tz_t TYPE_BRIDGE_CALL type_bridge_plan_datetime_tz_literal(type_bridge_byte_view_t value);
+static inline tb_datetime_tz_t tb_datetime_tz(type_bridge_byte_view_t value) { return type_bridge_plan_datetime_tz_literal(value); }
+static inline tb_datetime_tz_t tb_datetime_tz_none(void) { tb_datetime_tz_t value = {{NULL, TYPE_BRIDGE_PLAN_VALUE_ABSENT, 0u, 0u, 0u}, {NULL, 0u}}; return value; }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_datetime_tz_eq(tb_datetime_tz_t left, tb_datetime_tz_t right);
+static inline tb_cond_t tb_datetime_tz_eq(tb_datetime_tz_t left, tb_datetime_tz_t right) { return type_bridge_plan_datetime_tz_eq(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_datetime_tz_ne(tb_datetime_tz_t left, tb_datetime_tz_t right);
+static inline tb_cond_t tb_datetime_tz_ne(tb_datetime_tz_t left, tb_datetime_tz_t right) { return type_bridge_plan_datetime_tz_ne(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_datetime_tz_lt(tb_datetime_tz_t left, tb_datetime_tz_t right);
+static inline tb_cond_t tb_datetime_tz_lt(tb_datetime_tz_t left, tb_datetime_tz_t right) { return type_bridge_plan_datetime_tz_lt(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_datetime_tz_le(tb_datetime_tz_t left, tb_datetime_tz_t right);
+static inline tb_cond_t tb_datetime_tz_le(tb_datetime_tz_t left, tb_datetime_tz_t right) { return type_bridge_plan_datetime_tz_le(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_datetime_tz_gt(tb_datetime_tz_t left, tb_datetime_tz_t right);
+static inline tb_cond_t tb_datetime_tz_gt(tb_datetime_tz_t left, tb_datetime_tz_t right) { return type_bridge_plan_datetime_tz_gt(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_datetime_tz_ge(tb_datetime_tz_t left, tb_datetime_tz_t right);
+static inline tb_cond_t tb_datetime_tz_ge(tb_datetime_tz_t left, tb_datetime_tz_t right) { return type_bridge_plan_datetime_tz_ge(left, right); }
+typedef struct tb_decimal { type_bridge_plan_value_base_t _value; type_bridge_byte_view_t _literal; } tb_decimal_t;
+TYPE_BRIDGE_API tb_decimal_t TYPE_BRIDGE_CALL type_bridge_plan_decimal_literal(type_bridge_byte_view_t value);
+static inline tb_decimal_t tb_decimal(type_bridge_byte_view_t value) { return type_bridge_plan_decimal_literal(value); }
+static inline tb_decimal_t tb_decimal_none(void) { tb_decimal_t value = {{NULL, TYPE_BRIDGE_PLAN_VALUE_ABSENT, 0u, 0u, 0u}, {NULL, 0u}}; return value; }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_decimal_eq(tb_decimal_t left, tb_decimal_t right);
+static inline tb_cond_t tb_decimal_eq(tb_decimal_t left, tb_decimal_t right) { return type_bridge_plan_decimal_eq(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_decimal_ne(tb_decimal_t left, tb_decimal_t right);
+static inline tb_cond_t tb_decimal_ne(tb_decimal_t left, tb_decimal_t right) { return type_bridge_plan_decimal_ne(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_decimal_lt(tb_decimal_t left, tb_decimal_t right);
+static inline tb_cond_t tb_decimal_lt(tb_decimal_t left, tb_decimal_t right) { return type_bridge_plan_decimal_lt(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_decimal_le(tb_decimal_t left, tb_decimal_t right);
+static inline tb_cond_t tb_decimal_le(tb_decimal_t left, tb_decimal_t right) { return type_bridge_plan_decimal_le(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_decimal_gt(tb_decimal_t left, tb_decimal_t right);
+static inline tb_cond_t tb_decimal_gt(tb_decimal_t left, tb_decimal_t right) { return type_bridge_plan_decimal_gt(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_decimal_ge(tb_decimal_t left, tb_decimal_t right);
+static inline tb_cond_t tb_decimal_ge(tb_decimal_t left, tb_decimal_t right) { return type_bridge_plan_decimal_ge(left, right); }
+typedef struct tb_duration { type_bridge_plan_value_base_t _value; type_bridge_byte_view_t _literal; } tb_duration_t;
+TYPE_BRIDGE_API tb_duration_t TYPE_BRIDGE_CALL type_bridge_plan_duration_literal(type_bridge_byte_view_t value);
+static inline tb_duration_t tb_duration(type_bridge_byte_view_t value) { return type_bridge_plan_duration_literal(value); }
+static inline tb_duration_t tb_duration_none(void) { tb_duration_t value = {{NULL, TYPE_BRIDGE_PLAN_VALUE_ABSENT, 0u, 0u, 0u}, {NULL, 0u}}; return value; }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_duration_eq(tb_duration_t left, tb_duration_t right);
+static inline tb_cond_t tb_duration_eq(tb_duration_t left, tb_duration_t right) { return type_bridge_plan_duration_eq(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_duration_ne(tb_duration_t left, tb_duration_t right);
+static inline tb_cond_t tb_duration_ne(tb_duration_t left, tb_duration_t right) { return type_bridge_plan_duration_ne(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_duration_lt(tb_duration_t left, tb_duration_t right);
+static inline tb_cond_t tb_duration_lt(tb_duration_t left, tb_duration_t right) { return type_bridge_plan_duration_lt(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_duration_le(tb_duration_t left, tb_duration_t right);
+static inline tb_cond_t tb_duration_le(tb_duration_t left, tb_duration_t right) { return type_bridge_plan_duration_le(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_duration_gt(tb_duration_t left, tb_duration_t right);
+static inline tb_cond_t tb_duration_gt(tb_duration_t left, tb_duration_t right) { return type_bridge_plan_duration_gt(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_duration_ge(tb_duration_t left, tb_duration_t right);
+static inline tb_cond_t tb_duration_ge(tb_duration_t left, tb_duration_t right) { return type_bridge_plan_duration_ge(left, right); }
+/* A vector literal's length is its value type's; the plan refuses one
+ * unlike its field's. TypeDB compares vectors by equality only. */
+typedef struct tb_vector { type_bridge_plan_value_base_t _value; type_bridge_float_view_t _literal; } tb_vector_t;
+TYPE_BRIDGE_API tb_vector_t TYPE_BRIDGE_CALL type_bridge_plan_vector_literal(type_bridge_float_view_t value);
+static inline tb_vector_t tb_vector(type_bridge_float_view_t value) { return type_bridge_plan_vector_literal(value); }
+static inline tb_vector_t tb_vector_none(void) { tb_vector_t value = {{NULL, TYPE_BRIDGE_PLAN_VALUE_ABSENT, 0u, 0u, 0u}, {NULL, 0u}}; return value; }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_vector_eq(tb_vector_t left, tb_vector_t right);
+static inline tb_cond_t tb_vector_eq(tb_vector_t left, tb_vector_t right) { return type_bridge_plan_vector_eq(left, right); }
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL type_bridge_plan_vector_ne(tb_vector_t left, tb_vector_t right);
+static inline tb_cond_t tb_vector_ne(tb_vector_t left, tb_vector_t right) { return type_bridge_plan_vector_ne(left, right); }
+TYPE_BRIDGE_API tb_integer_64_t TYPE_BRIDGE_CALL type_bridge_plan_integer_64_add(tb_integer_64_t left, tb_integer_64_t right);
+static inline tb_integer_64_t tb_integer_64_add(tb_integer_64_t left, tb_integer_64_t right) { return type_bridge_plan_integer_64_add(left, right); }
+TYPE_BRIDGE_API tb_integer_64_t TYPE_BRIDGE_CALL type_bridge_plan_integer_64_sub(tb_integer_64_t left, tb_integer_64_t right);
+static inline tb_integer_64_t tb_integer_64_sub(tb_integer_64_t left, tb_integer_64_t right) { return type_bridge_plan_integer_64_sub(left, right); }
+TYPE_BRIDGE_API tb_integer_64_t TYPE_BRIDGE_CALL type_bridge_plan_integer_64_mul(tb_integer_64_t left, tb_integer_64_t right);
+static inline tb_integer_64_t tb_integer_64_mul(tb_integer_64_t left, tb_integer_64_t right) { return type_bridge_plan_integer_64_mul(left, right); }
+TYPE_BRIDGE_API tb_double_64_t TYPE_BRIDGE_CALL type_bridge_plan_integer_64_div(tb_integer_64_t left, tb_integer_64_t right);
+static inline tb_double_64_t tb_integer_64_div(tb_integer_64_t left, tb_integer_64_t right) { return type_bridge_plan_integer_64_div(left, right); }
+TYPE_BRIDGE_API tb_double_64_t TYPE_BRIDGE_CALL type_bridge_plan_double_64_add(tb_double_64_t left, tb_double_64_t right);
+static inline tb_double_64_t tb_double_64_add(tb_double_64_t left, tb_double_64_t right) { return type_bridge_plan_double_64_add(left, right); }
+TYPE_BRIDGE_API tb_double_64_t TYPE_BRIDGE_CALL type_bridge_plan_double_64_sub(tb_double_64_t left, tb_double_64_t right);
+static inline tb_double_64_t tb_double_64_sub(tb_double_64_t left, tb_double_64_t right) { return type_bridge_plan_double_64_sub(left, right); }
+TYPE_BRIDGE_API tb_double_64_t TYPE_BRIDGE_CALL type_bridge_plan_double_64_mul(tb_double_64_t left, tb_double_64_t right);
+static inline tb_double_64_t tb_double_64_mul(tb_double_64_t left, tb_double_64_t right) { return type_bridge_plan_double_64_mul(left, right); }
+TYPE_BRIDGE_API tb_double_64_t TYPE_BRIDGE_CALL type_bridge_plan_double_64_div(tb_double_64_t left, tb_double_64_t right);
+static inline tb_double_64_t tb_double_64_div(tb_double_64_t left, tb_double_64_t right) { return type_bridge_plan_double_64_div(left, right); }
+typedef struct type_bridge_rows_result type_bridge_rows_result_t;
+TYPE_BRIDGE_API void TYPE_BRIDGE_CALL
+type_bridge_rows_result_free(type_bridge_rows_result_t **result);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_session_open(const type_bridge_schema_package_t *package,
-    type_bridge_query_session_t **out_session,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-/*
- * ABI 1.7: open a session whose queries are validated, encoded, and executed
- * under caller-supplied query limits. NULL overrides with a zero count select
- * the canonical defaults. An unknown name, a repeated name, or an unsupported
- * value returns TYPE_BRIDGE_STATUS_INVALID_ARGUMENT and opens nothing.
- */
+type_bridge_rows_result_count(const type_bridge_rows_result_t *result, size_t *out_count, type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_session_open_with_limits_v1(
-    const type_bridge_schema_package_t *package,
-    const type_bridge_query_limit_override_v1_t *overrides,
-    size_t override_count,
-    type_bridge_query_session_t **out_session,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
+type_bridge_rows_result_column_count(const type_bridge_rows_result_t *result, size_t *out_count, type_bridge_execution_diagnostics_t **out_diagnostics);
+/* True for an absent value or an absent optional model. An empty collection
+ * is present. Scalar readers refuse an absent cell with plan_cell_kind_mismatch. */
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_session_close(type_bridge_query_session_t **session);
+type_bridge_rows_result_absent(const type_bridge_rows_result_t *result, size_t row, size_t column, bool *out_absent, type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_binding_open_v1(const type_bridge_query_session_t *session,
-    const type_bridge_projected_token_v1_t *model,
-    type_bridge_query_match_mode_t mode, type_bridge_query_binding_t **out_binding,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
+type_bridge_rows_result_integer_64(const type_bridge_rows_result_t *result, size_t row, size_t column, int64_t *out_value, type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_binding_close(type_bridge_query_binding_t **binding);
+type_bridge_rows_result_double_64(const type_bridge_rows_result_t *result, size_t row, size_t column, double *out_value, type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_field_open(const type_bridge_query_binding_t *binding,
-    const type_bridge_projected_token_v1_t *field,
-    type_bridge_query_field_t **out_field,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
+type_bridge_rows_result_bool(const type_bridge_rows_result_t *result, size_t row, size_t column, bool *out_value, type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_field_close(type_bridge_query_field_t **field);
+type_bridge_rows_result_string(const type_bridge_rows_result_t *result, size_t row, size_t column, const char **out_value, type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_role_open(const type_bridge_query_binding_t *binding,
-    const type_bridge_projected_token_v1_t *role,
-    type_bridge_query_role_t **out_role,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
+type_bridge_rows_result_date(const type_bridge_rows_result_t *result, size_t row, size_t column, const char **out_value, type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_role_close(type_bridge_query_role_t **role);
+type_bridge_rows_result_datetime(const type_bridge_rows_result_t *result, size_t row, size_t column, const char **out_value, type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_function_open(const type_bridge_query_session_t *session,
-    const type_bridge_projected_token_v1_t *function,
-    type_bridge_query_function_t **out_function,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
+type_bridge_rows_result_datetime_tz(const type_bridge_rows_result_t *result, size_t row, size_t column, const char **out_value, type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_function_close(type_bridge_query_function_t **function);
+type_bridge_rows_result_decimal(const type_bridge_rows_result_t *result, size_t row, size_t column, const char **out_value, type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_function_value_open(
-    const type_bridge_query_session_t *session,
-    const type_bridge_projected_value_t *value,
-    type_bridge_query_function_value_t **out_value,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
+type_bridge_rows_result_duration(const type_bridge_rows_result_t *result, size_t row, size_t column, const char **out_value, type_bridge_execution_diagnostics_t **out_diagnostics);
+/* The floats borrow the rows result. */
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_function_value_close(
-    type_bridge_query_function_value_t **value);
+type_bridge_rows_result_vector(const type_bridge_rows_result_t *result, size_t row, size_t column, type_bridge_float_view_t *out_value, type_bridge_execution_diagnostics_t **out_diagnostics);
+/* The model pointer and every nested span borrow the rows result owner. An
+ * optional model column absent from the row reads as a NULL view. */
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_function_call_open_v1(
-    const type_bridge_query_function_t *function,
-    const type_bridge_projected_token_v1_t *expected_function,
-    const type_bridge_query_function_arguments_graph_v1_t *arguments,
-    type_bridge_query_function_call_t **out_call,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
+type_bridge_rows_result_model_view(const type_bridge_rows_result_t *result, size_t row, size_t column, const type_bridge_projected_token_v1_t *model, const void **out_view, type_bridge_execution_diagnostics_t **out_diagnostics);
+/* A collected cell (TYPE_BRIDGE_PLAN_STEP_COLUMN_COLLECT) holds the models
+ * that match with its row, in IID order: collect_count of them, zero when
+ * none does, each read by index like model_view. */
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_function_call_close(type_bridge_query_function_call_t **call);
+type_bridge_rows_result_collect_count(const type_bridge_rows_result_t *result, size_t row, size_t column, size_t *out_count, type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_function_call_compare_field(
-    const type_bridge_query_function_call_t *call,
-    type_bridge_query_comparison_t comparison,
-    const type_bridge_query_field_t *field,
-    const type_bridge_projected_token_v1_t *expected_field,
-    type_bridge_query_predicate_t **out_predicate,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_function_call_compare_value(
-    const type_bridge_query_function_call_t *call,
-    type_bridge_query_comparison_t comparison,
-    const type_bridge_query_function_value_t *value,
-    type_bridge_query_predicate_t **out_predicate,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_function_call_compare_call(
-    const type_bridge_query_function_call_t *call,
-    type_bridge_query_comparison_t comparison,
-    const type_bridge_query_function_call_t *other,
-    type_bridge_query_predicate_t **out_predicate,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_field_compare_function(
-    const type_bridge_query_field_t *field,
-    const type_bridge_projected_token_v1_t *expected_field,
-    type_bridge_query_comparison_t comparison,
-    const type_bridge_query_function_call_t *call,
-    type_bridge_query_predicate_t **out_predicate,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_binding_iid_v1(const type_bridge_query_binding_t *binding,
-    const type_bridge_projected_token_v1_t *expected_model,
-    type_bridge_query_match_mode_t expected_mode, type_bridge_byte_view_t iid,
-    type_bridge_query_predicate_t **out_predicate,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_binding_iid_in_v1(const type_bridge_query_binding_t *binding,
-    const type_bridge_projected_token_v1_t *expected_model,
-    type_bridge_query_match_mode_t expected_mode,
-    const type_bridge_byte_view_t *iids, size_t iid_count,
-    type_bridge_query_predicate_t **out_predicate,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_field_compare_value(const type_bridge_query_field_t *field,
-    const type_bridge_projected_token_v1_t *expected_field,
-    type_bridge_query_comparison_t comparison,
-    const type_bridge_projected_value_t *value,
-    type_bridge_query_predicate_t **out_predicate,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_field_compare_field(const type_bridge_query_field_t *left,
-    const type_bridge_projected_token_v1_t *expected_left,
-    type_bridge_query_comparison_t comparison,
-    const type_bridge_query_field_t *right,
-    const type_bridge_projected_token_v1_t *expected_right,
-    type_bridge_query_predicate_t **out_predicate,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_field_presence(const type_bridge_query_field_t *field,
-    const type_bridge_projected_token_v1_t *expected_field, uint8_t present,
-    type_bridge_query_predicate_t **out_predicate,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_role_connects(const type_bridge_query_role_t *role,
-    const type_bridge_projected_token_v1_t *expected_role,
-    const type_bridge_query_binding_t *player,
-    const type_bridge_projected_token_v1_t *expected_player_model,
-    type_bridge_query_match_mode_t expected_player_mode,
-    type_bridge_query_predicate_t **out_predicate,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_session_reachable(const type_bridge_query_session_t *session,
-    const type_bridge_projected_token_v1_t *relation,
-    const type_bridge_projected_token_v1_t *role_from,
-    const type_bridge_projected_token_v1_t *role_to,
-    const type_bridge_query_binding_t *source,
-    const type_bridge_projected_token_v1_t *expected_source_model,
-    type_bridge_query_match_mode_t expected_source_mode,
-    const type_bridge_query_binding_t *target,
-    const type_bridge_projected_token_v1_t *expected_target_model,
-    type_bridge_query_match_mode_t expected_target_mode, uint8_t min_depth,
-    uint8_t max_depth, type_bridge_query_predicate_t **out_predicate,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_predicate_combine(type_bridge_query_predicate_combine_t operation,
-    const type_bridge_query_predicate_t *left,
-    const type_bridge_query_predicate_t *right,
-    type_bridge_query_predicate_t **out_predicate,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_predicate_close(type_bridge_query_predicate_t **predicate);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_order_open_v1(
-    const type_bridge_query_order_descriptor_v1_t *descriptor,
-    type_bridge_query_order_t **out_order,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_order_close(type_bridge_query_order_t **order);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_selection_open_v1(
-    const type_bridge_query_selection_descriptor_v1_t *descriptor,
-    type_bridge_query_selection_t **out_selection,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_selection_close(type_bridge_query_selection_t **selection);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_open_v1(const type_bridge_query_session_t *session,
-    const type_bridge_query_descriptor_v1_t *descriptor,
-    type_bridge_query_t **out_query,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_add_hidden(const type_bridge_query_t *query,
-    const type_bridge_query_binding_t *binding,
-    const type_bridge_projected_token_v1_t *expected_model,
-    type_bridge_query_match_mode_t expected_mode, type_bridge_query_t **out_query,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_where(const type_bridge_query_t *query,
-    const type_bridge_query_predicate_t *predicate,
-    type_bridge_query_t **out_query,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_allow_cross_join(const type_bridge_query_t *query,
-    const type_bridge_query_binding_t *left,
-    const type_bridge_projected_token_v1_t *expected_left_model,
-    type_bridge_query_match_mode_t expected_left_mode,
-    const type_bridge_query_binding_t *right,
-    const type_bridge_projected_token_v1_t *expected_right_model,
-    type_bridge_query_match_mode_t expected_right_mode,
-    type_bridge_query_t **out_query,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_close(type_bridge_query_t **query);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_terminal_open_v1(const type_bridge_query_t *query,
-    const type_bridge_query_terminal_descriptor_v1_t *descriptor,
-    type_bridge_query_terminal_t **out_terminal,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_terminal_close(type_bridge_query_terminal_t **terminal);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_database_query_execute_v1(const type_bridge_database_t *database,
-    const type_bridge_query_terminal_t *terminal,
-    type_bridge_query_terminal_kind_t expected_terminal_kind,
-    const type_bridge_query_execution_limits_v1_t *limits,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_query_result_t **out_result,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_read_transaction_query_execute_v1(
-    const type_bridge_read_transaction_t *transaction,
-    const type_bridge_query_terminal_t *terminal,
-    type_bridge_query_terminal_kind_t expected_terminal_kind,
-    const type_bridge_query_execution_limits_v1_t *limits,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_query_result_t **out_result,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
+type_bridge_rows_result_collect_view(const type_bridge_rows_result_t *result, size_t row, size_t column, size_t index, const type_bridge_projected_token_v1_t *model, const void **out_view, type_bridge_execution_diagnostics_t **out_diagnostics);
 
 /*
- * ABI 1.7: the built-in proxy connection to a TypeBridge server. A terminal
- * runs on any connection type through that type's one *_query_execute_v1 call:
- * database, read transaction, or proxy, with the same result family and
- * diagnostics. Open and execute are synchronous and block the calling thread;
+ * A proxy connection runs steps on a TypeBridge server.
+ * Calls are synchronous and block the calling thread;
  * the connection owns its I/O and needs no runtime handle. Every byte view is
  * copied during open and need not be NUL terminated. `endpoint` is the server
  * base URL (https:// for TLS). `tls_mode` is one of TYPE_BRIDGE_TLS_DISABLED,
@@ -1760,9 +1203,8 @@ type_bridge_read_transaction_query_execute_v1(
  * may be NULL when `header_count` is 0. An empty `pinned_advertisement`
  * fetches the server's capability advertisement during open; a nonempty one is
  * used instead. `connection_limits` bounds the open; `answer_limits` is the
- * ceiling every terminal on the connection is constrained by. NULL limits
- * select the defaults. Reserved words must be zero. Manager terminals run only
- * on a database or read transaction.
+ * ceiling for answers on the connection. NULL limits select the defaults.
+ * Reserved words must be zero.
  */
 #define TYPE_BRIDGE_PROXY_CONNECTION_OPTIONS_VERSION 1u
 #define TYPE_BRIDGE_PROXY_ENDPOINT_BYTES_MAX 4096u
@@ -1789,6 +1231,8 @@ typedef struct type_bridge_proxy_connection_options_v1 {
   type_bridge_byte_view_t pinned_advertisement;
   const type_bridge_query_execution_limits_v1_t *connection_limits;
   const type_bridge_query_execution_limits_v1_t *answer_limits;
+  /* Finite delivery window; zero selects 60000 ms, independent of execution. */
+  uint64_t admission_window_milliseconds;
   uint64_t reserved[4];
 } type_bridge_proxy_connection_options_v1_t;
 
@@ -1799,187 +1243,99 @@ type_bridge_proxy_connection_open_v1(
     const type_bridge_cancellation_t *cancellation,
     type_bridge_proxy_connection_t **out_connection,
     type_bridge_execution_diagnostics_t **out_diagnostics);
+/* Independent query limits; existing option layouts and reserved words are unchanged. */
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_proxy_connection_open_with_query_limits_v1(
+    const type_bridge_schema_package_t *package,
+    const type_bridge_proxy_connection_options_v1_t *options,
+    const type_bridge_query_limit_override_v1_t *query_limits,
+    size_t query_limit_count,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_proxy_connection_t **out_connection,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_proxy_connection_close(type_bridge_proxy_connection_t **connection);
-/* ABI 1.7: a deferred transaction on the proxy. Open fetches the server's
- * staged advertisement, which must name the connection's executor and reply
- * key; nothing else is sent until commit, one signed exchange carrying every
- * staged plan. The transaction may outlive the connection; stage, commit,
- * rollback and close are those of
- * type_bridge_database_transaction. */
+/* A handle over the same proxy connection whose statements and transactions
+ * run under `limits`, clamped dimension by dimension to this handle's own. It
+ * closes with type_bridge_proxy_connection_close, before or after its parent. */
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_proxy_connection_with_limits(
+    const type_bridge_proxy_connection_t *proxy,
+    const type_bridge_query_execution_limits_v1_t *limits,
+    type_bridge_proxy_connection_t **out_proxy,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+/* A handle over the same proxy connection whose step reads, writes and
+ * transactions stop when `cancellation`, or a token this handle was derived
+ * with, is requested: a statement cancelled before its exchange sends
+ * nothing, and a read cancelled while its reply is pending answers
+ * provider_cancelled (a write stays commit_outcome_unknown). It keeps this
+ * handle's limits and closes with type_bridge_proxy_connection_close, before
+ * or after its parent; the cancellation may close first. */
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_proxy_connection_with_cancellation(
+    const type_bridge_proxy_connection_t *proxy,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_proxy_connection_t **out_proxy,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_proxy_connection_transaction(
     const type_bridge_proxy_connection_t *proxy, uint32_t kind,
     type_bridge_staged_transaction_t **out_transaction,
     type_bridge_execution_diagnostics_t **out_diagnostics);
+/* On-demand schema authority. The fingerprint call returns the server's 64
+ * lowercase hexadecimal ASCII authority fingerprint, the
+ * typebridge.fingerprint/v1 digest of the authority content embedded in its
+ * bytes (GET /v3/authority/fingerprint); the
+ * schema_authority call returns its exact canonical schema-authority bytes
+ * (GET /v3/authority), unverified: open them with
+ * type_bridge_schema_authority_open and the fingerprint before use. No query
+ * path calls either; queries never fetch or compare the authority. Bytes and
+ * fingerprint fetched from the same proxy prove integrity, not authenticity:
+ * pin the fingerprint or use authenticated TLS. Close the
+ * returned buffer with type_bridge_canonical_bytes_close. Cancellation may be
+ * NULL. */
+typedef struct type_bridge_canonical_bytes type_bridge_canonical_bytes_t;
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_proxy_query_execute_v1(const type_bridge_proxy_connection_t *proxy,
-    const type_bridge_query_terminal_t *terminal,
-    type_bridge_query_terminal_kind_t expected_terminal_kind,
-    const type_bridge_query_execution_limits_v1_t *limits,
+type_bridge_proxy_connection_authority_fingerprint(
+    const type_bridge_proxy_connection_t *proxy,
     const type_bridge_cancellation_t *cancellation,
-    type_bridge_query_result_t **out_result,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_proxy_connection_schema_authority(
+    const type_bridge_proxy_connection_t *proxy,
+    const type_bridge_cancellation_t *cancellation,
+    type_bridge_canonical_bytes_t **out_bytes,
     type_bridge_execution_diagnostics_t **out_diagnostics);
 
-/*
- * The remote context is the exchange extension point for hosts that own the
- * route to a TypeBridge server: it is not a second session. Terminals come
- * from the same query session, and the context only replaces the built-in
- * route with a caller-driven open/prepare/send/claim/decode exchange; its
- * limits are the connection ceiling every prepared request is constrained by.
- * Caller-transport remote execution performs no hidden network operation.
- * Context open copies and authenticates one capability advertisement against
- * the exact retained generated package. Prepare mints a fresh invocation and
- * owns exact request bytes until pending close. The request view is borrowed
- * from the pending handle. The pending handle reports the maximum response
- * snapshot before caller-owned transport begins. Claim is atomic and one-shot
- * while both pending and claim handles remain explicitly closeable. Decode
- * snapshots at most that reported limit, consumes the claim on every semantic
- * outcome after successful FFI preflight, and returns the same owned result
- * family as direct execution. Preflight and boundary-allocation failures leave
- * the claim recoverable. Cancellation covers local preparation/decode only;
- * caller-owned transport cancellation remains the caller's responsibility.
- */
+/* A package-less verified schema authority. Open verifies canonical
+ * schema-authority bytes against their 64 lowercase hexadecimal fingerprint
+ * (schema_authority_fingerprint_invalid, _mismatch, or the decode
+ * diagnostic otherwise) and copies them. Its declared_schema view returns
+ * the canonical schema embedded in the verified authority.
+ * Views borrow the handle until close; close is idempotent for a NULL slot. */
+typedef struct type_bridge_schema_authority type_bridge_schema_authority_t;
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_remote_context_open_v1(
-    const type_bridge_schema_package_t *package,
-    type_bridge_byte_view_t advertisement,
-    const type_bridge_query_execution_limits_v1_t *limits,
-    type_bridge_query_remote_context_t **out_context,
+type_bridge_schema_authority_open(
+    const uint8_t *authority, size_t authority_len,
+    const uint8_t *fingerprint, size_t fingerprint_len,
+    type_bridge_schema_authority_t **out_authority,
     type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_remote_context_close(
-    type_bridge_query_remote_context_t **context);
+type_bridge_schema_authority_fingerprint(
+    const type_bridge_schema_authority_t *authority,
+    type_bridge_byte_view_t *out_value);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_remote_prepare_v1(
-    const type_bridge_query_remote_context_t *context,
-    const type_bridge_query_terminal_t *terminal,
-    type_bridge_query_terminal_kind_t expected_terminal_kind,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_query_remote_pending_t **out_pending,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
+type_bridge_schema_authority_declared_schema(
+    const type_bridge_schema_authority_t *authority,
+    type_bridge_byte_view_t *out_value);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_remote_pending_request_bytes(
-    const type_bridge_query_remote_pending_t *pending,
-    type_bridge_byte_view_t *out_request);
+type_bridge_schema_authority_bytes(
+    const type_bridge_schema_authority_t *authority,
+    type_bridge_byte_view_t *out_value);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_remote_pending_claim(
-    const type_bridge_query_remote_pending_t *pending,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_query_remote_claim_t **out_claim,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_remote_pending_close(
-    type_bridge_query_remote_pending_t **pending);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_remote_pending_response_snapshot_limit(
-    const type_bridge_query_remote_pending_t *pending, size_t *out_limit);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_remote_claim_decode_v1(
-    const type_bridge_query_remote_claim_t *claim,
-    type_bridge_query_terminal_kind_t expected_terminal_kind,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_byte_view_t response, type_bridge_query_result_t **out_result,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_remote_claim_close(
-    type_bridge_query_remote_claim_t **claim);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_result_kind(const type_bridge_query_result_t *result,
-    type_bridge_query_result_kind_t *out_kind);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_result_row_count(const type_bridge_query_result_t *result,
-    type_bridge_query_result_kind_t expected_kind, size_t *out_count,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_result_row_slot_count(const type_bridge_query_result_t *result,
-    type_bridge_query_result_kind_t expected_result_kind, size_t row_index,
-    size_t slot_index,
-    const type_bridge_projected_token_v1_t *expected_model,
-    type_bridge_query_match_mode_t expected_mode,
-    type_bridge_query_selection_kind_t expected_kind, size_t *out_count,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_result_row_slot_thing_at(
-    const type_bridge_query_result_t *result,
-    type_bridge_query_result_kind_t expected_result_kind, size_t row_index,
-    size_t slot_index, size_t thing_index,
-    const type_bridge_projected_token_v1_t *expected_model,
-    type_bridge_query_match_mode_t expected_mode,
-    type_bridge_query_selection_kind_t expected_kind,
-    type_bridge_projected_thing_t **out_thing,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_result_page_metadata_v1(
-    const type_bridge_query_result_t *result,
-    type_bridge_query_page_metadata_v1_t *out_metadata,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_result_count(const type_bridge_query_result_t *result,
-    uint64_t *out_count, type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_result_exists(const type_bridge_query_result_t *result,
-    uint8_t *out_exists, type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_result_reduction_row_count(
-    const type_bridge_query_result_t *result,
-    type_bridge_query_result_kind_t expected_result_kind, size_t *out_count,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_result_reduction_group_kind(
-    const type_bridge_query_result_t *result,
-    type_bridge_query_result_kind_t expected_result_kind, size_t row_index,
-    type_bridge_query_reduction_group_kind_t *out_kind,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_result_reduction_group_thing(
-    const type_bridge_query_result_t *result,
-    type_bridge_query_result_kind_t expected_result_kind, size_t row_index,
-    const type_bridge_projected_token_v1_t *expected_model,
-    type_bridge_query_match_mode_t expected_mode,
-    type_bridge_projected_thing_t **out_thing,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_result_reduction_group_field_count(
-    const type_bridge_query_result_t *result,
-    type_bridge_query_result_kind_t expected_result_kind, size_t row_index,
-    size_t *out_count, type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_result_reduction_group_field_at(
-    const type_bridge_query_result_t *result,
-    type_bridge_query_result_kind_t expected_result_kind, size_t row_index,
-    size_t field_index,
-    const type_bridge_projected_token_v1_t *expected_field,
-    type_bridge_projected_value_t **out_value,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_result_reduction_value_metadata_v1(
-    const type_bridge_query_result_t *result,
-    type_bridge_query_result_kind_t expected_result_kind, size_t row_index,
-    size_t value_index,
-    type_bridge_query_reduced_value_kind_t expected_value_kind,
-    type_bridge_query_reduced_value_metadata_v1_t *out_metadata,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_result_reduction_value_count(
-    const type_bridge_query_result_t *result,
-    type_bridge_query_result_kind_t expected_result_kind, size_t row_index,
-    size_t value_index, uint64_t *out_value,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_result_reduction_value_long(
-    const type_bridge_query_result_t *result,
-    type_bridge_query_result_kind_t expected_result_kind, size_t row_index,
-    size_t value_index, int64_t *out_value,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_result_reduction_value_double_bits(
-    const type_bridge_query_result_t *result,
-    type_bridge_query_result_kind_t expected_result_kind, size_t row_index,
-    size_t value_index, uint64_t *out_bits,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_query_result_close(type_bridge_query_result_t **result);
+type_bridge_schema_authority_close(type_bridge_schema_authority_t **authority);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_projected_thing_model_ordinal(
     const type_bridge_projected_thing_t *thing, uint32_t *out_ordinal,
@@ -1988,256 +1344,6 @@ TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_projected_thing_clone(const type_bridge_projected_thing_t *thing,
     type_bridge_projected_thing_t **out_thing,
     type_bridge_execution_diagnostics_t **out_diagnostics);
-
-/*
- * Generated-only exact entity CRUD SPI. Model arguments are generated model
- * tokens; mutation payloads are immutable projected-create handles. IID views
- * are copied during the call and must use canonical TypeDB `0x` identity text.
- * No function accepts a schema label or JSON model payload.
- * Insert, put, and update require the create model to equal the fixed generated
- * model token and reject an explicit cross-nominal cast before provider I/O.
- *
- * Database operations own their transaction. Successful database writes
- * rehydrate before one classified commit. Borrowed transaction operations
- * never commit, roll back, close, or consume the caller's handle. A successful
- * get may return NULL to represent absence. Delete is one blind exact mutation
- * and absence is success. Cancellation is checked only before dispatch; once
- * dispatch begins, the provider's actual result wins.
- * A contained provider panic poisons a borrowed transaction as described by
- * the transaction lifecycle contract above.
- */
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_database_entity_insert(
-    const type_bridge_database_t *database,
-    const type_bridge_projected_token_v1_t *model,
-    const type_bridge_projected_create_t *create,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_projected_thing_t **out_thing,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_database_entity_put(
-    const type_bridge_database_t *database,
-    const type_bridge_projected_token_v1_t *model,
-    const type_bridge_projected_create_t *create,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_projected_thing_t **out_thing,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_database_entity_get_by_iid(
-    const type_bridge_database_t *database,
-    const type_bridge_projected_token_v1_t *model,
-    type_bridge_byte_view_t iid,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_projected_thing_t **out_thing,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_database_entity_update(
-    const type_bridge_database_t *database,
-    const type_bridge_projected_token_v1_t *model,
-    type_bridge_byte_view_t iid,
-    const type_bridge_projected_create_t *create,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_projected_thing_t **out_thing,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_database_entity_delete_by_iid(
-    const type_bridge_database_t *database,
-    const type_bridge_projected_token_v1_t *model,
-    type_bridge_byte_view_t iid,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_database_entity_count(
-    const type_bridge_database_t *database,
-    const type_bridge_projected_token_v1_t *model,
-    const type_bridge_cancellation_t *cancellation,
-    uint64_t *out_count,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_read_transaction_entity_get_by_iid(
-    const type_bridge_read_transaction_t *transaction,
-    const type_bridge_projected_token_v1_t *model,
-    type_bridge_byte_view_t iid,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_projected_thing_t **out_thing,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_read_transaction_entity_count(
-    const type_bridge_read_transaction_t *transaction,
-    const type_bridge_projected_token_v1_t *model,
-    const type_bridge_cancellation_t *cancellation,
-    uint64_t *out_count,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_write_transaction_entity_insert(
-    const type_bridge_write_transaction_t *transaction,
-    const type_bridge_projected_token_v1_t *model,
-    const type_bridge_projected_create_t *create,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_projected_thing_t **out_thing,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_write_transaction_entity_put(
-    const type_bridge_write_transaction_t *transaction,
-    const type_bridge_projected_token_v1_t *model,
-    const type_bridge_projected_create_t *create,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_projected_thing_t **out_thing,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_write_transaction_entity_get_by_iid(
-    const type_bridge_write_transaction_t *transaction,
-    const type_bridge_projected_token_v1_t *model,
-    type_bridge_byte_view_t iid,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_projected_thing_t **out_thing,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_write_transaction_entity_update(
-    const type_bridge_write_transaction_t *transaction,
-    const type_bridge_projected_token_v1_t *model,
-    type_bridge_byte_view_t iid,
-    const type_bridge_projected_create_t *create,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_projected_thing_t **out_thing,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_write_transaction_entity_delete_by_iid(
-    const type_bridge_write_transaction_t *transaction,
-    const type_bridge_projected_token_v1_t *model,
-    type_bridge_byte_view_t iid,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_write_transaction_entity_count(
-    const type_bridge_write_transaction_t *transaction,
-    const type_bridge_projected_token_v1_t *model,
-    const type_bridge_cancellation_t *cancellation,
-    uint64_t *out_count,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-
-/*
- * Generated-only exact relation CRUD SPI. Ownership, cancellation, nullable
- * get, blind-delete, count, panic containment, and classified-commit behavior
- * match the entity SPI above. Insert, put, and update require an exact relation
- * model token and an exact projected-create model. Every closed role-player
- * reference is revalidated for role domain/cardinality and package identity.
- * A known database origin is checked before a database-owned write opens its
- * transaction; borrowed operations check against the already-open transaction
- * and never terminally consume it. Relation references may be role players.
- */
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_database_relation_insert(
-    const type_bridge_database_t *database,
-    const type_bridge_projected_token_v1_t *model,
-    const type_bridge_projected_create_t *create,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_projected_thing_t **out_thing,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_database_relation_put(
-    const type_bridge_database_t *database,
-    const type_bridge_projected_token_v1_t *model,
-    const type_bridge_projected_create_t *create,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_projected_thing_t **out_thing,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_database_relation_get_by_iid(
-    const type_bridge_database_t *database,
-    const type_bridge_projected_token_v1_t *model,
-    type_bridge_byte_view_t iid,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_projected_thing_t **out_thing,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_database_relation_update(
-    const type_bridge_database_t *database,
-    const type_bridge_projected_token_v1_t *model,
-    type_bridge_byte_view_t iid,
-    const type_bridge_projected_create_t *create,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_projected_thing_t **out_thing,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_database_relation_delete_by_iid(
-    const type_bridge_database_t *database,
-    const type_bridge_projected_token_v1_t *model,
-    type_bridge_byte_view_t iid,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_database_relation_count(
-    const type_bridge_database_t *database,
-    const type_bridge_projected_token_v1_t *model,
-    const type_bridge_cancellation_t *cancellation,
-    uint64_t *out_count,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_read_transaction_relation_get_by_iid(
-    const type_bridge_read_transaction_t *transaction,
-    const type_bridge_projected_token_v1_t *model,
-    type_bridge_byte_view_t iid,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_projected_thing_t **out_thing,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_read_transaction_relation_count(
-    const type_bridge_read_transaction_t *transaction,
-    const type_bridge_projected_token_v1_t *model,
-    const type_bridge_cancellation_t *cancellation,
-    uint64_t *out_count,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_write_transaction_relation_insert(
-    const type_bridge_write_transaction_t *transaction,
-    const type_bridge_projected_token_v1_t *model,
-    const type_bridge_projected_create_t *create,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_projected_thing_t **out_thing,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_write_transaction_relation_put(
-    const type_bridge_write_transaction_t *transaction,
-    const type_bridge_projected_token_v1_t *model,
-    const type_bridge_projected_create_t *create,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_projected_thing_t **out_thing,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_write_transaction_relation_get_by_iid(
-    const type_bridge_write_transaction_t *transaction,
-    const type_bridge_projected_token_v1_t *model,
-    type_bridge_byte_view_t iid,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_projected_thing_t **out_thing,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_write_transaction_relation_update(
-    const type_bridge_write_transaction_t *transaction,
-    const type_bridge_projected_token_v1_t *model,
-    type_bridge_byte_view_t iid,
-    const type_bridge_projected_create_t *create,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_projected_thing_t **out_thing,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_write_transaction_relation_delete_by_iid(
-    const type_bridge_write_transaction_t *transaction,
-    const type_bridge_projected_token_v1_t *model,
-    type_bridge_byte_view_t iid,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_write_transaction_relation_count(
-    const type_bridge_write_transaction_t *transaction,
-    const type_bridge_projected_token_v1_t *model,
-    const type_bridge_cancellation_t *cancellation,
-    uint64_t *out_count,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-
 
 /*
  * Projected scalars are immutable and branded by an exact verified schema
@@ -2253,14 +1359,14 @@ type_bridge_projected_value_string_open(
     type_bridge_projected_value_t **out_value,
     type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_projected_value_long_open(
+type_bridge_projected_value_integer_64_open(
     const type_bridge_schema_package_t *package,
     const type_bridge_projected_token_v1_t *attribute_token,
     int64_t input,
     type_bridge_projected_value_t **out_value,
     type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_projected_value_double_open(
+type_bridge_projected_value_double_64_open(
     const type_bridge_schema_package_t *package,
     const type_bridge_projected_token_v1_t *attribute_token,
     uint64_t input_bits,
@@ -2308,6 +1414,14 @@ type_bridge_projected_value_duration_open(
     type_bridge_byte_view_t input,
     type_bridge_projected_value_t **out_value,
     type_bridge_execution_diagnostics_t **out_diagnostics);
+/* The floats are copied during the call; the length is the attribute's. */
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_projected_value_vector_open(
+    const type_bridge_schema_package_t *package,
+    const type_bridge_projected_token_v1_t *attribute_token,
+    type_bridge_float_view_t input,
+    type_bridge_projected_value_t **out_value,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
 /* Generated-only, read-only exact nominal attribute-model fence. */
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_projected_value_validate_model(
@@ -2323,17 +1437,22 @@ type_bridge_projected_value_text(
     const type_bridge_projected_value_t *value,
     type_bridge_byte_view_t *out_text);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_projected_value_long(
+type_bridge_projected_value_integer_64(
     const type_bridge_projected_value_t *value,
-    int64_t *out_long);
+    int64_t *out_value);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_projected_value_double_bits(
+type_bridge_projected_value_double_64_bits(
     const type_bridge_projected_value_t *value,
     uint64_t *out_bits);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_projected_value_boolean(
     const type_bridge_projected_value_t *value,
     uint8_t *out_boolean);
+/* The floats borrow the value. */
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_projected_value_vector(
+    const type_bridge_projected_value_t *value,
+    type_bridge_float_view_t *out_value);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_projected_value_close(type_bridge_projected_value_t **value);
 
@@ -2545,33 +1664,27 @@ TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_projected_thing_close(type_bridge_projected_thing_t **thing);
 
 
-#define TYPE_BRIDGE_DATABASE_CONFIG_V2_VERSION 2u
+#define TYPE_BRIDGE_DATABASE_CONFIG_VERSION 2u
 #define TYPE_BRIDGE_DATABASE_CUSTOM_ROOT_CA_BYTES_MAX 1048576u
 #define TYPE_BRIDGE_TLS_CUSTOM_ROOT_CA 2u
 
-typedef int32_t type_bridge_projected_batch_operation_t;
-#define TYPE_BRIDGE_PROJECTED_BATCH_OPERATION_INSERT                         \
-  ((type_bridge_projected_batch_operation_t)1)
-#define TYPE_BRIDGE_PROJECTED_BATCH_OPERATION_PUT                            \
-  ((type_bridge_projected_batch_operation_t)2)
-#define TYPE_BRIDGE_PROJECTED_BATCH_OPERATION_UPDATE                         \
-  ((type_bridge_projected_batch_operation_t)3)
-#define TYPE_BRIDGE_PROJECTED_BATCH_OPERATION_DELETE                         \
-  ((type_bridge_projected_batch_operation_t)4)
-
-#define TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_BATCH_BUILDER                  \
-  ((type_bridge_generated_opaque_input_kind_t)34)
-#define TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_BATCH                          \
-  ((type_bridge_generated_opaque_input_kind_t)35)
-#define TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_BATCH_RESULT                   \
-  ((type_bridge_generated_opaque_input_kind_t)36)
-
 /*
- * Version-2 direct database policy. Every byte view is copied during the
- * call. Connection and answer limits are tighten-only common ceilings.
- * Reserved words must be zero.
+ * Current direct database policy (layout version 2). All-zero embedded
+ * connection and answer limits select direct defaults. Every byte view is
+ * copied during the call. Explicit policies use the common policy layout;
+ * reserved words must be zero. Address, database, username, and password are
+ * non-empty; credentials are explicit. Address is one credential-free host:port
+ * or [IPv6]:port endpoint; comma-delimited endpoint lists are rejected.
+ * http_port is the authoritative TypeDB HTTP version-probe port. The runtime
+ * detects the server version itself, never trusting a caller-claimed version,
+ * and supports only TypeDB 3.16 starting with 3.16.0-rc0. Older servers
+ * are unsupported and refused at connect.
+ * Newer lines are not tested or supported by this release and emit a
+ * connection warning. Packages on a profile other than typedb-3.13.6/v1
+ * return UNSUPPORTED before provider I/O. TLS mode retains values
+ * DISABLED and NATIVE_ROOTS; CUSTOM_ROOT_CA requires custom_root_ca_pem.
  */
-typedef struct type_bridge_database_config_v2 {
+typedef struct type_bridge_database_config {
   uint32_t struct_size;
   uint32_t version;
   type_bridge_byte_view_t address;
@@ -2584,369 +1697,64 @@ typedef struct type_bridge_database_config_v2 {
   type_bridge_query_execution_limits_v1_t connection_limits;
   type_bridge_query_execution_limits_v1_t answer_limits;
   uint64_t reserved[4];
-} type_bridge_database_config_v2_t;
+} type_bridge_database_config_t;
 
-typedef struct type_bridge_projected_batch_builder
-    type_bridge_projected_batch_builder_t;
-typedef struct type_bridge_projected_batch type_bridge_projected_batch_t;
-typedef struct type_bridge_projected_batch_result
-    type_bridge_projected_batch_result_t;
 
+
+/*
+ * Snapshot and verify a generated schema package. Every non-NULL output slot
+ * is initialized before validation, including when the other slot is NULL.
+ * The two output slot addresses must be distinct.
+ * On success, *out_package is owned by the caller and *out_diagnostics is
+ * NULL. On ordinary failure, *out_package is NULL and *out_diagnostics
+ * contains execution diagnostics, including the canonical admission cause.
+ */
+/*
+ * Generated large-package entry point. The aggregate chunk count across all
+ * seven resources is bounded by TYPE_BRIDGE_PROJECTED_COLLECTION_LEN_MAX.
+ * Each flat chunk table is one hosted object of at most 65,535 bytes and every
+ * chunk contains at most 32,768 bytes. With this ABI's 16-byte byte-view layout,
+ * a valid table therefore contains at most 4,095 chunks; the aggregate ceiling
+ * remains an overflow and defense-in-depth bound across all seven tables.
+ * An aggregate excess returns RESOURCE_LIMIT read-only and leaves both outputs
+ * untouched because bounded data/output disjointness cannot be established.
+ */
 
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_schema_package_open_v2(
+type_bridge_schema_package_open(
     const type_bridge_schema_package_descriptor_v1_t *descriptor,
     type_bridge_schema_package_t **out_package,
     type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_schema_package_open_chunked_v2(
+type_bridge_schema_package_open_chunked(
     const type_bridge_schema_package_chunked_descriptor_v1_t *descriptor,
     type_bridge_schema_package_t **out_package,
     type_bridge_execution_diagnostics_t **out_diagnostics);
 
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_database_config_validate_v2(
-    const type_bridge_database_config_v2_t *config,
+type_bridge_database_config_validate(
+    const type_bridge_database_config_t *config,
     type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_database_open_v2(
+type_bridge_database_open(
     const type_bridge_runtime_t *runtime,
     const type_bridge_schema_package_t *package,
-    const type_bridge_database_config_v2_t *config,
+    const type_bridge_database_config_t *config,
     const type_bridge_cancellation_t *cancellation,
     type_bridge_database_t **out_database,
     type_bridge_execution_diagnostics_t **out_diagnostics);
+/* Independent query limits captured before provider I/O. */
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_read_transaction_open_v2(
-    const type_bridge_database_t *database,
-    const type_bridge_query_execution_limits_v1_t *limits,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_read_transaction_t **out_transaction,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_write_transaction_open_v2(
-    const type_bridge_database_t *database,
-    const type_bridge_query_execution_limits_v1_t *limits,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_write_transaction_t **out_transaction,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_write_transaction_commit_v2(
-    type_bridge_write_transaction_t **transaction,
-    const type_bridge_query_execution_limits_v1_t *limits,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-
-/* Policy-aware exact entity CRUD. */
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_database_entity_insert_v2(
-    const type_bridge_database_t *database,
-    const type_bridge_projected_token_v1_t *model,
-    const type_bridge_projected_create_t *create,
-    const type_bridge_query_execution_limits_v1_t *limits,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_projected_thing_t **out_thing,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_database_entity_put_v2(
-    const type_bridge_database_t *database,
-    const type_bridge_projected_token_v1_t *model,
-    const type_bridge_projected_create_t *create,
-    const type_bridge_query_execution_limits_v1_t *limits,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_projected_thing_t **out_thing,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_database_entity_get_by_iid_v2(
-    const type_bridge_database_t *database,
-    const type_bridge_projected_token_v1_t *model,
-    type_bridge_byte_view_t iid,
-    const type_bridge_query_execution_limits_v1_t *limits,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_projected_thing_t **out_thing,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_database_entity_update_v2(
-    const type_bridge_database_t *database,
-    const type_bridge_projected_token_v1_t *model,
-    type_bridge_byte_view_t iid,
-    const type_bridge_projected_create_t *create,
-    const type_bridge_query_execution_limits_v1_t *limits,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_projected_thing_t **out_thing,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_database_entity_delete_by_iid_v2(
-    const type_bridge_database_t *database,
-    const type_bridge_projected_token_v1_t *model,
-    type_bridge_byte_view_t iid,
-    const type_bridge_query_execution_limits_v1_t *limits,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_database_entity_count_v2(
-    const type_bridge_database_t *database,
-    const type_bridge_projected_token_v1_t *model,
-    const type_bridge_query_execution_limits_v1_t *limits,
-    const type_bridge_cancellation_t *cancellation,
-    uint64_t *out_count,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_read_transaction_entity_get_by_iid_v2(
-    const type_bridge_read_transaction_t *transaction,
-    const type_bridge_projected_token_v1_t *model,
-    type_bridge_byte_view_t iid,
-    const type_bridge_query_execution_limits_v1_t *limits,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_projected_thing_t **out_thing,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_read_transaction_entity_count_v2(
-    const type_bridge_read_transaction_t *transaction,
-    const type_bridge_projected_token_v1_t *model,
-    const type_bridge_query_execution_limits_v1_t *limits,
-    const type_bridge_cancellation_t *cancellation,
-    uint64_t *out_count,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_write_transaction_entity_insert_v2(
-    const type_bridge_write_transaction_t *transaction,
-    const type_bridge_projected_token_v1_t *model,
-    const type_bridge_projected_create_t *create,
-    const type_bridge_query_execution_limits_v1_t *limits,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_projected_thing_t **out_thing,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_write_transaction_entity_put_v2(
-    const type_bridge_write_transaction_t *transaction,
-    const type_bridge_projected_token_v1_t *model,
-    const type_bridge_projected_create_t *create,
-    const type_bridge_query_execution_limits_v1_t *limits,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_projected_thing_t **out_thing,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_write_transaction_entity_get_by_iid_v2(
-    const type_bridge_write_transaction_t *transaction,
-    const type_bridge_projected_token_v1_t *model,
-    type_bridge_byte_view_t iid,
-    const type_bridge_query_execution_limits_v1_t *limits,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_projected_thing_t **out_thing,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_write_transaction_entity_update_v2(
-    const type_bridge_write_transaction_t *transaction,
-    const type_bridge_projected_token_v1_t *model,
-    type_bridge_byte_view_t iid,
-    const type_bridge_projected_create_t *create,
-    const type_bridge_query_execution_limits_v1_t *limits,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_projected_thing_t **out_thing,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_write_transaction_entity_delete_by_iid_v2(
-    const type_bridge_write_transaction_t *transaction,
-    const type_bridge_projected_token_v1_t *model,
-    type_bridge_byte_view_t iid,
-    const type_bridge_query_execution_limits_v1_t *limits,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_write_transaction_entity_count_v2(
-    const type_bridge_write_transaction_t *transaction,
-    const type_bridge_projected_token_v1_t *model,
-    const type_bridge_query_execution_limits_v1_t *limits,
-    const type_bridge_cancellation_t *cancellation,
-    uint64_t *out_count,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-
-/* Policy-aware exact relation CRUD. */
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_database_relation_insert_v2(
-    const type_bridge_database_t *database,
-    const type_bridge_projected_token_v1_t *model,
-    const type_bridge_projected_create_t *create,
-    const type_bridge_query_execution_limits_v1_t *limits,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_projected_thing_t **out_thing,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_database_relation_put_v2(
-    const type_bridge_database_t *database,
-    const type_bridge_projected_token_v1_t *model,
-    const type_bridge_projected_create_t *create,
-    const type_bridge_query_execution_limits_v1_t *limits,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_projected_thing_t **out_thing,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_database_relation_get_by_iid_v2(
-    const type_bridge_database_t *database,
-    const type_bridge_projected_token_v1_t *model,
-    type_bridge_byte_view_t iid,
-    const type_bridge_query_execution_limits_v1_t *limits,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_projected_thing_t **out_thing,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_database_relation_update_v2(
-    const type_bridge_database_t *database,
-    const type_bridge_projected_token_v1_t *model,
-    type_bridge_byte_view_t iid,
-    const type_bridge_projected_create_t *create,
-    const type_bridge_query_execution_limits_v1_t *limits,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_projected_thing_t **out_thing,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_database_relation_delete_by_iid_v2(
-    const type_bridge_database_t *database,
-    const type_bridge_projected_token_v1_t *model,
-    type_bridge_byte_view_t iid,
-    const type_bridge_query_execution_limits_v1_t *limits,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_database_relation_count_v2(
-    const type_bridge_database_t *database,
-    const type_bridge_projected_token_v1_t *model,
-    const type_bridge_query_execution_limits_v1_t *limits,
-    const type_bridge_cancellation_t *cancellation,
-    uint64_t *out_count,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_read_transaction_relation_get_by_iid_v2(
-    const type_bridge_read_transaction_t *transaction,
-    const type_bridge_projected_token_v1_t *model,
-    type_bridge_byte_view_t iid,
-    const type_bridge_query_execution_limits_v1_t *limits,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_projected_thing_t **out_thing,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_read_transaction_relation_count_v2(
-    const type_bridge_read_transaction_t *transaction,
-    const type_bridge_projected_token_v1_t *model,
-    const type_bridge_query_execution_limits_v1_t *limits,
-    const type_bridge_cancellation_t *cancellation,
-    uint64_t *out_count,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_write_transaction_relation_insert_v2(
-    const type_bridge_write_transaction_t *transaction,
-    const type_bridge_projected_token_v1_t *model,
-    const type_bridge_projected_create_t *create,
-    const type_bridge_query_execution_limits_v1_t *limits,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_projected_thing_t **out_thing,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_write_transaction_relation_put_v2(
-    const type_bridge_write_transaction_t *transaction,
-    const type_bridge_projected_token_v1_t *model,
-    const type_bridge_projected_create_t *create,
-    const type_bridge_query_execution_limits_v1_t *limits,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_projected_thing_t **out_thing,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_write_transaction_relation_get_by_iid_v2(
-    const type_bridge_write_transaction_t *transaction,
-    const type_bridge_projected_token_v1_t *model,
-    type_bridge_byte_view_t iid,
-    const type_bridge_query_execution_limits_v1_t *limits,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_projected_thing_t **out_thing,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_write_transaction_relation_update_v2(
-    const type_bridge_write_transaction_t *transaction,
-    const type_bridge_projected_token_v1_t *model,
-    type_bridge_byte_view_t iid,
-    const type_bridge_projected_create_t *create,
-    const type_bridge_query_execution_limits_v1_t *limits,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_projected_thing_t **out_thing,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_write_transaction_relation_delete_by_iid_v2(
-    const type_bridge_write_transaction_t *transaction,
-    const type_bridge_projected_token_v1_t *model,
-    type_bridge_byte_view_t iid,
-    const type_bridge_query_execution_limits_v1_t *limits,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_write_transaction_relation_count_v2(
-    const type_bridge_write_transaction_t *transaction,
-    const type_bridge_projected_token_v1_t *model,
-    const type_bridge_query_execution_limits_v1_t *limits,
-    const type_bridge_cancellation_t *cancellation,
-    uint64_t *out_count,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-
-/* Bounded homogeneous projected mutation batches. */
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_projected_batch_builder_open_v1(
+type_bridge_database_open_with_query_limits(
+    const type_bridge_runtime_t *runtime,
     const type_bridge_schema_package_t *package,
-    const type_bridge_projected_token_v1_t *model,
-    type_bridge_projected_batch_operation_t operation,
-    const type_bridge_query_execution_limits_v1_t *construction_limits,
+    const type_bridge_database_config_t *config,
+    const type_bridge_query_limit_override_v1_t *query_limits,
+    size_t query_limit_count,
     const type_bridge_cancellation_t *cancellation,
-    type_bridge_projected_batch_builder_t **out_builder,
+    type_bridge_database_t **out_database,
     type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_projected_batch_builder_add_v1(
-    type_bridge_projected_batch_builder_t *builder,
-    type_bridge_byte_view_t iid,
-    const type_bridge_projected_create_t *create,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_projected_batch_builder_finish(
-    type_bridge_projected_batch_builder_t **builder,
-    type_bridge_projected_batch_t **out_batch,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_projected_batch_builder_close(
-    type_bridge_projected_batch_builder_t **builder);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_projected_batch_close(type_bridge_projected_batch_t **batch);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_database_projected_batch_execute_v1(
-    const type_bridge_database_t *database,
-    const type_bridge_projected_batch_t *batch,
-    const type_bridge_query_execution_limits_v1_t *limits,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_projected_batch_result_t **out_result,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_write_transaction_projected_batch_execute_v1(
-    const type_bridge_write_transaction_t *transaction,
-    const type_bridge_projected_batch_t *batch,
-    const type_bridge_query_execution_limits_v1_t *limits,
-    const type_bridge_cancellation_t *cancellation,
-    type_bridge_projected_batch_result_t **out_result,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_projected_batch_result_count(
-    const type_bridge_projected_batch_result_t *result,
-    const type_bridge_projected_token_v1_t *expected_model,
-    type_bridge_projected_batch_operation_t expected_operation,
-    size_t *out_count,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_projected_batch_result_thing_at(
-    const type_bridge_projected_batch_result_t *result,
-    const type_bridge_projected_token_v1_t *expected_model,
-    type_bridge_projected_batch_operation_t expected_operation,
-    size_t index,
-    type_bridge_projected_thing_t **out_thing,
-    type_bridge_execution_diagnostics_t **out_diagnostics);
-TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_projected_batch_result_close(
-    type_bridge_projected_batch_result_t **result);
+#define TYPE_BRIDGE_GENERATED_INPUT_PROXY_CONNECTION ((type_bridge_generated_opaque_input_kind_t)48)
 
 #define TYPE_BRIDGE_MIGRATION_EXECUTION_OPTIONS_V1 1u
 #define TYPE_BRIDGE_MIGRATION_EXECUTION_HAS_TIMEOUT 1u
@@ -2957,6 +1765,7 @@ typedef int32_t type_bridge_database_pair_state_t;
 #define TYPE_BRIDGE_DATABASE_PAIR_STANDALONE_MANAGED ((type_bridge_database_pair_state_t)2)
 #define TYPE_BRIDGE_DATABASE_PAIR_OWNED ((type_bridge_database_pair_state_t)3)
 #define TYPE_BRIDGE_DATABASE_PAIR_OWNED_JOURNAL_ORPHAN ((type_bridge_database_pair_state_t)4)
+#define TYPE_BRIDGE_DATABASE_PAIR_IMPORT_PENDING ((type_bridge_database_pair_state_t)5)
 typedef int32_t type_bridge_database_create_outcome_t;
 #define TYPE_BRIDGE_DATABASE_CREATE_CREATED ((type_bridge_database_create_outcome_t)1)
 #define TYPE_BRIDGE_DATABASE_CREATE_ALREADY_EXISTS ((type_bridge_database_create_outcome_t)2)
@@ -3052,7 +1861,24 @@ type_bridge_database_deletion_plan_close(type_bridge_database_deletion_plan_t **
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_database_administration_close(type_bridge_database_administration_t **);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_migration_catalog_open(const type_bridge_schema_package_t *, type_bridge_byte_view_t, type_bridge_migration_catalog_t **, type_bridge_diagnostics_t **);
+type_bridge_migration_catalog_open(const type_bridge_schema_package_t *, type_bridge_byte_view_t, type_bridge_migration_catalog_t **, type_bridge_execution_diagnostics_t **);
+/* Register before previewing. Callbacks run synchronously on a worker thread.
+ * context must remain live until the catalog and every derived plan close.
+ * The write handle borrows the migration engine's transaction. Use it only
+ * for migration_transaction_read, _write or _execute_query during the callback.
+ * Retained callback handles remain allocated until catalog/plan close; close those
+ * owners before closing the database. Callbacks must not unwind and transfer any
+ * non-null execution diagnostics to the engine. A non-OK return rolls back.
+ */
+typedef type_bridge_status_t (TYPE_BRIDGE_CALL *type_bridge_migration_callback_t)(
+    type_bridge_write_transaction_t *, void *, type_bridge_execution_diagnostics_t **);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_migration_catalog_register(const type_bridge_migration_catalog_t *, type_bridge_byte_view_t step_id, type_bridge_migration_callback_t forward, type_bridge_migration_callback_t reverse, void *context, type_bridge_execution_diagnostics_t **);
+/* Raw TypeQL on the callback's transaction; ordinary raw-result ownership.
+ * Statements of steps fire on it with type_bridge_migration_transaction_read
+ * and _write (below). */
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_migration_transaction_execute_query(const type_bridge_write_transaction_t *, type_bridge_byte_view_t, type_bridge_raw_result_t **, type_bridge_execution_diagnostics_t **);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_migration_catalog_fingerprint(const type_bridge_migration_catalog_t *, type_bridge_byte_view_t *);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
@@ -3214,7 +2040,13 @@ type_bridge_migration_verification_finding_close(type_bridge_migration_verificat
 #define TYPE_BRIDGE_GENERATED_INPUT_PROJECTED_CODEC_OPTIONS                 \
   ((type_bridge_generated_opaque_input_kind_t)42u)
 
-typedef struct type_bridge_canonical_bytes type_bridge_canonical_bytes_t;
+/* Plan helpers fence the complete builder before writing nominal outputs. */
+#define TYPE_BRIDGE_GENERATED_INPUT_PLAN_BUILDER \
+  ((type_bridge_generated_opaque_input_kind_t)43u)
+
+#define TYPE_BRIDGE_GENERATED_INPUT_PLAN_OPTIONS \
+  ((type_bridge_generated_opaque_input_kind_t)44u)
+
 typedef struct type_bridge_canonical_archive_builder
     type_bridge_canonical_archive_builder_t;
 typedef struct type_bridge_canonical_archive type_bridge_canonical_archive_t;
@@ -3324,11 +2156,11 @@ type_bridge_projected_struct_member_text(
     const type_bridge_projected_struct_member_t *value,
     type_bridge_byte_view_t *out_text);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_projected_struct_member_long(
+type_bridge_projected_struct_member_integer_64(
     const type_bridge_projected_struct_member_t *value,
     int64_t *out_value);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_projected_struct_member_double_bits(
+type_bridge_projected_struct_member_double_64_bits(
     const type_bridge_projected_struct_member_t *value,
     uint64_t *out_bits);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
@@ -3386,6 +2218,553 @@ type_bridge_canonical_bytes_view(
     type_bridge_byte_view_t *out_view);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_canonical_bytes_close(type_bridge_canonical_bytes_t **bytes);
+
+/*
+ * Record JSON: one thing as TypeDB's `fetch { $x.* }` prints it, a JSON
+ * object keyed by the schema's labels. Generated <model>_values_from_json
+ * and <model>_view_to_json wrap these calls.
+ *
+ * record_json_load_v1 reads `json` (UTF-8, borrowed for the call) for the
+ * generated `model` token through the core loader. A document that breaks a
+ * schema rule is refused with the core's code (regex_constraint_violation,
+ * record_json_unknown_key, ...) and no record; nothing is sent anywhere.
+ * The record owns what it loaded; close it with type_bridge_record_json_close.
+ *
+ * Each reader names a field token of that model and sets *out_present, false
+ * where the document left the field out. integer_64, double_64 and bool read
+ * those value types, vector reads a float view, and text reads the others
+ * as the NUL-terminated spelling model views use. Float views and strings
+ * borrow from the record until it closes. A
+ * reader of another kind, or a field holding more than one value, is refused
+ * with plan_cell_kind_mismatch.
+ *
+ * rows_result_view_json prints the read model behind `view`, a view that
+ * model_view or collect_view gave from `result` for `model`, as `fetch`
+ * prints it: keys sorted, empty fields left out. The caller owns the bytes,
+ * which outlive the result; close them with type_bridge_canonical_bytes_close.
+ *
+ * rows_result_view_snapshot encodes the same read model as its canonical
+ * snapshot record: the bytes type_bridge_canonical_record_encode_snapshot_v1
+ * gives for that thing without options, which decode_snapshot_v1 reads back.
+ */
+typedef struct type_bridge_record_json type_bridge_record_json_t;
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_record_json_load_v1(
+    const type_bridge_schema_package_t *package,
+    const type_bridge_projected_token_v1_t *model,
+    type_bridge_byte_view_t json,
+    type_bridge_record_json_t **out_record,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_record_json_integer_64(
+    const type_bridge_record_json_t *record,
+    const type_bridge_projected_token_v1_t *field, bool *out_present,
+    int64_t *out_value, type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_record_json_double_64(
+    const type_bridge_record_json_t *record,
+    const type_bridge_projected_token_v1_t *field, bool *out_present,
+    double *out_value, type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_record_json_bool(
+    const type_bridge_record_json_t *record,
+    const type_bridge_projected_token_v1_t *field, bool *out_present,
+    bool *out_value, type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_record_json_vector(
+    const type_bridge_record_json_t *record,
+    const type_bridge_projected_token_v1_t *field, bool *out_present,
+    type_bridge_float_view_t *out_value, type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_record_json_text(
+    const type_bridge_record_json_t *record,
+    const type_bridge_projected_token_v1_t *field, bool *out_present,
+    const char **out_value, type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_record_json_close(type_bridge_record_json_t **record);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_rows_result_view_json(
+    const type_bridge_rows_result_t *result,
+    const type_bridge_projected_token_v1_t *model, const void *view,
+    type_bridge_canonical_bytes_t **out_json,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_rows_result_view_snapshot(
+    const type_bridge_rows_result_t *result,
+    const type_bridge_projected_token_v1_t *model, const void *view,
+    type_bridge_canonical_bytes_t **out_bytes,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+/* Raw results own provider JSON bytes. The view returned by raw_result_json
+ * stays valid until raw_result_close. Numeric JSON tokens retain full precision.
+ * Raw errors reuse diagnostics_json/diagnostics_close: an array containing the
+ * code and its category, verbatim message, path [], and details with status,
+ * provider_code (nullable) and commit_outcome (nullable, "unknown" or
+ * "definitely_aborted"). A provider refusal is provider_operation_failed
+ * (category provider) with TypeDB's code in provider_code; a commit TypeDB
+ * rejected (such as STC2) is commit_definitely_aborted (category transaction)
+ * with TypeDB's code in provider_code; byte limits are resource_limit and
+ * lifecycle refusals transaction. Only a commit, or a proxy query that
+ * commits, has a commit_outcome; it returns COMMIT_REJECTED or
+ * COMMIT_OUTCOME_UNKNOWN (a conflict is not told apart from other
+ * rejections). Any other raw error returns EXECUTION_FAILED; after a commit
+ * whose outcome is unknown, a later query or rollback is
+ * raw_transaction_closed with commit_outcome "unknown". Byte-limit details also include scope (http_request or
+ * raw_reply), actual and maximum bytes, and actual_is_lower_bound.
+ * These provider fields are not redacted or bounded by
+ * the typed diagnostic policy. All outputs must be disjoint from live inputs.
+ * Raw transaction handles require exclusive access. Close never commits;
+ * commit/rollback keep the handle, and close consumes and clears its slot.
+ * Proxy contexts dispatch one query; a second call refuses before any request.
+ * A completed proxy write cannot be rolled back. Decode failure after a proxy
+ * write reports commit_outcome_unknown. */
+typedef struct type_bridge_raw_transaction type_bridge_raw_transaction_t;
+#define TYPE_BRIDGE_TRANSACTION_SCHEMA 3u
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_database_raw_transaction(const type_bridge_database_t *database,
+    uint32_t kind, type_bridge_raw_transaction_t **out_transaction,
+    type_bridge_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_proxy_connection_raw_transaction(const type_bridge_proxy_connection_t *proxy,
+    uint32_t kind, type_bridge_raw_transaction_t **out_transaction,
+    type_bridge_diagnostics_t **out_diagnostics);
+/*
+ * Raw, unchecked TypeQL: the escape hatch. The TypeQL text is sent
+ * to TypeDB as written, and TypeDB's output comes back as it
+ * answered, in this SDK's native data types. TypeBridge adds no
+ * validation, rewriting, hydration, hooks, limits or extra
+ * queries. It runs in read, write and schema transactions and
+ * accepts any TypeQL, schema-breaking changes included. The caller
+ * owns its correctness; TypeBridge makes no promise about its
+ * effects. On a proxy connection it posts to the server's opt-in
+ * `/v3/raw` endpoint, which is off by default.
+ */
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_database_execute_query(const type_bridge_database_t *database,
+    type_bridge_byte_view_t query, uint32_t kind, type_bridge_raw_result_t **out_result,
+    type_bridge_diagnostics_t **out_diagnostics);
+/*
+ * Raw, unchecked TypeQL: the escape hatch. The TypeQL text is sent
+ * to TypeDB as written, and TypeDB's output comes back as it
+ * answered, in this SDK's native data types. TypeBridge adds no
+ * validation, rewriting, hydration, hooks, limits or extra
+ * queries. It runs in read, write and schema transactions and
+ * accepts any TypeQL, schema-breaking changes included. The caller
+ * owns its correctness; TypeBridge makes no promise about its
+ * effects. On a proxy connection it posts to the server's opt-in
+ * `/v3/raw` endpoint, which is off by default.
+ */
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_proxy_connection_execute_query(const type_bridge_proxy_connection_t *proxy,
+    type_bridge_byte_view_t query, uint32_t kind, type_bridge_raw_result_t **out_result,
+    type_bridge_diagnostics_t **out_diagnostics);
+/*
+ * Raw, unchecked TypeQL: the escape hatch. The TypeQL text is sent
+ * to TypeDB as written, and TypeDB's output comes back as it
+ * answered, in this SDK's native data types. TypeBridge adds no
+ * validation, rewriting, hydration, hooks, limits or extra
+ * queries. It runs in read, write and schema transactions and
+ * accepts any TypeQL, schema-breaking changes included. The caller
+ * owns its correctness; TypeBridge makes no promise about its
+ * effects. On a proxy connection it posts to the server's opt-in
+ * `/v3/raw` endpoint, which is off by default.
+ */
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_raw_transaction_execute_query(type_bridge_raw_transaction_t *transaction,
+    type_bridge_byte_view_t query, type_bridge_raw_result_t **out_result,
+    type_bridge_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_raw_transaction_commit(type_bridge_raw_transaction_t *transaction,
+    type_bridge_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_raw_transaction_rollback(type_bridge_raw_transaction_t *transaction,
+    type_bridge_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_raw_transaction_close(type_bridge_raw_transaction_t **transaction,
+    type_bridge_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_raw_result_json(const type_bridge_raw_result_t *result,
+    type_bridge_byte_view_t *out_json);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_raw_result_close(type_bridge_raw_result_t **result);
+
+/* Owned, immutable IID validated as 0x plus one to 256 hexadecimal digits.
+ * Spelling is preserved. Invalid text returns INVALID_ARGUMENT and clears a
+ * disjoint output. Aliased outputs are rejected untouched. */
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL type_bridge_iid_open(
+    type_bridge_byte_view_t text, type_bridge_iid_t **out_iid);
+/* Borrowed text remains valid until iid_close. */
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL type_bridge_iid_text(
+    const type_bridge_iid_t *iid, type_bridge_byte_view_t *out_text);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL type_bridge_iid_close(
+    type_bridge_iid_t **iid);
+
+/* Statements as steps on the plan object. The plan object owns immutable
+ * step values named by dense ids: things (of registered types), values,
+ * conditions and steps. Values and conditions are written with the typed
+ * carriers (tb_integer_64_t, tb_cond_t, ...): a field of a step thing
+ * comes from a *_step_field call, arithmetic and comparisons over it stay
+ * step values and conditions, and *_step_value names a value by its id
+ * (a literal is validated there). Conditions are always tb_cond_t.
+ * A thing's identity is its root call (thing, thing_key, or the thing an
+ * insert creates); thing_and refines it without changing that identity.
+ * Calls never fail on content: the first unknown id or constant surfaces
+ * when a statement is fired or explained.
+ * Comparators are TYPE_BRIDGE_PLAN_COMPARE_*. */
+/* A statement step borrows the plan that produced it. Passing it to a
+ * different plan returns TYPE_BRIDGE_STATUS_INVALID_ARGUMENT. */
+typedef struct tb_step {
+    const type_bridge_plan_builder_t *_recording;
+    uint32_t _id;
+} tb_step_t;
+#ifdef __cplusplus
+static_assert(sizeof(tb_step_t) == 16u && alignof(tb_step_t) == 8u, "step layout");
+static_assert(offsetof(tb_step_t, _recording) == 0u && offsetof(tb_step_t, _id) == 8u, "step offsets");
+#else
+_Static_assert(sizeof(tb_step_t) == 16u && _Alignof(tb_step_t) == 8u, "step layout");
+_Static_assert(offsetof(tb_step_t, _recording) == 0u && offsetof(tb_step_t, _id) == 8u, "step offsets");
+#endif
+typedef struct type_bridge_staged_step type_bridge_staged_step_t;
+
+#define TYPE_BRIDGE_PLAN_STEP_EXACT 1u
+#define TYPE_BRIDGE_PLAN_STEP_SUBTYPES 2u
+
+#define TYPE_BRIDGE_PLAN_STEP_COLUMN_MODEL 1u
+#define TYPE_BRIDGE_PLAN_STEP_COLUMN_OPTIONAL 2u
+#define TYPE_BRIDGE_PLAN_STEP_COLUMN_VALUE 3u
+#define TYPE_BRIDGE_PLAN_STEP_COLUMN_COLLECT 4u
+
+/* How a fired statement answers: every row, at most one, exactly one, the
+ * number of rows (written rows after a write, read back nothing), or
+ * whether a read matches. */
+#define TYPE_BRIDGE_PLAN_STEP_ROWS 0u
+#define TYPE_BRIDGE_PLAN_STEP_FIRST 1u
+#define TYPE_BRIDGE_PLAN_STEP_ONE 2u
+#define TYPE_BRIDGE_PLAN_STEP_COUNT 3u
+#define TYPE_BRIDGE_PLAN_STEP_EXISTS 4u
+
+#define TYPE_BRIDGE_PLAN_STEP_ASCENDING 1u
+#define TYPE_BRIDGE_PLAN_STEP_DESCENDING 2u
+
+#define TYPE_BRIDGE_PLAN_STEP_NO_VALUE 0xFFFFFFFFu
+
+#define TYPE_BRIDGE_PLAN_STEP_REDUCE_COUNT 1u
+#define TYPE_BRIDGE_PLAN_STEP_REDUCE_SUM 2u
+#define TYPE_BRIDGE_PLAN_STEP_REDUCE_MIN 3u
+#define TYPE_BRIDGE_PLAN_STEP_REDUCE_MAX 4u
+#define TYPE_BRIDGE_PLAN_STEP_REDUCE_MEAN 5u
+#define TYPE_BRIDGE_PLAN_STEP_REDUCE_MEDIAN 6u
+#define TYPE_BRIDGE_PLAN_STEP_REDUCE_STD 7u
+
+/* Things: mode is TYPE_BRIDGE_PLAN_STEP_EXACT or _SUBTYPES; thing_key names
+ * the thing whose key ownership `field` equals the step value `value`. */
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_step_thing(type_bridge_plan_builder_t *builder, uint32_t mode,
+                            uint32_t type, uint32_t *out_thing);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_step_thing_key(type_bridge_plan_builder_t *builder, uint32_t type,
+                                uint32_t field, uint32_t value, uint32_t *out_thing);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_step_thing_and(type_bridge_plan_builder_t *builder, uint32_t thing,
+                                tb_cond_t condition, uint32_t *out_thing);
+/* thing_value names the thing itself as a step value id: a reduce's
+ * group (the row's cell is its model, TypeQL's `groupby $x`) or a schema
+ * function's argument; anywhere else the statement refuses it. */
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_step_thing_value(type_bridge_plan_builder_t *builder, uint32_t thing,
+                                  uint32_t *out_value);
+
+/* A *_step_field call gives a field of a step thing as a typed carrier;
+ * an unknown thing or field poisons. The *_step_value calls name a carrier
+ * of this plan, or a literal, as a value id. */
+TYPE_BRIDGE_API tb_integer_64_t TYPE_BRIDGE_CALL
+type_bridge_plan_integer_64_step_field(type_bridge_plan_builder_t *builder, uint32_t thing,
+                                       uint32_t field);
+TYPE_BRIDGE_API tb_double_64_t TYPE_BRIDGE_CALL
+type_bridge_plan_double_64_step_field(type_bridge_plan_builder_t *builder, uint32_t thing,
+                                      uint32_t field);
+TYPE_BRIDGE_API tb_bool_t TYPE_BRIDGE_CALL
+type_bridge_plan_bool_step_field(type_bridge_plan_builder_t *builder, uint32_t thing,
+                                 uint32_t field);
+TYPE_BRIDGE_API tb_string_t TYPE_BRIDGE_CALL
+type_bridge_plan_string_step_field(type_bridge_plan_builder_t *builder, uint32_t thing,
+                                   uint32_t field);
+TYPE_BRIDGE_API tb_date_t TYPE_BRIDGE_CALL
+type_bridge_plan_date_step_field(type_bridge_plan_builder_t *builder, uint32_t thing,
+                                 uint32_t field);
+TYPE_BRIDGE_API tb_datetime_t TYPE_BRIDGE_CALL
+type_bridge_plan_datetime_step_field(type_bridge_plan_builder_t *builder, uint32_t thing,
+                                     uint32_t field);
+TYPE_BRIDGE_API tb_datetime_tz_t TYPE_BRIDGE_CALL
+type_bridge_plan_datetime_tz_step_field(type_bridge_plan_builder_t *builder, uint32_t thing,
+                                        uint32_t field);
+TYPE_BRIDGE_API tb_decimal_t TYPE_BRIDGE_CALL
+type_bridge_plan_decimal_step_field(type_bridge_plan_builder_t *builder, uint32_t thing,
+                                    uint32_t field);
+TYPE_BRIDGE_API tb_duration_t TYPE_BRIDGE_CALL
+type_bridge_plan_duration_step_field(type_bridge_plan_builder_t *builder, uint32_t thing,
+                                     uint32_t field);
+TYPE_BRIDGE_API tb_vector_t TYPE_BRIDGE_CALL
+type_bridge_plan_vector_step_field(type_bridge_plan_builder_t *builder, uint32_t thing,
+                                   uint32_t field);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_integer_64_step_value(type_bridge_plan_builder_t *builder,
+                                       tb_integer_64_t value, uint32_t *out_value);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_double_64_step_value(type_bridge_plan_builder_t *builder,
+                                      tb_double_64_t value, uint32_t *out_value);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_bool_step_value(type_bridge_plan_builder_t *builder, tb_bool_t value,
+                                 uint32_t *out_value);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_string_step_value(type_bridge_plan_builder_t *builder, tb_string_t value,
+                                   uint32_t *out_value);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_date_step_value(type_bridge_plan_builder_t *builder, tb_date_t value,
+                                 uint32_t *out_value);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_datetime_step_value(type_bridge_plan_builder_t *builder,
+                                     tb_datetime_t value, uint32_t *out_value);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_datetime_tz_step_value(type_bridge_plan_builder_t *builder,
+                                        tb_datetime_tz_t value, uint32_t *out_value);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_decimal_step_value(type_bridge_plan_builder_t *builder,
+                                    tb_decimal_t value, uint32_t *out_value);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_duration_step_value(type_bridge_plan_builder_t *builder,
+                                     tb_duration_t value, uint32_t *out_value);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_vector_step_value(type_bridge_plan_builder_t *builder, tb_vector_t value,
+                                   uint32_t *out_value);
+/* A *_step_function call gives a scalar schema function's result as a
+ * typed carrier, as TypeQL's `let $v = f(...)`: `function` is the function's
+ * generated token, `arguments` its `count` step value ids in parameter
+ * order (a thing's from type_bridge_plan_step_thing_value, a scalar's from
+ * *_step_value). The generated <function>_plan wrappers spell it. A null
+ * plan poisons; a bad token or id is kept on the plan. */
+TYPE_BRIDGE_API tb_integer_64_t TYPE_BRIDGE_CALL
+type_bridge_plan_integer_64_step_function(type_bridge_plan_builder_t *builder,
+                                          const type_bridge_projected_token_v1_t *function,
+                                          const uint32_t *arguments, size_t count);
+TYPE_BRIDGE_API tb_double_64_t TYPE_BRIDGE_CALL
+type_bridge_plan_double_64_step_function(type_bridge_plan_builder_t *builder,
+                                         const type_bridge_projected_token_v1_t *function,
+                                         const uint32_t *arguments, size_t count);
+TYPE_BRIDGE_API tb_bool_t TYPE_BRIDGE_CALL
+type_bridge_plan_bool_step_function(type_bridge_plan_builder_t *builder,
+                                    const type_bridge_projected_token_v1_t *function,
+                                    const uint32_t *arguments, size_t count);
+TYPE_BRIDGE_API tb_string_t TYPE_BRIDGE_CALL
+type_bridge_plan_string_step_function(type_bridge_plan_builder_t *builder,
+                                      const type_bridge_projected_token_v1_t *function,
+                                      const uint32_t *arguments, size_t count);
+TYPE_BRIDGE_API tb_date_t TYPE_BRIDGE_CALL
+type_bridge_plan_date_step_function(type_bridge_plan_builder_t *builder,
+                                    const type_bridge_projected_token_v1_t *function,
+                                    const uint32_t *arguments, size_t count);
+TYPE_BRIDGE_API tb_datetime_t TYPE_BRIDGE_CALL
+type_bridge_plan_datetime_step_function(type_bridge_plan_builder_t *builder,
+                                        const type_bridge_projected_token_v1_t *function,
+                                        const uint32_t *arguments, size_t count);
+TYPE_BRIDGE_API tb_datetime_tz_t TYPE_BRIDGE_CALL
+type_bridge_plan_datetime_tz_step_function(type_bridge_plan_builder_t *builder,
+                                           const type_bridge_projected_token_v1_t *function,
+                                           const uint32_t *arguments, size_t count);
+TYPE_BRIDGE_API tb_decimal_t TYPE_BRIDGE_CALL
+type_bridge_plan_decimal_step_function(type_bridge_plan_builder_t *builder,
+                                       const type_bridge_projected_token_v1_t *function,
+                                       const uint32_t *arguments, size_t count);
+TYPE_BRIDGE_API tb_duration_t TYPE_BRIDGE_CALL
+type_bridge_plan_duration_step_function(type_bridge_plan_builder_t *builder,
+                                        const type_bridge_projected_token_v1_t *function,
+                                        const uint32_t *arguments, size_t count);
+TYPE_BRIDGE_API tb_vector_t TYPE_BRIDGE_CALL
+type_bridge_plan_vector_step_function(type_bridge_plan_builder_t *builder,
+                                      const type_bridge_projected_token_v1_t *function,
+                                      const uint32_t *arguments, size_t count);
+
+/* Conditions, as typed conditions over step values (a null plan or an
+ * invalid argument poisons; content failures stay on the plan). has takes
+ * present 1 (owns a value) or 0 (owns none); is takes subtypes 1 (or a
+ * subtype) or 0 (exactly); reachable spans min_depth..=max_depth hops of
+ * the registered relation type, each from its `from` player to its `to`
+ * player. */
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL
+type_bridge_plan_step_links(type_bridge_plan_builder_t *builder, uint32_t relation,
+                            uint32_t role, uint32_t player);
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL
+type_bridge_plan_step_has(type_bridge_plan_builder_t *builder, uint32_t thing,
+                          uint32_t field, uint8_t present);
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL
+type_bridge_plan_step_is(type_bridge_plan_builder_t *builder, uint32_t thing,
+                         uint32_t type, uint8_t subtypes);
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL
+type_bridge_plan_step_not(type_bridge_plan_builder_t *builder, tb_cond_t condition);
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL
+type_bridge_plan_step_any(type_bridge_plan_builder_t *builder, const tb_cond_t *conditions,
+                          size_t count);
+/* The thing's IID is one of `count` IIDs, as TypeQL's
+   `{ $x iid A; } or { $x iid B; }`; one IID is `$x iid A;`. An empty set
+   matches nothing: a statement whose leading match holds it answers no
+   rows and is not sent. */
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL
+type_bridge_plan_step_iid_in(type_bridge_plan_builder_t *builder, uint32_t thing,
+                             const type_bridge_iid_t *const *iids, size_t count);
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL
+type_bridge_plan_step_all(type_bridge_plan_builder_t *builder, const tb_cond_t *conditions,
+                          size_t count);
+TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL
+type_bridge_plan_step_reachable(type_bridge_plan_builder_t *builder, uint32_t source,
+                                uint32_t target, uint32_t relation, uint32_t from,
+                                uint32_t to, uint8_t min_depth, uint8_t max_depth);
+
+/* Steps. of is a thing as a statement (rows of its model); set, delete and
+ * link (unlink 0) or unlink (unlink 1) write once per matched row and
+ * answer the models they wrote; insert (put 0) or put (put 1) returns its
+ * step and the thing it creates. A select column is MODEL, OPTIONAL or
+ * COLLECT (a thing id: its models matching with the row, read with
+ * rows_result_collect_*) or VALUE (a value id); cross selects a pair nothing connects,
+ * or declares it for a later write. reduce takes group value ids (a
+ * thing_value groups by the thing: its cell is the model) and
+ * TYPE_BRIDGE_PLAN_STEP_REDUCE_* reducers over value ids (UINT32_MAX for
+ * COUNT); a row holds the groups, then the reductions. */
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_step_of(type_bridge_plan_builder_t *builder, uint32_t thing,
+                         tb_step_t *out_step);
+/* Set fields once per match, then clear fields whose value id is
+ * TYPE_BRIDGE_PLAN_STEP_NO_VALUE. A clear must be the last write stage. */
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_step_set(type_bridge_plan_builder_t *builder, uint32_t thing,
+                          const uint32_t *fields, const uint32_t *values, size_t count,
+                          tb_step_t *out_step);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_step_delete(type_bridge_plan_builder_t *builder, uint32_t thing,
+                             tb_step_t *out_step);
+/* insert_rows inserts (put 0) or puts (put 1) row_count rows, each of
+ * field_count literal cells of values and role_count step things of players,
+ * one per role of roles. TYPE_BRIDGE_PLAN_STEP_NO_VALUE omits its field or
+ * player. This standalone statement answers an entity's rows without
+ * players in input order, a relation's rows the things each statement
+ * writes in TypeDB's order; a put answers what TypeDB answers. */
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_step_insert_rows(type_bridge_plan_builder_t *builder, uint32_t type,
+                                  uint8_t put, const uint32_t *fields, size_t field_count,
+                                  const uint32_t *values, const uint32_t *roles,
+                                  size_t role_count, const uint32_t *players,
+                                  size_t row_count, tb_step_t *out_step);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_step_link(type_bridge_plan_builder_t *builder, uint32_t relation,
+                           uint32_t role, uint32_t player, uint8_t unlink,
+                           tb_step_t *out_step);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_step_insert(type_bridge_plan_builder_t *builder, uint32_t type,
+                             uint8_t put, const uint32_t *fields, const uint32_t *values,
+                             size_t field_count, const uint32_t *roles,
+                             const uint32_t *players, size_t player_count,
+                             tb_step_t *out_step, uint32_t *out_thing);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_step_select(type_bridge_plan_builder_t *builder, const uint32_t *kinds,
+                             const uint32_t *columns, size_t count, tb_step_t *out_step);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_step_cross(type_bridge_plan_builder_t *builder, uint32_t left,
+                            uint32_t right, tb_step_t *out_step);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_step_sort(type_bridge_plan_builder_t *builder, tb_step_t step,
+                           const uint32_t *values, const uint32_t *directions,
+                           size_t count, tb_step_t *out_step);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_step_offset(type_bridge_plan_builder_t *builder, tb_step_t step,
+                             uint64_t rows, tb_step_t *out_step);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_step_limit(type_bridge_plan_builder_t *builder, tb_step_t step,
+                            uint64_t rows, tb_step_t *out_step);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_step_reduce(type_bridge_plan_builder_t *builder, tb_step_t step,
+                             const uint32_t *groups, size_t group_count,
+                             const uint32_t *reducers, const uint32_t *values,
+                             size_t reducer_count, tb_step_t *out_step);
+
+/* Firing. A statement is `count` steps joined in order (their stages
+ * run in order; the last step is the result), answering as `result`
+ * (TYPE_BRIDGE_PLAN_STEP_ROWS, _FIRST, _ONE, _COUNT or _EXISTS). It is
+ * built under the target's package, which must be the plan's. read and
+ * write run it in their own transaction (write commits); stage_step queues
+ * it on a staged transaction and staged_step_rows answers after commit.
+ * Firing does not consume the plan. Rows are owned: free them with
+ * type_bridge_rows_result_free; they outlive the plan and the transaction,
+ * and every view borrows them. COUNT and EXISTS answer one row of one
+ * integer_64 or bool cell. explain needs no connection and returns the provider
+ * statements in dispatch order, separated by a blank line, as owned UTF-8
+ * bytes. plan_bytes needs no connection either and returns the canonical
+ * bytes of each plan the statement runs, in execution order, one plan's
+ * canonical JSON per line, each line ending in a newline: the bytes every
+ * SDK gives for the same statement and caller values, and what a capture
+ * build records for each plan it dispatches. Close either buffer with
+ * type_bridge_canonical_bytes_close. */
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_database_read(const type_bridge_database_t *database,
+                          type_bridge_plan_builder_t *plan, const tb_step_t *steps,
+                          size_t count, uint32_t result, type_bridge_rows_result_t **out_rows,
+                          type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_database_write(const type_bridge_database_t *database,
+                           type_bridge_plan_builder_t *plan, const tb_step_t *steps,
+                           size_t count, uint32_t result, type_bridge_rows_result_t **out_rows,
+                           type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_proxy_connection_read(const type_bridge_proxy_connection_t *proxy,
+                                  type_bridge_plan_builder_t *plan, const tb_step_t *steps,
+                                  size_t count, uint32_t result,
+                                  type_bridge_rows_result_t **out_rows,
+                                  type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_proxy_connection_write(const type_bridge_proxy_connection_t *proxy,
+                                   type_bridge_plan_builder_t *plan, const tb_step_t *steps,
+                                   size_t count, uint32_t result,
+                                   type_bridge_rows_result_t **out_rows,
+                                   type_bridge_execution_diagnostics_t **out_diagnostics);
+/* In a migration callback, fire on the callback's transaction: it sees the
+ * callback's earlier writes, and the engine commits it when the callback
+ * succeeds. migration_transaction_read refuses a statement that writes
+ * (query_plan_read_only); migration_transaction_write runs any statement
+ * except insert_many and put_many rows, which need a staged transaction
+ * (plan_batch_requires_staging). */
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_migration_transaction_read(const type_bridge_write_transaction_t *transaction,
+                                       type_bridge_plan_builder_t *plan,
+                                       const tb_step_t *steps, size_t count, uint32_t result,
+                                       type_bridge_rows_result_t **out_rows,
+                                       type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_migration_transaction_write(const type_bridge_write_transaction_t *transaction,
+                                        type_bridge_plan_builder_t *plan,
+                                        const tb_step_t *steps, size_t count, uint32_t result,
+                                        type_bridge_rows_result_t **out_rows,
+                                        type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_step_explain(type_bridge_plan_builder_t *plan, const tb_step_t *steps,
+                              size_t count, uint32_t result,
+                              type_bridge_canonical_bytes_t **out_bytes,
+                              type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_step_plan_bytes(type_bridge_plan_builder_t *plan, const tb_step_t *steps,
+                                 size_t count, uint32_t result,
+                                 type_bridge_canonical_bytes_t **out_bytes,
+                                 type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_staged_transaction_stage_step(
+    type_bridge_staged_transaction_t *transaction, type_bridge_plan_builder_t *plan,
+    const tb_step_t *steps, size_t count, uint32_t result,
+    type_bridge_staged_step_t **out_staged,
+    type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_staged_step_rows(const type_bridge_staged_step_t *staged,
+                             type_bridge_rows_result_t **out_rows,
+                             type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API void TYPE_BRIDGE_CALL
+type_bridge_staged_step_free(type_bridge_staged_step_t **staged);
+
+
 #ifdef __cplusplus
 }
 #endif

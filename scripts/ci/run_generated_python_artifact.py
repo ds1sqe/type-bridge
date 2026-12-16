@@ -32,10 +32,8 @@ ROOT_REQUIRED_MEMBERS = frozenset(
     {
         "type_bridge/__init__.py",
         "type_bridge/_runtime_projection.py",
-        "type_bridge/_rust_runtime.py",
+        "type_bridge/_native.py",
         "type_bridge/py.typed",
-        "type_bridge/query/__init__.py",
-        "type_bridge/query_v2.py",
         "type_bridge/session.py",
     }
 )
@@ -46,7 +44,9 @@ CORE_REQUIRED_MEMBERS = frozenset(
         "type_bridge_core/py.typed",
     }
 )
-NEGATIVE_MARKER = re.compile(r"# E: (?P<marker>[a-z][a-z0-9_]*):(?P<rule>report[A-Za-z]+)$")
+NEGATIVE_MARKER = re.compile(
+    r"# E: (?P<marker>[a-z][a-z0-9_]*):(?P<rule>report[A-Za-z]+(?:,report[A-Za-z]+)*)$"
+)
 
 
 class RunnerError(RuntimeError):
@@ -305,7 +305,7 @@ def execute_pyright(
                 "--pythonpath",
                 python,
                 fixture,
-                generated_root / "generated_v2",
+                generated_root / "generated_package",
             ],
             cwd=consumer_root,
             environment=environment,
@@ -338,7 +338,9 @@ def execute_pyright(
             completed.returncode == 0
             or foreign
             or set(actual) != set(expected)
-            or any(actual[line] != [rule] for line, rule in expected.items())
+            or any(
+                sorted(actual[line]) != sorted(rule.split(",")) for line, rule in expected.items()
+            )
         ):
             raise RunnerError(
                 "negative generated artifact Pyright consumer drifted:\n"
@@ -415,7 +417,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         generated_root = consumer_root / "generated"
         copy_tree_without_links(generated_stage, generated_root)
         for required in (
-            generated_root / "generated_v2/__init__.py",
+            generated_root / "generated_package/__init__.py",
             generated_root / "generated_identical/__init__.py",
             generated_root / "generated_ordered/__init__.py",
             generated_root / "generated_variant/__init__.py",

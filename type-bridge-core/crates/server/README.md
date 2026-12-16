@@ -1,90 +1,53 @@
 # type-bridge-server
 
-Transport-agnostic query pipeline for TypeDB with composable interceptors.
+TypeDB staged transactions with composable host policy hooks.
 
-## Overview
+The default build serves `/v3/staged`, `/v3/capabilities`, and `/health`.
+Construct a `pipeline::PipelineBuilder::new()` with the host interceptors,
+then pass the built pipeline and a `transport::staged_state::StagedQueryState`
+to `transport::staged::create_router`.
 
-`type-bridge-server` is both a library crate and a standalone binary that
-provides a structured query pipeline for TypeDB:
+The staged server replaces literal values and IIDs in provider TRACE
+statements with positional placeholders, including requests from older
+clients. Inspection fingerprints omit bound values. Request authentication,
+replay protection and reply verification still use the exact request.
+An older server can include literal values in its logs even when the
+client displays a placeholder.
 
-```text
-validate → intercept → compile → execute → intercept
-```
+#### Embedding the staged executor
 
-The pipeline receives structured queries (parsed AST clauses), validates them
-against a loaded TypeQL schema, runs request interceptors, compiles to TypeQL,
-executes against TypeDB, then runs response interceptors.
+`StagedExecutor::execute_staged_request` runs `/v3/staged` in-process,
+without axum. The host admits the caller through its pipeline and passes
+the signed request bytes; the executor returns the signed reply with the
+commit outcome.
 
-## Quick start
-
-### As a standalone server
-
-```bash
-cargo install type-bridge-server --version 2.3.4 --locked
-type-bridge-server --config config.toml
-```
-
-The default standalone build includes both provider bands and the public
-`v2-query` feature. The complete configuration below uses `[v2].enabled` to add
-the V2 routes; retained V1 routes remain available in either state.
-
-### As a library
-
-```toml
-[dependencies]
-type-bridge-server = "2.3.4"
-```
-
-This sketch is ignored because the executor, interceptor, input, and schema
-values are application-defined extension points.
+This sketch is ignored because it needs a configured pipeline, query state,
+and signed request from the host.
 
 ```rust,ignore
-use type_bridge_server::pipeline::PipelineBuilder;
-use type_bridge_server::schema_source::InMemorySchemaSource;
+use type_bridge_server::transport::staged::{StagedExecutor, StagedOutcomeKind};
 
-let pipeline = PipelineBuilder::new(my_executor)
-    .with_schema_source(InMemorySchemaSource::new(schema_tql))
-    .with_default_database("my_db")
-    .with_interceptor(my_audit_log)
-    .build()?;
-
-let output = pipeline.execute_query(input).await?;
+let executor = Arc::new(StagedExecutor::new(pipeline, query_state));
+let outcome = executor.execute_staged_request(ctx, body, deadline).await;
+match outcome.kind {
+    StagedOutcomeKind::Committed => {}  // outcome.reply holds the answers
+    StagedOutcomeKind::Failed => {}     // nothing applied; outcome.code says why
+    StagedOutcomeKind::Unknown => {}    // a write may have applied: reconcile
+}
 ```
 
-`TypeDBClient::execute_classified` returns `ExecuteError`, preserving a driver
-commit failure as `CommitFailure` with its original text and `CommitCertainty`
-(`Rejected` or `Indeterminate`). A rejected transaction stored no changes; an
-indeterminate commit may have succeeded. The existing `execute` method keeps
-returning `PipelineError` with the released error text.
+Hooks run in a fixed order: transport admission, `on_write_authority`
+for a write, `on_plan` per plan before anything is reserved, nonce
+reservation, staging and one commit, `on_commit` (observe-only) once the
+outcome is known, then signing and the response policies. `on_commit`
+therefore runs before the reply bytes exist; the test
+`library_entry_runs_the_hooks_in_order_and_commits` pins this order.
 
-## Architecture
 
-```text
-                    +-----------+
-                    | Transport |   (Axum HTTP, or custom)
-                    +-----+-----+
-                          |
-                    +-----v-----+
-                    |  Pipeline  |
-                    +-----+-----+
-                          |
-          +-------+-------+-------+-------+
-          |       |       |       |       |
-      Validate  Intercept Compile Execute Intercept
-      (schema)  (request)  (AST→  (TypeDB) (response)
-                           TypeQL)
-```
+TypeBridge 3.0 supports only TypeDB 3.16, starting with `3.16.0-rc0`.
+Older servers are unsupported and refused at connect.
 
-**Components:**
-
-| Component | Trait | Built-in |
-|-----------|-------|----------|
-| Executor | `QueryExecutor` | `TypeDBClient` (feature: `typedb`) |
-| Interceptor | `Interceptor` | `AuditLogInterceptor` |
-| Schema source | `SchemaSource` | `FileSchemaSource`, `InMemorySchemaSource` |
-| Transport | N/A | Axum HTTP (feature: `axum-transport`) |
-
-## Generate V2 authority
+## Generate staged authority
 
 The server is a generic executor, not a schema compiler. Author only Split YAML
 and its `typebridge.yaml` workspace, then configure generation:
@@ -113,7 +76,7 @@ artifact. Every generated package embeds the authority its proxy connection
 uses (`connect_proxy` in Python, `connectProxy` in TypeScript,
 `ProxyConnectionPolicy` in Rust, `type_bridge_proxy_connection_open_v1` in C);
 none reads the standalone artifact or constructs a low-level
-`QueryV2Authority`. Mount `generated/schema-authority.json` for this generic
+`QueryAuthority`. Mount `generated/schema-authority.json` for this generic
 server.
 
 The artifact uses the versioned `typebridge.schema-authority/v1` canonical JSON
@@ -141,13 +104,9 @@ database = "my_database"
 username = "admin"
 password = "password"
 http_port = 8000              # default; used for connect-time version probing
-server_version = "3.12.1"     # optional; skips HTTP probing for gRPC-only TypeDB
+server_version = "3.16.0-rc1" # optional exact version for gRPC-only TypeDB
 tls = true
 tls-root-ca = "certs/root.pem" # optional; omit for native trust roots
-
-[schema]
-# Optional retained V1 validation source; not V2 schema authority.
-source_file = "schema.tql"
 
 [interceptors]
 enabled = ["audit-log"]
@@ -160,8 +119,9 @@ file_path = "/var/log/audit.jsonl"
 level = "info"        # default
 format = "json"       # default; "text" is also supported
 
-# Additive prepared V2 routes; the default build includes v2-query.
-[v2]
+# Additive prepared staged routes; the default build includes the staged transport.
+[staged]
+# provider_bytes = 67108864  # Combined provider traffic per hydration call
 enabled = true
 schema_authority_file = "schema-authority.json"
 authority_mode = "managed" # default; or the explicit "query_only"
@@ -175,18 +135,24 @@ TypeDB client or binding its listener. The configuration itself must be a
 regular-file target no larger than 1 MiB; special targets and oversized input
 are rejected before parsing.
 
-The V2 surface fails startup unless `schema_authority_file` is canonical and
+The staged surface fails startup unless `schema_authority_file` is canonical and
 constructor-verified and its embedded semantic profile matches the connected
-server. `managed` also requires the free migration-control singleton for the
-embedded scope. `query_only` does not read migration control; it is not an
-automatic fallback. Scope and profile are intentionally absent from server
+server. `managed` also requires the free migration-control row for the
+embedded scope (the imported legacy row while a journal import is pending).
+`query_only` does not read migration control; it is not an automatic
+fallback. Scope and profile are intentionally absent from server
 configuration because the generated artifact already binds them.
 
 The server trusts its configured authority. It does not export, parse, or
-compare the live TypeDB schema, at startup or per request. If the schema is
-changed out of band, queries fail at TypeDB or return different types or
-values, as they would over a direct connection. Restart or redeploy the server
-after every schema migration so that it serves the matching authority.
+compare the live TypeDB schema, at startup or per request; each request
+checks only, in memory, that the connected server's semantic profile
+matches the authority, and validates its plans against the authority's
+schema (no authority fingerprint is compared). If the
+schema is changed out of band, queries fail at TypeDB (`stale_schema` when
+TypeDB names an unknown type, role, attribute or function) or return
+different types or values, as they would over a direct connection. Restart
+or redeploy the server after every schema migration so that it serves the
+matching authority.
 
 A relative `schema_authority_file` is resolved against the configuration-file
 directory. Every path component and the final target must be free of symbolic
@@ -196,163 +162,121 @@ file twice, retains the verified bytes as an immutable snapshot, and does not
 reopen it while serving requests. After replacing the file, reload the complete
 configuration; changing the public path field on a loaded value is rejected.
 
-Prepared query execution runs in an ordinary TypeDB `READ` transaction. In
-`managed` mode the same transaction first reads the migration-control
-singleton and refuses the query while a migration holds it. The default
-absolute request deadline is 30 seconds and the hard maximum is five minutes.
+Staged plan execution runs in an ordinary TypeDB transaction of the
+request's kind; nothing reads the schema first. The default execution
+deadline is 60 seconds. A nonpositive configured
+`timeout_milliseconds` disables that deadline; positive values are not
+capped at five minutes. The finite admission window remains independent.
+
 
 ## HTTP API
 
-The V1 JSON `POST` endpoints below require
-`Content-Type: application/json`. `GET` routes do not.
+`POST /v3/staged` accepts canonical staged requests. Every plan runs inside
+one transaction; writes commit once. The signed reply carries each plan's
+answer or a typed failure. `commit_outcome_unknown` means a write may have
+applied and requires reconciliation before retrying.
 
-### `POST /query` — execute structured query
+`GET /v3/capabilities` returns the staged advertisement after transport
+policy admission. Clients must obtain it over authenticated TLS for the
+intended server or pin its bytes or fingerprint out of band. Plain HTTP
+discovery does not authenticate that trust input.
 
-```json
-{
-  "database": "my_db",
-  "transaction_type": "read",
-  "clauses": [{ "match": [{ "entity": { "variable": "p", "type_name": "person" }}] }]
-}
-```
+`GET /v3/authority/fingerprint` returns `{"fingerprint":"<64 hex>"}`, the
+authority fingerprint embedded in the canonical schema-authority bytes the
+executor runs under (the domain-separated `typebridge.fingerprint/v1` digest
+of the authority content, not a hash of the bytes), and `GET /v3/authority`
+returns those exact bytes. Both admit the caller through the same transport
+policy as `/v3/capabilities`. `[staged].publish_authority = false` stops
+publishing (default true); both routes then answer a signed
+`query_remote_authority_unpublished` refusal, as does an embedded executor
+built without `StagedQueryState::with_published_authority`. They serve
+clients that ask "is my copy current?" or fetch the authority at runtime;
+no query path calls them. Verify downloaded bytes against the fingerprint
+before use (every SDK's from-bytes entry does). Bytes and a fingerprint from
+the same proxy prove integrity, not authenticity: pin the fingerprint out of
+band or fetch both over authenticated TLS.
 
-### `POST /query/raw` — execute raw TypeQL
+`GET /health` returns
+`{"status":"ok","version":"3.0.0","typedb_connected":true}` for an open
+connection; `version` is the server package version.
 
-```json
-{
-  "database": "my_db",
-  "transaction_type": "read",
-  "query": "match $p isa person;"
-}
-```
+The removed `/query`, `/query/raw`, `/query/validate`, `/schema`, and `/v2/*`
+routes return HTTP 404 with `{"error":"route_removed","use":"/v3/staged"}`.
 
-### `POST /query/validate` — validate without executing
+### Hydration from selected rows
 
-```json
-{
-  "clauses": [{ "match": [{ "entity": { "variable": "p", "type_name": "person" }}] }]
-}
-```
+The `query.stage.hydration-v1` capability admits a document-fetch entry with
+a `hydration` dependency. Its zero-based `source_plan` and `source_column`
+identify a thing column in an earlier row selection in the same transaction.
+Each partition hydrates its concrete types. Repeated IIDs produce one lookup
+per partition, in first-selected order. A relation can contribute several
+consecutive documents for its role-player combinations. An empty partition
+runs zero provider statements and returns an empty document array. The executor splits IIDs by
+the structural and byte limits and charges every dispatched read. Each
+successful entry contributes one aggregate document answer to the signed
+transaction reply. A failed chunk fails the transaction.
 
-### `GET /health` — health check
+### Staged byte ceilings
 
-Returns the stable V1 object
-`{"status":"ok","version":"1.5.11","typedb_connected":true}`. The version field
-is the frozen V1 HTTP identity; use `type-bridge-server --version` for the
-installed package version.
-
-### `GET /schema` — loaded schema
-
-Returns the loaded TypeQL schema as JSON, or `500` if no schema is loaded.
-
-### `GET /v2/capabilities` — prepared executor advertisement
-
-When V2 is enabled, returns the canonical capability advertisement after the
-configured transport policy. Discovery does not contact TypeDB. The
-advertisement carries the executor epoch and reply-signing identity,
-so clients must obtain it over authenticated TLS for the intended server or
-pin/provision its exact bytes or fingerprint out of band. Plain-HTTP discovery
-does not authenticate that trust input.
-
-### `POST /v2/query` — execute a prepared V2 envelope
-
-Accepts the canonical request bytes produced by the prepared bindings. Replay,
-executor identity, nonce, plan fingerprint, expiry, capability, and byte-budget
-checks run before provider transaction construction. Successes and failures use
-the versioned canonical remote envelope; callers should decode them through the
-one-shot request handle that created the request.
-
-## Custom interceptors
-
-Implement the `Interceptor` trait to add cross-cutting concerns. Because the
-released trait names the shared AST, an application implementing it must also
-declare `type-bridge-core-lib = "2.3.4"` directly:
-
-```rust
-use type_bridge_server::interceptor::{Interceptor, InterceptError, RequestContext};
-use type_bridge_core_lib::ast::Clause;
-use std::pin::Pin;
-use std::future::Future;
-
-struct RateLimiter { /* ... */ }
-
-impl Interceptor for RateLimiter {
-    fn name(&self) -> &str { "rate-limiter" }
-
-    fn on_request<'a>(
-        &'a self,
-        clauses: Vec<Clause>,
-        ctx: &'a mut RequestContext,
-    ) -> Pin<Box<dyn Future<Output = Result<Vec<Clause>, InterceptError>> + Send + 'a>> {
-        Box::pin(async move {
-            // Check rate limit, reject or pass through
-            Ok(clauses)
-        })
-    }
-}
-```
-
-Register via `PipelineBuilder::with_interceptor()`.
-
-## Custom executors
-
-Implement `QueryExecutor` for non-TypeDB backends or mocking. The example uses
-`serde_json`, so the application must also declare `serde_json = "1"`
-directly:
-
-```rust
-use type_bridge_server::executor::QueryExecutor;
-use type_bridge_server::error::PipelineError;
-use std::pin::Pin;
-use std::future::Future;
-
-struct MyBackend;
-
-impl QueryExecutor for MyBackend {
-    fn execute<'a>(
-        &'a self,
-        database: &'a str,
-        typeql: &'a str,
-        transaction_type: &'a str,
-    ) -> Pin<Box<dyn Future<Output = Result<serde_json::Value, PipelineError>> + Send + 'a>> {
-        Box::pin(async move {
-            Ok(serde_json::json!({"ok": true}))
-        })
-    }
-    fn is_connected(&self) -> bool { true }
-}
-```
-
-## Feature flags
-
-| Feature | Default | Effect |
-|---------|---------|--------|
-| `typedb` | yes | Enables `TypeDBClient` through the shared TypeDB runtime |
-| `band8` | yes | Enables the TypeDB 3.11 provider band |
-| `band9` | yes | Enables the TypeDB 3.12 provider band |
-| `axum-transport` | yes, through `v2-query` | Enables HTTP server with Axum |
-| `v2-query` | yes | Adds `/v2/capabilities` and `/v2/query`; implies `axum-transport` |
-
-The standalone binary requires `typedb` and `v2-query`; the default feature set
-satisfies both. Build as a bare library (no transport, no TypeDB) with:
-
-```bash
-cargo check -p type-bridge-server --no-default-features
-```
+| Field | Bytes counted | Who sets it |
+| --- | --- | --- |
+| `QueryLimits.remote_request_bytes` | Incoming canonical request envelope | Server, subject to the transport maximum |
+| `StagedLimits.max_bytes` | Complete signed successful reply | Client, subject to server limits |
+| `hydration.provider_bytes` | Rendered provider requests and provider replies, summed across hydration chunks for one selection | Client supplies the effective native call budget. The server caps it at its configured provider ceiling. Omission uses the server ceiling. |
 
 ## Testing
 
-```bash
-# Unit tests (no external dependencies)
-cargo test -p type-bridge-server
+Run `cargo test -p type-bridge-server` from the Rust workspace. Live staged
+tests additionally need the TypeDB address, HTTP port, and credentials.
 
-# MC/DC coverage (requires nightly + cargo-llvm-cov)
-./scripts/coverage.sh mcdc --open
-```
+## Raw TypeQL escape hatch
 
-The crate is released in lockstep with TypeBridge 2.3.4, requires Rust 1.88+,
-and supports TypeDB 3.11.x–3.14.x through provider bands 8 and 9.
+`[staged].raw_enabled = true` enables `POST /v3/raw` (default false).
+It requires an enabled staged executor and its configured database. The
+advertisement includes `query.remote.raw` only when enabled. With the route
+off, requests return HTTP 403 `{"error":"raw_disabled"}`.
 
-[Repository](https://github.com/ds1sqe/type-bridge) ·
-[API documentation](https://docs.rs/type-bridge-server/2.3.4) ·
-[MIT license](https://github.com/ds1sqe/type-bridge/blob/master/LICENSE)
+Send JSON with `query`, `kind` (`read`, `write`, or `schema`), a unique
+16–128 character ASCII alphanumeric/hyphen/underscore `nonce`, and finite
+`expires_at_unix_ms`. The default host admission window is 60 seconds;
+embedded hosts configure it with `StagedQueryState::with_admission_window`.
+Raw requests accept the same 60-second positive clock-skew allowance as staged
+requests. Clients cap their delivery window at the advertised server window.
+Authentication uses the same transport headers and host policy chain as
+staged requests. Nonces share the executor's atomic replay store.
+
+Raw, unchecked TypeQL: the escape hatch. Sends the TypeQL text to TypeDB
+as written and returns the driver's answer unchanged. TypeBridge does not
+parse, validate, rewrite or hydrate it, and makes no promise about
+it: it can run any query in any transaction kind, including schema changes
+that break your generated models. Use a typed call or a staged plan for
+anything TypeBridge should check. Proxy hosts still control admission:
+`on_transport` authenticates, `on_raw` receives the exact text and
+transaction kind before dispatch. Write and schema requests also need
+`on_write_authority` vouching, unless the host explicitly sets
+`allow_unauthenticated_staged_writes`. `on_commit` observes committed and
+uncertain write/schema outcomes. `AuditLogInterceptor` records raw text and
+every refusal; transport policies see `query_format = "raw-typeql"`.
+Raw policies all run even after a refusal so auditing is preserved; the
+first refusal decides the response.
+
+Responses use [TypeDB's HTTP query-answer JSON](https://typedb.com/docs/reference/typedb-http-api/),
+with query structure disabled, preserving query type, column bindings and
+concept encoding. The same typedb-runtime serializer serves direct raw
+queries. Write and schema transactions commit once; read transactions close.
+Host `InterceptError::Refused { code }` decisions return HTTP 403 with that
+code. Malformed/admission-expired requests return HTTP 400. Provider errors
+return `{"error":"typedb_error","typedb":{"code":...,"message":...}}`.
+The server execution deadline covers transaction opening and query work;
+pre-commit timeout closes without committing. A commit already sent is
+awaited without cancellation. Answers have no item-count bound, but their
+complete JSON must fit the 32 MiB remote-envelope byte ceiling. Oversized
+answers refuse as `response_byte_limit` before commit, without truncation.
+A lost commit reply or a committed write whose response policy withholds its
+answer reports `commit_outcome_unknown`; reconcile before retrying.
+
+Raw byte-limit errors expose optional `details` with snake_case keys. `scope` identifies `http_request` or `raw_reply`, `actual` counts observed bytes, `maximum` reports the byte budget, and `actual_is_lower_bound` indicates that collection stopped early.
+
+Embedded raw providers receive these bounds in `RawExecutionOptions` through
+`RawQueryExecutor::execute`. The direct runtime's `execute_raw` remains
+unbounded; hosts use `execute_raw_with_options` to apply explicit bounds.

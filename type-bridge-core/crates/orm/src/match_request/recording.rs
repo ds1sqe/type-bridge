@@ -2,28 +2,30 @@
 //!
 //! This executor performs no TypeQL lowering or I/O. It accepts only an
 //! already validated request, runs schema/capability preflight before counting
-//! a provider call, answers with the V2 outcome a live executor would return
+//! a provider call, answers with the model outcome a live executor would return
 //! for its canned response, and routes that outcome through the one released
 //! result mapping every live query ends in.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
+use type_bridge_contract::error_code::ErrorCode;
 
 use type_bridge_contract::migration_assertion::BindingId as ContractBindingId;
-use type_bridge_contract::query_plan::ModelQueryV2;
-use type_bridge_contract::query_remote_v2::{
-    HydrationGraphV2, RemoteOutcomeV2, RemoteReducedValueV2, RemoteReductionRowV2,
+use type_bridge_contract::query_model_evidence::HydrationGraph;
+use type_bridge_contract::query_model_evidence::{
+    ModelOutcome, ModelReducedValue, ModelReductionRow,
 };
+use type_bridge_contract::query_plan::ModelReductionKey;
 
+use super::descriptor_plan::{adapt_field, adapt_reducers};
 use crate::_registry::DescriptorRegistry;
-use crate::query_v2_adapter::{MatchRequestAdapterAuthority, adapt_match_request};
 
 use super::capability::CapabilitySet;
-use super::error::{MatchError, MatchErrorCategory, MatchErrorPathSegment};
+use super::error::{MatchError, MatchErrorPathSegment};
 use super::ids::BindingId;
 use super::model::{MatchOperation, Window};
 use super::result::{ReducedValue, ValidatedMatchResult};
-use super::result_validation::validated_match_result_from_v2;
+use super::result_validation::validated_match_result_from_outcome;
 use super::selected_result_executor::adapter_match_error;
 use super::validation::ValidatedMatchRequest;
 
@@ -53,7 +55,7 @@ pub enum RecordingMatchResponse {
     /// Fail at the provider callback boundary.
     ProviderFailure {
         /// Stable recording-provider error code.
-        code: String,
+        code: type_bridge_contract::error_code::ErrorCode,
         /// Human-readable recording-provider diagnostic.
         message: String,
     },
@@ -102,33 +104,30 @@ impl RecordingMatchExecutor {
         &mut self,
         validated: &ValidatedMatchRequest,
     ) -> Result<ValidatedMatchResult, MatchError> {
-        validated.recheck_schema(&self.registry)?;
         validated.require_capabilities(&self.available_capabilities)?;
 
         let response = self.responses.pop_front().ok_or_else(|| {
             MatchError::new(
-                MatchErrorCategory::Provider,
-                "recording_response_missing",
+                ErrorCode::RECORDING_RESPONSE_MISSING,
                 "recording executor has no queued provider response",
             )
             .at(MatchErrorPathSegment::ProviderEvidence)
         })?;
         self.calls = self.calls.checked_add(1).ok_or_else(|| {
             MatchError::new(
-                MatchErrorCategory::ResourceLimit,
-                "recording_call_overflow",
+                ErrorCode::RECORDING_CALL_OVERFLOW,
                 "recording executor call counter overflowed",
             )
         })?;
 
         let outcome = match response {
-            RecordingMatchResponse::EmptyRows => RemoteOutcomeV2::HydratedRows {
+            RecordingMatchResponse::EmptyRows => ModelOutcome::HydratedRows {
                 graph: empty_graph()?,
                 rows: Vec::new(),
             },
             RecordingMatchResponse::EmptyPage { total } => {
                 let (root, window) = page_contract(validated);
-                RemoteOutcomeV2::HydratedPage {
+                ModelOutcome::HydratedPage {
                     entries: Vec::new(),
                     graph: empty_graph()?,
                     limit: window.limit,
@@ -137,11 +136,11 @@ impl RecordingMatchExecutor {
                     total,
                 }
             }
-            RecordingMatchResponse::Count(value) => RemoteOutcomeV2::DistinctCount {
+            RecordingMatchResponse::Count(value) => ModelOutcome::DistinctCount {
                 root: contract_binding(operation_root(validated))?,
                 value,
             },
-            RecordingMatchResponse::Exists(value) => RemoteOutcomeV2::DistinctExists {
+            RecordingMatchResponse::Exists(value) => ModelOutcome::DistinctExists {
                 root: contract_binding(operation_root(validated))?,
                 value,
             },
@@ -149,7 +148,7 @@ impl RecordingMatchExecutor {
                 &self.registry,
                 validated,
                 empty_graph()?,
-                vec![RemoteReductionRowV2::new(
+                vec![ModelReductionRow::new(
                     None,
                     values.iter().map(remote_reduced_value).collect(),
                 )],
@@ -158,34 +157,35 @@ impl RecordingMatchExecutor {
                 model_reduction_outcome(&self.registry, validated, empty_graph()?, Vec::new())?
             }
             RecordingMatchResponse::ProviderFailure { code, message } => {
-                return Err(MatchError::new(MatchErrorCategory::Provider, code, message)
-                    .at(MatchErrorPathSegment::ProviderEvidence));
+                return Err(
+                    MatchError::new(code, message).at(MatchErrorPathSegment::ProviderEvidence)
+                );
             }
         };
 
-        validated_match_result_from_v2(&self.registry, validated, outcome)
+        validated_match_result_from_outcome(&self.registry, validated, outcome)
     }
 }
 
 /// Build the model-reduction outcome a live executor returns for `validated`.
 ///
-/// The outcome echoes the root, group, and reducer contract of the adapted V2
+/// The outcome echoes the root, group, and reducer contract of the adapted model
 /// plan, obtained through the same registry authority and adapter as live
 /// execution. A request that is not a reduction echoes its own root with no
 /// contract, which the released mapping refuses as an operation mismatch.
 pub(crate) fn model_reduction_outcome(
     registry: &DescriptorRegistry,
     validated: &ValidatedMatchRequest,
-    graph: HydrationGraphV2,
-    rows: Vec<RemoteReductionRowV2>,
-) -> Result<RemoteOutcomeV2, MatchError> {
+    graph: HydrationGraph,
+    rows: Vec<ModelReductionRow>,
+) -> Result<ModelOutcome, MatchError> {
     if !matches!(
         validated.request().operation,
         MatchOperation::ReduceBy { .. }
             | MatchOperation::ReduceByField { .. }
             | MatchOperation::ReduceByFields { .. }
     ) {
-        return Ok(RemoteOutcomeV2::ModelReduction {
+        return Ok(ModelOutcome::ModelReduction {
             graph,
             root: contract_binding(operation_root(validated))?,
             group: None,
@@ -193,50 +193,69 @@ pub(crate) fn model_reduction_outcome(
             rows,
         });
     }
-    let authority =
-        MatchRequestAdapterAuthority::from_registry(registry).map_err(adapter_match_error)?;
-    let adapted = adapt_match_request(validated, registry, &authority.context())
-        .map_err(adapter_match_error)?;
-    let Some(ModelQueryV2::Reduction {
-        root,
-        group,
-        reducers,
-        ..
-    }) = adapted
-        .validated()
-        .plan()
-        .v2_compatibility()
-        .and_then(|compatibility| compatibility.model_query())
-    else {
-        return Err(MatchError::new(
-            MatchErrorCategory::ResultDecode,
-            "recording_reduction_contract_missing",
-            "adapted reduction plan lacks its model reduction contract",
-        )
-        .at(MatchErrorPathSegment::Operation));
+    let (root, group, reducers) = match &validated.request().operation {
+        MatchOperation::ReduceBy {
+            root,
+            group,
+            reducers,
+        } => (
+            *root,
+            group
+                .map(|binding| contract_binding(binding).map(ModelReductionKey::binding))
+                .transpose()?,
+            reducers,
+        ),
+        MatchOperation::ReduceByField {
+            root,
+            group,
+            reducers,
+        } => (
+            *root,
+            Some(ModelReductionKey::field(
+                adapt_field(group, validated.request(), registry).map_err(adapter_match_error)?,
+            )),
+            reducers,
+        ),
+        MatchOperation::ReduceByFields {
+            root,
+            groups,
+            reducers,
+        } => (
+            *root,
+            Some(ModelReductionKey::fields(
+                groups
+                    .iter()
+                    .map(|field| adapt_field(field, validated.request(), registry))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(adapter_match_error)?,
+            )),
+            reducers,
+        ),
+        _ => unreachable!("reduction operation checked above"),
     };
-    Ok(RemoteOutcomeV2::ModelReduction {
+    Ok(ModelOutcome::ModelReduction {
         graph,
-        root: *root,
-        group: group.clone(),
-        reducers: reducers.clone(),
+        root: contract_binding(root)?,
+        group,
+        reducers: adapt_reducers(reducers, validated.request(), registry)
+            .map_err(adapter_match_error)?,
         rows,
     })
 }
 
-fn empty_graph() -> Result<HydrationGraphV2, MatchError> {
-    HydrationGraphV2::new(Vec::new()).map_err(adapter_match_error)
+fn empty_graph() -> Result<HydrationGraph, MatchError> {
+    HydrationGraph::new(Vec::new()).map_err(adapter_match_error)
 }
 
 fn contract_binding(binding: BindingId) -> Result<ContractBindingId, MatchError> {
     ContractBindingId::new(binding.get()).map_err(adapter_match_error)
 }
 
-pub(super) fn remote_reduced_value(value: &ReducedValue) -> RemoteReducedValueV2 {
+pub(super) fn remote_reduced_value(value: &ReducedValue) -> ModelReducedValue {
     match value {
-        ReducedValue::Count(value) => RemoteReducedValueV2::Count { value: *value },
-        ReducedValue::Long(value) => RemoteReducedValueV2::Long { value: *value },
-        ReducedValue::Double(value) => RemoteReducedValueV2::DoubleBits {
+        ReducedValue::Count(value) => ModelReducedValue::Count { value: *value },
+        ReducedValue::Long(value) => ModelReducedValue::Long { value: *value },
+        ReducedValue::Double(value) => ModelReducedValue::DoubleBits {
             value: value.map(f64::to_bits),
         },
     }
@@ -275,6 +294,7 @@ fn page_contract(validated: &ValidatedMatchRequest) -> (BindingId, Window) {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
+    use type_bridge_contract::error_code::ErrorCategory;
 
     use super::*;
     use crate::_attribute::ValueType;
@@ -344,7 +364,7 @@ mod tests {
         executor.push(RecordingMatchResponse::EmptyRows);
 
         let error = executor.execute(&validated).unwrap_err();
-        assert_eq!(error.category(), MatchErrorCategory::UnsupportedCapability);
+        assert_eq!(error.category(), ErrorCategory::UnsupportedCapability);
         assert_eq!(executor.calls(), 0);
     }
 
@@ -356,7 +376,7 @@ mod tests {
         executor.push(RecordingMatchResponse::EmptyRows);
 
         let error = executor.execute(&validated).unwrap_err();
-        assert_eq!(error.category(), MatchErrorCategory::Cardinality);
+        assert_eq!(error.category(), ErrorCategory::Cardinality);
         assert_eq!(error.code().as_str(), "no_result");
         assert_eq!(executor.calls(), 1);
     }

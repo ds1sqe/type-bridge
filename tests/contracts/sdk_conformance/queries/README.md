@@ -1,7 +1,7 @@
 # SDK queries
 
 This suite compares real Python, Node, Rust, and C typed-query producers
-against one canonical set of 34 selected observations on each supported
+against one canonical set of 33 selected observations on each supported
 TypeDB profile. It includes the former three-binding smoke rows in the
 four-binding query journey.
 
@@ -15,8 +15,13 @@ The contract consists of:
   the exact selected proof ledger, and the strict subset of cases eligible for
   manifest transition;
 - `journey.json`: deterministic authored records, operation order, cleanup
-  order, and canonical observations;
-- `report-schema.json`: the closed four-binding, 34-result report shape; and
+  order, canonical observations, and `binding_gaps`. Each gap names an
+  observation, a JSON pointer to one of its fields (`""` for the whole
+  observation), the bindings that cannot yet express it, and why. Those
+  bindings omit the field and every other binding reports it in full;
+  each report is checked against that, and the four reports and the oracle
+  answers are then compared on what all four report;
+- `report-schema.json`: the closed four-binding, 33-result report shape; and
 - `proof-fragment-schema.json`: the closed same-run artifact used only when
   a selected fact requires a deterministic recording backend or authenticated
   hostile reply that a real TypeDB journey cannot produce; and
@@ -68,7 +73,7 @@ Fragments carry whole normalized observations, not JSON patches. A live check
 may additionally gate the same semantics, but it cannot fill an expected field
 that the fragment's named test did not observe. The report remains the only
 published conformance artifact; fragments are task-owned intermediate evidence
-and do not change the 34-row wire contract.
+and do not change the 33-row wire contract.
 
 Queries is also the completed exact17 manifest transition gate. The accepted-live
 subset is C02, C04, C06, C13-C23, C28, C31, and G02, assigned through one
@@ -78,7 +83,8 @@ typed queries. The accepted checkpoint requires all four reports against the
 transitioned manifest digest and an empty `pending_manifest_promotions` list.
 
 The G05, G06, G08, and G13 selected rows remain query-scoped evidence for
-cancellation, limits, structured diagnostics, and query-resource close. They
+cancellation, limits, structured diagnostics, and a remote reply that answers
+its own request only. They
 do not transition the broader runtime capabilities, which remain manifest gaps
 until their connection, transaction, non-query, and native-resource lifecycle
 scope is complete. No unselected or evidence-only case can use the exact17

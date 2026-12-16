@@ -54,7 +54,6 @@ pub struct SplitUnit {
 
 /// Why a batch cannot be split under its limits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum SplitRefusal {
     /// The plan alone leaves no byte budget for rows.
     PlanTooLarge {

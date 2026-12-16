@@ -7,12 +7,13 @@ import { fileURLToPath } from "node:url";
 
 
 const STAGE = dirname(fileURLToPath(import.meta.url));
-const SOURCE = resolve(STAGE, "generated_v2");
+const SOURCE = resolve(STAGE, "generated_package");
 const ORDERED = resolve(STAGE, "generated_ordered");
 const FOREIGN = resolve(STAGE, "generated_foreign");
 const MAX_SCHEMA_AUTHORITY_BYTES = 16 * 1024 * 1024;
-const AUTHORITY_PREFIX = "export const SCHEMA_AUTHORITY_JSON = ";
-const PROJECTION_PREFIX = "export const RUNTIME_PROJECTION_JSON = ";
+// The package reads its authority and projection from these resources.
+const AUTHORITY_RESOURCE = "typebridge/authority.json";
+const PROJECTION_RESOURCE = "typebridge/runtime-projection.json";
 const SEMANTIC_FINGERPRINT_PREFIX =
   "export const SEMANTIC_SCHEMA_FINGERPRINT_JSON = ";
 const PROJECTION_FINGERPRINT_PREFIX =
@@ -36,14 +37,6 @@ function canonical(value) {
   return JSON.stringify(sorted(value));
 }
 
-function exported(packageDirectory, relativePath, prefix) {
-  const line = readFileSync(resolve(packageDirectory, relativePath), "utf8")
-    .split("\n")
-    .find((candidate) => candidate.startsWith(prefix));
-  assert(line);
-  return JSON.parse(line.slice(prefix.length, -1));
-}
-
 function replaceExport(packageDirectory, relativePath, prefix, value) {
   const path = resolve(packageDirectory, relativePath);
   const lines = readFileSync(path, "utf8").split("\n");
@@ -54,20 +47,20 @@ function replaceExport(packageDirectory, relativePath, prefix, value) {
 }
 
 function envelope(packageDirectory) {
-  return exported(packageDirectory, "dist/authority.js", AUTHORITY_PREFIX);
+  return readFileSync(resolve(packageDirectory, AUTHORITY_RESOURCE), "utf8");
+}
+
+function replaceAuthority(packageDirectory, value) {
+  writeFileSync(resolve(packageDirectory, AUTHORITY_RESOURCE), value);
 }
 
 function projection(packageDirectory) {
-  return JSON.parse(
-    exported(packageDirectory, "dist/schema.js", PROJECTION_PREFIX),
-  );
+  return JSON.parse(readFileSync(resolve(packageDirectory, PROJECTION_RESOURCE), "utf8"));
 }
 
 function replaceProjection(packageDirectory, value) {
-  replaceExport(
-    packageDirectory,
-    "dist/schema.js",
-    PROJECTION_PREFIX,
+  writeFileSync(
+    resolve(packageDirectory, PROJECTION_RESOURCE),
     typeof value === "string" ? value : canonical(value),
   );
 }
@@ -103,48 +96,30 @@ function mutated(change, resignAfter, packageDirectory = SOURCE) {
   return canonical(value);
 }
 
-function rejectLegacy(name, authority, expected) {
-  const packageName = `generated_rejected_${name}`;
-  const packageDirectory = resolve(STAGE, packageName);
-  rmSync(packageDirectory, { recursive: true, force: true });
-  cpSync(SOURCE, packageDirectory, { recursive: true });
-  writeFileSync(
-    resolve(packageDirectory, "dist/authority.js"),
-    `// Tampered generated-authority acceptance fixture.\n\n${AUTHORITY_PREFIX}${JSON.stringify(authority)};\n`,
-  );
-  const completed = spawnSync(
-    process.execPath,
-    ["--input-type=module", "-e", `import('./${packageName}/dist/index.js')`],
-    { cwd: STAGE, encoding: "utf8" },
-  );
-  const output = `${completed.stdout}${completed.stderr}`;
-  assert.notEqual(completed.status, 0, `${name} authority unexpectedly installed`);
-  assert.match(output, new RegExp(expected), `${name} authority emitted:\n${output}`);
+function rejectAuthority(name, authority) {
+  rejectSuccessor(name, (directory) => replaceAuthority(directory, authority), SOURCE);
 }
 
 const PROJECTION_EVIDENCE_MISMATCH = {
-  version: 1,
+  name: "TypeBridgeError",
   category: "integrity",
-  sdk_category: "integrity",
-  query_category: null,
   code: "projection_evidence_mismatch",
   message: "Generated projection evidence does not match the verified schema package",
   path: [{ kind: "argument", value: "projection_evidence" }],
-  details: {},
 };
 
-function rejectSuccessor(name, tamper) {
+function rejectSuccessor(name, tamper, packageSource = ORDERED) {
   const packageName = `generated_projection_rejected_${name}`;
   const packageDirectory = resolve(STAGE, packageName);
   rmSync(packageDirectory, { recursive: true, force: true });
-  cpSync(ORDERED, packageDirectory, { recursive: true });
+  cpSync(packageSource, packageDirectory, { recursive: true });
   tamper(packageDirectory);
   const completed = spawnSync(
     process.execPath,
     [
       "--input-type=module",
       "-e",
-      `import('./${packageName}/dist/index.js').then(() => process.exit(0), (error) => { process.stdout.write(error instanceof Error ? error.message : String(error)); process.exit(1); })`,
+      `import('./${packageName}/dist/index.js').then(() => process.exit(0), (error) => { process.stdout.write(JSON.stringify({ name: error.name, category: error.category, code: error.code, message: error.message, path: error.path })); process.exit(1); })`,
     ],
     { cwd: STAGE, encoding: "utf8" },
   );
@@ -157,52 +132,45 @@ function rejectSuccessor(name, tamper) {
   );
 }
 
-rejectLegacy("malformed", "{", "malformed_canonical_json");
-rejectLegacy(
+rejectAuthority("malformed", "{");
+rejectAuthority(
   "foreign",
   envelope(FOREIGN),
-  "generated_schema_authority_semantic_mismatch",
 );
-rejectLegacy(
+rejectAuthority(
   "stale",
   mutated((value) => {
     value.content.declared_identity.digest = "0".repeat(64);
   }, false),
-  "generated_schema_authority_integrity_mismatch",
 );
-rejectLegacy(
+rejectAuthority(
   "missing_fingerprint",
   mutated((value) => {
     delete value.authority_fingerprint;
   }, false),
-  "invalid_canonical_value",
 );
-rejectLegacy(
+rejectAuthority(
   "managed_state",
   mutated((value) => {
     value.content.managed_state.managed_semantic_schema.digest = "0".repeat(64);
   }, true),
-  "generated_schema_authority_integrity_mismatch",
 );
-rejectLegacy(
+rejectAuthority(
   "capability",
   mutated((value) => {
     value.content.required_capabilities.push("query.future-feature");
     value.content.required_capabilities.sort();
   }, true),
-  "unsupported_required_capability",
 );
-rejectLegacy(
+rejectAuthority(
   "version",
   mutated((value) => {
     value.content.authority_version = "typebridge.schema-authority/v2";
   }, true),
-  "generated_schema_authority_unsupported_version",
 );
-rejectLegacy(
+rejectAuthority(
   "oversize",
   " ".repeat(MAX_SCHEMA_AUTHORITY_BYTES + 1),
-  "canonical_json_too_large",
 );
 
 rejectSuccessor("missing_authority", (directory) => {
@@ -216,31 +184,25 @@ rejectSuccessor("missing_authority", (directory) => {
   writeFileSync(path, changed);
 });
 rejectSuccessor("malformed_authority", (directory) => {
-  replaceExport(directory, "dist/authority.js", AUTHORITY_PREFIX, "{");
+  replaceAuthority(directory, "{");
 });
 rejectSuccessor("foreign_authority", (directory) => {
-  replaceExport(
+  replaceAuthority(
     directory,
-    "dist/authority.js",
-    AUTHORITY_PREFIX,
     envelope(FOREIGN),
   );
 });
 rejectSuccessor("stale_authority", (directory) => {
-  replaceExport(
+  replaceAuthority(
     directory,
-    "dist/authority.js",
-    AUTHORITY_PREFIX,
     mutated((value) => {
       value.content.declared_identity.digest = "0".repeat(64);
     }, false, ORDERED),
   );
 });
 rejectSuccessor("unsupported_authority_version", (directory) => {
-  replaceExport(
+  replaceAuthority(
     directory,
-    "dist/authority.js",
-    AUTHORITY_PREFIX,
     mutated((value) => {
       value.content.authority_version = "typebridge.schema-authority/v2";
     }, true, ORDERED),

@@ -1,9 +1,8 @@
 //! Honest, comparison-only shadowing of the frozen V1 schema parser.
-
-#![allow(deprecated)] // Frozen released-schema recovery remains available until 3.0.
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt;
+use type_bridge_contract::error_code::ErrorCode;
 
 use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::id::TypeKind;
@@ -13,7 +12,7 @@ use type_bridge_contract::schema::{
     SemanticSchemaFingerprint, TypeReference,
 };
 use type_bridge_contract::value::{CanonicalValue, Cardinality as V2Cardinality, ValueTypeTag};
-use type_bridge_core_lib::_parser as parser;
+use type_bridge_core_lib::__internal::archive;
 use type_bridge_core_lib::_schema::{
     Cardinality as V1Cardinality, FunctionType as V1Function, OwnedAttribute, PlayedRole, RoleSpec,
     SchemaError, StructType as V1Struct, TypeSchema,
@@ -208,17 +207,17 @@ impl ShadowLaneRejection {
 /// Explanation for a lane skipped after a prerequisite rejection.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ShadowLaneNotRun {
-    code: &'static str,
+    code: ErrorCode,
 }
 
 impl ShadowLaneNotRun {
-    fn new(code: &'static str) -> Self {
+    fn new(code: ErrorCode) -> Self {
         Self { code }
     }
 
     /// Return the stable prerequisite-failure code.
     #[must_use]
-    pub const fn code(&self) -> &'static str {
+    pub const fn code(&self) -> ErrorCode {
         self.code
     }
 }
@@ -417,12 +416,12 @@ impl V1ShadowReport {
 /// Internal setup failure distinct from a parser or resolver lane rejection.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct V1ShadowInternalError {
-    code: &'static str,
+    code: ErrorCode,
     message: String,
 }
 
 impl V1ShadowInternalError {
-    fn new(code: &'static str, message: impl Into<String>) -> Self {
+    fn new(code: ErrorCode, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),
@@ -431,7 +430,7 @@ impl V1ShadowInternalError {
 
     /// Return the stable internal-error code.
     #[must_use]
-    pub const fn code(&self) -> &'static str {
+    pub const fn code(&self) -> ErrorCode {
         self.code
     }
 
@@ -460,19 +459,25 @@ pub fn v1_shadow_report(
     profile: &SemanticProfileId,
 ) -> Result<V1ShadowReport, V1ShadowInternalError> {
     let document = DocumentId::new(SHADOW_DOCUMENT).map_err(|diagnostic| {
-        V1ShadowInternalError::new("shadow_document_id_invalid", diagnostic.to_string())
+        V1ShadowInternalError::new(
+            ErrorCode::SHADOW_DOCUMENT_ID_INVALID,
+            diagnostic.to_string(),
+        )
     })?;
 
-    let v1_direct_result = parser::parse_typeql(typeql);
+    let v1_direct_result = archive::parse_unresolved(typeql);
     let v1_direct = match &v1_direct_result {
         Ok(schema) => accepted_v1(schema),
         Err(error) => rejected_v1(error),
     };
 
     let semantic_profile = SemanticProfile::resolve(profile).map_err(|diagnostic| {
-        V1ShadowInternalError::new("shadow_semantic_profile_invalid", diagnostic.to_string())
+        V1ShadowInternalError::new(
+            ErrorCode::SHADOW_SEMANTIC_PROFILE_INVALID,
+            diagnostic.to_string(),
+        )
     })?;
-    let v1_effective_result = TypeSchema::from_typeql(typeql);
+    let v1_effective_result = type_bridge_core_lib::__internal::archive::parse_resolved(typeql);
     let v1_effective_projection = v1_effective_result
         .as_ref()
         .ok()
@@ -514,7 +519,7 @@ pub fn v1_shadow_report(
             ShadowLaneOutcome::Accepted(ShadowLaneSummary::new(resolved.types().len()))
         }
         Some(Err(diagnostics)) => rejected_v2(diagnostics),
-        None => ShadowLaneOutcome::NotRun(ShadowLaneNotRun::new("v2_declared_rejected")),
+        None => ShadowLaneOutcome::NotRun(ShadowLaneNotRun::new(ErrorCode::V2_DECLARED_REJECTED)),
     };
 
     let comparison = match (&v1_effective_projection, &v2_effective_projection) {
@@ -737,7 +742,7 @@ fn project_v2(schema: &ResolvedSchema) -> SchemaProjection {
                 .contains_key(&AnnotationKindId::Independent);
             let value_type = resolved
                 .value_type()
-                .map(|value| v2_value_type(value.value_type()).to_owned());
+                .map(|value| v2_value_type(value.value_type()).into_owned());
             insert_v2_doc_meta(
                 &mut documentation_and_metadata,
                 format!("type {}", id.label().as_str()),
@@ -1304,7 +1309,7 @@ fn project_v2_function(function: &type_bridge_contract::schema::FunctionFact) ->
 
 fn type_reference(reference: &TypeReference) -> String {
     match reference {
-        TypeReference::Value(value) => v2_value_type(*value).to_owned(),
+        TypeReference::Value(value) => v2_value_type(*value).into_owned(),
         TypeReference::Schema(label) => label.as_str().to_owned(),
     }
 }
@@ -1340,8 +1345,8 @@ fn normalize_v1_value_type(value: &str) -> Option<String> {
     Some(normalized.to_owned())
 }
 
-const fn v2_value_type(value: ValueTypeTag) -> &'static str {
-    match value {
+fn v2_value_type(value: ValueTypeTag) -> std::borrow::Cow<'static, str> {
+    let token = match value {
         ValueTypeTag::String => "string",
         ValueTypeTag::Long => "integer",
         ValueTypeTag::Double => "double",
@@ -1351,5 +1356,7 @@ const fn v2_value_type(value: ValueTypeTag) -> &'static str {
         ValueTypeTag::DateTimeTz => "datetime-tz",
         ValueTypeTag::Decimal => "decimal",
         ValueTypeTag::Duration => "duration",
-    }
+        ValueTypeTag::Vector { .. } => return value.as_str(),
+    };
+    token.into()
 }

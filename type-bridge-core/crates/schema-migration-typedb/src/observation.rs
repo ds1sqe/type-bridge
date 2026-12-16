@@ -1,10 +1,11 @@
 //! Parsed partitioning of provider schema exports around the control namespace.
 
 use std::sync::Arc;
+use type_bridge_contract::error_code::ErrorCode;
 
 use serde_json::Value;
 use type_bridge_contract::capability::CapabilitySet;
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::schema::{
     DeclaredSchema, DocumentId, ManagedSchemaState, SourcedSchemaFact,
 };
@@ -15,7 +16,7 @@ use type_bridge_schema_compat::{
     released_typeql_to_declared_lossless_projection,
     released_typeql_to_declared_lossless_projection_with_references,
     released_typeql_to_declared_projection, released_typeql_to_declared_projection_with_references,
-    typeql_to_declared,
+    typeql_to_declared, typeql_to_declared_with_references,
 };
 
 pub use type_bridge_schema_compat::{
@@ -86,9 +87,8 @@ pub fn partition_typeql_export(
     source: &str,
 ) -> Result<PartitionedDeclaredSchema, Diagnostic> {
     let full = released_typeql_to_declared_projection(document, source).map_err(|_| {
-        failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_export_invalid",
+        Diagnostic::new(
+            ErrorCode::MIGRATION_TYPEDB_EXPORT_INVALID,
             "TypeDB schema export cannot be normalized into V2 facts",
         )
     })?;
@@ -105,9 +105,8 @@ pub(crate) fn partition_typeql_export_lossless(
     source: &str,
 ) -> Result<PartitionedDeclaredSchema, Diagnostic> {
     let full = released_typeql_to_declared_lossless_projection(document, source).map_err(|_| {
-        failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_export_invalid",
+        Diagnostic::new(
+            ErrorCode::MIGRATION_TYPEDB_EXPORT_INVALID,
             "TypeDB schema export cannot be losslessly normalized into V2 facts",
         )
     })?;
@@ -117,22 +116,21 @@ pub(crate) fn partition_typeql_export_lossless(
 pub(crate) fn partition_declared_schema(
     full: DeclaredSchema,
 ) -> Result<PartitionedDeclaredSchema, Diagnostic> {
+    let (full, _) = type_bridge_schema_compat::without_import_control(full)?;
     let mut user = Vec::new();
     let mut internal = Vec::new();
     let mut legacy_control = Vec::new();
     for fact in full.facts() {
         let id = fact.id();
         let source = full.source(&id).cloned().ok_or_else(|| {
-            failure(
-                DiagnosticCategory::Integrity,
-                "migration_typedb_export_missing_provenance",
+            Diagnostic::new(
+                ErrorCode::MIGRATION_TYPEDB_EXPORT_MISSING_PROVENANCE,
                 "normalized TypeDB export fact has no source provenance",
             )
         })?;
         let id_value = serde_json::to_value(&id).map_err(|_| {
-            failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_typedb_fact_identity_encode_failed",
+            Diagnostic::new(
+                ErrorCode::MIGRATION_TYPEDB_FACT_IDENTITY_ENCODE_FAILED,
                 "schema fact identity cannot be inspected for reserved labels",
             )
         })?;
@@ -148,26 +146,23 @@ pub(crate) fn partition_declared_schema(
 
     let user =
         DeclaredSchema::from_facts(full.format(), CapabilitySet::new(), user).map_err(|_| {
-            failure(
-                DiagnosticCategory::Integrity,
-                "reserved_schema_cross_reference",
+            Diagnostic::new(
+                ErrorCode::RESERVED_SCHEMA_CROSS_REFERENCE,
                 "user schema facts reference the reserved TypeDB control namespace",
             )
         })?;
     let internal = DeclaredSchema::from_facts(full.format(), CapabilitySet::new(), internal)
         .map_err(|_| {
-            failure(
-                DiagnosticCategory::Integrity,
-                "reserved_schema_cross_reference",
+            Diagnostic::new(
+                ErrorCode::RESERVED_SCHEMA_CROSS_REFERENCE,
                 "reserved TypeDB control facts reference user schema declarations",
             )
         })?;
     let legacy_control =
         DeclaredSchema::from_facts(full.format(), CapabilitySet::new(), legacy_control).map_err(
             |_| {
-                failure(
-                    DiagnosticCategory::Integrity,
-                    "reserved_schema_cross_reference",
+                Diagnostic::new(
+                    ErrorCode::RESERVED_SCHEMA_CROSS_REFERENCE,
                     "legacy migration-ledger facts reference user schema declarations",
                 )
             },
@@ -234,15 +229,13 @@ pub(crate) fn observe_managed_state_from_export_with_authority(
     }
     match matched.len() {
         1 => Ok(matched.remove(0)),
-        0 => Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_typedb_observation_no_candidate_match",
+        0 => Err(Diagnostic::new(
+            ErrorCode::MIGRATION_TYPEDB_OBSERVATION_NO_CANDIDATE_MATCH,
             "live managed schema state equals neither supplied candidate",
         )
         .with_detail("scope", source_candidate.scope().id().as_str().to_owned())),
-        _ => Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_typedb_observation_ambiguous",
+        _ => Err(Diagnostic::new(
+            ErrorCode::MIGRATION_TYPEDB_OBSERVATION_AMBIGUOUS,
             "live managed schema state matches contradictory candidates",
         )),
     }
@@ -284,9 +277,8 @@ pub(crate) fn rebuild_live_managed_state_with_authority(
             .next()
             .map(|entry| entry.diagnostic().clone())
             .unwrap_or_else(|| {
-                failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_typedb_observation_rebuild_failed",
+                Diagnostic::new(
+                    ErrorCode::MIGRATION_TYPEDB_OBSERVATION_REBUILD_FAILED,
                     "verification context schema does not resolve",
                 )
             }),
@@ -306,7 +298,12 @@ fn parse_authoritative_export(
 ) -> Result<TypeqlDeclaredSchema, Diagnostic> {
     match authority {
         ManagedObservationAuthority::ExactPortable => {
-            released_typeql_to_declared_lossless_projection_with_references(document, export)
+            typeql_to_declared_with_references(document.clone(), export)
+                .or_else(|_| {
+                    released_typeql_to_declared_lossless_projection_with_references(
+                        document, export,
+                    )
+                })
                 .map_err(|_| export_invalid())
         }
         ManagedObservationAuthority::Adopted(expected) => {
@@ -329,18 +326,16 @@ fn expected_fence_mirror_schema() -> Result<DeclaredSchema, Diagnostic> {
         MANAGED_FENCE_SCHEMA_TYPEQL,
     )
     .map_err(|_| {
-        failure(
-            DiagnosticCategory::InvalidContract,
-            "migration_typedb_frozen_schema_invalid",
+        Diagnostic::new(
+            ErrorCode::MIGRATION_TYPEDB_FROZEN_SCHEMA_INVALID,
             "frozen TypeDB fence-mirror schema cannot be normalized",
         )
     })
 }
 
 fn export_invalid() -> Diagnostic {
-    failure(
-        DiagnosticCategory::InvalidContract,
-        "migration_typedb_export_invalid",
+    Diagnostic::new(
+        ErrorCode::MIGRATION_TYPEDB_EXPORT_INVALID,
         "TypeDB schema export cannot be losslessly normalized into V2 facts",
     )
 }
@@ -348,9 +343,8 @@ fn export_invalid() -> Diagnostic {
 fn reject_reserved_function_references(parsed: &TypeqlDeclaredSchema) -> Result<(), Diagnostic> {
     for (function, references) in parsed.function_body_references() {
         if references.has_dynamic_type_reference() {
-            return Err(failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_typedb_dynamic_function_reference",
+            return Err(Diagnostic::new(
+                ErrorCode::MIGRATION_TYPEDB_DYNAMIC_FUNCTION_REFERENCE,
                 "function body supplies a type position dynamically and cannot be \
                  proven free of the reserved control namespace",
             )
@@ -367,9 +361,8 @@ fn reject_reserved_function_references(parsed: &TypeqlDeclaredSchema) -> Result<
                 SchemaReference::Function(id) => control_label(id.label().as_str()),
             };
             if reserved {
-                return Err(failure(
-                    DiagnosticCategory::Integrity,
-                    "reserved_schema_cross_reference",
+                return Err(Diagnostic::new(
+                    ErrorCode::RESERVED_SCHEMA_CROSS_REFERENCE,
                     "function body references the reserved TypeDB control namespace",
                 )
                 .with_detail("function", function.label().as_str().to_owned()));
@@ -382,9 +375,8 @@ fn reject_reserved_function_references(parsed: &TypeqlDeclaredSchema) -> Result<
 fn verify_fence_mirror_partition(internal: &DeclaredSchema) -> Result<(), Diagnostic> {
     let expected = expected_fence_mirror_schema()?;
     if internal.declared_identity_fingerprint() != expected.declared_identity_fingerprint() {
-        return Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_typedb_control_schema_mismatch",
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_TYPEDB_CONTROL_SCHEMA_MISMATCH,
             "reserved fence-mirror schema differs from the frozen contract",
         ));
     }
@@ -405,16 +397,14 @@ fn verify_legacy_control_partition(legacy_control: &DeclaredSchema) -> Result<()
     let expected_document = DocumentId::new("typebridge-legacy-ledger-schema.typeql")?;
     let expected =
         typeql_to_declared(expected_document, LEGACY_LEDGER_SCHEMA_TYPEQL).map_err(|_| {
-            failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_typedb_frozen_schema_invalid",
+            Diagnostic::new(
+                ErrorCode::MIGRATION_TYPEDB_FROZEN_SCHEMA_INVALID,
                 "frozen legacy migration-ledger schema cannot be normalized",
             )
         })?;
     if legacy_control.declared_identity_fingerprint() != expected.declared_identity_fingerprint() {
-        return Err(failure(
-            DiagnosticCategory::Integrity,
-            "migration_typedb_legacy_ledger_mismatch",
+        return Err(Diagnostic::new(
+            ErrorCode::MIGRATION_TYPEDB_LEGACY_LEDGER_MISMATCH,
             "legacy migration-ledger facts differ from the frozen v1 contract",
         ));
     }
@@ -431,9 +421,8 @@ fn rebuild_candidate_state(
         .as_fingerprint()
         .semantic_profile()
         .ok_or_else(|| {
-            failure(
-                DiagnosticCategory::InvalidContract,
-                "migration_typedb_candidate_profile_missing",
+            Diagnostic::new(
+                ErrorCode::MIGRATION_TYPEDB_CANDIDATE_PROFILE_MISSING,
                 "candidate managed state carries no semantic-profile identity",
             )
         })?
@@ -449,9 +438,8 @@ fn rebuild_candidate_state(
         .map(|fact| {
             let id = fact.id();
             let source = user.source(&id).cloned().ok_or_else(|| {
-                failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_typedb_export_missing_provenance",
+                Diagnostic::new(
+                    ErrorCode::MIGRATION_TYPEDB_EXPORT_MISSING_PROVENANCE,
                     "normalized TypeDB export fact has no source provenance",
                 )
             })?;
@@ -464,9 +452,8 @@ fn rebuild_candidate_state(
         facts,
     )
     .map_err(|_| {
-        failure(
-            DiagnosticCategory::Integrity,
-            "migration_typedb_observation_rebuild_failed",
+        Diagnostic::new(
+            ErrorCode::MIGRATION_TYPEDB_OBSERVATION_REBUILD_FAILED,
             "live managed facts cannot form a declared schema under the candidate context",
         )
     })?;
@@ -477,9 +464,8 @@ fn rebuild_candidate_state(
             .next()
             .map(|entry| entry.diagnostic().clone())
             .unwrap_or_else(|| {
-                failure(
-                    DiagnosticCategory::Integrity,
-                    "migration_typedb_observation_rebuild_failed",
+                Diagnostic::new(
+                    ErrorCode::MIGRATION_TYPEDB_OBSERVATION_REBUILD_FAILED,
                     "live managed schema does not resolve under the candidate context",
                 )
             }),
@@ -504,19 +490,11 @@ fn value_mentions_legacy_control_label(value: &Value) -> bool {
     }
 }
 
-fn failure(category: DiagnosticCategory, code: &'static str, message: &'static str) -> Diagnostic {
-    Diagnostic::new(
-        category,
-        DiagnosticCode::new(code).expect("static diagnostic code is valid"),
-        message,
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use type_bridge_contract::fingerprint::SemanticProfileId;
     use type_bridge_contract::managed_scope::ManagedScopeId;
-    use type_bridge_schema_migration::typedb_3_12_1_profile;
+    use type_bridge_schema_migration::MigrationProfile;
 
     use super::*;
 
@@ -525,7 +503,10 @@ mod tests {
     }
 
     fn available_capabilities() -> CapabilitySet {
-        typedb_3_12_1_profile().required_capabilities.clone()
+        MigrationProfile::Typedb3_13_6
+            .profile()
+            .required_capabilities
+            .clone()
     }
 
     fn candidate_state(user_typeql: &str) -> ManagedSchemaState {
@@ -537,13 +518,34 @@ mod tests {
     fn observation_context() -> ManagedDeltaContext {
         ManagedDeltaContext::new(
             ManagedScopeId::new("observer-test-scope").expect("scope"),
-            SemanticProfileId::new("typedb-3.12.1/v1").expect("profile"),
+            SemanticProfileId::new("typedb-3.13.6/v1").expect("profile"),
             available_capabilities(),
         )
     }
 
     fn export_with_user(user_definables: &str) -> String {
         format!("{MANAGED_FENCE_SCHEMA_TYPEQL}{user_definables}")
+    }
+
+    #[test]
+    fn native_sub_metadata_keeps_its_annotation_subject() {
+        let expected = candidate_state(
+            "define entity person; entity father sub person @doc(\"sub documentation\");",
+        );
+        let export = export_with_user(
+            "entity person; entity father sub person @doc(\"sub documentation\");",
+        );
+        assert_eq!(
+            observe_managed_state_from_export(
+                observation_document(),
+                &export,
+                &available_capabilities(),
+                &expected,
+                &expected
+            )
+            .unwrap(),
+            expected
+        );
     }
 
     #[test]
@@ -821,7 +823,7 @@ mod tests {
         let export = export_with_user(
             "entity person;\nfun spies($candidate: person) -> { person }: \
              match $candidate isa person; \
-             $control isa typebridge-internal-v2-migration-control; \
+             $control isa typebridge-internal-migration-control; \
              return { $candidate };\n",
         );
         let candidate = candidate_state("define\nentity person;\n");

@@ -135,9 +135,8 @@ def test_acceptance_runs_real_producer_then_committed_comparator() -> None:
     assert "expected_report" not in producer
     assert "compare_projected_parity" not in producer
     assert "journey.json" in producer
-    assert "new package_.ExchangeConnection(" in producer
-    assert "remoteSignedReply" in producer
-    assert ".sign(null, digest, SIGNING_PRIVATE_KEY)" in producer
+    assert "model.decodeSnapshot(stored(envelope, record))" in producer
+    assert "legacy.js" not in producer
     assert "generated_projected_foreign" in producer
     assert "batch" not in producer.split("token_package_fencing:", maxsplit=1)[1]
     assert "filter" not in producer.split("token_package_fencing:", maxsplit=1)[1]
@@ -165,4 +164,4 @@ process.stdout.write(`${producer.REPORT_FORMAT}\n${producer.SEMANTIC_PROFILE}`);
         check=False,
     )
     assert completed.returncode == 0, completed.stderr
-    assert completed.stdout == ("typebridge.projected-parity-report/v1\ntypedb-3.12.1/v1")
+    assert completed.stdout == ("typebridge.projected-parity-report/v1\ntypedb-3.13.6/v1")

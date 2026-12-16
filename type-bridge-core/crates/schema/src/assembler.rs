@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use type_bridge_contract::capability::{CapabilityId, CapabilitySet};
 use type_bridge_contract::codec::FormatVersion;
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory};
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{Label, RoleId, TypeId, TypeKind};
 use type_bridge_contract::schema::{
     CollectionMode, DeclaredSchema, PlaysFact, PlaysFactId, RelatesFact, RelatesFactId,
@@ -72,8 +73,7 @@ impl FactAssembler {
     ) -> Result<(), SchemaDiagnostics> {
         if let Some(previous) = self.capability_sources.get(&capability) {
             return Err(diagnostic_with_related(
-                DiagnosticCategory::InvalidContract,
-                "duplicate_required_capability",
+                ErrorCode::DUPLICATE_REQUIRED_CAPABILITY,
                 format!("required capability `{capability}` is declared more than once"),
                 source,
                 previous.clone(),
@@ -94,8 +94,7 @@ impl FactAssembler {
         let id = fact.id();
         if let Some(previous) = self.fact_sources.get(&id) {
             return Err(diagnostic_with_related(
-                DiagnosticCategory::InvalidContract,
-                "duplicate_schema_fact",
+                ErrorCode::DUPLICATE_SCHEMA_FACT,
                 "a direct schema fact is declared more than once",
                 source,
                 previous.clone(),
@@ -115,19 +114,18 @@ impl FactAssembler {
                     (SchemaFactId::Type(_), SchemaFactId::Type(_))
                 ) {
                     (
-                        "duplicate_schema_type_label",
+                        ErrorCode::DUPLICATE_SCHEMA_TYPE_LABEL,
                         format!("schema label `{label}` is declared with more than one type kind"),
                         "first type declaration is here",
                     )
                 } else {
                     (
-                        "duplicate_schema_label",
+                        ErrorCode::DUPLICATE_SCHEMA_LABEL,
                         format!("schema label `{label}` is declared as both a type and a struct"),
                         "first type or struct declaration is here",
                     )
                 };
                 return Err(diagnostic_with_related(
-                    DiagnosticCategory::InvalidContract,
                     code,
                     message,
                     source,
@@ -151,8 +149,7 @@ impl FactAssembler {
             if let Some((previous_parent, previous_source)) = self.direct_parents.get(subtype) {
                 if previous_parent != supertype {
                     return Err(diagnostic_with_related(
-                        DiagnosticCategory::InvalidContract,
-                        "multiple_direct_schema_parents",
+                        ErrorCode::MULTIPLE_DIRECT_SCHEMA_PARENTS,
                         format!(
                             "schema type `{}` has more than one direct parent",
                             subtype.label()
@@ -202,8 +199,7 @@ impl FactAssembler {
     ) -> Result<(), SchemaDiagnostics> {
         if let Some(previous) = self.pending_relates_sources.get(&id) {
             return Err(diagnostic_with_related(
-                DiagnosticCategory::InvalidContract,
-                "duplicate_schema_fact",
+                ErrorCode::DUPLICATE_SCHEMA_FACT,
                 "a direct related-role fact is declared more than once",
                 source,
                 previous.clone(),
@@ -212,8 +208,7 @@ impl FactAssembler {
         }
         if let Some(previous) = self.fact_sources.get(&SchemaFactId::Relates(id.clone())) {
             return Err(diagnostic_with_related(
-                DiagnosticCategory::InvalidContract,
-                "duplicate_schema_fact",
+                ErrorCode::DUPLICATE_SCHEMA_FACT,
                 "a direct related-role fact is declared more than once",
                 source,
                 previous.clone(),
@@ -289,16 +284,14 @@ impl FactAssembler {
                 .map(|(id, _)| id.clone())
                 .ok_or_else(|| {
                     diagnostic(
-                        DiagnosticCategory::InvalidContract,
-                        "unknown_schema_player",
+                        ErrorCode::UNKNOWN_SCHEMA_PLAYER,
                         format!("unknown playing type `{}`", declaration.player),
                         Some(declaration.source.clone()),
                     )
                 })?;
             if !matches!(player.kind(), TypeKind::Entity | TypeKind::Relation) {
                 return Err(diagnostic(
-                    DiagnosticCategory::InvalidContract,
-                    "invalid_schema_player_kind",
+                    ErrorCode::INVALID_SCHEMA_PLAYER_KIND,
                     "only entity and relation types can play roles",
                     Some(declaration.source),
                 ));
@@ -309,16 +302,14 @@ impl FactAssembler {
                 .map(|(id, _)| id.clone())
                 .ok_or_else(|| {
                     diagnostic(
-                        DiagnosticCategory::InvalidContract,
-                        "unknown_schema_relation",
+                        ErrorCode::UNKNOWN_SCHEMA_RELATION,
                         format!("unknown relation type `{}`", declaration.relation),
                         Some(declaration.source.clone()),
                     )
                 })?;
             if relation.kind() != TypeKind::Relation {
                 return Err(diagnostic(
-                    DiagnosticCategory::InvalidContract,
-                    "invalid_schema_relation_kind",
+                    ErrorCode::INVALID_SCHEMA_RELATION_KIND,
                     "a playing relation reference must name a relation type",
                     Some(declaration.source),
                 ));
@@ -344,16 +335,14 @@ impl FactAssembler {
         loop {
             if !visited.insert(current.clone()) {
                 return Err(diagnostic(
-                    DiagnosticCategory::InvalidContract,
-                    "schema_inheritance_cycle",
+                    ErrorCode::SCHEMA_INHERITANCE_CYCLE,
                     "relation inheritance contains a cycle",
                     Some(source.clone()),
                 ));
             }
             let Some((parent, _)) = self.direct_parents.get(&current) else {
                 return Err(diagnostic(
-                    DiagnosticCategory::InvalidContract,
-                    "invalid_role_specialization",
+                    ErrorCode::INVALID_ROLE_SPECIALIZATION,
                     "specialized role is not declared by any ancestor relation",
                     Some(source.clone()),
                 ));

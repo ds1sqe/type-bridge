@@ -4,13 +4,17 @@ use type_bridge_contract::capability::CapabilityId;
 use type_bridge_contract::schema_lowering::{
     SCHEMA_LOWERING_PROFILE_CANONICALIZATION, SCHEMA_LOWERING_PROFILE_FINGERPRINT_DOMAIN,
     SchemaLoweringProfileFingerprint, SchemaLoweringProfileId,
-    TYPEDB_3_12_1_SCHEMA_LOWERING_PROFILE_ID,
+    TYPEDB_3_12_1_SCHEMA_LOWERING_PROFILE_ID, TYPEDB_3_13_6_SCHEMA_LOWERING_PROFILE_ID,
 };
 use type_bridge_schema_migration::{
     AnnotationKind, AnnotationSubjectKind, AnnotationTransition, EvidenceFlag, EvidenceRequirement,
-    FactKind, FactTransition, InterfaceDefault, InterfaceKind, LoweringMechanism, SafetyClass,
-    SafetyScenario, canonical_profile_bytes, profile_fingerprint, typedb_3_12_1_profile,
+    FactKind, FactTransition, InterfaceDefault, InterfaceKind, LoweringMechanism, MigrationProfile,
+    SafetyClass, SafetyScenario, SchemaLoweringProfile,
 };
+
+fn current_profile() -> &'static SchemaLoweringProfile {
+    MigrationProfile::Typedb3_13_6.profile()
+}
 
 fn capability(id: &str) -> CapabilityId {
     CapabilityId::new(id).expect("test capability id is valid")
@@ -18,10 +22,10 @@ fn capability(id: &str) -> CapabilityId {
 
 #[test]
 fn profile_identity_and_capabilities_are_closed() {
-    let profile = typedb_3_12_1_profile();
+    let profile = current_profile();
     assert_eq!(
         profile.id.as_str(),
-        TYPEDB_3_12_1_SCHEMA_LOWERING_PROFILE_ID
+        TYPEDB_3_13_6_SCHEMA_LOWERING_PROFILE_ID
     );
     assert_eq!(
         serde_json::to_value(&profile.fingerprint_domain).unwrap(),
@@ -32,7 +36,7 @@ fn profile_identity_and_capabilities_are_closed() {
         SCHEMA_LOWERING_PROFILE_CANONICALIZATION
     );
     assert_eq!(profile.provider, "typedb");
-    assert_eq!(profile.provider_version, "3.12.1");
+    assert_eq!(profile.provider_version, "3.13.6");
     assert!(profile.transactional_schema_queries);
     let expected = [
         "schema.transaction.atomic",
@@ -57,7 +61,7 @@ fn profile_identity_and_capabilities_are_closed() {
 
 #[test]
 fn fact_table_is_exhaustive_and_matches_live_evidence() {
-    let profile = typedb_3_12_1_profile();
+    let profile = current_profile();
     assert_eq!(
         profile.fact_rules.len(),
         FactKind::ALL.len() * FactTransition::ALL.len()
@@ -97,7 +101,7 @@ fn fact_table_is_exhaustive_and_matches_live_evidence() {
 
 #[test]
 fn annotation_table_is_exhaustive_and_fail_closed() {
-    let profile = typedb_3_12_1_profile();
+    let profile = current_profile();
     let expected_len = AnnotationSubjectKind::ALL.len()
         * AnnotationKind::ALL.len()
         * AnnotationTransition::ALL.len();
@@ -165,7 +169,7 @@ fn annotation_table_is_exhaustive_and_fail_closed() {
 
 #[test]
 fn defaults_safety_and_evidence_are_frozen() {
-    let profile = typedb_3_12_1_profile();
+    let profile = current_profile();
     assert_eq!(
         profile.interface_defaults,
         vec![
@@ -218,14 +222,19 @@ fn defaults_safety_and_evidence_are_frozen() {
     );
 }
 
+/// The retired 3.12.1 registry replays recorded history, so its bytes and
+/// fingerprint stay frozen.
 #[test]
 fn canonical_profile_and_fingerprint_match_goldens() {
+    let retired = MigrationProfile::Typedb3_12_1;
+    assert!(retired.is_retired());
+    assert!(!MigrationProfile::Typedb3_13_6.is_retired());
     assert_eq!(
-        canonical_profile_bytes().as_slice(),
+        retired.canonical_bytes().as_slice(),
         include_bytes!("fixtures/typedb-3.12.1-schema-lowering-v1.json")
     );
     assert_eq!(
-        serde_json::to_vec(&profile_fingerprint())
+        serde_json::to_vec(&retired.fingerprint())
             .unwrap()
             .as_slice(),
         include_bytes!("fixtures/typedb-3.12.1-schema-lowering-v1.fingerprint.json")
@@ -238,7 +247,7 @@ fn contract_profile_identity_and_fingerprint_decode_fail_closed() {
     assert!(SchemaLoweringProfileId::new("typedb-3.12.0-schema-lowering/v1").is_err());
     let bytes = include_bytes!("fixtures/typedb-3.12.1-schema-lowering-v1.fingerprint.json");
     let decoded: SchemaLoweringProfileFingerprint = serde_json::from_slice(bytes).unwrap();
-    assert_eq!(decoded, profile_fingerprint());
+    assert_eq!(decoded, MigrationProfile::Typedb3_12_1.fingerprint());
     let mut wrong_domain: serde_json::Value = serde_json::from_slice(bytes).unwrap();
     wrong_domain["domain"] = serde_json::Value::String("typebridge.schema.other".into());
     assert!(serde_json::from_value::<SchemaLoweringProfileFingerprint>(wrong_domain).is_err());
@@ -247,15 +256,10 @@ fn contract_profile_identity_and_fingerprint_decode_fail_closed() {
 #[test]
 fn per_profile_registries_share_rules_and_differ_only_in_identity() {
     use type_bridge_contract::fingerprint::SemanticProfileId;
-    use type_bridge_schema_migration::{
-        MigrationProfile, TYPEDB_3_13_6_SCHEMA_LOWERING_PROFILE_ID, lowering_profile_binding,
-    };
+    use type_bridge_schema_migration::lowering_profile_binding;
 
     let old = MigrationProfile::Typedb3_12_1;
     let new = MigrationProfile::Typedb3_13_6;
-    assert_eq!(old.profile(), typedb_3_12_1_profile());
-    assert_eq!(old.canonical_bytes(), canonical_profile_bytes());
-    assert_eq!(old.fingerprint(), profile_fingerprint());
 
     let registry = new.profile();
     assert_eq!(
@@ -307,8 +311,6 @@ fn per_profile_registries_share_rules_and_differ_only_in_identity() {
     // Release order drives profile-upgrade bridges: oldest first, closed.
     assert!(old < new);
     assert_eq!(MigrationProfile::ALL, [old, new]);
-    let legacy = SemanticProfileId::new("typedb-3.11.5/v1").unwrap();
-    assert_eq!(MigrationProfile::for_semantic_profile(&legacy), Some(old));
     let unsupported = SemanticProfileId::new("typedb-9.9.9/v1").unwrap();
     assert_eq!(MigrationProfile::for_semantic_profile(&unsupported), None);
     assert_eq!(

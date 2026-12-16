@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Require band 9 to bind the newest stable official driver and protocol.
+"""Require the official TypeDB 3.16 driver and its exact protocol dependency.
 
-The band-9 driver series is ``EXPECTED_SERIES``, which must equal the support
-window's top line (``MAX_SUPPORTED_LINE`` in ``core/src/version.rs``). The
-check also fails when crates.io publishes a stable ``typedb-driver`` on a newer minor line, so a new
-TypeDB minor is noticed and reviewed (window, semantic profile, driver series)
-instead of silently ignored.
+A stable TypeBridge release can use a release candidate. Before the graph
+cutoff, require the newest non-yanked final driver in the series, or the
+latest release candidate if there is no final driver. A stable driver on
+a newer minor line still requires a support review.
 """
 
 from __future__ import annotations
@@ -22,25 +21,24 @@ from typing import Any
 
 CRATE_NAME = "typedb-driver"
 PROTOCOL_CRATE_NAME = "typedb-protocol"
-EXPECTED_SERIES = (3, 14)
+EXPECTED_SERIES = (3, 16)
 SERIES_TEXT = f"{EXPECTED_SERIES[0]}.{EXPECTED_SERIES[1]}.x"
-DEFAULT_WINDOW_SOURCE = (
-    Path(__file__).resolve().parents[2] / "type-bridge-core/crates/core/src/version.rs"
-)
-MAX_SUPPORTED_LINE = re.compile(
-    r"^pub const MAX_SUPPORTED_LINE: \(u32, u32\) = \((\d+), (\d+)\);$", re.MULTILINE
-)
+# typeql is on the first line of the support window that can spell what the
+# library emits: the vector value type exists from typeql 3.16. The driver does
+# not depend on typeql, so the two lines move independently.
+TYPEQL_SERIES = (3, 16)
 CRATES_IO_URL = f"https://crates.io/api/v1/crates/{CRATE_NAME}"
 PROTOCOL_CRATES_IO_URL = f"https://crates.io/api/v1/crates/{PROTOCOL_CRATE_NAME}"
 CRATES_IO_LOCK_SOURCE = "registry+https://github.com/rust-lang/crates.io-index"
 MAX_METADATA_BYTES = 4 * 1024 * 1024
 STABLE_VERSION = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
+RC_SUFFIX = re.compile(r"rc\.?(0|[1-9][0-9]*)")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 REGISTRY_DEPENDENCY_FIELDS = frozenset({"version", "optional", "default-features", "features"})
 
 
 class ValidationError(RuntimeError):
-    """The local pin or upstream release metadata violates the band-9 contract."""
+    """The local pin or upstream release metadata violates the band-10 contract."""
 
 
 def _read_json(path: Path) -> object:
@@ -83,6 +81,25 @@ def _stable_tuple(value: object) -> tuple[int, int, int] | None:
         return None
     try:
         return tuple(int(component) for component in match.groups())  # type: ignore[return-value]
+    except ValueError:
+        return None
+
+
+def typedb_release_key(value: object) -> tuple[bool, int, int] | None:
+    """Rank 3.16 finals ahead of candidates and order upstream rc numbers numerically."""
+    if not isinstance(value, str):
+        return None
+    release, separator, suffix = value.partition("-")
+    parsed = _stable_tuple(release)
+    if parsed is None or parsed[:2] != EXPECTED_SERIES:
+        return None
+    if not separator:
+        return True, parsed[2], 0
+    candidate = RC_SUFFIX.fullmatch(suffix)
+    if candidate is None:
+        return None
+    try:
+        return False, parsed[2], int(candidate[1])
     except ValueError:
         return None
 
@@ -146,37 +163,37 @@ def _feature_activated_driver_dependencies(
     return activated
 
 
-def _validate_band9_feature(manifest: dict[str, Any], dependencies: dict[str, Any]) -> None:
+def _validate_band10_feature(manifest: dict[str, Any], dependencies: dict[str, Any]) -> None:
     features = manifest.get("features")
     if not isinstance(features, dict):
         raise ValidationError("typedb-runtime manifest has no [features] table")
     default = features.get("default")
-    if not isinstance(default, list) or "band9" not in default:
-        raise ValidationError("typedb-runtime default features must include band9")
-    band9 = features.get("band9")
-    if not isinstance(band9, list) or band9.count(f"dep:{CRATE_NAME}") != 1:
-        raise ValidationError(f"band9 must directly activate exactly dep:{CRATE_NAME}")
-    activated = _feature_activated_driver_dependencies(features, dependencies, "band9")
+    if not isinstance(default, list) or "band10" not in default:
+        raise ValidationError("typedb-runtime default features must include band10")
+    band10 = features.get("band10")
+    if not isinstance(band10, list) or band10.count(f"dep:{CRATE_NAME}") != 1:
+        raise ValidationError(f"band10 must directly activate exactly dep:{CRATE_NAME}")
+    activated = _feature_activated_driver_dependencies(features, dependencies, "band10")
     if activated != {CRATE_NAME}:
         rendered = ", ".join(sorted(activated)) or "none"
         raise ValidationError(
-            f"band9 must activate only the official {CRATE_NAME} dependency; activated: {rendered}"
+            f"band10 must activate only the official {CRATE_NAME} dependency; activated: {rendered}"
         )
 
 
-def _manifest_pin(path: Path) -> tuple[str, tuple[int, int, int]]:
+def _manifest_pin(path: Path) -> str:
     manifest = _read_toml(path, "typedb-runtime manifest")
     dependencies = manifest.get("dependencies")
     if not isinstance(dependencies, dict) or CRATE_NAME not in dependencies:
         raise ValidationError(
-            f"band 9 must use the exact dependency key {CRATE_NAME!r}; aliases are not allowed"
+            f"band 10 must use the exact dependency key {CRATE_NAME!r}; aliases are not allowed"
         )
     aliases = [
         key for key, value in dependencies.items() if key != CRATE_NAME and _is_driver_alias(value)
     ]
     if aliases:
         raise ValidationError(
-            f"band 9 must use only the exact dependency key {CRATE_NAME!r}; "
+            f"band 10 must use only the exact dependency key {CRATE_NAME!r}; "
             f"package aliases are not allowed: {', '.join(sorted(aliases))}"
         )
     dependency: Any = dependencies[CRATE_NAME]
@@ -193,16 +210,15 @@ def _manifest_pin(path: Path) -> tuple[str, tuple[int, int, int]]:
         requirement = dependency
     if not isinstance(requirement, str) or not requirement.startswith("="):
         raise ValidationError(
-            f"band 9 must use one concrete exact {CRATE_NAME} pin, not {requirement!r}"
+            f"band 10 must use one concrete exact {CRATE_NAME} pin, not {requirement!r}"
         )
     version = requirement[1:]
-    parsed = _stable_tuple(version)
-    if parsed is None or parsed[:2] != EXPECTED_SERIES:
+    if typedb_release_key(version) is None:
         raise ValidationError(
-            f"band 9 must exact-pin a stable {SERIES_TEXT} {CRATE_NAME} release, not {requirement!r}"
+            f"band 10 must exact-pin a {SERIES_TEXT} {CRATE_NAME} release, not {requirement!r}"
         )
-    _validate_band9_feature(manifest, dependencies)
-    return version, parsed
+    _validate_band10_feature(manifest, dependencies)
+    return version
 
 
 def _is_driver_alias(value: object) -> bool:
@@ -325,7 +341,7 @@ def _locked_package(
         if crate == CRATE_NAME:
             raise ValidationError(
                 f"workspace Cargo.lock resolves {crate} {package.get('version')!r}, "
-                f"but band 9 pins ={version}"
+                f"but band 10 pins ={version}"
             )
         raise ValidationError(
             f"workspace Cargo.lock resolves {crate} {package.get('version')!r}, "
@@ -416,58 +432,36 @@ def _validate_lock(
     _validate_protocol_lock_edge(driver, protocol_version=protocol_version)
 
 
-def _latest_upstream(
-    metadata: object,
-) -> tuple[str, tuple[int, int, int], dict[str, Any]]:
+def _latest_upstream(metadata: object) -> str:
     if not isinstance(metadata, dict) or not isinstance(metadata.get("versions"), list):
         raise ValidationError("crates.io metadata has no versions array")
-    candidates: list[tuple[tuple[int, int, int], str, dict[str, Any]]] = []
+    candidates = []
     for entry in metadata["versions"]:
         if not isinstance(entry, dict) or entry.get("yanked") is not False:
             continue
         version = entry.get("num")
-        parsed = _stable_tuple(version)
-        if parsed is not None and parsed[:2] == EXPECTED_SERIES:
-            candidates.append((parsed, version, entry))
+        key = typedb_release_key(version)
+        if key is not None:
+            candidates.append((key, version))
     if not candidates:
-        raise ValidationError(
-            f"crates.io reports no non-yanked stable {CRATE_NAME} {SERIES_TEXT} release"
-        )
-    latest = max(candidate[0] for candidate in candidates)
-    selected = [candidate for candidate in candidates if candidate[0] == latest]
+        raise ValidationError(f"crates.io reports no non-yanked {CRATE_NAME} {SERIES_TEXT} release")
+    latest = max(key for key, _ in candidates)
+    selected = [version for key, version in candidates if key == latest]
     if len(selected) != 1:
         raise ValidationError(
             "crates.io metadata must contain exactly one record for the newest non-yanked "
-            f"stable {CRATE_NAME} {SERIES_TEXT} release, found {len(selected)}"
+            f"{CRATE_NAME} {SERIES_TEXT} release, found {len(selected)}"
         )
-    parsed, version, entry = selected[0]
-    return version, parsed, entry
-
-
-def _require_series_is_window_top(window_source: Path) -> None:
-    """Fail unless ``EXPECTED_SERIES`` is the window's top line."""
-    try:
-        text = window_source.read_text(encoding="utf-8")
-    except OSError as error:
-        raise ValidationError(f"cannot read the support window from {window_source}: {error}")
-    matches = MAX_SUPPORTED_LINE.findall(text)
-    if len(matches) != 1:
-        raise ValidationError(f"{window_source} does not declare exactly one MAX_SUPPORTED_LINE")
-    top = (int(matches[0][0]), int(matches[0][1]))
-    if top != EXPECTED_SERIES:
-        raise ValidationError(
-            f"band 9 targets the {EXPECTED_SERIES[0]}.{EXPECTED_SERIES[1]} series but the "
-            f"support window's top line is {top[0]}.{top[1]}; move them together"
-        )
+    return selected[0]
 
 
 def _require_typeql_on_series(lock_path: Path) -> None:
-    """Fail unless the workspace resolves exactly one ``typeql`` on the series.
+    """Fail unless the workspace resolves exactly one ``typeql`` on ``TYPEQL_SERIES``.
 
     ``typeql`` pins its own dependencies exactly (``chrono``, ``regex``), so
-    two ``typeql`` versions never resolve in one graph. An application that
-    links TypeBridge beside the TypeDB server of the window's top line needs
-    TypeBridge on that line's ``typeql``.
+    two ``typeql`` versions never resolve in one graph. ``TYPEQL_SERIES`` is
+    the first TypeDB line of the support window whose grammar spells every
+    query the library emits.
     """
     lock = _read_toml(lock_path, "workspace Cargo.lock")
     versions = [
@@ -479,11 +473,12 @@ def _require_typeql_on_series(lock_path: Path) -> None:
         raise ValidationError(
             f"{lock_path} must resolve exactly one typeql package, found {len(versions)}"
         )
-    parsed = _stable_tuple(versions[0])
-    if parsed is None or parsed[:2] != EXPECTED_SERIES:
+    release = versions[0].split("-", 1)[0] if isinstance(versions[0], str) else None
+    parsed = _stable_tuple(release)
+    if parsed is None or parsed[:2] != TYPEQL_SERIES:
         raise ValidationError(
-            f"{lock_path} resolves typeql {versions[0]}, but the support window's top line "
-            f"is {EXPECTED_SERIES[0]}.{EXPECTED_SERIES[1]}; move typeql with the window"
+            f"{lock_path} resolves typeql {versions[0]}, but the typeql series "
+            f"is {TYPEQL_SERIES[0]}.{TYPEQL_SERIES[1]}"
         )
 
 
@@ -491,8 +486,7 @@ def _reject_newer_upstream_line(metadata: object) -> None:
     """Fail when crates.io has a stable driver on a minor line past the series.
 
     The comparison is keyed to ``EXPECTED_SERIES``, the newest TypeDB line
-    band 9 targets and the support window's top line (checked against
-    ``core/src/version.rs``). A newer line needs a deliberate support
+    band 10 targets. A newer line needs a deliberate support
     decision, not a silent patch-only refresh.
     """
     versions = metadata.get("versions") if isinstance(metadata, dict) else None
@@ -512,7 +506,7 @@ def _reject_newer_upstream_line(metadata: object) -> None:
         raise ValidationError(
             f"crates.io publishes stable {CRATE_NAME} {newest} on the {major}.{minor} line, "
             f"newer than the supported {series} series; review TypeDB {major}.{minor} "
-            "support before moving band 9"
+            "support before moving band 10"
         )
 
 
@@ -564,9 +558,9 @@ def _protocol_requirement(metadata: object) -> str:
             f"not {requirement!r}"
         )
     version = requirement[1:]
-    if _stable_tuple(version) is None:
+    if typedb_release_key(version) is None:
         raise ValidationError(
-            f"crates.io metadata for {CRATE_NAME} must exact-pin a stable "
+            f"crates.io metadata for {CRATE_NAME} must exact-pin a {SERIES_TEXT} "
             f"{PROTOCOL_CRATE_NAME} release, not {requirement!r}"
         )
     return version
@@ -644,13 +638,13 @@ def validate(
     committed_cutoff: bool = False,
 ) -> str:
     """Return the accepted exact version, or raise ``ValidationError``."""
-    pin, parsed_pin = _manifest_pin(manifest)
+    pin = _manifest_pin(manifest)
     _reject_workspace_overrides(lock)
     if not committed_cutoff:
-        latest, parsed_latest, _ = _latest_upstream(driver_metadata)
-        if parsed_pin != parsed_latest:
+        latest = _latest_upstream(driver_metadata)
+        if pin != latest:
             raise ValidationError(
-                f"band 9 pins {CRATE_NAME} ={pin}, but the newest non-yanked stable "
+                f"band 10 pins {CRATE_NAME} ={pin}, but the newest non-yanked "
                 f"{SERIES_TEXT} release is {latest}"
             )
         _reject_newer_upstream_line(driver_metadata)
@@ -708,16 +702,10 @@ def main(argv: list[str] | None = None) -> int:
         help="workspace Cargo.lock whose official registry resolution must match the pin",
     )
     parser.add_argument(
-        "--window-source",
-        type=Path,
-        default=DEFAULT_WINDOW_SOURCE,
-        help="core version module whose MAX_SUPPORTED_LINE must equal the band-9 series",
-    )
-    parser.add_argument(
         "--typeql-lock",
         type=Path,
         default=Path("type-bridge-core/Cargo.lock"),
-        help="workspace Cargo.lock whose typeql must be on the band-9 series",
+        help="workspace Cargo.lock whose typeql must be on the typeql series",
     )
     parser.add_argument(
         "--committed-cutoff",
@@ -729,9 +717,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     arguments = parser.parse_args(argv)
     try:
-        _require_series_is_window_top(arguments.window_source)
         _require_typeql_on_series(arguments.typeql_lock)
-        selected_pin, _ = _manifest_pin(arguments.manifest)
+        selected_pin = _manifest_pin(arguments.manifest)
         driver_metadata, dependency_metadata, protocol_metadata = _metadata_documents(
             arguments.metadata,
             arguments.dependencies,
@@ -749,11 +736,9 @@ def main(argv: list[str] | None = None) -> int:
     except ValidationError as error:
         print(f"typedb-driver pin validation failed: {error}", file=sys.stderr)
         return 1
-    relationship = (
-        "committed-cutoff official" if arguments.committed_cutoff else "newest stable upstream"
-    )
+    relationship = "committed-cutoff official" if arguments.committed_cutoff else "newest upstream"
     print(
-        f"band 9 exact-pins {relationship} {CRATE_NAME} {SERIES_TEXT}: ={pin}; "
+        f"band 10 exact-pins {relationship} {CRATE_NAME} {SERIES_TEXT}: ={pin}; "
         f"official {PROTOCOL_CRATE_NAME} provenance is bound"
     )
     return 0

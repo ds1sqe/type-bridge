@@ -63,7 +63,7 @@ fn canonical_with_capabilities(
     capabilities: CapabilitySet,
 ) -> CanonicalObservedSchema {
     let observed = ObservedSchema::new(FormatVersion::V1, capabilities, facts);
-    canonicalize_observed_schema(&observed, &profile("typedb-3.12.1/v1"))
+    canonicalize_observed_schema(&observed, &profile("typedb-3.13.6/v1"))
         .expect("test observation canonicalizes")
 }
 
@@ -71,7 +71,7 @@ fn adopt(canonical: &CanonicalObservedSchema) -> type_bridge_schema::AdoptionBas
     adopt_observed_schema(
         canonical,
         ManagedScopeId::new("adoption-test").expect("test scope"),
-        &profile_id("typedb-3.12.1/v1"),
+        &profile_id("typedb-3.13.6/v1"),
         &CapabilitySet::new(),
     )
     .expect("test observation adopts")
@@ -195,7 +195,7 @@ fn exclusive_scope_is_complete_and_bound_to_requested_identity() {
     let baseline = adopt_observed_schema(
         &canonical,
         requested.clone(),
-        &profile_id("typedb-3.12.1/v1"),
+        &profile_id("typedb-3.13.6/v1"),
         &CapabilitySet::new(),
     )
     .expect("exclusive adoption");
@@ -228,7 +228,7 @@ fn canonicalization_profile_mismatch_is_rejected() {
     let error = adopt_observed_schema(
         &canonical,
         ManagedScopeId::new("adoption-test").expect("test scope"),
-        &profile_id("typedb-3.11.5/v1"),
+        &profile_id("typedb-3.12.1/v1"),
         &CapabilitySet::new(),
     )
     .expect_err("profile mismatch");
@@ -258,7 +258,7 @@ fn missing_available_capability_is_rejected() {
         adopt_observed_schema(
             &canonical,
             ManagedScopeId::new("adoption-test").expect("test scope"),
-            &profile_id("typedb-3.12.1/v1"),
+            &profile_id("typedb-3.13.6/v1"),
             &CapabilitySet::new(),
         )
         .is_err()
@@ -269,7 +269,7 @@ fn missing_available_capability_is_rejected() {
         adopt_observed_schema(
             &canonical,
             ManagedScopeId::new("adoption-test").expect("test scope"),
-            &profile_id("typedb-3.12.1/v1"),
+            &profile_id("typedb-3.13.6/v1"),
             &available,
         )
         .is_ok()
@@ -286,7 +286,7 @@ fn ambiguous_provenance_is_rejected_before_adoption() {
             ObservedFactProvenance::Ambiguous,
         )],
     );
-    let error = canonicalize_observed_schema(&observed, &profile("typedb-3.12.1/v1"))
+    let error = canonicalize_observed_schema(&observed, &profile("typedb-3.13.6/v1"))
         .expect_err("ambiguous observation");
     assert_eq!(
         error

@@ -1,7 +1,7 @@
 # Models SDK conformance
 
 This directory is the additive four-binding data/model/runtime successor to
-the preserved sdk V1 and V2 contracts. It freezes exactly 21 selected
+the preserved sdk V1 and V2 contracts. It freezes exactly 20 selected
 proof rows for Python, Node, Rust, and C without changing either earlier wire.
 
 The catalog is `finalized` from the Phase 7 resource freeze. Its semantic and
@@ -20,12 +20,12 @@ the projection and enforced across owners by TypeDB.
 
 The contract consists of:
 
-- `catalog.json`: the exact 21-row ledger, four live report-producer
-  identities, the exact 17-case artifact transition, and the finalized
+- `catalog.json`: the exact 20-row ledger, four live report-producer
+  identities, the exact 16-case artifact transition, and the finalized
   fingerprint authority;
 - `journey.json`: authored records, dependency-reversed cleanup order, and
-  21 complete normalized observation objects;
-- `report-schema.json`: the closed four-binding, exact-21 report envelope;
+  20 complete normalized observation objects;
+- `report-schema.json`: the closed four-binding, exact-20 report envelope;
 - `proof-fragment-schema.json`: the models-specific same-run fragment wire;
 - `proof-fragment-allowlist.json`: exactly two committed fragment producers
   and seven deterministic lanes per binding; and
@@ -63,7 +63,7 @@ The exact models live producers are:
 
 Each runner receives a create-new destination through
 `TYPE_BRIDGE_SDK_MODELS_REPORT`. It may publish one compact canonical JSON
-report only after it has computed all 21 observations through its generated
+report only after it has computed all 20 observations through its generated
 public surface, verified cleanup, and matched the finalized source and
 fingerprint authority. Expected journey objects may be compared after
 observation; they may never seed, patch, or complete producer output.
@@ -71,11 +71,11 @@ observation; they may never seed, patch, or complete producer output.
 The implementation uses two closed intermediate wires before that
 publication. A binding supplement uses
 `typebridge.sdk-models-live-supplement/v1` for exactly eight lanes not already
-owned by the accepted Projected/Manager reports. The live compositor validates
+owned by the accepted Projected reports. The live compositor validates
 those older reports through their original comparators, validates the shared
-source-bound atomic-generation and field-identity artifacts, and adds only those six computed
+source-bound atomic-generation and field-identity artifacts, and adds only those five computed
 observations, producing
-`typebridge.sdk-models-live-observations/v1` with exactly 14 lanes. The final
+`typebridge.sdk-models-live-observations/v1` with exactly 13 lanes. The final
 assembler combines that bundle with the seven source-bound deterministic
 fragment lanes and emits the report wire above. Neither intermediate tool
 loads expected journey observations.

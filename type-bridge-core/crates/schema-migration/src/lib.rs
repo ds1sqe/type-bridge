@@ -7,12 +7,16 @@ mod catalog;
 mod coordinator;
 mod directory;
 mod execution;
+mod function_dependencies;
 mod generate;
 mod history;
 mod history_bundle;
 mod legacy;
 pub mod lowering;
 mod manifest;
+mod merge;
+mod merge_history;
+mod merge_report;
 mod policy;
 pub mod profile;
 mod rollback_plan;
@@ -53,15 +57,17 @@ pub use execution::{
 pub use generate::{
     BackfillMigrationGenerationRequest, GeneratedMigration, MigrationGenerationOutcome,
     MigrationGenerationRequest, MigrationPreviewError, allocate_migration_name,
-    generate_backfill_migration, generate_next_migration, render_migration_preview,
-    try_acquire_migration_authoring_lock, write_generated_migration_under_lock,
+    generate_backfill_migration, generate_data_migration, generate_next_migration,
+    render_migration_preview, require_app_label, try_acquire_migration_authoring_lock,
+    write_generated_migration_under_lock,
 };
 pub use history::{
-    CanonicalMigrationHistoryEvidence, MigrationHistoryGraph, MigrationProfileUpgrade,
-    canonical_history_declared_legacy_bridge_count_in, canonical_history_declares_legacy_bridge_in,
-    discover_history_for_profile_upgrade_in, discover_verified_migration_chain,
-    discover_verified_migration_chain_in, discover_verified_migration_chain_with_evidence_in,
-    discover_verified_migrations, discover_verified_migrations_in, require_adoption_authority_pair,
+    CanonicalMigrationHistoryEvidence, MigrationComparisonBase, MigrationHistoryGraph,
+    MigrationMergeBase, MigrationProfileUpgrade, canonical_history_declared_legacy_bridge_count_in,
+    canonical_history_declares_legacy_bridge_in, discover_history_for_profile_upgrade_in,
+    discover_verified_migration_chain, discover_verified_migration_chain_in,
+    discover_verified_migration_chain_with_evidence_in, discover_verified_migrations,
+    discover_verified_migrations_in, require_adoption_authority_pair,
     require_adoption_authority_pair_state,
 };
 pub use history_bundle::{
@@ -84,6 +90,16 @@ pub use manifest::{
     build_verified_manifest, decode_verified_manifest, encode_verified_manifest,
     verified_manifest_digest,
 };
+pub use merge::{
+    MigrationMergeError, SchemaConflictKind, SchemaMergeEntry, SchemaMergeItem, SchemaMergeKey,
+    SchemaMergeOutcome, SchemaMergeReport, SchemaMergeSide, merge_declared_schemas,
+};
+pub use merge_history::{
+    GeneratedMerge, GeneratedRebase, MigrationMergeRequest, MigrationRebaseRequest,
+    RebasedMigration, generate_merge_migration, generate_rebase, render_join_preview,
+    select_merge_heads, select_rebase_branch,
+};
+pub use merge_report::{JoinInputValue, JoinResolution, MergeComparison, MigrationMergeReport};
 pub use policy::{MigrationApplyApproval, MigrationSafetyPolicy, SafetyPolicyDecision};
 pub use rollback_plan::{
     VerifiedMigrationRollbackBackfillStep, VerifiedMigrationRollbackManifest,
@@ -97,9 +113,8 @@ pub use profile::{
     AnnotationKind, AnnotationSubjectKind, AnnotationTransition, EvidenceFlag, EvidenceRequirement,
     FactKind, FactTransition, InterfaceDefault, InterfaceKind, LoweringMechanism, MigrationProfile,
     SafetyScenario, SafetyScenarioRule, SchemaLoweringProfile, TransitionRule,
-    annotation_transition_rule, canonical_profile_bytes, fact_transition_rule,
-    lowering_profile_binding, migration_runtime_capability_vocabulary, profile_fingerprint,
-    schema_lowering_profile_binding, typedb_3_12_1_profile,
+    annotation_transition_rule, fact_transition_rule, lowering_profile_binding,
+    migration_runtime_capability_vocabulary,
 };
 pub use type_bridge_contract::schema_lowering::{
     SCHEMA_LOWERING_PROFILE_CANONICALIZATION, SCHEMA_LOWERING_PROFILE_FINGERPRINT_DOMAIN,
@@ -107,3 +122,6 @@ pub use type_bridge_contract::schema_lowering::{
     TYPEDB_3_12_1_SCHEMA_LOWERING_PROFILE_ID, TYPEDB_3_13_6_SCHEMA_LOWERING_PROFILE_ID,
 };
 pub use type_bridge_schema::{SafetyClass, SafetyClassificationError, classify_operation_safety};
+
+mod execution_data;
+pub use execution_data::{DataStepDirection, DataStepEventRecord};

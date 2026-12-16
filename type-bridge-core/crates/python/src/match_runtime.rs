@@ -7,15 +7,13 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use pyo3::exceptions::{PyException, PyRuntimeError, PyTypeError, PyValueError};
+use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::sync::PyOnceLock;
-use pyo3::types::{PyAny, PyDict, PyInt, PyString, PyType};
-use pythonize::pythonize;
+use pyo3::types::{PyAny, PyInt};
 use type_bridge_contract::codec::to_canonical_json;
 use type_bridge_contract::id::{FunctionId, TypeId};
 use type_bridge_contract::limits::QueryLimits;
-use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticDetailValue, SdkExecutionDiagnostic};
+use type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic;
 use type_bridge_orm::_registry::DescriptorRegistry;
 use type_bridge_orm::{
     AnswerCancellation, BindingHandle, ComparisonOp, FieldHandle, FunctionArgumentHandle,
@@ -23,24 +21,18 @@ use type_bridge_orm::{
     MatchError, MissingOrder, OrderHandle, OrmError, PredicateHandle, ProjectedAttributeValue,
     ProjectedQueryOrigin, ProviderRuntimeOwner, QueryExecutionDeadline,
     QueryExecutionResourceLimits, QueryHandle, QueryTarget, QueryTargetError, Reduction,
-    RemoteModelQueryV2Error, RoleHandle, RowCardinality, SelectionHandle, SessionHandle,
-    ShapeHandle, SortDirection, UnknownEnumValue, UnvalidatedMatchRequest, ValidatedMatchRequest,
-    Window, lower_match_error, lower_remote_query_diagnostic, query_resource_closed_diagnostic,
+    RemoteModelQueryError, RoleHandle, RowCardinality, SelectionHandle, SessionHandle, ShapeHandle,
+    SortDirection, UnknownEnumValue, UnvalidatedMatchRequest, ValidatedMatchRequest, Window,
+    lower_match_error, lower_remote_query_diagnostic, query_resource_closed_diagnostic,
 };
 
 use crate::orm_runtime::{
-    PyDescriptorRegistry, PyDynamicValue, PyRustDatabase, PyRustTransactionContext,
-    provider_block_on,
+    PyDatabase, PyDescriptorRegistry, PyDynamicValue, PyTransactionContext, provider_block_on,
 };
+use crate::plan_model_remote_runtime::PyRemoteModelQueryContext;
 use crate::proxy_connection_runtime::PyProxyConnection;
-use crate::validated_result_runtime::PyValidatedMatchResultHandle;
-
-pyo3::create_exception!(
-    type_bridge_core,
-    MatchRequestError,
-    PyException,
-    "Structured canonical match-request validation or lineage failure."
-);
+use crate::staged_transaction_runtime::{PyPending, PyStagedTransaction};
+use crate::validated_result_runtime::{MatchInvocation, PyValidatedMatchResultHandle};
 
 #[pyclass(name = "MatchSessionHandle", frozen, from_py_object)]
 #[derive(Clone)]
@@ -138,9 +130,9 @@ struct PyMatchFunctionCallHandle {
 }
 
 pub(crate) struct PyQueryInvocationBudget {
-    resources: QueryExecutionResourceLimits,
+    pub(crate) resources: QueryExecutionResourceLimits,
     deadline: QueryExecutionDeadline,
-    cancellation: AnswerCancellation,
+    pub(crate) cancellation: AnswerCancellation,
 }
 
 impl PyQueryInvocationBudget {
@@ -160,9 +152,118 @@ impl PyQueryInvocationBudget {
 /// Where one generated terminal runs, as Python passes it.
 #[derive(Clone, Copy)]
 enum TerminalTarget<'a> {
-    Database(&'a PyRustDatabase),
-    Transaction(&'a PyRustTransactionContext),
+    Database(&'a PyDatabase),
+    Transaction(&'a PyTransactionContext),
     Proxy(&'a PyProxyConnection),
+}
+
+trait MatchExecutionTarget {
+    type Output;
+    fn execute(
+        self,
+        py: Python<'_>,
+        installed: Option<&Arc<InstalledRuntimeProjection>>,
+        validated: ValidatedMatchRequest,
+        registry: Arc<DescriptorRegistry>,
+        budget: PyQueryInvocationBudget,
+    ) -> PyResult<Self::Output>;
+}
+impl MatchExecutionTarget for TerminalTarget<'_> {
+    type Output = PyValidatedMatchResultHandle;
+    fn execute(
+        self,
+        py: Python<'_>,
+        installed: Option<&Arc<InstalledRuntimeProjection>>,
+        validated: ValidatedMatchRequest,
+        registry: Arc<DescriptorRegistry>,
+        budget: PyQueryInvocationBudget,
+    ) -> PyResult<Self::Output> {
+        execute_on_target(py, self, installed, validated, registry, budget)
+    }
+}
+struct StagedQueryTarget<'a> {
+    transaction: &'a PyStagedTransaction,
+    decoder: Py<PyAny>,
+}
+impl MatchExecutionTarget for StagedQueryTarget<'_> {
+    type Output = PyPending;
+    fn execute(
+        self,
+        py: Python<'_>,
+        installed: Option<&Arc<InstalledRuntimeProjection>>,
+        validated: ValidatedMatchRequest,
+        registry: Arc<DescriptorRegistry>,
+        budget: PyQueryInvocationBudget,
+    ) -> PyResult<Self::Output> {
+        self.transaction.stage_typed_query(
+            py,
+            installed.cloned(),
+            validated,
+            registry,
+            budget.resources,
+            budget.cancellation,
+            self.decoder,
+        )
+    }
+}
+
+/// Explain on the connection object a terminal would run on: the program
+/// that connection's executor runs, from policy it already captured.
+struct ExplainTarget<'a, 'py>(&'a Bound<'py, PyAny>);
+impl MatchExecutionTarget for ExplainTarget<'_, '_> {
+    type Output = String;
+    fn execute(
+        self,
+        _py: Python<'_>,
+        installed: Option<&Arc<InstalledRuntimeProjection>>,
+        validated: ValidatedMatchRequest,
+        registry: Arc<DescriptorRegistry>,
+        budget: PyQueryInvocationBudget,
+    ) -> PyResult<Self::Output> {
+        let target = self.0;
+        let resources = budget.resources;
+        let program = if let Ok(database) = target.cast::<PyDatabase>() {
+            let (database, _) = database.borrow().handles();
+            QueryTarget::Database(database.as_ref()).explain_match(&registry, &validated, resources)
+        } else if let Ok(transaction) = target.cast::<PyTransactionContext>() {
+            let (transaction, _) = transaction.borrow().handles();
+            // The terminal binds its origin, refusing a write transaction, first.
+            if installed.is_some() {
+                ProjectedQueryOrigin::for_transaction(&transaction).map_err(py_sdk_diagnostic)?;
+            }
+            QueryTarget::Transaction(&transaction).explain_match(&registry, &validated, resources)
+        } else if let Ok(connection) = target.cast::<PyProxyConnection>() {
+            QueryTarget::Proxy(connection.get().connection())
+                .explain_match(&registry, &validated, resources)
+        } else if let Ok(context) = target.cast::<PyRemoteModelQueryContext>() {
+            // An exchanged terminal runs under its context's resources.
+            QueryTarget::Proxy(context.get().connection()).explain_match(
+                &registry,
+                &validated,
+                context.get().resources(),
+            )
+        } else if target.is_instance_of::<PyStagedTransaction>() {
+            // The commit's provider is unknown while staging.
+            type_bridge_orm::execution_program::explain_staged_match(
+                &registry, &validated, resources,
+            )
+        } else {
+            return Err(PyTypeError::new_err(
+                "explain requires the query's database, transaction, proxy or staged transaction",
+            ));
+        };
+        explanation_json(program.map_err(py_query_target_error)?)
+    }
+}
+
+/// Canonical JSON of one explanation, as every SDK serializes it.
+pub(crate) fn explanation_json(
+    program: type_bridge_orm::execution_program::ExecutionProgramExplanation,
+) -> PyResult<String> {
+    program
+        .canonical_bytes()
+        .map(|bytes| String::from_utf8(bytes).expect("canonical JSON is UTF-8"))
+        .map_err(|diagnostic| py_sdk_diagnostic(lower_remote_query_diagnostic(diagnostic)))
 }
 
 /// Canonical cross-binding generated-query execution budgets.
@@ -170,6 +271,8 @@ enum TerminalTarget<'a> {
 #[derive(Clone)]
 pub(crate) struct PyQueryExecutionResourceLimits {
     inner: QueryExecutionResourceLimits,
+    // Unspecified constructor dimensions inherit from a derived handle's parent.
+    ceiling: QueryExecutionResourceLimits,
 }
 
 impl PyQueryExecutionResourceLimits {
@@ -178,7 +281,17 @@ impl PyQueryExecutionResourceLimits {
     }
 
     pub(crate) const fn from_inner(inner: QueryExecutionResourceLimits) -> Self {
-        Self { inner }
+        Self {
+            inner,
+            ceiling: inner,
+        }
+    }
+
+    pub(crate) fn apply_to(
+        &self,
+        parent: QueryExecutionResourceLimits,
+    ) -> QueryExecutionResourceLimits {
+        self.ceiling.constrained_by(parent)
     }
 }
 
@@ -196,7 +309,8 @@ impl PyQueryExecutionResourceLimits {
         attribute_values=None,
         collection_members=None,
         role_players=None,
-        statements=None
+        statements=None,
+        collect_phase_timestamps=false
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -208,19 +322,26 @@ impl PyQueryExecutionResourceLimits {
         collection_members: Option<&Bound<'_, PyAny>>,
         role_players: Option<&Bound<'_, PyAny>>,
         statements: Option<&Bound<'_, PyAny>>,
+        collect_phase_timestamps: bool,
     ) -> PyResult<Self> {
         let defaults = QueryExecutionResourceLimits::default();
-        let statements = python_optional_resource_limit(
-            statements,
-            u64::from(defaults.statements),
-            "statements",
-        )?;
+        let statements = statements
+            .map(|value| python_optional_resource_limit(Some(value), 0, "statements"))
+            .transpose()?
+            .map(|value| u32::try_from(value).unwrap_or(u32::MAX));
         let inner = QueryExecutionResourceLimits {
-            timeout_milliseconds: python_optional_resource_limit(
-                timeout_milliseconds,
-                defaults.timeout_milliseconds,
-                "timeout_milliseconds",
-            )?,
+            collect_phase_timestamps,
+            timeout_milliseconds: match timeout_milliseconds {
+                None => defaults.timeout_milliseconds,
+                Some(value) => type_bridge_orm::QueryTimeout::from_signed_milliseconds(
+                    value
+                        .cast_exact::<PyInt>()
+                        .map_err(|_| {
+                            PyTypeError::new_err("timeout_milliseconds must be an exact int")
+                        })?
+                        .extract::<i64>()?,
+                ),
+            },
             items: python_optional_resource_limit(items, defaults.items, "items")?,
             bytes: python_optional_resource_limit(bytes, defaults.bytes, "bytes")?,
             graph_nodes: python_optional_resource_limit(
@@ -243,16 +364,34 @@ impl PyQueryExecutionResourceLimits {
                 defaults.role_players,
                 "role_players",
             )?,
-            statements: u32::try_from(statements).unwrap_or(u32::MAX),
+            statements,
         }
         .validate()
         .map_err(|refusal| PyValueError::new_err(refusal.to_string()))?;
-        Ok(Self { inner })
+        let ceiling = QueryExecutionResourceLimits {
+            timeout_milliseconds: timeout_milliseconds
+                .map_or(type_bridge_orm::QueryTimeout::NONE, |_| {
+                    inner.timeout_milliseconds
+                }),
+            items: items.map_or(u64::MAX, |_| inner.items),
+            bytes: bytes.map_or(u64::MAX, |_| inner.bytes),
+            graph_nodes: graph_nodes.map_or(u64::MAX, |_| inner.graph_nodes),
+            attribute_values: attribute_values.map_or(u64::MAX, |_| inner.attribute_values),
+            collection_members: collection_members.map_or(u64::MAX, |_| inner.collection_members),
+            role_players: role_players.map_or(u64::MAX, |_| inner.role_players),
+            ..inner
+        };
+        Ok(Self { inner, ceiling })
     }
 
     #[getter]
-    const fn timeout_milliseconds(&self) -> u64 {
-        self.inner.timeout_milliseconds
+    const fn collect_phase_timestamps(&self) -> bool {
+        self.inner.collect_phase_timestamps
+    }
+
+    #[getter]
+    fn timeout_milliseconds(&self) -> u64 {
+        self.inner.timeout_milliseconds.milliseconds().unwrap_or(0)
     }
 
     #[getter]
@@ -286,7 +425,7 @@ impl PyQueryExecutionResourceLimits {
     }
 
     #[getter]
-    const fn statements(&self) -> u32 {
+    const fn statements(&self) -> Option<u32> {
         self.inner.statements
     }
 }
@@ -295,12 +434,31 @@ impl PyQueryExecutionResourceLimits {
 #[pyclass(name = "QueryCancellation", frozen, from_py_object)]
 #[derive(Clone)]
 pub(crate) struct PyQueryCancellation {
-    inner: AnswerCancellation,
+    inner: Arc<AnswerCancellation>,
+    // Only live transactions which combined this token with another subscribe.
+    listeners: Arc<std::sync::Mutex<Vec<std::sync::Weak<AnswerCancellation>>>>,
 }
 
 impl PyQueryCancellation {
     pub(crate) fn inner(&self) -> AnswerCancellation {
-        self.inner.clone()
+        self.inner.as_ref().clone()
+    }
+
+    pub(crate) fn combined(tokens: &[Self]) -> Arc<AnswerCancellation> {
+        if let [only] = tokens {
+            return Arc::clone(&only.inner);
+        }
+        let signal = Arc::new(AnswerCancellation::default());
+        for token in tokens {
+            let mut listeners = token.listeners.lock().expect("cancellation lock poisoned");
+            if token.inner.is_cancelled() {
+                signal.cancel();
+                break;
+            }
+            listeners.retain(|entry| entry.strong_count() != 0);
+            listeners.push(Arc::downgrade(&signal));
+        }
+        signal
     }
 }
 
@@ -309,12 +467,17 @@ impl PyQueryCancellation {
     #[new]
     pub(crate) fn new() -> Self {
         Self {
-            inner: AnswerCancellation::default(),
+            inner: Arc::default(),
+            listeners: Arc::default(),
         }
     }
 
     pub(crate) fn cancel(&self) {
+        let mut listeners = self.listeners.lock().expect("cancellation lock poisoned");
         self.inner.cancel();
+        for signal in listeners.drain(..).filter_map(|entry| entry.upgrade()) {
+            signal.cancel();
+        }
     }
 
     #[getter]
@@ -337,6 +500,10 @@ pub(crate) struct PyQueryLimits {
 }
 
 impl PyQueryLimits {
+    pub(crate) const fn from_inner(inner: QueryLimits) -> Self {
+        Self { inner }
+    }
+
     pub(crate) const fn inner(&self) -> QueryLimits {
         self.inner
     }
@@ -719,7 +886,7 @@ impl PyMatchSessionHandle {
 /// non-`int` value raises `not_int` (`ValueError` for a window, `TypeError`
 /// for a depth). Query rules on the converted value (a zero limit, a window
 /// overflow, a depth ceiling) belong to the core and surface as
-/// `MatchRequestError`.
+/// `TypeBridgeError`.
 fn exact_unsigned<T: TryFrom<i128>>(
     value: &Bound<'_, PyAny>,
     name: &str,
@@ -820,16 +987,16 @@ impl PyMatchFunctionCallHandle {
 
 #[pymethods]
 impl PyMatchBindingHandle {
-    fn iid(&self, iid: &str) -> PyResult<PyMatchPredicateHandle> {
+    fn iid(&self, iid: PyRef<'_, crate::iid::PyIid>) -> PyResult<PyMatchPredicateHandle> {
         self.inner
-            .iid(iid)
+            .iid(iid.inner.as_str())
             .map(|inner| PyMatchPredicateHandle { inner })
             .map_err(py_match_orm_error)
     }
 
-    fn iid_in(&self, iids: Vec<String>) -> PyResult<PyMatchPredicateHandle> {
+    fn iid_in(&self, iids: Vec<PyRef<'_, crate::iid::PyIid>>) -> PyResult<PyMatchPredicateHandle> {
         self.inner
-            .iid_in(iids)
+            .iid_in(iids.iter().map(|iid| iid.inner.as_str()))
             .map(|inner| PyMatchPredicateHandle { inner })
             .map_err(py_match_orm_error)
     }
@@ -913,11 +1080,11 @@ impl PyMatchFieldHandle {
             .map_err(py_match_orm_error)
     }
 
-    fn order(&self, direction: &str, missing: &str) -> PyResult<PyMatchOrderHandle> {
+    fn order(&self, direction: &str) -> PyResult<PyMatchOrderHandle> {
         Ok(PyMatchOrderHandle {
             inner: self.inner.order(
                 parse_enum::<SortDirection>(direction)?,
-                parse_enum::<MissingOrder>(missing)?,
+                MissingOrder::Reject,
             ),
         })
     }
@@ -1036,6 +1203,23 @@ impl PyMatchQueryHandle {
 
     /// Refuse group fields at `group_by()` with the reduction terminal's
     /// diagnostic (`field_group_tuple_cap_exceeded` under `selected_slots`).
+    fn check_count_roots(
+        &self,
+        py: Python<'_>,
+        root: PyRef<'_, PyMatchBindingHandle>,
+        counted: Vec<Py<PyMatchBindingHandle>>,
+    ) -> PyResult<()> {
+        self.ensure_open()?;
+        let counted = counted
+            .iter()
+            .map(|binding| binding.borrow(py).inner.clone())
+            .collect::<Vec<_>>();
+        let counted = counted.iter().collect::<Vec<_>>();
+        self.inner
+            .check_count_roots(&root.inner, &counted)
+            .map_err(py_match_orm_error)
+    }
+
     fn check_group_fields(
         &self,
         py: Python<'_>,
@@ -1102,7 +1286,7 @@ impl PyMatchQueryHandle {
     fn execute_fetch_rows_owned(
         &self,
         py: Python<'_>,
-        database: &PyRustDatabase,
+        database: &PyDatabase,
         order: Vec<Py<PyMatchOrderHandle>>,
         offset: &Bound<'_, PyAny>,
         limit: &Bound<'_, PyAny>,
@@ -1115,7 +1299,7 @@ impl PyMatchQueryHandle {
     fn execute_fetch_rows_borrowed(
         &self,
         py: Python<'_>,
-        transaction: &PyRustTransactionContext,
+        transaction: &PyTransactionContext,
         order: Vec<Py<PyMatchOrderHandle>>,
         offset: &Bound<'_, PyAny>,
         limit: &Bound<'_, PyAny>,
@@ -1143,7 +1327,7 @@ impl PyMatchQueryHandle {
     fn execute_page_by_owned(
         &self,
         py: Python<'_>,
-        database: &PyRustDatabase,
+        database: &PyDatabase,
         root: PyRef<'_, PyMatchBindingHandle>,
         order: Vec<Py<PyMatchOrderHandle>>,
         offset: &Bound<'_, PyAny>,
@@ -1167,7 +1351,7 @@ impl PyMatchQueryHandle {
     fn execute_page_by_borrowed(
         &self,
         py: Python<'_>,
-        transaction: &PyRustTransactionContext,
+        transaction: &PyTransactionContext,
         root: PyRef<'_, PyMatchBindingHandle>,
         order: Vec<Py<PyMatchOrderHandle>>,
         offset: &Bound<'_, PyAny>,
@@ -1213,7 +1397,7 @@ impl PyMatchQueryHandle {
     fn execute_count_by_owned(
         &self,
         py: Python<'_>,
-        database: &PyRustDatabase,
+        database: &PyDatabase,
         root: PyRef<'_, PyMatchBindingHandle>,
     ) -> PyResult<PyValidatedMatchResultHandle> {
         let target = TerminalTarget::Database(database);
@@ -1223,7 +1407,7 @@ impl PyMatchQueryHandle {
     fn execute_count_by_borrowed(
         &self,
         py: Python<'_>,
-        transaction: &PyRustTransactionContext,
+        transaction: &PyTransactionContext,
         root: PyRef<'_, PyMatchBindingHandle>,
     ) -> PyResult<PyValidatedMatchResultHandle> {
         let target = TerminalTarget::Transaction(transaction);
@@ -1243,7 +1427,7 @@ impl PyMatchQueryHandle {
     fn execute_exists_by_owned(
         &self,
         py: Python<'_>,
-        database: &PyRustDatabase,
+        database: &PyDatabase,
         root: PyRef<'_, PyMatchBindingHandle>,
     ) -> PyResult<PyValidatedMatchResultHandle> {
         let target = TerminalTarget::Database(database);
@@ -1253,7 +1437,7 @@ impl PyMatchQueryHandle {
     fn execute_exists_by_borrowed(
         &self,
         py: Python<'_>,
-        transaction: &PyRustTransactionContext,
+        transaction: &PyTransactionContext,
         root: PyRef<'_, PyMatchBindingHandle>,
     ) -> PyResult<PyValidatedMatchResultHandle> {
         let target = TerminalTarget::Transaction(transaction);
@@ -1295,7 +1479,7 @@ impl PyMatchQueryHandle {
     fn execute_reduce_by_owned(
         &self,
         py: Python<'_>,
-        database: &PyRustDatabase,
+        database: &PyDatabase,
         root: PyRef<'_, PyMatchBindingHandle>,
         group: Option<PyRef<'_, PyMatchBindingHandle>>,
         reducers: Vec<String>,
@@ -1312,7 +1496,7 @@ impl PyMatchQueryHandle {
     fn execute_reduce_by_borrowed(
         &self,
         py: Python<'_>,
-        transaction: &PyRustTransactionContext,
+        transaction: &PyTransactionContext,
         root: PyRef<'_, PyMatchBindingHandle>,
         group: Option<PyRef<'_, PyMatchBindingHandle>>,
         reducers: Vec<String>,
@@ -1364,7 +1548,7 @@ impl PyMatchQueryHandle {
     fn execute_reduce_by_field_owned(
         &self,
         py: Python<'_>,
-        database: &PyRustDatabase,
+        database: &PyDatabase,
         root: PyRef<'_, PyMatchBindingHandle>,
         group: PyRef<'_, PyMatchFieldHandle>,
         reducers: Vec<String>,
@@ -1380,7 +1564,7 @@ impl PyMatchQueryHandle {
     fn execute_reduce_by_field_borrowed(
         &self,
         py: Python<'_>,
-        transaction: &PyRustTransactionContext,
+        transaction: &PyTransactionContext,
         root: PyRef<'_, PyMatchBindingHandle>,
         group: PyRef<'_, PyMatchFieldHandle>,
         reducers: Vec<String>,
@@ -1432,7 +1616,7 @@ impl PyMatchQueryHandle {
     fn execute_reduce_by_fields_owned(
         &self,
         py: Python<'_>,
-        database: &PyRustDatabase,
+        database: &PyDatabase,
         root: PyRef<'_, PyMatchBindingHandle>,
         groups: Vec<Py<PyMatchFieldHandle>>,
         reducers: Vec<String>,
@@ -1448,7 +1632,7 @@ impl PyMatchQueryHandle {
     fn execute_reduce_by_fields_borrowed(
         &self,
         py: Python<'_>,
-        transaction: &PyRustTransactionContext,
+        transaction: &PyTransactionContext,
         root: PyRef<'_, PyMatchBindingHandle>,
         groups: Vec<Py<PyMatchFieldHandle>>,
         reducers: Vec<String>,
@@ -1473,6 +1657,248 @@ impl PyMatchQueryHandle {
         let target = TerminalTarget::Proxy(connection);
         self.reduce_by_fields_on(py, target, &root.inner, &groups, &reducers, &inputs)
     }
+
+    #[allow(clippy::too_many_arguments)]
+    fn stage_fetch_rows(
+        &self,
+        py: Python<'_>,
+        transaction: &PyStagedTransaction,
+        decoder: Py<PyAny>,
+        order: Vec<Py<PyMatchOrderHandle>>,
+        offset: &Bound<'_, PyAny>,
+        limit: &Bound<'_, PyAny>,
+        cardinality: &str,
+    ) -> PyResult<PyPending> {
+        let target = StagedQueryTarget {
+            transaction,
+            decoder,
+        };
+        self.fetch_rows_on(py, target, &order, offset, limit, cardinality)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn stage_page_by(
+        &self,
+        py: Python<'_>,
+        transaction: &PyStagedTransaction,
+        decoder: Py<PyAny>,
+        root: PyRef<'_, PyMatchBindingHandle>,
+        order: Vec<Py<PyMatchOrderHandle>>,
+        offset: &Bound<'_, PyAny>,
+        limit: &Bound<'_, PyAny>,
+        include_total: bool,
+    ) -> PyResult<PyPending> {
+        let target = StagedQueryTarget {
+            transaction,
+            decoder,
+        };
+        self.page_by_on(
+            py,
+            target,
+            &root.inner,
+            &order,
+            offset,
+            limit,
+            include_total,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn stage_count_by(
+        &self,
+        py: Python<'_>,
+        transaction: &PyStagedTransaction,
+        decoder: Py<PyAny>,
+        root: PyRef<'_, PyMatchBindingHandle>,
+    ) -> PyResult<PyPending> {
+        let target = StagedQueryTarget {
+            transaction,
+            decoder,
+        };
+        self.run_terminal(py, target, |query| query.validate_count_by(&root.inner))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn stage_exists_by(
+        &self,
+        py: Python<'_>,
+        transaction: &PyStagedTransaction,
+        decoder: Py<PyAny>,
+        root: PyRef<'_, PyMatchBindingHandle>,
+    ) -> PyResult<PyPending> {
+        let target = StagedQueryTarget {
+            transaction,
+            decoder,
+        };
+        self.run_terminal(py, target, |query| query.validate_exists_by(&root.inner))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn stage_reduce_by(
+        &self,
+        py: Python<'_>,
+        transaction: &PyStagedTransaction,
+        decoder: Py<PyAny>,
+        root: PyRef<'_, PyMatchBindingHandle>,
+        group: Option<PyRef<'_, PyMatchBindingHandle>>,
+        reducers: Vec<String>,
+        inputs: Vec<Option<Py<PyMatchFieldHandle>>>,
+    ) -> PyResult<PyPending> {
+        let target = StagedQueryTarget {
+            transaction,
+            decoder,
+        };
+        let group = group.as_ref().map(|group| &group.inner);
+        self.reduce_by_on(py, target, &root.inner, group, &reducers, &inputs)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn stage_reduce_by_field(
+        &self,
+        py: Python<'_>,
+        transaction: &PyStagedTransaction,
+        decoder: Py<PyAny>,
+        root: PyRef<'_, PyMatchBindingHandle>,
+        group: PyRef<'_, PyMatchFieldHandle>,
+        reducers: Vec<String>,
+        inputs: Vec<Option<Py<PyMatchFieldHandle>>>,
+    ) -> PyResult<PyPending> {
+        let target = StagedQueryTarget {
+            transaction,
+            decoder,
+        };
+        self.reduce_by_field_on(py, target, &root.inner, &group.inner, &reducers, &inputs)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn stage_reduce_by_fields(
+        &self,
+        py: Python<'_>,
+        transaction: &PyStagedTransaction,
+        decoder: Py<PyAny>,
+        root: PyRef<'_, PyMatchBindingHandle>,
+        groups: Vec<Py<PyMatchFieldHandle>>,
+        reducers: Vec<String>,
+        inputs: Vec<Option<Py<PyMatchFieldHandle>>>,
+    ) -> PyResult<PyPending> {
+        let target = StagedQueryTarget {
+            transaction,
+            decoder,
+        };
+        self.reduce_by_fields_on(py, target, &root.inner, &groups, &reducers, &inputs)
+    }
+
+    // The explain twins take the connection object a terminal would run on
+    // and return canonical execution-program JSON instead of executing.
+    fn explain_fetch_rows(
+        &self,
+        py: Python<'_>,
+        target: &Bound<'_, PyAny>,
+        order: Vec<Py<PyMatchOrderHandle>>,
+        offset: &Bound<'_, PyAny>,
+        limit: &Bound<'_, PyAny>,
+        cardinality: &str,
+    ) -> PyResult<String> {
+        self.fetch_rows_on(
+            py,
+            ExplainTarget(target),
+            &order,
+            offset,
+            limit,
+            cardinality,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn explain_page_by(
+        &self,
+        py: Python<'_>,
+        target: &Bound<'_, PyAny>,
+        root: PyRef<'_, PyMatchBindingHandle>,
+        order: Vec<Py<PyMatchOrderHandle>>,
+        offset: &Bound<'_, PyAny>,
+        limit: &Bound<'_, PyAny>,
+        include_total: bool,
+    ) -> PyResult<String> {
+        self.page_by_on(
+            py,
+            ExplainTarget(target),
+            &root.inner,
+            &order,
+            offset,
+            limit,
+            include_total,
+        )
+    }
+
+    fn explain_count_by(
+        &self,
+        py: Python<'_>,
+        target: &Bound<'_, PyAny>,
+        root: PyRef<'_, PyMatchBindingHandle>,
+    ) -> PyResult<String> {
+        self.run_terminal(py, ExplainTarget(target), |query| {
+            query.validate_count_by(&root.inner)
+        })
+    }
+
+    fn explain_exists_by(
+        &self,
+        py: Python<'_>,
+        target: &Bound<'_, PyAny>,
+        root: PyRef<'_, PyMatchBindingHandle>,
+    ) -> PyResult<String> {
+        self.run_terminal(py, ExplainTarget(target), |query| {
+            query.validate_exists_by(&root.inner)
+        })
+    }
+
+    #[pyo3(signature = (target, root, group, reducers, inputs))]
+    fn explain_reduce_by(
+        &self,
+        py: Python<'_>,
+        target: &Bound<'_, PyAny>,
+        root: PyRef<'_, PyMatchBindingHandle>,
+        group: Option<PyRef<'_, PyMatchBindingHandle>>,
+        reducers: Vec<String>,
+        inputs: Vec<Option<Py<PyMatchFieldHandle>>>,
+    ) -> PyResult<String> {
+        let group = group.as_ref().map(|group| &group.inner);
+        self.reduce_by_on(
+            py,
+            ExplainTarget(target),
+            &root.inner,
+            group,
+            &reducers,
+            &inputs,
+        )
+    }
+
+    fn explain_reduce_by_field(
+        &self,
+        py: Python<'_>,
+        target: &Bound<'_, PyAny>,
+        root: PyRef<'_, PyMatchBindingHandle>,
+        group: PyRef<'_, PyMatchFieldHandle>,
+        reducers: Vec<String>,
+        inputs: Vec<Option<Py<PyMatchFieldHandle>>>,
+    ) -> PyResult<String> {
+        let target = ExplainTarget(target);
+        self.reduce_by_field_on(py, target, &root.inner, &group.inner, &reducers, &inputs)
+    }
+
+    fn explain_reduce_by_fields(
+        &self,
+        py: Python<'_>,
+        target: &Bound<'_, PyAny>,
+        root: PyRef<'_, PyMatchBindingHandle>,
+        groups: Vec<Py<PyMatchFieldHandle>>,
+        reducers: Vec<String>,
+        inputs: Vec<Option<Py<PyMatchFieldHandle>>>,
+    ) -> PyResult<String> {
+        let target = ExplainTarget(target);
+        self.reduce_by_fields_on(py, target, &root.inner, &groups, &reducers, &inputs)
+    }
 }
 
 /// One body per terminal kind; the Python methods above only name the target.
@@ -1480,28 +1906,27 @@ impl PyMatchQueryHandle {
     /// Open one invocation budget, validate the request, and run it on
     /// `target`. The budget is taken first so a closed query or an expired
     /// session refuses before any validation work.
-    fn run_terminal(
+    fn run_terminal<Target: MatchExecutionTarget>(
         &self,
         py: Python<'_>,
-        target: TerminalTarget<'_>,
+        target: Target,
         validate: impl FnOnce(&QueryHandle) -> Result<ValidatedMatchRequest, OrmError>,
-    ) -> PyResult<PyValidatedMatchResultHandle> {
+    ) -> PyResult<Target::Output> {
         self.run_terminal_checked(py, target, |query| {
             validate(query).map_err(py_match_orm_error)
         })
     }
 
-    fn run_terminal_checked(
+    fn run_terminal_checked<Target: MatchExecutionTarget>(
         &self,
         py: Python<'_>,
-        target: TerminalTarget<'_>,
+        target: Target,
         validate: impl FnOnce(&QueryHandle) -> PyResult<ValidatedMatchRequest>,
-    ) -> PyResult<PyValidatedMatchResultHandle> {
+    ) -> PyResult<Target::Output> {
         let budget = self.begin_invocation()?;
         let validated = validate(&self.inner)?;
-        execute_on_target(
+        target.execute(
             py,
-            target,
             self.installed.as_ref(),
             validated,
             self.inner.registry_arc(),
@@ -1509,15 +1934,15 @@ impl PyMatchQueryHandle {
         )
     }
 
-    fn fetch_rows_on(
+    fn fetch_rows_on<Target: MatchExecutionTarget>(
         &self,
         py: Python<'_>,
-        target: TerminalTarget<'_>,
+        target: Target,
         order: &[Py<PyMatchOrderHandle>],
         offset: &Bound<'_, PyAny>,
         limit: &Bound<'_, PyAny>,
         cardinality: &str,
-    ) -> PyResult<PyValidatedMatchResultHandle> {
+    ) -> PyResult<Target::Output> {
         let window = python_window(offset, limit)?;
         self.run_terminal_checked(py, target, |query| {
             let orders = order_handles(py, order);
@@ -1528,16 +1953,16 @@ impl PyMatchQueryHandle {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn page_by_on(
+    fn page_by_on<Target: MatchExecutionTarget>(
         &self,
         py: Python<'_>,
-        target: TerminalTarget<'_>,
+        target: Target,
         root: &BindingHandle,
         order: &[Py<PyMatchOrderHandle>],
         offset: &Bound<'_, PyAny>,
         limit: &Bound<'_, PyAny>,
         include_total: bool,
-    ) -> PyResult<PyValidatedMatchResultHandle> {
+    ) -> PyResult<Target::Output> {
         let window = python_window(offset, limit)?;
         self.run_terminal(py, target, |query| {
             let orders = order_handles(py, order);
@@ -1545,15 +1970,15 @@ impl PyMatchQueryHandle {
         })
     }
 
-    fn reduce_by_on(
+    fn reduce_by_on<Target: MatchExecutionTarget>(
         &self,
         py: Python<'_>,
-        target: TerminalTarget<'_>,
+        target: Target,
         root: &BindingHandle,
         group: Option<&BindingHandle>,
         reducers: &[String],
         inputs: &[Option<Py<PyMatchFieldHandle>>],
-    ) -> PyResult<PyValidatedMatchResultHandle> {
+    ) -> PyResult<Target::Output> {
         self.run_terminal_checked(py, target, |query| {
             let terms = reduce_terms(py, reducers, inputs)?;
             let terms = borrow_reduce_terms(&terms);
@@ -1563,15 +1988,15 @@ impl PyMatchQueryHandle {
         })
     }
 
-    fn reduce_by_field_on(
+    fn reduce_by_field_on<Target: MatchExecutionTarget>(
         &self,
         py: Python<'_>,
-        target: TerminalTarget<'_>,
+        target: Target,
         root: &BindingHandle,
         group: &FieldHandle,
         reducers: &[String],
         inputs: &[Option<Py<PyMatchFieldHandle>>],
-    ) -> PyResult<PyValidatedMatchResultHandle> {
+    ) -> PyResult<Target::Output> {
         self.run_terminal_checked(py, target, |query| {
             let terms = reduce_terms(py, reducers, inputs)?;
             let terms = borrow_reduce_terms(&terms);
@@ -1581,15 +2006,15 @@ impl PyMatchQueryHandle {
         })
     }
 
-    fn reduce_by_fields_on(
+    fn reduce_by_fields_on<Target: MatchExecutionTarget>(
         &self,
         py: Python<'_>,
-        target: TerminalTarget<'_>,
+        target: Target,
         root: &BindingHandle,
         groups: &[Py<PyMatchFieldHandle>],
         reducers: &[String],
         inputs: &[Option<Py<PyMatchFieldHandle>>],
-    ) -> PyResult<PyValidatedMatchResultHandle> {
+    ) -> PyResult<Target::Output> {
         self.run_terminal_checked(py, target, |query| {
             let groups = groups
                 .iter()
@@ -1718,19 +2143,24 @@ fn execute_and_materialize(
 pub(crate) fn py_query_target_error(error: QueryTargetError) -> PyErr {
     match error {
         QueryTargetError::Direct(error) => py_match_orm_error(error),
+        QueryTargetError::Commit(error) => py_sdk_diagnostic(error.diagnostic()),
         QueryTargetError::Prepare(error) | QueryTargetError::Reply(error) => {
             py_remote_model_error(error)
         }
         QueryTargetError::Interrupted(diagnostic) => py_sdk_diagnostic(diagnostic),
+        error @ QueryTargetError::Callback(_) => py_sdk_diagnostic(
+            error.into_diagnostic(type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Read),
+        ),
     }
 }
 
-pub(crate) fn py_remote_model_error(error: RemoteModelQueryV2Error) -> PyErr {
+pub(crate) fn py_remote_model_error(error: RemoteModelQueryError) -> PyErr {
     match error {
-        RemoteModelQueryV2Error::Diagnostic(diagnostic) => {
+        RemoteModelQueryError::Diagnostic(diagnostic) => {
             py_sdk_diagnostic(lower_remote_query_diagnostic(diagnostic))
         }
-        RemoteModelQueryV2Error::Match(error) => py_match_error(error),
+        RemoteModelQueryError::Match(error) => py_match_error(error),
+        RemoteModelQueryError::Execution(error) => py_sdk_diagnostic(error),
     }
 }
 
@@ -1742,6 +2172,25 @@ pub(crate) fn validated_result_handle(
     registry: Arc<DescriptorRegistry>,
     budget: PyQueryInvocationBudget,
 ) -> PyResult<PyValidatedMatchResultHandle> {
+    validated_invocation_handle(
+        installed,
+        origin,
+        MatchInvocation::Owned {
+            request: validated,
+            result,
+        },
+        registry,
+        budget,
+    )
+}
+
+pub(crate) fn validated_invocation_handle(
+    installed: Option<&Arc<InstalledRuntimeProjection>>,
+    origin: Option<ProjectedQueryOrigin>,
+    invocation: MatchInvocation,
+    registry: Arc<DescriptorRegistry>,
+    budget: PyQueryInvocationBudget,
+) -> PyResult<PyValidatedMatchResultHandle> {
     let projected = installed
         .zip(origin)
         .map(|(installed, origin)| {
@@ -1749,33 +2198,23 @@ pub(crate) fn validated_result_handle(
                 .materialize_borrowed_with_budget(
                     installed,
                     &registry,
-                    &validated,
-                    &result,
+                    invocation.request(),
+                    invocation.result(),
                     budget.resources.projected(),
                     &budget.cancellation,
                     Some(budget.deadline),
                 )
-                .map(|(value, _measure)| value)
+                .map(|(value, _)| value)
                 .map_err(py_sdk_diagnostic)
         })
         .transpose()?;
-    match projected {
-        Some(projected) => Ok(PyValidatedMatchResultHandle::new_with_projected_budget(
-            validated,
-            result,
-            registry,
-            projected,
-            budget.deadline,
-            budget.cancellation,
-        )),
-        None => Ok(PyValidatedMatchResultHandle::new_with_budget(
-            validated,
-            result,
-            registry,
-            budget.deadline,
-            budget.cancellation,
-        )),
-    }
+    Ok(PyValidatedMatchResultHandle::from_invocation(
+        invocation,
+        registry,
+        projected,
+        budget.deadline,
+        budget.cancellation,
+    ))
 }
 
 pub(crate) fn order_handles(py: Python<'_>, values: &[Py<PyMatchOrderHandle>]) -> Vec<OrderHandle> {
@@ -1796,7 +2235,7 @@ fn diagnostic_from_request(
 }
 
 /// Parse `value` with the core enum's one parser. An unknown spelling raises
-/// `UnknownEnumValueError` carrying the `unknown_enum_value` diagnostic.
+/// a `TypeBridgeError` carrying the `unknown_enum_value` diagnostic.
 pub(crate) fn parse_enum<T>(value: &str) -> PyResult<T>
 where
     T: std::str::FromStr<Err = UnknownEnumValue>,
@@ -1805,107 +2244,8 @@ where
 }
 
 pub(crate) fn py_unknown_enum_value(error: UnknownEnumValue) -> PyErr {
-    py_value_error_diagnostic(
-        &UNKNOWN_ENUM_VALUE_ERROR,
-        &SdkExecutionDiagnostic::from(error),
-    )
+    py_sdk_diagnostic(SdkExecutionDiagnostic::from(error))
 }
-
-/// Raise a projected member-count refusal as `ProjectedCardinalityError`.
-pub(crate) fn py_projected_cardinality(diagnostic: SdkExecutionDiagnostic) -> PyErr {
-    py_value_error_diagnostic(&PROJECTED_CARDINALITY_ERROR, &diagnostic)
-}
-
-fn py_value_error_diagnostic(
-    error_type: &'static ValueErrorType,
-    diagnostic: &SdkExecutionDiagnostic,
-) -> PyErr {
-    Python::attach(|py| match error_type.get(py) {
-        Ok(error_type) => structured_py_error(
-            py,
-            PyErr::from_type(error_type.clone(), diagnostic.message().as_str()),
-            diagnostic,
-        ),
-        Err(error) => error,
-    })
-}
-
-/// A structured SDK diagnostic class deriving from both `MatchRequestError`
-/// and `ValueError`, so code that caught the earlier host `ValueError` still
-/// catches the core's refusal.
-struct ValueErrorType {
-    name: &'static str,
-    doc: &'static str,
-    cell: PyOnceLock<Py<PyType>>,
-}
-
-impl ValueErrorType {
-    const fn new(name: &'static str, doc: &'static str) -> Self {
-        Self {
-            name,
-            doc,
-            cell: PyOnceLock::new(),
-        }
-    }
-
-    fn get<'py>(&'static self, py: Python<'py>) -> PyResult<&'py Bound<'py, PyType>> {
-        self.cell
-            .get_or_try_init(py, || {
-                let namespace = PyDict::new(py);
-                namespace.set_item("__module__", "type_bridge_core")?;
-                namespace.set_item("__doc__", self.doc)?;
-                let bases = (
-                    py.get_type::<MatchRequestError>(),
-                    py.get_type::<PyValueError>(),
-                );
-                py.get_type::<PyType>()
-                    .call1((self.name, bases, namespace))?
-                    .cast_into::<PyType>()
-                    .map(Bound::unbind)
-                    .map_err(PyErr::from)
-            })
-            .map(|error_type| error_type.bind(py))
-    }
-}
-
-static UNKNOWN_ENUM_VALUE_ERROR: ValueErrorType = ValueErrorType::new(
-    "UnknownEnumValueError",
-    "A spelling no core enum parser accepts (code `unknown_enum_value`).",
-);
-
-static INVALID_QUERY_REQUEST_ERROR: ValueErrorType = ValueErrorType::new(
-    "InvalidQueryRequestError",
-    "A query composition refusal that type-bridge 2.2 raised as `ValueError`: \
-     a window, selection, reducer, or group-by cap, or reachability depth \
-     bounds (codes `zero_window_limit`, `window_overflow`, \
-     `selection_cap_exceeded`, `empty_reducers`, `reducer_cap_exceeded`, \
-     `field_group_tuple_cap_exceeded`, `reachable_bounds`, \
-     `reachable_depth_limit`).",
-);
-
-/// The structured class for `diagnostic` that also derives from
-/// `ValueError`, for the refusals 2.2 raised as `ValueError`.
-fn value_error_type(diagnostic: &SdkExecutionDiagnostic) -> Option<&'static ValueErrorType> {
-    matches!(
-        diagnostic.code().as_str(),
-        "zero_window_limit"
-            | "window_overflow"
-            | "selection_cap_exceeded"
-            | "empty_reducers"
-            | "reducer_cap_exceeded"
-            | "field_group_tuple_cap_exceeded"
-            | "reachable_bounds"
-            | "reachable_depth_limit"
-    )
-    .then_some(&INVALID_QUERY_REQUEST_ERROR)
-}
-
-static PROJECTED_CARDINALITY_ERROR: ValueErrorType = ValueErrorType::new(
-    "ProjectedCardinalityError",
-    "A generated model member holds a value count outside its projected \
-     cardinality (codes `missing_required_field`, `field_cardinality_violation`, \
-     `missing_required_role`, `role_cardinality_violation`).",
-);
 
 /// Check `value` against the core enum named by `kind`; return its canonical
 /// spelling.
@@ -1916,16 +2256,12 @@ fn canonical_enum_spelling(kind: &str, value: &str) -> PyResult<&'static str> {
 
 pub(crate) fn py_match_orm_error(error: OrmError) -> PyErr {
     match error {
+        OrmError::ExecutionDiagnostic(diagnostic) => py_sdk_diagnostic(*diagnostic),
         OrmError::Match(error) => py_match_error(error),
-        // Provider failures raised `RuntimeError` before typed failures; keep
-        // that class so `except RuntimeError` still matches.
-        other if other.failure().is_some() => {
-            crate::orm_runtime::py_provider_diagnostic(type_bridge_orm::lower_execution_error(
-                other,
-                type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Read,
-            ))
-        }
-        other => PyRuntimeError::new_err(other.to_string()),
+        other => py_sdk_diagnostic(type_bridge_orm::lower_execution_error(
+            other,
+            type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Read,
+        )),
     }
 }
 
@@ -1933,74 +2269,13 @@ pub(crate) fn py_match_error(error: MatchError) -> PyErr {
     py_sdk_diagnostic(lower_match_error(&error))
 }
 
+/// The `TypeBridgeError` (or commit-failure subclass) for an SDK diagnostic.
 pub(crate) fn py_sdk_diagnostic(diagnostic: SdkExecutionDiagnostic) -> PyErr {
-    if let Some(error_type) = value_error_type(&diagnostic) {
-        return py_value_error_diagnostic(error_type, &diagnostic);
-    }
-    Python::attach(|py| {
-        let py_error = MatchRequestError::new_err(diagnostic.message().as_str());
-        structured_py_error(py, py_error, &diagnostic)
-    })
-}
-
-/// Set one attribute on `py_error` per key of the diagnostic's canonical host
-/// JSON form (`version`, `category`, `sdk_category`, `query_category`,
-/// `code`, `message`, `path`, `details`).
-///
-/// The JSON form carries `count`, `byte_count`, and `signed` detail values as
-/// decimal strings so JSON numbers never lose precision; Python ints do not,
-/// so the exception's `details` hold them as `int`.
-pub(crate) fn structured_py_error(
-    py: Python<'_>,
-    py_error: PyErr,
-    diagnostic: &SdkExecutionDiagnostic,
-) -> PyErr {
-    let attach = || -> PyResult<()> {
-        let value = py_error.value(py);
-        if let Some(failure) = diagnostic.failure() {
-            let kwargs = pythonize(py, &failure.host_json())?.cast_into::<PyDict>()?;
-            let frozen = py
-                .import("type_bridge.failure")?
-                .getattr("Failure")?
-                .call((), Some(&kwargs))?;
-            value.setattr("failure", frozen)?;
-        }
-        let form = pythonize(py, &diagnostic.host_json())?.cast_into::<PyDict>()?;
-        if let Some(details) = form.get_item("details")? {
-            let details = details.cast_into::<PyDict>()?;
-            for (name, detail) in diagnostic.details() {
-                let number = match detail {
-                    SdkDiagnosticDetailValue::Count(number)
-                    | SdkDiagnosticDetailValue::ByteCount(number) => {
-                        number.into_pyobject(py)?.into_any()
-                    }
-                    SdkDiagnosticDetailValue::Signed(number) => {
-                        number.into_pyobject(py)?.into_any()
-                    }
-                    _ => continue,
-                };
-                if let Some(tagged) = details.get_item(name.as_str())? {
-                    tagged.cast_into::<PyDict>()?.set_item("value", number)?;
-                }
-            }
-        }
-        for (key, item) in form.iter() {
-            value.setattr(key.cast_into::<PyString>()?, item)?;
-        }
-        Ok(())
-    };
-    match attach() {
-        Ok(()) => py_error,
-        Err(attribute_error) => attribute_error,
-    }
+    crate::errors::sdk_error(&diagnostic)
 }
 
 /// Register the native typed-match handle seam on the extension module.
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    module.add(
-        "MatchRequestError",
-        module.py().get_type::<MatchRequestError>(),
-    )?;
     module.add_class::<PyMatchSessionHandle>()?;
     module.add_class::<PyMatchBindingHandle>()?;
     module.add_class::<PyMatchFunctionHandle>()?;
@@ -2087,18 +2362,6 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyQueryCancellation>()?;
     crate::validated_result_runtime::register(module)?;
     module.add_function(wrap_pyfunction!(canonical_enum_spelling, module)?)?;
-    module.add(
-        "UnknownEnumValueError",
-        UNKNOWN_ENUM_VALUE_ERROR.get(module.py())?,
-    )?;
-    module.add(
-        "ProjectedCardinalityError",
-        PROJECTED_CARDINALITY_ERROR.get(module.py())?,
-    )?;
-    module.add(
-        "InvalidQueryRequestError",
-        INVALID_QUERY_REQUEST_ERROR.get(module.py())?,
-    )?;
     Ok(())
 }
 
@@ -2114,7 +2377,6 @@ mod tests {
 
     use serde_json::{Value, json};
     use sha2::{Digest, Sha256};
-    use tokio::sync::Notify;
     use type_bridge_orm::_descriptor::{EntityDescriptor, OwnedAttributeDescriptor};
     use type_bridge_orm::_entity::Annotation;
     use type_bridge_orm::_registry::DescriptorRegistry;
@@ -2122,20 +2384,17 @@ mod tests {
         AnswerCancellation, BoundedAnswerLimits, BoundedAnswerReader, BoxFuture, DriverBackend,
         TransactionOps, TxType,
     };
-    use type_bridge_orm::{
-        AttributeValue, CapabilitySet, Database, MatchExecutionLimits, ValueType,
-    };
+    use type_bridge_orm::{AttributeValue, CapabilitySet, Database, ValueType};
 
     use super::*;
 
-    /// A canonical diagnostic must validate and recheck against its registry.
+    /// A canonical diagnostic must validate against its registry.
     fn revalidate_diagnostic(
         registry: &DescriptorRegistry,
         diagnostic: &str,
     ) -> Result<String, MatchError> {
         let unvalidated = UnvalidatedMatchRequest::from_canonical_bytes(diagnostic.as_bytes())?;
-        let validated = unvalidated.validate(registry)?;
-        validated.recheck_schema(registry)?;
+        unvalidated.validate(registry)?;
         Ok(diagnostic.to_owned())
     }
 
@@ -2189,7 +2448,6 @@ mod tests {
 
     struct BlockingOpenBackend {
         opens: Arc<AtomicUsize>,
-        opened: Arc<Notify>,
     }
 
     impl DriverBackend for BlockingOpenBackend {
@@ -2203,7 +2461,6 @@ mod tests {
             _tx_type: TxType,
         ) -> BoxFuture<'_, Result<Box<dyn TransactionOps>, OrmError>> {
             self.opens.fetch_add(1, Ordering::SeqCst);
-            self.opened.notify_one();
             Box::pin(std::future::pending())
         }
 
@@ -2270,8 +2527,10 @@ mod tests {
             ),
         });
         let sources = [
-            "type-bridge-core/crates/orm/src/match_request/selected_result_executor.rs",
             "type-bridge-core/crates/python/src/match_runtime.rs",
+            "type-bridge-core/crates/python/src/orm_runtime.rs",
+            "type-bridge-core/crates/python/src/staged_transaction_runtime.rs",
+            "type_bridge/_step_connection.py",
         ];
         let fragment = json!({
             "binding": "python",
@@ -2303,23 +2562,68 @@ mod tests {
         output.sync_all().unwrap();
     }
 
-    fn marshalled_category_code(error: OrmError) -> (String, String) {
-        Python::initialize();
-        let error = py_match_orm_error(error);
+    fn assert_send_sync<T: Send + Sync>() {}
+
+    #[test]
+    fn execution_timeline_detail_is_preserved() {
+        let timeline: type_bridge_contract::execution_timeline::ExecutionTimeline =
+            serde_json::from_value(serde_json::json!({
+                "anchor_unix_milliseconds": 1000,
+                "stamps": [
+                    {"phase": "fired", "offset_milliseconds": 0},
+                    {"phase": "failed", "offset_milliseconds": 5, "failing_phase": "fired"}
+                ]
+            }))
+            .unwrap();
+        let diagnostic = type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic::internal_failure()
+            .try_with_detail(
+                type_bridge_contract::sdk_diagnostic::SdkDiagnosticName::new("execution_timeline").unwrap(),
+                type_bridge_contract::sdk_diagnostic::SdkDiagnosticDetailValue::ExecutionTimeline(timeline.clone()),
+            ).unwrap();
+        crate::test_python::initialize();
+        let expected = serde_json::to_value(diagnostic.host_json()).unwrap();
+        let error =
+            crate::orm_runtime::py_orm_error(OrmError::ExecutionDiagnostic(Box::new(diagnostic)));
         Python::attach(|py| {
-            let value = error.value(py);
-            (
-                value
-                    .getattr("sdk_category")
-                    .unwrap()
-                    .extract::<String>()
-                    .unwrap(),
-                value.getattr("code").unwrap().extract::<String>().unwrap(),
-            )
-        })
+            let details: serde_json::Value =
+                pythonize::depythonize(&error.value(py).getattr("details").unwrap()).unwrap();
+            assert_eq!(
+                details["execution_timeline"],
+                expected["details"]["execution_timeline"]
+            );
+        });
     }
 
-    fn assert_send_sync<T: Send + Sync>() {}
+    #[test]
+    fn derived_limits_inherit_omitted_dimensions_even_above_the_constructor_defaults() {
+        crate::test_python::initialize();
+        Python::attach(|py| {
+            let parent = QueryExecutionResourceLimits {
+                bytes: QueryExecutionResourceLimits::default().bytes + 1,
+                graph_nodes: 7,
+                statements: Some(12),
+                collect_phase_timestamps: true,
+                ..Default::default()
+            };
+            let high = 9u32.into_pyobject(py).unwrap();
+            let patch = PyQueryExecutionResourceLimits::new(
+                None,
+                Some(high.as_any()),
+                None,
+                Some(high.as_any()),
+                None,
+                None,
+                None,
+                None,
+                false,
+            )
+            .unwrap();
+            assert_eq!(
+                patch.apply_to(parent),
+                QueryExecutionResourceLimits { items: 9, ..parent }
+            );
+        });
+    }
 
     #[test]
     fn opaque_wrappers_are_narrow_and_thread_safe() {
@@ -2404,6 +2708,73 @@ mod tests {
     }
 
     #[test]
+    fn nominal_iid_predicates_preserve_bytes_and_refuse_strings() {
+        crate::test_python::initialize();
+        Python::attach(|py| {
+            let session = SessionHandle::new(registry());
+            let person = session.exact("person").unwrap();
+            let query = session
+                .query(session.positional([person.one()]).unwrap())
+                .unwrap();
+            let binding = Py::new(
+                py,
+                PyMatchBindingHandle {
+                    inner: person.clone(),
+                },
+            )
+            .unwrap();
+            let iid = Py::new(
+                py,
+                crate::iid::PyIid {
+                    inner: type_bridge_contract::id::Iid::new("0xAb12").unwrap(),
+                },
+            )
+            .unwrap();
+            for (method, expected) in [
+                ("iid", person.iid("0xAb12").unwrap()),
+                ("iid_in", person.iid_in(["0xAb12"]).unwrap()),
+            ] {
+                let actual = if method == "iid" {
+                    binding.bind(py).call_method1(method, (&iid,)).unwrap()
+                } else {
+                    binding
+                        .bind(py)
+                        .call_method1(method, (vec![&iid],))
+                        .unwrap()
+                };
+                let actual = actual
+                    .extract::<PyRef<'_, PyMatchPredicateHandle>>()
+                    .unwrap();
+                assert_eq!(
+                    diagnostic_from_request(
+                        query
+                            .where_predicate(actual.inner.clone())
+                            .unwrap()
+                            .count_by(&person)
+                    )
+                    .unwrap(),
+                    diagnostic_from_request(
+                        query.where_predicate(expected).unwrap().count_by(&person)
+                    )
+                    .unwrap(),
+                );
+            }
+            for error in [
+                binding
+                    .bind(py)
+                    .call_method1("iid", ("0xAb12",))
+                    .unwrap_err(),
+                binding
+                    .bind(py)
+                    .call_method1("iid_in", (vec!["0xAb12"],))
+                    .unwrap_err(),
+            ] {
+                assert!(error.is_instance_of::<pyo3::exceptions::PyTypeError>(py));
+            }
+        });
+    }
+
+    #[test]
     fn persistent_native_transitions_do_not_mutate_the_base_lineage() {
         let registry = registry();
         let session = SessionHandle::new(Arc::clone(&registry));
@@ -2428,7 +2799,7 @@ mod tests {
 
     #[test]
     fn query_and_session_close_preserve_persistent_handle_independence() {
-        Python::initialize();
+        crate::test_python::initialize();
         let session = PyMatchSessionHandle::from_registry(registry());
         let person = session.inner.exact("person").unwrap();
         let shape = session.inner.positional([person.one()]).unwrap();
@@ -2467,16 +2838,12 @@ mod tests {
 
     #[test]
     fn unknown_enum_spelling_is_a_structured_value_error() {
-        Python::initialize();
+        crate::test_python::initialize();
         let error = parse_enum::<Reduction>("variance").unwrap_err();
         Python::attach(|py| {
             let value = error.value(py);
-            assert!(value.is_instance_of::<MatchRequestError>());
-            assert!(value.is_instance_of::<PyValueError>());
-            assert_eq!(
-                value.get_type().name().unwrap().to_string(),
-                "UnknownEnumValueError"
-            );
+            assert!(crate::errors::is_instance(py, &error, "TypeBridgeError"));
+            assert!(!value.is_instance_of::<PyValueError>());
             let text = |name: &str| value.getattr(name).unwrap().extract::<String>().unwrap();
             assert_eq!(text("category"), "invalid_input");
             assert_eq!(text("code"), "unknown_enum_value");
@@ -2513,11 +2880,11 @@ mod tests {
         use pythonize::depythonize;
 
         let error = UnvalidatedMatchRequest::from_canonical_bytes(b"{}").unwrap_err();
-        Python::initialize();
+        crate::test_python::initialize();
         let error = py_match_error(error);
         Python::attach(|py| {
             let value = error.value(py);
-            assert!(value.is_instance_of::<MatchRequestError>());
+            assert!(crate::errors::is_instance(py, &error, "TypeBridgeError"));
             assert_eq!(
                 value
                     .getattr("category")
@@ -2541,6 +2908,46 @@ mod tests {
                 })
             );
         });
+    }
+
+    #[test]
+    fn orm_execution_diagnostic_keeps_commit_category_details_and_owned_message() {
+        use type_bridge_contract::sdk_diagnostic::SdkCommitFailureOutcome;
+        crate::test_python::initialize();
+        for outcome in [
+            SdkCommitFailureOutcome::DefinitelyAborted,
+            SdkCommitFailureOutcome::Unknown,
+        ] {
+            let diagnostic = type_bridge_orm::lower_classified_commit_error(
+                type_bridge_orm::ClassifiedCommitError::Driver {
+                    certainty: if outcome == SdkCommitFailureOutcome::DefinitelyAborted {
+                        type_bridge_orm::CommitFailureCertainty::DefinitelyAborted
+                    } else {
+                        type_bridge_orm::CommitFailureCertainty::Unknown
+                    },
+                    message: "SECRET_SENTINEL".into(),
+                },
+            );
+            let expected = serde_json::to_value(diagnostic.error_json()).unwrap();
+            let error = crate::orm_runtime::py_orm_error(OrmError::ExecutionDiagnostic(Box::new(
+                diagnostic,
+            )));
+            Python::attach(|py| {
+                let value = error.value(py);
+                assert_eq!(
+                    value
+                        .getattr("category")
+                        .unwrap()
+                        .extract::<String>()
+                        .unwrap(),
+                    "transaction"
+                );
+                let details: serde_json::Value =
+                    pythonize::depythonize(&value.getattr("details").unwrap()).unwrap();
+                assert_eq!(details, expected["details"]);
+                assert!(!error.to_string().contains("SECRET_SENTINEL"));
+            });
+        }
     }
 
     #[test]
@@ -2577,7 +2984,7 @@ mod tests {
             .block_on(database.execute_match(&registry, &validated))
             .unwrap_err();
 
-        Python::initialize();
+        crate::test_python::initialize();
         for (error, category, code) in [
             (cancelled, "cancelled", "provider_cancelled"),
             (timed_out, "resource_limit", "transaction_deadline_exceeded"),
@@ -2586,7 +2993,7 @@ mod tests {
             let error = py_match_orm_error(error);
             Python::attach(|py| {
                 let value = error.value(py);
-                assert!(value.is_instance_of::<MatchRequestError>());
+                assert!(crate::errors::is_instance(py, &error, "TypeBridgeError"));
                 assert_eq!(
                     value
                         .getattr("category")
@@ -2613,92 +3020,118 @@ mod tests {
         }
     }
 
+    /// A step COUNT of items under the purchase schema's authority.
+    fn items_count() -> type_bridge_orm::step_program::StepProgram {
+        use type_bridge_contract::id::{TypeId, TypeKind};
+        use type_bridge_contract::query_steps::Thing;
+        use type_bridge_contract::schema::{DocumentId, encode_declared_schema};
+        use type_bridge_schema::{SchemaDocumentSet, normalize_documents};
+
+        use crate::purchase_plan::{PROFILE, SCOPE, keyed_source};
+        let documents = SchemaDocumentSet::parse([(
+            DocumentId::new("purchase.yaml").unwrap(),
+            keyed_source().as_str(),
+        )])
+        .unwrap();
+        let declared = normalize_documents(&documents).unwrap();
+        let authority = type_bridge_orm::plan_authority::QueryAuthority::from_declared_bytes(
+            &encode_declared_schema(&declared).unwrap(),
+            SCOPE,
+            PROFILE,
+        )
+        .unwrap();
+        let items = Thing::exact(TypeId::new(TypeKind::Entity, "item").unwrap());
+        type_bridge_orm::step_program::StepProgram::without_models(
+            &authority,
+            items.step().count().record().unwrap(),
+        )
+        .unwrap()
+    }
+
+    /// Read the COUNT as `StepConnection.with_cancellation(token).read(...)`
+    /// does: the token reaches the step block the connection opens, and the
+    /// block commits the read. Answers the refusal's category and code.
+    fn read_with_cancellation(
+        opens: &Arc<AtomicUsize>,
+        token: &PyQueryCancellation,
+    ) -> (String, String) {
+        crate::test_python::initialize();
+        let database = crate::orm_runtime::PyDatabase::for_test(Database::with_backend(
+            Box::new(BlockingOpenBackend {
+                opens: Arc::clone(opens),
+            }),
+            "test",
+        ));
+        Python::attach(|py| {
+            let refused = Py::new(py, database)
+                .unwrap()
+                .call_method1(
+                    py,
+                    "_step_transaction",
+                    (
+                        "read",
+                        Vec::<PyQueryExecutionResourceLimits>::new(),
+                        vec![token.clone()],
+                    ),
+                )
+                .and_then(|block| {
+                    let staged = block
+                        .bind(py)
+                        .cast::<crate::staged_transaction_runtime::PyStagedTransaction>()
+                        .unwrap()
+                        .borrow()
+                        .stage_step(&items_count());
+                    staged.and_then(|_| block.call_method0(py, "commit"))
+                })
+                .unwrap_err();
+            let value = refused.value(py);
+            (
+                value.getattr("category").unwrap().extract().unwrap(),
+                value.getattr("code").unwrap().extract().unwrap(),
+            )
+        })
+    }
+
     #[test]
     fn python_direct_cancellation_fragment_is_measured_from_owned_execution() {
-        let registry = registry();
-        let session = SessionHandle::new(Arc::clone(&registry));
-        let person = session.exact("person").unwrap();
-        let shape = session.positional([person.one()]).unwrap();
-        let validated = session
-            .query(shape)
-            .unwrap()
-            .validate_count_by(&person)
-            .unwrap();
-
+        // Cancelled before the read: the block refuses to open, and the
+        // provider is never asked for a transaction.
         let pre_dispatch_opens = Arc::new(AtomicUsize::new(0));
-        let pre_dispatch_opened = Arc::new(Notify::new());
-        let pre_dispatch_database = Database::with_backend(
-            Box::new(BlockingOpenBackend {
-                opens: Arc::clone(&pre_dispatch_opens),
-                opened: pre_dispatch_opened,
-            }),
-            "test",
-        );
-        let pre_dispatch_cancellation = AnswerCancellation::default();
-        pre_dispatch_cancellation.cancel();
-        let pre_dispatch_limits = MatchExecutionLimits::tightened(
-            u64::MAX,
-            u64::MAX,
-            Duration::from_secs(30),
-            pre_dispatch_cancellation,
-        );
-
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        let pre_dispatch_error = runtime
-            .block_on(pre_dispatch_database.execute_match_with_limits(
-                &registry,
-                &validated,
-                pre_dispatch_limits,
-            ))
-            .unwrap_err();
-        assert_eq!(pre_dispatch_opens.load(Ordering::SeqCst), 0);
+        let pre_dispatch = PyQueryCancellation::new();
+        pre_dispatch.cancel();
         let (pre_dispatch_category, pre_dispatch_code) =
-            marshalled_category_code(pre_dispatch_error);
+            read_with_cancellation(&pre_dispatch_opens, &pre_dispatch);
 
+        // Cancelled while the provider is opening the transaction, which
+        // never finishes on its own: the cancellation wakes the read.
         let in_flight_opens = Arc::new(AtomicUsize::new(0));
-        let in_flight_opened = Arc::new(Notify::new());
-        let in_flight_database = Database::with_backend(
-            Box::new(BlockingOpenBackend {
-                opens: Arc::clone(&in_flight_opens),
-                opened: Arc::clone(&in_flight_opened),
-            }),
-            "test",
-        );
-        let in_flight_cancellation = AnswerCancellation::default();
-        let in_flight_limits = MatchExecutionLimits::tightened(
-            u64::MAX,
-            u64::MAX,
-            Duration::from_secs(30),
-            in_flight_cancellation.clone(),
-        );
-        let in_flight_error = runtime.block_on(async {
-            let opened = in_flight_opened.notified();
-            tokio::pin!(opened);
-            let execution = in_flight_database.execute_match_with_limits(
-                &registry,
-                &validated,
-                in_flight_limits,
-            );
-            tokio::pin!(execution);
-            tokio::select! {
-                () = &mut opened => {}
-                result = &mut execution => panic!("blocked provider returned before cancellation: {result:?}"),
+        let in_flight = PyQueryCancellation::new();
+        let canceller = std::thread::spawn({
+            let opens = Arc::clone(&in_flight_opens);
+            let token = in_flight.clone();
+            move || {
+                let start = Instant::now();
+                while opens.load(Ordering::SeqCst) == 0 {
+                    assert!(
+                        start.elapsed() < Duration::from_secs(10),
+                        "the read never opened"
+                    );
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                token.cancel();
             }
-            assert_eq!(in_flight_opens.load(Ordering::SeqCst), 1);
-            in_flight_cancellation.cancel();
-            tokio::time::timeout(Duration::from_secs(1), execution)
-                .await
-                .expect("cancellation did not wake the in-flight provider await")
-                .unwrap_err()
         });
-        let (in_flight_category, in_flight_code) = marshalled_category_code(in_flight_error);
+        let (in_flight_category, in_flight_code) =
+            read_with_cancellation(&in_flight_opens, &in_flight);
+        canceller.join().unwrap();
 
         let observation = json!({
             "in_flight": {
                 "category": in_flight_category,
                 "code": in_flight_code,
                 "partial_result": false,
-                "provider_await_woken": true,
+                "provider_await_woken": in_flight_opens.load(Ordering::SeqCst) == 1
+                    && in_flight_code == "provider_cancelled",
             },
             "pre_dispatch": {
                 "category": pre_dispatch_category,
@@ -2729,7 +3162,7 @@ mod tests {
 
     #[test]
     fn registered_python_handles_expose_no_state_attributes() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let module = PyModule::new(py, "type_bridge_core").unwrap();
             register(&module).unwrap();
@@ -2745,7 +3178,6 @@ mod tests {
                 "MatchQueryHandle",
                 "QueryExecutionResourceLimits",
                 "QueryCancellation",
-                "MatchRequestError",
             ] {
                 assert!(
                     module.hasattr(name).unwrap(),
@@ -2764,7 +3196,7 @@ mod tests {
 
     #[test]
     fn public_resource_limits_keep_a_raise_refuse_past_the_maximum_and_preserve_zero() {
-        Python::initialize();
+        crate::test_python::initialize();
         Python::attach(|py| {
             let module = PyModule::new(py, "type_bridge_core").unwrap();
             register(&module).unwrap();
@@ -2772,7 +3204,7 @@ mod tests {
             globals.set_item("m", &module).unwrap();
             py.run(
                 pyo3::ffi::c_str!(
-                    "plus = m.QueryExecutionResourceLimits(30001, 65537, 33554433, 65537, 65537, 65537, 65537, 3)\nzero = m.QueryExecutionResourceLimits(0, 0, 0, 0, 0, 0, 0, 0)\nrefused = []\nfor arguments in ({'timeout_milliseconds': 86400001}, {'statements': 4}):\n    try:\n        m.QueryExecutionResourceLimits(**arguments)\n    except ValueError as error:\n        refused.append(str(error))"
+                    "plus = m.QueryExecutionResourceLimits(30001, 65537, 33554433, 65537, 65537, 65537, 65537, 3)\nzero = m.QueryExecutionResourceLimits(0, 0, 0, 0, 0, 0, 0, 0)\nrefused = []\nassert m.QueryExecutionResourceLimits(timeout_milliseconds=86400001).timeout_milliseconds == 86400001\nassert m.QueryExecutionResourceLimits(timeout_milliseconds=-1).timeout_milliseconds == 0\nfor arguments in ({'statements': 4097},):\n    try:\n        m.QueryExecutionResourceLimits(**arguments)\n    except ValueError as error:\n        refused.append(str(error))"
                 ),
                 Some(&globals),
                 None,
@@ -2786,9 +3218,8 @@ mod tests {
                 .unwrap()
                 .extract::<Vec<String>>()
                 .unwrap();
-            assert_eq!(refused.len(), 2, "{refused:?}");
-            assert!(refused[0].contains("timeout_milliseconds"), "{refused:?}");
-            assert!(refused[1].contains("statements"), "{refused:?}");
+            assert_eq!(refused.len(), 1, "{refused:?}");
+            assert!(refused[0].contains("statements"), "{refused:?}");
             for (name, expected) in [
                 ("timeout_milliseconds", 30_001_u64),
                 ("items", 65_537),

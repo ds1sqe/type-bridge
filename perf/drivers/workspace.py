@@ -14,8 +14,12 @@ The Node and C drivers call it as a command for their setup::
 
 ``create`` copies the workspace into ``DIR/workspace``, makes the migration,
 generates the C schema package into ``DIR/workspace/generated/c`` (the C
-driver compiles against it) and writes ``declared-schema.json`` there. TypeDB comes from the same
-``TYPEDB_*`` variables the drivers read.
+driver compiles against it), the Python one into
+``DIR/workspace/generated/perf_models`` (the Python driver fires its steps,
+and ``drop`` deletes through it) and the TypeScript one into
+``DIR/workspace/generated/typescript`` (``perf.drivers.build`` compiles it
+for the Node driver).
+TypeDB comes from the same ``TYPEDB_*`` variables the drivers read.
 """
 
 from __future__ import annotations
@@ -28,6 +32,9 @@ import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from types import ModuleType
+
+from perf.released.python import load_module
 
 SCHEMA = Path(__file__).parent / "workspace" / "schema"
 # Mirrors `purchase_plan::{SCOPE, PROFILE}`.
@@ -47,6 +54,10 @@ migrations:
 bindings:
   c:
     output: generated/c
+  python:
+    output: generated/perf_models
+  typescript:
+    output: generated/typescript
 environments:
   perf:
     database: {database}
@@ -106,23 +117,22 @@ class Workspace:
         self.point_at(database)
         self.run("migration", "apply", "--environment", "perf")
 
-    def declared(self) -> bytes:
-        """The canonical declared schema the query-only authority checks."""
-        self.run("schema", "export-declared")
-        return (self.root / "declared-schema.json").read_bytes()
+    def models(self) -> ModuleType:
+        """The generated Python package of the purchase schema."""
+        return load_module(self.root / "generated/perf_models")
 
+    def drop(self, database: str, username: str, password: str) -> None:
+        """Delete a managed database and its migration journal, if they exist.
 
-def drop(address: str, http_port: int, username: str, password: str, database: str) -> None:
-    """Delete a managed database and its migration journal, if they exist."""
-    from type_bridge_core import PyRustDatabase
-
-    for name in (database, f"{database}__tbv2_journal"):
-        db = PyRustDatabase.connect(
-            address, name, username=username, password=password, http_port=http_port
+        Only a connection of the generated package deletes the pair.
+        """
+        models = self.models()
+        policy = models.DirectConnectionPolicy(
+            self.address, database, username, password, self.http_port
         )
+        db = models.connect(policy)
         try:
-            if db.database_exists():
-                db.delete_database()
+            db.delete_database()
         finally:
             db.close()
 
@@ -137,7 +147,7 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] = os.environ)
     address = env.get("TYPEDB_ADDRESS") or "localhost:1729"
     http_port = int(env.get("TYPEDB_HTTP_PORT") or "8000")
     if arguments.action == "create":
-        Workspace.create(arguments.root, arguments.cli, address, http_port).declared()
+        Workspace.create(arguments.root, arguments.cli, address, http_port)
         return 0
     if not arguments.database:
         parser.error(f"{arguments.action} needs a DATABASE")
@@ -145,7 +155,7 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] = os.environ)
     if arguments.action == "apply":
         workspace.apply(arguments.database)
     else:
-        drop(address, http_port, env["TYPEDB_USERNAME"], env["TYPEDB_PASSWORD"], arguments.database)
+        workspace.drop(arguments.database, env["TYPEDB_USERNAME"], env["TYPEDB_PASSWORD"])
     return 0
 
 

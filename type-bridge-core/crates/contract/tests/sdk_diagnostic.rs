@@ -1,19 +1,14 @@
 use type_bridge_contract::capability::CapabilityId;
-use type_bridge_contract::diagnostic::DiagnosticCategory;
+use type_bridge_contract::error_code::{ErrorCategory, ErrorCode};
 use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
 use type_bridge_contract::schema::OwnsFactId;
 use type_bridge_contract::sdk_diagnostic::{
-    MAX_SDK_DIAGNOSTIC_CODE_BYTES, MAX_SDK_DIAGNOSTIC_DETAILS, MAX_SDK_DIAGNOSTIC_MESSAGE_BYTES,
-    MAX_SDK_DIAGNOSTIC_NAME_BYTES, MAX_SDK_DIAGNOSTIC_PATH_SEGMENTS, SdkCommitFailureOutcome,
-    SdkDiagnosticBuildError, SdkDiagnosticCategory, SdkDiagnosticCode, SdkDiagnosticDetailValue,
-    SdkDiagnosticMessage, SdkDiagnosticName, SdkDiagnosticPathSegment, SdkDiagnosticVersion,
-    SdkExecutionDiagnostic, SdkProviderOperation, SdkQueryDiagnosticCategory,
-    SdkQueryDiagnosticIdentity, SdkQueryDiagnosticPathKind,
+    MAX_SDK_DIAGNOSTIC_DETAILS, MAX_SDK_DIAGNOSTIC_MESSAGE_BYTES, MAX_SDK_DIAGNOSTIC_NAME_BYTES,
+    MAX_SDK_DIAGNOSTIC_PATH_SEGMENTS, SdkCommitFailureOutcome, SdkDiagnosticBuildError,
+    SdkDiagnosticDetailValue, SdkDiagnosticMessage, SdkDiagnosticName, SdkDiagnosticPathSegment,
+    SdkDiagnosticVersion, SdkExecutionDiagnostic, SdkProviderOperation, SdkQueryDiagnosticIdentity,
+    SdkQueryDiagnosticPathKind,
 };
-
-fn code(value: &'static str) -> SdkDiagnosticCode {
-    SdkDiagnosticCode::new(value).expect("test code")
-}
 
 fn message(value: &'static str) -> SdkDiagnosticMessage {
     SdkDiagnosticMessage::new(value).expect("test message")
@@ -30,17 +25,17 @@ fn leaked_text(value: String) -> &'static str {
 #[test]
 fn category_vocabulary_is_exact_without_changing_the_wire_category() {
     let categories = [
-        SdkDiagnosticCategory::InvalidInput,
-        SdkDiagnosticCategory::UnsupportedCapability,
-        SdkDiagnosticCategory::ResourceLimit,
-        SdkDiagnosticCategory::Integrity,
-        SdkDiagnosticCategory::Provider,
-        SdkDiagnosticCategory::Transaction,
-        SdkDiagnosticCategory::Cancelled,
-        SdkDiagnosticCategory::Internal,
+        ErrorCategory::InvalidInput,
+        ErrorCategory::UnsupportedCapability,
+        ErrorCategory::ResourceLimit,
+        ErrorCategory::Integrity,
+        ErrorCategory::Provider,
+        ErrorCategory::Transaction,
+        ErrorCategory::Cancelled,
+        ErrorCategory::Internal,
     ];
     assert_eq!(
-        categories.map(SdkDiagnosticCategory::as_str),
+        categories.map(ErrorCategory::as_str),
         [
             "invalid_input",
             "unsupported_capability",
@@ -55,40 +50,17 @@ fn category_vocabulary_is_exact_without_changing_the_wire_category() {
     assert_eq!(SdkDiagnosticVersion::CURRENT.get(), 1);
 
     assert_eq!(
-        DiagnosticCategory::InvalidContract.as_str(),
+        type_bridge_contract::error_code::ErrorCategory::InvalidContract.as_str(),
         "invalid_contract"
     );
     assert_eq!(
-        DiagnosticCategory::UnsupportedCapability.as_str(),
+        type_bridge_contract::error_code::ErrorCategory::UnsupportedCapability.as_str(),
         "unsupported_capability"
     );
 }
 
 #[test]
 fn stable_components_reject_noncanonical_or_sensitive_shapes() {
-    assert_eq!(
-        SdkDiagnosticCode::new("").unwrap_err(),
-        SdkDiagnosticBuildError::InvalidCode
-    );
-    for malformed in [
-        "Invalid_input",
-        "invalid-input",
-        "invalid__input",
-        "invalid_input_",
-        "1invalid_input",
-    ] {
-        assert_eq!(
-            SdkDiagnosticCode::new(malformed).unwrap_err(),
-            SdkDiagnosticBuildError::InvalidCode
-        );
-    }
-    assert!(SdkDiagnosticCode::new(leaked_text("a".repeat(MAX_SDK_DIAGNOSTIC_CODE_BYTES))).is_ok());
-    assert_eq!(
-        SdkDiagnosticCode::new(leaked_text("a".repeat(MAX_SDK_DIAGNOSTIC_CODE_BYTES + 1)))
-            .unwrap_err(),
-        SdkDiagnosticBuildError::InvalidCode
-    );
-
     for unsafe_message in [
         "",
         " leading space",
@@ -132,8 +104,8 @@ fn path_and_detail_context_is_typed_ordered_and_bounded() {
     let role = RoleId::new("membership", "member").expect("role");
     let capability = CapabilityId::new("crud.entity-single").expect("capability");
 
-    let diagnostic = SdkExecutionDiagnostic::invalid_input(
-        code("invalid_projected_field"),
+    let diagnostic = SdkExecutionDiagnostic::new(
+        ErrorCode::FIELD_NOT_PROJECTED,
         message("The projected field does not belong to the selected model"),
     )
     .try_at(SdkDiagnosticPathSegment::Argument(name("input")))
@@ -185,7 +157,7 @@ fn path_and_detail_context_is_typed_ordered_and_bounded() {
     );
 
     let mut full_path =
-        SdkExecutionDiagnostic::invalid_input(code("invalid_input"), message("Invalid input"));
+        SdkExecutionDiagnostic::new(ErrorCode::INVALID_INPUT, message("Invalid input"));
     for index in 0..MAX_SDK_DIAGNOSTIC_PATH_SEGMENTS {
         full_path = full_path
             .try_at(SdkDiagnosticPathSegment::Index(index as u64))
@@ -199,7 +171,7 @@ fn path_and_detail_context_is_typed_ordered_and_bounded() {
     );
 
     let mut full_details =
-        SdkExecutionDiagnostic::invalid_input(code("invalid_input"), message("Invalid input"));
+        SdkExecutionDiagnostic::new(ErrorCode::INVALID_INPUT, message("Invalid input"));
     for index in 0..MAX_SDK_DIAGNOSTIC_DETAILS {
         let key = leaked_text(format!("detail_{index}"));
         full_details = full_details
@@ -218,7 +190,7 @@ fn path_and_detail_context_is_typed_ordered_and_bounded() {
 fn provider_failure_is_redacted_and_commit_certainty_is_not_collapsed() {
     let provider = SdkExecutionDiagnostic::provider_failure(SdkProviderOperation::Write);
     assert_eq!(provider.version(), SdkDiagnosticVersion::V1);
-    assert_eq!(provider.category(), SdkDiagnosticCategory::Provider);
+    assert_eq!(provider.category(), ErrorCategory::Provider);
     assert_eq!(provider.code().as_str(), "provider_operation_failed");
     assert_eq!(
         provider.message().as_str(),
@@ -257,13 +229,13 @@ fn provider_failure_is_redacted_and_commit_certainty_is_not_collapsed() {
 #[test]
 fn fixed_cancellation_and_internal_failures_expose_no_runtime_context() {
     let cancelled = SdkExecutionDiagnostic::cancelled_before_dispatch();
-    assert_eq!(cancelled.category(), SdkDiagnosticCategory::Cancelled);
+    assert_eq!(cancelled.category(), ErrorCategory::Cancelled);
     assert_eq!(cancelled.code().as_str(), "cancelled_before_dispatch");
     assert!(cancelled.path().is_empty());
     assert!(cancelled.details().is_empty());
 
     let internal = SdkExecutionDiagnostic::internal_failure();
-    assert_eq!(internal.category(), SdkDiagnosticCategory::Internal);
+    assert_eq!(internal.category(), ErrorCategory::Internal);
     assert_eq!(internal.code().as_str(), "internal_failure");
     assert!(internal.path().is_empty());
     assert!(internal.details().is_empty());
@@ -273,7 +245,7 @@ fn fixed_cancellation_and_internal_failures_expose_no_runtime_context() {
     );
 
     let data_cancelled = SdkExecutionDiagnostic::data_operation_cancelled();
-    assert_eq!(data_cancelled.category(), SdkDiagnosticCategory::Cancelled);
+    assert_eq!(data_cancelled.category(), ErrorCategory::Cancelled);
     assert_eq!(data_cancelled.code().as_str(), "provider_cancelled");
     assert!(data_cancelled.path().is_empty());
     assert!(data_cancelled.details().is_empty());
@@ -283,7 +255,7 @@ fn fixed_cancellation_and_internal_failures_expose_no_runtime_context() {
     );
 
     let deadline = SdkExecutionDiagnostic::data_operation_deadline_exceeded();
-    assert_eq!(deadline.category(), SdkDiagnosticCategory::ResourceLimit);
+    assert_eq!(deadline.category(), ErrorCategory::ResourceLimit);
     assert_eq!(deadline.code().as_str(), "transaction_deadline_exceeded");
     assert!(deadline.path().is_empty());
     assert!(deadline.details().is_empty());
@@ -295,60 +267,51 @@ fn fixed_cancellation_and_internal_failures_expose_no_runtime_context() {
 
 #[test]
 fn query_failure_retains_bounded_owned_code_category_path_and_details() {
-    let source = String::from("request_token_mismatch");
-    let code = SdkDiagnosticCode::new(source.clone()).unwrap();
-    drop(source);
     let identity = SdkQueryDiagnosticIdentity::new("entity:person").unwrap();
-    let diagnostic =
-        SdkExecutionDiagnostic::query_failure(SdkQueryDiagnosticCategory::ResultDecode, code)
-            .try_at(SdkDiagnosticPathSegment::Query(
-                SdkQueryDiagnosticPathKind::ProviderEvidence,
-            ))
-            .unwrap()
-            .try_at(SdkDiagnosticPathSegment::QueryBinding(7))
-            .unwrap()
-            .try_at(SdkDiagnosticPathSegment::QueryField {
-                owner: identity.clone(),
-                name: SdkQueryDiagnosticIdentity::new("display-name").unwrap(),
-            })
-            .unwrap()
-            .try_at(SdkDiagnosticPathSegment::QueryRole {
-                owner: SdkQueryDiagnosticIdentity::new("relation:membership").unwrap(),
-                name: SdkQueryDiagnosticIdentity::new("member").unwrap(),
-            })
-            .unwrap()
-            .try_at(SdkDiagnosticPathSegment::QueryRoleEdge(3))
-            .unwrap()
-            .try_at(SdkDiagnosticPathSegment::QueryOutputSlot(1))
-            .unwrap()
-            .try_at(SdkDiagnosticPathSegment::QueryOutputName(
-                SdkQueryDiagnosticIdentity::new("people").unwrap(),
-            ))
-            .unwrap()
-            .try_with_detail(
-                SdkDiagnosticName::new(String::from("actual")).unwrap(),
-                SdkDiagnosticDetailValue::QueryIdentity(identity),
-            )
-            .unwrap()
-            .try_with_detail(name("delta"), SdkDiagnosticDetailValue::Signed(-9))
-            .unwrap()
-            .try_with_detail(
-                name("missing"),
-                SdkDiagnosticDetailValue::QueryIdentityList(vec![
-                    SdkQueryDiagnosticIdentity::new("name").unwrap(),
-                    SdkQueryDiagnosticIdentity::new("email").unwrap(),
-                ]),
-            )
-            .unwrap();
-
-    assert_eq!(diagnostic.category(), SdkDiagnosticCategory::Integrity);
-    assert_eq!(diagnostic.code().as_str(), "request_token_mismatch");
-    assert_eq!(
-        diagnostic.details().get(&name("query_category")),
-        Some(&SdkDiagnosticDetailValue::QueryCategory(
-            SdkQueryDiagnosticCategory::ResultDecode
+    let diagnostic = SdkExecutionDiagnostic::from_code(ErrorCode::REQUEST_TOKEN_MISMATCH)
+        .try_at(SdkDiagnosticPathSegment::Query(
+            SdkQueryDiagnosticPathKind::ProviderEvidence,
         ))
-    );
+        .unwrap()
+        .try_at(SdkDiagnosticPathSegment::QueryBinding(7))
+        .unwrap()
+        .try_at(SdkDiagnosticPathSegment::QueryField {
+            owner: identity.clone(),
+            name: SdkQueryDiagnosticIdentity::new("display-name").unwrap(),
+        })
+        .unwrap()
+        .try_at(SdkDiagnosticPathSegment::QueryRole {
+            owner: SdkQueryDiagnosticIdentity::new("relation:membership").unwrap(),
+            name: SdkQueryDiagnosticIdentity::new("member").unwrap(),
+        })
+        .unwrap()
+        .try_at(SdkDiagnosticPathSegment::QueryRoleEdge(3))
+        .unwrap()
+        .try_at(SdkDiagnosticPathSegment::QueryOutputSlot(1))
+        .unwrap()
+        .try_at(SdkDiagnosticPathSegment::QueryOutputName(
+            SdkQueryDiagnosticIdentity::new("people").unwrap(),
+        ))
+        .unwrap()
+        .try_with_detail(
+            SdkDiagnosticName::new(String::from("actual")).unwrap(),
+            SdkDiagnosticDetailValue::QueryIdentity(identity),
+        )
+        .unwrap()
+        .try_with_detail(name("delta"), SdkDiagnosticDetailValue::Signed(-9))
+        .unwrap()
+        .try_with_detail(
+            name("missing"),
+            SdkDiagnosticDetailValue::QueryIdentityList(vec![
+                SdkQueryDiagnosticIdentity::new("name").unwrap(),
+                SdkQueryDiagnosticIdentity::new("email").unwrap(),
+            ]),
+        )
+        .unwrap();
+
+    assert_eq!(diagnostic.category(), ErrorCategory::ResultDecode);
+    assert_eq!(diagnostic.code(), ErrorCode::REQUEST_TOKEN_MISMATCH);
+    assert!(!diagnostic.details().contains_key(&name("query_category")));
     assert_eq!(diagnostic.path().len(), 7);
 }
 
@@ -371,8 +334,8 @@ fn query_identity_text_is_bounded_and_rejects_free_text_channels() {
 
 #[test]
 fn path_prefix_preserves_diagnostic_and_orders_container_before_child() {
-    let original = SdkExecutionDiagnostic::invalid_input(
-        code("child_failure"),
+    let original = SdkExecutionDiagnostic::new(
+        ErrorCode::WRONG_SCALAR_DOMAIN,
         message("The child value is invalid"),
     )
     .try_at(SdkDiagnosticPathSegment::Type(
@@ -406,8 +369,8 @@ fn path_prefix_preserves_diagnostic_and_orders_container_before_child() {
 
 #[test]
 fn path_prefix_enforces_the_combined_path_ceiling_atomically() {
-    let mut diagnostic = SdkExecutionDiagnostic::invalid_input(
-        code("child_failure"),
+    let mut diagnostic = SdkExecutionDiagnostic::new(
+        ErrorCode::WRONG_SCALAR_DOMAIN,
         message("The child value is invalid"),
     );
     for index in 0..MAX_SDK_DIAGNOSTIC_PATH_SEGMENTS {
@@ -452,8 +415,8 @@ fn path_prefix_does_not_trust_an_underreported_iterator_length() {
         }
     }
 
-    let diagnostic = SdkExecutionDiagnostic::invalid_input(
-        code("child_failure"),
+    let diagnostic = SdkExecutionDiagnostic::new(
+        ErrorCode::WRONG_SCALAR_DOMAIN,
         message("The child value is invalid"),
     );
     assert_eq!(

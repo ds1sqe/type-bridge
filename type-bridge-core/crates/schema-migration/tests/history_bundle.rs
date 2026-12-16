@@ -46,7 +46,7 @@ fn declared(labels: &[&str]) -> DeclaredSchema {
 fn context() -> ManagedDeltaContext {
     ManagedDeltaContext::new(
         ManagedScopeId::new("bundle-schema").expect("fixture scope"),
-        SemanticProfileId::new("typedb-3.12.1/v1").expect("fixture profile"),
+        SemanticProfileId::new("typedb-3.13.6/v1").expect("fixture profile"),
         migration_runtime_capability_vocabulary().expect("runtime capabilities"),
     )
 }
@@ -219,7 +219,7 @@ fn bundle_rejects_foreign_semantic_context() {
     let bytes = encode_verified_migration_history_bundle(&bundle).expect("fixture encoding");
     let foreign = ManagedDeltaContext::new(
         ManagedScopeId::new("foreign-schema").expect("foreign scope"),
-        SemanticProfileId::new("typedb-3.12.1/v1").expect("fixture profile"),
+        SemanticProfileId::new("typedb-3.13.6/v1").expect("fixture profile"),
         CapabilitySet::new(),
     );
 

@@ -7,12 +7,16 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::codec::from_canonical_json;
-use crate::diagnostic::{Diagnostic, DiagnosticCategory};
+use crate::diagnostic::Diagnostic;
 use crate::fingerprint::{
     CanonicalizationVersion, Fingerprint, FingerprintDomain, SemanticProfileId,
 };
 
-/// Schema-lowering profile for the TypeDB 3.12.1 semantic profile.
+/// Schema-lowering profile for the retired TypeDB 3.12.1 semantic profile.
+///
+/// TypeBridge 3.0 no longer selects or generates `typedb-3.12.1/v1`; the id
+/// stays so migration histories recorded under it (and bridged to 3.13.6 by
+/// 2.3.x `migration upgrade-profile`) still replay.
 pub const TYPEDB_3_12_1_SCHEMA_LOWERING_PROFILE_ID: &str = "typedb-3.12.1-schema-lowering/v1";
 /// Schema-lowering profile for the TypeDB 3.13.6 semantic profile.
 pub const TYPEDB_3_13_6_SCHEMA_LOWERING_PROFILE_ID: &str = "typedb-3.13.6-schema-lowering/v1";
@@ -22,11 +26,7 @@ pub const SCHEMA_LOWERING_PROFILE_FINGERPRINT_DOMAIN: &str = "typebridge.schema.
 pub const SCHEMA_LOWERING_PROFILE_CANONICALIZATION: &str = "typebridge.schema-lowering-profile/v1";
 
 /// The semantic-to-lowering profile mapping; this is its only definition.
-///
-/// `typedb-3.11.5/v1` has no registry of its own and keeps lowering through
-/// the 3.12.1 registry, as its existing manifests are bound to it.
-const SCHEMA_LOWERING_PROFILES: [(&str, &str); 3] = [
-    ("typedb-3.11.5/v1", TYPEDB_3_12_1_SCHEMA_LOWERING_PROFILE_ID),
+const SCHEMA_LOWERING_PROFILES: [(&str, &str); 2] = [
     ("typedb-3.12.1/v1", TYPEDB_3_12_1_SCHEMA_LOWERING_PROFILE_ID),
     ("typedb-3.13.6/v1", TYPEDB_3_13_6_SCHEMA_LOWERING_PROFILE_ID),
 ];
@@ -75,12 +75,6 @@ impl SchemaLoweringProfileId {
             )));
         }
         Ok(Self(value))
-    }
-
-    /// Returns the fixed TypeDB 3.12.1 profile identifier.
-    pub fn typedb_3_12_1() -> Self {
-        Self::new(TYPEDB_3_12_1_SCHEMA_LOWERING_PROFILE_ID)
-            .expect("the fixed schema-lowering profile id is valid")
     }
 
     /// Returns the fixed TypeDB 3.13.6 profile identifier.
@@ -133,18 +127,6 @@ impl<'de> Deserialize<'de> for SchemaLoweringProfileId {
 pub struct SchemaLoweringProfileFingerprint(Fingerprint);
 
 impl SchemaLoweringProfileFingerprint {
-    /// Fingerprints canonical schema-lowering profile bytes under the
-    /// TypeDB 3.12.1 lowering profile, the only profile 2.2 compiled.
-    #[deprecated(
-        since = "2.3.0",
-        note = "scopes the fingerprint to the 3.12.1 profile only; use compute_for_profile; removed in 3.0"
-    )]
-    pub fn compute(canonical_bytes: &[u8]) -> Self {
-        let profile_id = SchemaLoweringProfileId::new(TYPEDB_3_12_1_SCHEMA_LOWERING_PROFILE_ID)
-            .expect("the fixed 3.12.1 schema-lowering profile id is valid");
-        Self::compute_for_profile(&profile_id, canonical_bytes)
-    }
-
     /// Fingerprints canonical schema-lowering profile bytes with the fixed
     /// metadata; the lowering profile id is the fingerprint's profile scope.
     pub fn compute_for_profile(
@@ -244,9 +226,8 @@ impl SchemaLoweringProfileBinding {
             .and_then(serde_json::Value::as_str)
             .and_then(|id| SchemaLoweringProfileId::new(id).ok())
         else {
-            return Err(Diagnostic::stable(
-                DiagnosticCategory::InvalidContract,
-                "schema_lowering_profile_id_mismatch",
+            return Err(Diagnostic::new(
+                crate::error_code::ErrorCode::SCHEMA_LOWERING_PROFILE_ID_MISMATCH,
                 "canonical schema-lowering profile bytes do not carry a frozen profile id",
             ));
         };

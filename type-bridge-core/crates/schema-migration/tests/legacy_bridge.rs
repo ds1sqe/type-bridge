@@ -23,10 +23,10 @@ use type_bridge_schema::{
 use type_bridge_schema_migration::{
     LeaseHolderId, LegacyAppliedSetDigest, LegacyMigrationChecksum, LegacyMigrationId,
     LegacyMigrationReference, MigrationApplyTarget, MigrationExecutionOutcome,
-    MigrationHistoryGraph, MigrationSafetyPolicy, SchemaLoweringBinding, SchemaMigrationDraft,
-    VerifiedSchemaMigrationManifest, build_legacy_frontier_bridge, build_verified_manifest,
-    build_verified_migration_apply_plan, decode_verified_manifest, encode_verified_manifest,
-    execute_verified_migration_apply_plan, typedb_3_12_1_profile, verified_manifest_digest,
+    MigrationHistoryGraph, MigrationProfile, MigrationSafetyPolicy, SchemaLoweringBinding,
+    SchemaMigrationDraft, VerifiedSchemaMigrationManifest, build_legacy_frontier_bridge,
+    build_verified_manifest, build_verified_migration_apply_plan, decode_verified_manifest,
+    encode_verified_manifest, execute_verified_migration_apply_plan, verified_manifest_digest,
 };
 
 fn migration_id(name: &str) -> MigrationId {
@@ -91,7 +91,10 @@ fn declared(labels: &[&str]) -> DeclaredSchema {
 }
 
 fn capabilities() -> CapabilitySet {
-    let mut capabilities = typedb_3_12_1_profile().required_capabilities.clone();
+    let mut capabilities = MigrationProfile::Typedb3_13_6
+        .profile()
+        .required_capabilities
+        .clone();
     for capability in BUILTIN_SCHEMA_CAPABILITY_IDS {
         capabilities.insert(CapabilityId::new(*capability).expect("builtin capability"));
     }
@@ -108,7 +111,7 @@ fn capabilities() -> CapabilitySet {
 fn context() -> ManagedDeltaContext {
     ManagedDeltaContext::new(
         ManagedScopeId::new("example-schema").expect("fixture scope"),
-        SemanticProfileId::new("typedb-3.12.1/v1").expect("fixture profile"),
+        SemanticProfileId::new("typedb-3.13.6/v1").expect("fixture profile"),
         capabilities(),
     )
 }

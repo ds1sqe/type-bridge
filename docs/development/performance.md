@@ -14,7 +14,7 @@ Every producer writes one `perf-result/v1` JSON file per run: a `run` block
 `python -m perf.harness.validate FILE...` checks a file.
 
 A metric id is a stable dotted name that starts with its family, for
-example `micro.core.compilation.insert_entity`. Build ids with
+example `micro.core.validation.identifier`. Build ids with
 `perf.harness.schema.metric_id`. Keep ids stable: the history is keyed by
 id.
 
@@ -28,10 +28,10 @@ of the core and ORM bench targets. Instruction counts need valgrind and
 ```bash
 cd type-bridge-core
 CRITERION_HOME=../tmp/perf/criterion/core cargo bench -p type-bridge-core-lib \
-  --bench validation --bench compilation --bench schema -- --noplot
+  --bench validation --bench schema -- --noplot
 GUNGRAUN_SAVE_SUMMARY=json GUNGRAUN_HOME=../tmp/perf/iai/core \
   cargo bench -p type-bridge-core-lib \
-  --bench validation_iai --bench compilation_iai --bench schema_iai
+  --bench validation_iai --bench schema_iai
 cd ..
 uv run python -m perf.harness.micro \
   --criterion-dir tmp/perf/criterion --iai-dir tmp/perf/iai --out tmp/perf/micro.json
@@ -64,16 +64,16 @@ subscriber at `INFO` sees them as ordinary spans.
 
 ## Live pipelines
 
-The `pipeline` job times the major pipelines through the Rust, Python, Node
-and C SDKs against a TypeDB 3.13.6 service container whose data lives on
-tmpfs, and the `binding` job times the offline binding ops of every SDK
-(see [Binding overhead](#binding-overhead)). Both build their drivers with
+The `pipeline` job measures the Rust, Python, Node and C SDKs against the
+same image as CI, `typedb/typedb:3.16.0-rc1`, with data on tmpfs. The
+`binding` job measures [binding overhead](#binding-overhead) offline.
+Both build their drivers with
 `python -m perf.drivers.build --out DIR` (Linux), which builds each binding
 with `perf-stages` and copies its artifact into `DIR` right after its build,
 so a later default build in the same target directory cannot replace what a
 driver loads. The /perf/ stage breakdown shows one SDK at a time, Rust
-first. Both jobs run
-on master pushes, schedule and dispatch; pull requests skip them, since a
+first. Both jobs run after successful master push CI runs, on published
+releases, nightly and on manual dispatch. Pull requests skip them because a
 base-versus-head run needs two release builds and wall times on shared
 runners sit above the comparison noise threshold.
 
@@ -84,12 +84,39 @@ runners sit above the comparison noise threshold.
 | `fetch_filtered` | read the 100 of 1,000 items with stock of at least 900 |
 | `update` | add one to one item's stock |
 | `delete` | delete one item by key |
-| `batch_given_rows_1k` | insert 1,000 items as given rows of one plan |
+| `batch_given_rows_1k` | insert 1,000 items as given rows of one statement, counted |
 | `staged_mixed` | the purchase, a touch of 10 doctors and 50 orders in one transaction |
 | `migration_apply` | apply the one-migration chain to a fresh database (in-process CLI) |
 
-Each iteration builds its plans with the SDK plan builder, stages them on a
-`Transaction`, commits and checks the answers. `type-bridge-perf` (a private
+Each iteration builds its statements, sends them and checks the answers.
+Every driver sends the same step statements (the Rust purchase package's
+step layer, and the Python, TypeScript and C packages the perf workspace
+generates). `staged_mixed` stages its three on one write transaction; every
+other statement is fired on its own with the database's `read` or `write`.
+The writes answer counts, so no pipeline fetches the things it writes.
+
+The move to step statements changed what four pipelines send, so their
+results are not comparable with runs before it (the Node driver moved
+after the other three, and `staged_mixed` last):
+
+- `fetch_by_key` and `fetch_filtered` read the same columns, but the step
+  read adds an iid sort and a row cap (`limit 100001`) and reads the
+  optional stock and price in `try` blocks or a second match.
+- `batch_given_rows_1k` inserts the same rows and counts them with
+  `reduce $PlanCount = count;`. Between the move and `staged_mixed`'s move
+  it answered the 1,000 inserted items, so runs of that time include
+  fetching and decoding them.
+- `staged_mixed` sends the step purchase, a touch that matches `isa doctor`,
+  and its 50 orders as one statement whose given rows each carry the order
+  id and the buyer's and item's keys, matched per row; each of the three
+  ends in a count.
+
+`insert_one`, `update` and `delete` send the same statements as before, with
+`isa item` for `isa! item` (`item` has no subtypes). The `perf-result/v1`
+format has no field that marks a break in a series, so the metric ids stay
+and this note is the marker.
+
+`type-bridge-perf` (a private
 crate, never a dependency of a shipped crate) installs the `tracing` layer of
 `type-bridge-perf-stages`, which sums the [stage spans](#stage-spans): each
 span counts its wall time minus that of its stage children, so nested stages
@@ -112,14 +139,14 @@ the latest run's stages as one bar per pipeline.
 
 ```bash
 docker run -d --name perf-typedb --tmpfs /var/lib/typedb/data:rw \
-  -p 1729:1729 -p 8000:8000 typedb/typedb:3.13.6
+  -p 1729:1729 -p 8000:8000 typedb/typedb:3.16.0-rc1
 cargo build --release --manifest-path type-bridge-core/Cargo.toml \
   -p type-bridge-perf --bin type-bridge-perf-pipelines
 TYPEDB_USERNAME=admin TYPEDB_PASSWORD=password \
   type-bridge-core/target/release/type-bridge-perf-pipelines \
   --out tmp/perf/pipelines-report.json --work-dir tmp/perf/pipelines
 uv run python -m perf.harness.pipeline --report tmp/perf/pipelines-report.json \
-  --typedb 3.13.6 --out tmp/perf/pipeline.json
+  --typedb 3.16.0-rc1 --out tmp/perf/pipeline.json
 docker rm -f -v perf-typedb
 ```
 
@@ -132,10 +159,11 @@ pipeline ends.
 ### Through Python, Node and C
 
 `perf/drivers/python`, `perf/drivers/node` and `perf/drivers/c` run the same
-data pipelines, seeds and plans through the Python, Node and C SDKs, on the same schema
-(`perf/drivers/workspace`, applied with the `type-bridge` CLI), and write the
-same report format. `migration_apply` is a CLI operation with no SDK entry,
-so only the Rust report has it. Each iteration is timed in the host language;
+data pipelines and seeds through the Python, Node and C SDKs, on the same
+schema (`perf/drivers/workspace`, applied with the `type-bridge` CLI), and
+write the same report format, with the same statements as the Rust
+driver. `migration_apply` is a CLI operation with no SDK entry, so only
+the Rust report has it. Each iteration is timed in the host language;
 stage times come from a private recorder in the native module, which exists
 only when the binding is built with its `perf-stages` feature
 (`type_bridge_core._perf_stages()`, Node `_perfStages()`, C
@@ -159,13 +187,17 @@ The Node driver takes the built package (`npm run build:types` in
 `type-bridge-core/crates/node`), a native module built with
 `cargo build --release -p type-bridge-node --features perf-stages` and copied
 to a `.node` file, and a workspace made by
-`python -m perf.drivers.workspace --root DIR --cli CLI create`; see the
+`python -m perf.drivers.workspace --root DIR --cli CLI create` whose
+generated TypeScript package (`DIR/workspace/generated/typescript`) is
+compiled against that package, as `perf.drivers.build` does; see the
 header of `perf/drivers/node/pipelines.cjs`.
 
 The C driver compiles against the C schema package that `create` generates
 into `DIR/workspace/generated/c`, links a `type-bridge-c` built with
-`--features perf-stages`, and stages each iteration's plans on one ABI 1.7
-staged transaction:
+`--features perf-stages`, builds each statement with the package's
+generated step functions on one plan per pipeline, and fires it with
+`type_bridge_database_read` or `type_bridge_database_write` (`staged_mixed`
+stages its three with `type_bridge_staged_transaction_stage_step`):
 
 ```bash
 cargo build --release --manifest-path type-bridge-core/Cargo.toml \
@@ -187,14 +219,18 @@ reports cover exactly those SDKs; ids are `pipeline.<sdk>.<pipeline>`.
 ## Binding overhead
 
 The same drivers, run with `--binding`, time three offline operations with
-no TypeDB: `build_purchase` (the purchase plan with one given row),
-`build_rows_1k` (the 1k-row insert, which encodes its given rows) and
-`encode_rows_1k` (that plan's canonical bytes). Staging and answer decoding
+no TypeDB. Each takes a step statement's plan bytes (`plan_bytes()`,
+`planBytes()` or `type_bridge_plan_step_plan_bytes`), which builds its
+plans: `build_purchase` (the one-statement purchase, from its values),
+`build_rows_1k` (the 1k-row insert, from its values) and `encode_rows_1k`
+(the same insert's plan bytes again, from its statement value). Staging and answer decoding
 are not measured: every SDK's database handle connects when it opens, and
 an answer exists only after a commit, so both belong to the live pipelines.
 Each driver keeps the `perf-stages` build and the stage layer installed, so
-every SDK pays the same tracing cost. C's `encode_rows_1k` copies the bytes
-its built plan already holds, where the other SDKs encode them.
+every SDK pays the same tracing cost. A TypeScript statement keeps its
+built program, so its `encode_rows_1k` only encodes, where the other SDKs
+build the plans again. Earlier runs timed legacy plans for these ops, so
+their results are not comparable with the step statements'.
 
 ```bash
 type-bridge-core/target/release/type-bridge-perf-pipelines --binding \
@@ -219,19 +255,30 @@ than Rust's records 0 overhead; the converter prints the signed difference.
 
 ## Released versions
 
+**The `versions` and `released` jobs are skipped until the final
+performance pass.** The comparison has no common TypeDB server: the
+`released` job configures TypeDB 3.14.0 for every matrix entry, which head
+refuses at connect, and released 2.3.x packages cannot parse the
+pre-release suffix of `3.16.0-rc0`. Sharing the `typedb-3.13.6/v1` semantic
+profile does not make their connection requirements compatible. The final
+pass compares both lines on a TypeDB 3.16 release they both reach.
+
+Once enabled, `versions` and `released` run nightly, on manual dispatch and
+on published releases. `store` does not wait for them.
+
 `python -m perf.harness.released` runs one Python release through the same
 six CRUD ops as every other compared version: `insert_one`, `fetch_by_key`
 (one of 1,000 seeded items), `fetch_filtered` (stock of at least 900, 100
-items), `update`, `delete` and `batch_insert_1k`. The compared versions are
-the newest patch of every line from 2.0 that PyPI and npm both serve (today
-2.0.2, 2.1.0 and 2.2.6) and `head`, on one TypeDB 3.12.3 at semantic profile
-`typedb-3.12.1/v1`, which all of them accept. `python -m perf.harness.versions`
-prints that list. A release is installed from
-PyPI into its own venv under the run's temp directory; `head` installs this
-tree with a plain (no `perf-stages`) `type-bridge-core` wheel.
+items), `update`, `delete` and `batch_insert_1k`. The `versions` job runs
+`python -m perf.harness.versions` to select the newest stable patch of each
+line from 2.3 available on both PyPI and npm, plus `head`. On a release,
+`--require` waits for both registries to serve the tagged version. The
+Python harness installs each release from PyPI into its own temporary
+environment. For `head` it installs this tree with a plain
+`type-bridge-core` wheel built without `perf-stages`.
 
-The workload, `perf/released/python/workload.py`, is the model manager API
-an application uses: `Item.manager(db)` on a `type_bridge.Database`, with
+The workload in `perf/released/python/workload.py` measures the same manager
+API across versions. On head it uses the private compatibility package: `Item.manager(db)` on a `type_bridge.Database`, with
 `insert`, `filter(...).first()`, `filter(stock__gte=...).all()`, `update`,
 `delete` and `insert_many`, in 2.0.2's spelling. Only the model's origin
 differs, in the workload's `SHIMS` table, keyed by line; a line it does not
@@ -251,17 +298,18 @@ the timed calls are the generated managers'; 2.0.2's are the hand-written
 managers' own paths. The comparison is of the API an application of each
 version calls, not of one internal code path.
 
+To run the Python release workload for head alone, use a running TypeDB
+`3.16.0-rc1` server on the default ports. The `--typedb` argument records
+the server version in the result. Set `TYPEDB_ADDRESS` and
+`TYPEDB_HTTP_PORT` to select a different endpoint.
+
 ```bash
-docker run -d --name perf-typedb --tmpfs /var/lib/typedb/data:rw \
-  -p 1729:1729 -p 8000:8000 typedb/typedb:3.12.3
 (cd type-bridge-core && uvx --from maturin==1.14.1 maturin build --release \
   -o ../tmp/perf/core-wheel)
-for version in 2.0.2 2.1.0 2.2.6 head; do
-  TYPEDB_USERNAME=admin TYPEDB_PASSWORD=password uv run python -m perf.harness.released \
-    --version $version --typedb 3.12.3 --core-wheel tmp/perf/core-wheel/type_bridge_core-*.whl \
-    --out tmp/perf/release-python-$version.json
-done
-docker rm -f -v perf-typedb
+TYPEDB_USERNAME=admin TYPEDB_PASSWORD=password uv run python -m perf.harness.released \
+  --version head --typedb 3.16.0-rc1 \
+  --core-wheel tmp/perf/core-wheel/type_bridge_core-*.whl \
+  --out tmp/perf/release-python-head.json
 ```
 
 Each op becomes `release.python.<op>` (family `release`, ns: the median
@@ -274,21 +322,20 @@ fetching the instance that `update` and `delete` take is not.
 `@type-bridge/node` (`release.node.<op>`, generated managers only); ops a
 version has no call for get no metric.
 
-The workflow's `versions` job picks the compared versions from the
-registries and the `released` job runs each with both SDKs, against a TypeDB
-3.12.3 service on tmpfs, nightly, on manual runs and when a GitHub release is
-published. A release run passes its tag to `--require`, which polls PyPI and
-npm until both serve that version, so the new release joins the comparison
-with no edit. The `store` job appends the results, and the docs site
-redeploys after the run. The perf page draws one bar chart per
-`release.<sdk>.<op>` metric, a bar per version beside the head, and a gap
-where a version has no call for the op.
+The perf page draws one bar chart per `release.<sdk>.<op>` metric. Each
+bar shows the newest stored median for its series. Check the commit and
+date on the bar before interpreting a `head` result. A gap means the
+series has no recorded measurement for that operation.
 
 ## Run the Python binding benchmarks locally
 
-`benchmarks/` is a pytest-benchmark suite over the Python binding: native
-query compilation, clause-to-dict marshalling and validation through
-`type_bridge_core`. Build the native module in release mode first (as
+`benchmarks/` measures the retained native IID and canonical enum boundaries
+through the Python `type_bridge_core` binding. The legacy `ValidationEngine`
+benchmarks were removed with that Python API: all fourteen
+`binding.python.validation.*` metrics are retired, rather than reassigned to a
+different operation. The retained Rust core validation metrics still measure
+identifier validation. Legacy raw-query compilation and marshalling benchmarks
+were removed in 3.0 together with their implementation. Build the native module in release mode first (as
 `uv sync` does), then:
 
 ```bash
@@ -303,9 +350,10 @@ to one `perf.harness.micro` call, so they share one result file.
 
 ## Where history lives
 
-Results from master pushes, published releases, the nightly schedule and
-manual dispatch are appended to the orphan branch `perf-data` by the workflow's `store` job.
-Pull requests never write history.
+The `store` job appends results to the orphan branch `perf-data` only when
+no producer failed or was cancelled. The skipped
+[released-version comparison](#released-versions) is not one of its
+producers. Pull requests never write history.
 
 ```text
 runs/<YYYY-MM-DD>/<sha>-<trigger>.json   one result per UTC day, commit and trigger
@@ -313,9 +361,9 @@ runs/<YYYY-MM-DD>/<sha>-release-matrix-<sdk>-<series>.json
 index.json                               per-metric series, rebuilt on store
 ```
 
-A `release-matrix` result measures one package, and one workflow run
-measures eight, so its identity adds the SDK of its `release.<sdk>.` ids
-and the series: `head` when `run.source` is `tree`, otherwise
+A `release-matrix` result measures one package. Its identity includes
+the SDK from its `release.<sdk>.` ids and the series, which is
+`head` when `run.source` is `tree`, otherwise
 `run.version`. The head keeps the project version as `run.version`, so it
 never merges with a release of the same number. Its index points carry
 that `series`, and release runs never become the page's latest run or add
@@ -324,8 +372,8 @@ to its version list.
 Results with the same day, commit and trigger are merged into one file: an
 incoming metric replaces the stored one with its id and other metrics are
 kept, so every producer of a workflow run lands in one file and a same-day
-re-run replaces only its own metrics. Nightly runs of an unchanged master
-therefore add one point per day. Only pull request runs cancel each other;
+re-run replaces only its own metrics. Successful nightly runs of an unchanged
+master therefore add one point per day. Only pull request runs cancel each other;
 every master push, nightly and dispatch run has its own concurrency group, so
 none is dropped while it waits. The `store` job has no concurrency group
 (GitHub cancels all but one pending job per group): concurrent stores retry
@@ -384,7 +432,7 @@ The run records the Rust toolchain and the wheel builder's Python interpreter.
 ```bash
 python -m perf.harness.build --target-dir tmp/perf-cold --out tmp/perf/build.json
 # A smaller local smoke; the target directory must still be fresh.
-python -m perf.harness.build --group public --package type-bridge-toml-transpiler \
+python -m perf.harness.build --group public --package type-bridge-contract \
   --target-dir tmp/perf-smoke --out tmp/perf/build-smoke.json
 ```
 
@@ -402,8 +450,8 @@ reports `size.wheel.bytes`, `size.npm.bytes`, `size.cli_unstripped.bytes`,
 release; the unstripped CLI provides a separate baseline. Available Python, Node and C
 compiler versions are recorded for the wheel, npm and C measurements.
 
-The C metric is a perf-only archive of the current CMake install tree: ABI 1.7
-and release package metadata are reconciled separately in 2.3.0 release prep.
+The C metric is a perf-only archive of the current CMake install tree: ABI 3.0
+and release package metadata are reconciled separately by release validation.
 It uses the release Cargo flags and normalized tar metadata; it is not a
 published C release candidate. Release helpers and policy are unchanged.
 
@@ -461,6 +509,14 @@ primary signal; Criterion wall times are noisier. The advisory job-summary table
 lists regressions first and uploads both raw result files. It never comments on
 the PR or writes history, and uses a read-only token without checkout credentials.
 A base predating the perf harness is skipped with a notice.
+
+The 3.0 baseline retires `micro.core.compilation.*`,
+`binding.python.compilation.*` and `binding.python.marshalling.*` with the
+removed raw-query compiler and binding bridges. Keep their historical rows;
+do not rename or map them onto plan execution, or fill missing results with
+zero. Other ids whose producer was removed are likewise retired. The comparison
+lists them under "Only in base"; new plan-path ids start independent baselines.
+Compare retained ids only when their units and measured operation still agree.
 
 Markers apply only beyond these noise thresholds: instructions and bytes 1%,
 nanoseconds 10%, seconds 15%, and throughput (`ops_per_s`, higher is better) 10%.

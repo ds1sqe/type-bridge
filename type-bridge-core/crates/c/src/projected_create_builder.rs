@@ -4,12 +4,11 @@ use std::mem::size_of;
 use std::ptr;
 use std::sync::Arc;
 
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{RoleId, TypeId};
 use type_bridge_contract::projection::ProjectedTokenKind;
 use type_bridge_contract::schema::OwnsFactId;
-use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCode, SdkDiagnosticMessage, SdkExecutionDiagnostic,
-};
+use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticMessage, SdkExecutionDiagnostic};
 use type_bridge_orm::{
     ProjectedAttributeValue, ProjectedCreate, ProjectedCreateBudget, ProjectedReference,
 };
@@ -46,43 +45,35 @@ pub struct TypeBridgeProjectedCreateBuilder {
     budget: ProjectedCreateBudget,
 }
 
-fn code(value: &'static str) -> SdkDiagnosticCode {
-    SdkDiagnosticCode::new(value).expect("static C projected-create builder code is canonical")
-}
-
 fn message(value: &'static str) -> SdkDiagnosticMessage {
     SdkDiagnosticMessage::new(value).expect("static C projected-create builder message is valid")
 }
 
-fn invalid_input(code_value: &'static str, message_value: &'static str) -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::invalid_input(code(code_value), message(message_value))
-}
-
 fn invalid_lane() -> SdkExecutionDiagnostic {
-    invalid_input(
-        "c_projected_create_builder_handle_lane_invalid",
-        "The projected create builder member requires exactly one matching handle lane",
+    SdkExecutionDiagnostic::new(
+        ErrorCode::C_PROJECTED_CREATE_BUILDER_HANDLE_LANE_INVALID,
+        message("The projected create builder member requires exactly one matching handle lane"),
     )
 }
 
 fn invalid_handle_array() -> SdkExecutionDiagnostic {
-    invalid_input(
-        "c_projected_create_builder_handle_array_invalid",
-        "The projected create builder handle array is invalid",
+    SdkExecutionDiagnostic::new(
+        ErrorCode::C_PROJECTED_CREATE_BUILDER_HANDLE_ARRAY_INVALID,
+        message("The projected create builder handle array is invalid"),
     )
 }
 
 fn owner_mismatch() -> SdkExecutionDiagnostic {
-    invalid_input(
-        "c_projected_create_builder_member_owner_mismatch",
-        "The projected create builder member token belongs to a different model",
+    SdkExecutionDiagnostic::new(
+        ErrorCode::C_PROJECTED_CREATE_BUILDER_MEMBER_OWNER_MISMATCH,
+        message("The projected create builder member token belongs to a different model"),
     )
 }
 
 fn invalid_member_token() -> SdkExecutionDiagnostic {
-    invalid_input(
-        "c_projected_create_builder_member_token_invalid",
-        "The projected create builder member token is not a field or role",
+    SdkExecutionDiagnostic::new(
+        ErrorCode::C_PROJECTED_CREATE_BUILDER_MEMBER_TOKEN_INVALID,
+        message("The projected create builder member token is not a field or role"),
     )
 }
 
@@ -683,12 +674,12 @@ mod tests {
     use super::*;
     use crate::abi::TypeBridgeByteView;
     use crate::allocation::inject_failure;
-    use crate::entity_crud::tests::{model_token, package};
     use crate::execution_diagnostic::{
         TypeBridgeExecutionDiagnosticViewV1, type_bridge_execution_diagnostics_close,
         type_bridge_execution_diagnostics_get_v1,
     };
     use crate::projected_value::type_bridge_projected_value_text;
+    use crate::test_support::{model_token, package};
 
     fn field_token(
         package: &TypeBridgeSchemaPackage,

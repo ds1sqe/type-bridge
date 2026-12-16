@@ -130,9 +130,12 @@ fn typed_builders_cover_the_core_pipeline_and_exact_literals() {
             tql::let_value(&["precise"], tql::literal(&decimal).unwrap(), false).unwrap(),
         ]),
         tql::update(vec![
-            tql::thing(
-                "x",
-                vec![tql::has("name", tql::literal(&string).unwrap()).unwrap()],
+            tql::write(
+                tql::thing(
+                    "x",
+                    vec![tql::has("name", tql::literal(&string).unwrap()).unwrap()],
+                )
+                .unwrap(),
             )
             .unwrap(),
         ]),
@@ -214,6 +217,9 @@ fn every_canonical_scalar_uses_its_exact_typeql_literal_domain() {
         CanonicalValue::DateTimeTz(named),
         CanonicalValue::Decimal(DecimalValue::new("0.1000000000000000001").unwrap()),
         CanonicalValue::Duration("PT1.123456789S".parse().unwrap()),
+        CanonicalValue::Vector(
+            type_bridge_contract::value::CanonicalVector::new([0.9, -0.0, 1e-40, 3.4e38]).unwrap(),
+        ),
     ];
     for value in values {
         let query = tql::pipeline(vec![tql::match_stage(vec![
@@ -221,6 +227,15 @@ fn every_canonical_scalar_uses_its_exact_typeql_literal_domain() {
         ])]);
         let source = tql::render(&query).unwrap();
         tql::parse(&source).unwrap();
+        // A float32 element prints as the exact double TypeDB prints.
+        if matches!(value, CanonicalValue::Vector(_)) {
+            assert!(
+                source.contains(
+                    r#"vector([0.8999999761581421, -0.0, 9.99994610111476e-41, 3.3999999521443642e38], "float32")"#
+                ),
+                "{source}"
+            );
+        }
         if matches!(value, CanonicalValue::DateTimeTz(_)) {
             assert!(source.contains("12:30:00.123456789 Europe/London"));
             let parsed = typeql::parse_query(&source)
@@ -265,8 +280,11 @@ fn write_pattern_and_reduce_builders_produce_official_queries() {
     )
     .unwrap();
     for stages in [
-        vec![tql::insert(vec![thing(), relation])],
-        vec![tql::put(vec![thing()])],
+        vec![tql::insert(vec![
+            tql::write(thing()).unwrap(),
+            tql::write(relation).unwrap(),
+        ])],
+        vec![tql::put(vec![tql::write(thing()).unwrap()])],
         vec![
             tql::match_stage(vec![thing()]),
             tql::delete(vec![tql::delete_thing("x").unwrap()]),
@@ -481,4 +499,191 @@ fn expression_fragments_and_tagged_queries_share_render_guards() {
     assert!(tagged.starts_with("# internal-probe/v1\n"));
     assert!(tql::equivalent(&tagged, "match entity $t;").unwrap());
     assert!(tql::render_commented(&query, "first\ninsert $x isa person;").is_err());
+}
+
+#[test]
+fn nullable_given_header_keeps_required_columns_required() {
+    let query = tql::pipeline(vec![
+        tql::given_nullable(&[
+            ("ordinal", ValueTypeTag::Long, false),
+            ("text", ValueTypeTag::String, true),
+            ("flag", ValueTypeTag::Boolean, false),
+        ])
+        .unwrap(),
+    ]);
+    assert_eq!(
+        tql::render(&query).unwrap(),
+        "given $ordinal: integer, $text: string?, $flag: boolean;"
+    );
+}
+
+#[test]
+fn remote_inspection_masks_nested_values_and_identity_constraints() {
+    let display = |iid, key| {
+        let query = tql::parse(&format!(
+            "match $root isa person; not {{ $peer isa person, iid {iid}; $peer has name \"{key}\"; }}; let $n = len(\"{key}\"); select $root;"
+        )).unwrap();
+        tql::render_remote_inspection(query).unwrap()
+    };
+    let first = display("0x1234", "first-private-key");
+    assert_eq!(first, display("0x5678", "second-private-key"));
+    assert!(first.contains("iid {iid_0}"), "{first}");
+    assert!(
+        first.contains("{value_1}") && first.contains("{value_2}"),
+        "{first}"
+    );
+    assert!(!first.contains("private-key") && !first.contains("0x1234"));
+}
+
+#[test]
+fn an_if_write_block_is_walked_like_the_try_block_it_replaces() {
+    // TypeDB 3.16 spells a write block `if { conditions } then { .. }`; a
+    // raw query may carry it, and its conditions may hold literals.
+    let if_form = "match $p isa person; try { $n isa name; }; \
+        insert if { isset $n; $n == \"secret-a\"; } then { $p has nickname \"secret-b\"; }; \
+        delete if { isset $n; $n == \"secret-c\"; } then { has $n of $p; };";
+    let try_form = "match $p isa person; try { $n isa name; }; \
+        insert try { $p has nickname \"secret-b\"; }; delete try { has $n of $p; };";
+    assert_eq!(
+        tql::parse(if_form).unwrap().pattern_nodes(),
+        tql::parse(try_form).unwrap().pattern_nodes()
+    );
+    let wire = tql::render(&tql::parse(if_form).unwrap()).unwrap();
+    assert!(tql::equivalent(if_form, &wire).unwrap(), "{wire}");
+    let inspected = tql::render_remote_inspection(tql::parse(if_form).unwrap()).unwrap();
+    assert!(!inspected.contains("secret"), "{inspected}");
+    assert!(
+        ["{value_0}", "{value_1}", "{value_2}"]
+            .iter()
+            .all(|value| inspected.contains(value)),
+        "{inspected}"
+    );
+}
+
+#[test]
+fn a_write_block_uses_if_with_one_isset_per_guarded_variable() {
+    let link = || tql::thing("e", vec![tql::links(vec![("employer", "c")]).unwrap()]).unwrap();
+    let unlink = || tql::delete_links("e", vec![("employer", "c")]).unwrap();
+    let render = |insert: tql::WriteItem, delete: tql::Deletable| {
+        let query = tql::pipeline(vec![
+            tql::match_stage(vec![
+                tql::optional(vec![
+                    tql::thing("e", vec![tql::isa("employment", false).unwrap()]).unwrap(),
+                ]),
+                tql::optional(vec![
+                    tql::thing("c", vec![tql::isa("company", false).unwrap()]).unwrap(),
+                ]),
+            ]),
+            tql::insert(vec![insert]),
+            tql::delete(vec![delete]),
+        ]);
+        let source = tql::render(&query).unwrap();
+        tql::parse(&source).unwrap();
+        source
+    };
+    let guarded = ["e", "c"];
+    let spelled = render(
+        tql::write_optional(&guarded, link()).unwrap(),
+        tql::delete_optional(&guarded, unlink()).unwrap(),
+    );
+    let head = "match try { $e isa employment; \n}; try { $c isa company; \n}; ";
+    assert_eq!(
+        spelled,
+        format!(
+            "{head}insert if {{ isset $e; isset $c; }} then {{ $e links (employer: $c); }}; \
+             delete if {{ isset $e; isset $c; }} then {{ links (employer: $c) of $e; }};"
+        )
+    );
+    // Nothing optional to guard: the `if` form is the plain item.
+    let plain = render(
+        tql::write_optional(&[], link()).unwrap(),
+        tql::delete_optional(&[], unlink()).unwrap(),
+    );
+    assert!(
+        !plain.contains("if {") && !plain.contains("try { $e links"),
+        "{plain}"
+    );
+    // A match `try` is not a write item.
+    assert!(tql::write(tql::optional(vec![link()])).is_err());
+}
+
+#[test]
+fn each_block_of_a_match_guards_the_optional_variables_its_own_statements_read() {
+    // `$listing` was matched in an earlier `try` and `$new_price` is an
+    // optional input; `$item` and `$name` are bound in every row.
+    let var = |name| tql::var(name).unwrap();
+    let compare = |left, right| tql::compare(var(left), "==", var(right)).unwrap();
+    let patterns = || {
+        vec![
+            tql::thing("item", vec![tql::has("name", var("name")).unwrap()]).unwrap(),
+            tql::optional(vec![
+                tql::thing("listing", vec![tql::has("stock", var("stock")).unwrap()]).unwrap(),
+                compare("stock", "new_price"),
+            ]),
+            tql::not(vec![compare("new_price", "new_price")]),
+            tql::or(vec![
+                vec![compare("new_price", "new_price"), compare("name", "name")],
+                vec![
+                    tql::thing(
+                        "listing",
+                        vec![tql::links(vec![("product", "item")]).unwrap()],
+                    )
+                    .unwrap(),
+                ],
+            ]),
+        ]
+    };
+    let optional = ["listing", "new_price"];
+    let render = |patterns| {
+        let source = tql::render(&tql::pipeline(vec![tql::match_reading(
+            &optional, patterns,
+        )]))
+        .unwrap();
+        tql::parse(&source).unwrap();
+        source
+    };
+    let given = tql::render(&tql::pipeline(vec![tql::match_stage(patterns())])).unwrap();
+    // the root reads nothing optional; the `try` reads both; the
+    // presence check is the `isset` itself; `$name == $name` is not one.
+    let guarded = "match $item has name $name; \
+         try { isset $listing, $new_price; \n $listing has stock $stock; \n $stock == $new_price; \n}; \
+         not { isset $new_price; \n}; \
+         { isset $new_price; $name == $name; } or { isset $listing; $listing links (product: $item); };";
+    assert_eq!(render(patterns()), guarded);
+    // Parsed from text, each `$v` carries its own source span: variables
+    // are told apart by name.
+    let parsed = tql::parse_patterns(given.strip_prefix("match ").unwrap()).unwrap();
+    assert_eq!(render(parsed), guarded);
+}
+
+#[test]
+fn scalar_placeholders_accept_the_exact_wire_spelling_for_each_value_type() {
+    for value in [
+        "5",
+        "5.25",
+        "true",
+        "5.25dec",
+        "2024-01-01",
+        "2024-01-01T12:30:00",
+        "2024-01-01T12:30:00+01:00",
+        "P2D",
+        "\"private-value\"",
+        "\"{private-value}\"",
+    ] {
+        let input = format!("match $p isa person; let $v = {value}; select $p;");
+        let wire = tql::render(&tql::parse(&input).unwrap()).unwrap();
+        let inspected = tql::render_remote_inspection(tql::parse(&input).unwrap()).unwrap();
+        let literal = wire
+            .split_once("let $v = ")
+            .unwrap()
+            .1
+            .split_once(';')
+            .unwrap()
+            .0;
+        assert_eq!(inspected.replace("{value_0}", literal), wire);
+        assert_eq!(
+            tql::render_expression(&tql::literal_placeholder("filter_value_0").unwrap()),
+            "{filter_value_0}"
+        );
+    }
 }

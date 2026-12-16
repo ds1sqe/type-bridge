@@ -7,7 +7,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{FunctionId, TypeId, TypeKind};
 use type_bridge_contract::migration_assertion::{BindingId, ValueComparator};
 use type_bridge_contract::query_plan::{QueryOperand, QueryPattern};
@@ -18,7 +19,7 @@ use type_bridge_schema::ResolvedSchema;
 /// One stable diagnostic identity owned by an engine entry point.
 #[derive(Clone, Copy)]
 pub(crate) struct EngineCode {
-    pub(crate) code: &'static str,
+    pub(crate) code: ErrorCode,
     pub(crate) message: &'static str,
 }
 
@@ -37,7 +38,6 @@ pub(crate) struct EngineCodes {
     pub(crate) value_comparator_unsupported: EngineCode,
     pub(crate) binding_not_scalar: EngineCode,
     pub(crate) nonuniform_value_domain: EngineCode,
-    pub(crate) disconnected_topology: EngineCode,
     pub(crate) unknown_input: EngineCode,
     pub(crate) unknown_function: EngineCode,
     pub(crate) function_return_unsupported: EngineCode,
@@ -49,20 +49,14 @@ pub(crate) struct EngineCodes {
     pub(crate) try_uncorrelated: EngineCode,
     pub(crate) empty_try_domain: EngineCode,
     pub(crate) try_binding_shared: EngineCode,
-    pub(crate) local_unbound: EngineCode,
-    pub(crate) local_uncorrelated: EngineCode,
-    pub(crate) empty_local_domain: EngineCode,
-    pub(crate) local_return_domain: EngineCode,
 }
 
 /// The trusted result of one root-conjunction analysis.
 pub(crate) struct PatternAnalysis {
     pub(crate) domains: BTreeMap<BindingId, BTreeSet<TypeId>>,
-    pub(crate) optional_positive: BTreeSet<BindingId>,
     pub(crate) positive: BTreeSet<BindingId>,
     pub(crate) scoped_positive: BTreeSet<BindingId>,
     pub(crate) used: BTreeSet<BindingId>,
-    pub(crate) value_bindings: BTreeMap<BindingId, ValueTypeTag>,
 }
 
 /// The validated call signature of one plan-local function.
@@ -71,118 +65,17 @@ pub(crate) struct LocalFunctionSignature {
     pub(crate) returns: ValueTypeTag,
 }
 
-/// Analyze one plan-local function body and derive its call signature.
-///
-/// Parameters arrive bound: they are pre-positive in the body scope. The
-/// body must establish every other reference, reference every parameter,
-/// stay connected, and stay possible under the schema. The declared return
-/// type must match the reducer over the input binding's scalar domain.
-pub(crate) fn analyze_local_function(
-    function: &type_bridge_contract::query_plan::LocalFunction,
-    schema: &ResolvedSchema,
-    codes: &EngineCodes,
-) -> Result<LocalFunctionSignature, Diagnostic> {
-    use type_bridge_contract::query_plan::Reducer;
-
-    let all_constructible = schema
-        .types()
-        .iter()
-        .filter(|(_, resolved)| resolved.is_constructible())
-        .map(|(id, _)| id.clone())
-        .collect::<BTreeSet<_>>();
-    let binding_ids = (0..function.bindings().len())
-        .map(|index| BindingId::new(u16::try_from(index).expect("dense ordinal")))
-        .collect::<Result<Vec<_>, _>>()?;
-    let mut domains = binding_ids
-        .iter()
-        .map(|id| (*id, all_constructible.clone()))
-        .collect::<BTreeMap<_, _>>();
-    for (index, label) in function.parameters().iter().enumerate() {
-        let allowed = schema_reference_domain(label.as_str(), schema, codes)?;
-        intersect_mut(
-            domains
-                .get_mut(&binding_ids[index])
-                .expect("parameter binding"),
-            &allowed,
-        );
-    }
-    refine_positive(function.body(), &mut domains, schema, codes)?;
-
-    let parameter_count = function.parameters().len();
-    let mut positive: BTreeSet<BindingId> =
-        binding_ids[..parameter_count].iter().copied().collect();
-    let mut references = BTreeSet::new();
-    let mut topology = binding_ids
-        .iter()
-        .map(|id| (*id, BTreeSet::new()))
-        .collect::<BTreeMap<_, _>>();
-    collect_scope_topology(
-        function.body(),
-        &mut positive,
-        &mut references,
-        &mut topology,
-    );
-    if references.iter().any(|id| !positive.contains(id)) {
-        return Err(fail(codes.local_unbound));
-    }
-    if binding_ids[..parameter_count]
-        .iter()
-        .any(|id| !references.contains(id))
-    {
-        return Err(fail(codes.local_uncorrelated));
-    }
-    if positive.iter().any(|id| domains[id].is_empty()) {
-        return Err(fail(codes.empty_local_domain));
-    }
-    validate_values_shallow(
-        function.body(),
-        &domains,
-        schema,
-        &[],
-        &BTreeMap::new(),
-        codes,
-    )?;
-    retain_topology(&mut topology, &references);
-    ensure_connected(&topology, codes)?;
-
-    let returns = function.returns();
-    let derived = match returns.reducer() {
-        Reducer::Count => ValueTypeTag::Long,
-        Reducer::Sum => match uniform_value_type(&domains[&returns.input()], schema, codes)? {
-            Some(tag @ (ValueTypeTag::Long | ValueTypeTag::Double)) => tag,
-            _ => return Err(fail(codes.local_return_domain)),
-        },
-        Reducer::Max | Reducer::Min | Reducer::Mean | Reducer::Median | Reducer::Std => {
-            return Err(fail(codes.local_return_domain));
-        }
-    };
-    if derived != returns.value_type() {
-        return Err(fail(codes.local_return_domain));
-    }
-    if !references.contains(&returns.input()) {
-        return Err(fail(codes.local_unbound));
-    }
-    Ok(LocalFunctionSignature {
-        parameters: binding_ids[..parameter_count]
-            .iter()
-            .map(|id| domains[id].clone())
-            .collect(),
-        returns: returns.value_type(),
-    })
-}
-
 /// Analyze one closed root conjunction against the resolved schema.
 ///
 /// Establishes schema-derived binding domains via fixpoint refinement,
 /// positive/negative scope discipline, shallow value-domain agreement
-/// (inputs typed by their dense declarations), and connected root topology.
+/// (inputs typed by their dense declarations).
 pub(crate) fn analyze_patterns(
     patterns: &[QueryPattern],
     binding_count: usize,
     inputs: &[ValueTypeTag],
     schema: &ResolvedSchema,
     locals: &BTreeMap<FunctionId, LocalFunctionSignature>,
-    additional_root_topology: &BTreeSet<(BindingId, BindingId)>,
     codes: &EngineCodes,
 ) -> Result<PatternAnalysis, Diagnostic> {
     let all_constructible = schema
@@ -202,14 +95,7 @@ pub(crate) fn analyze_patterns(
     refine_positive(patterns, &mut domains, schema, codes)?;
     let mut positive = BTreeSet::new();
     let mut root_references = BTreeSet::new();
-    let mut topology = binding_ids
-        .iter()
-        .map(|id| (*id, BTreeSet::new()))
-        .collect::<BTreeMap<_, _>>();
-    collect_scope_topology(patterns, &mut positive, &mut root_references, &mut topology);
-    for (left, right) in additional_root_topology {
-        connect(&mut topology, *left, *right);
-    }
+    collect_scope(patterns, &mut positive, &mut root_references);
     if root_references.iter().any(|id| !positive.contains(id)) {
         return Err(fail(codes.root_reference_not_positive));
     }
@@ -220,8 +106,6 @@ pub(crate) fn analyze_patterns(
         domains.insert(*binding, BTreeSet::new());
     }
     validate_function_dependencies(patterns, codes)?;
-    retain_topology(&mut topology, &root_references);
-    prune_singleton_function_sources(patterns, &mut topology);
     let mut scoped_positive = BTreeSet::new();
     validate_negations(
         patterns,
@@ -252,15 +136,12 @@ pub(crate) fn analyze_patterns(
     validate_values_shallow(patterns, &domains, schema, inputs, &value_bindings, codes)?;
     let mut used = BTreeSet::new();
     collect_references(patterns, &mut used);
-    ensure_connected(&topology, codes)?;
 
     Ok(PatternAnalysis {
         domains,
-        optional_positive,
         positive,
         scoped_positive,
         used,
-        value_bindings,
     })
 }
 
@@ -535,8 +416,13 @@ fn ensure_value_bindings_stay_scalar(
 ) -> Result<(), Diagnostic> {
     for pattern in patterns {
         let misuse = match pattern {
-            QueryPattern::Isa { binding, .. } => value_bindings.contains_key(binding),
+            QueryPattern::Isa { binding, .. } | QueryPattern::Iid { binding, .. } => {
+                value_bindings.contains_key(binding)
+            }
             QueryPattern::Has {
+                attribute, owner, ..
+            }
+            | QueryPattern::HasType {
                 attribute, owner, ..
             } => value_bindings.contains_key(attribute) || value_bindings.contains_key(owner),
             QueryPattern::Links {
@@ -547,7 +433,9 @@ fn ensure_value_bindings_stay_scalar(
                         .iter()
                         .any(|player| value_bindings.contains_key(&player.player()))
             }
-            QueryPattern::Value { .. } | QueryPattern::FunctionCall { .. } => false,
+            QueryPattern::Let { .. }
+            | QueryPattern::Value { .. }
+            | QueryPattern::FunctionCall { .. } => false,
             QueryPattern::Reachable { source, target, .. } => {
                 value_bindings.contains_key(source) || value_bindings.contains_key(target)
             }
@@ -638,6 +526,63 @@ fn refine_pattern(
                 &allowed,
             ))
         }
+        QueryPattern::HasType {
+            attribute,
+            attribute_id,
+            owner,
+            mode,
+        } => {
+            use type_bridge_contract::query_plan::TypeMatchMode;
+            let label = TypeId::new(TypeKind::Attribute, attribute_id.label().as_str())?;
+            let resolved = schema
+                .types()
+                .get(&label)
+                .ok_or_else(|| fail(codes.unknown_attribute))?;
+            if *mode == TypeMatchMode::IsaExact && resolved.is_abstract() {
+                return Err(fail(EngineCode {
+                    code: ErrorCode::QUERY_PLAN_ABSTRACT_EXACT_OWNERSHIP,
+                    message: "abstract ownership labels require isa, not isa!",
+                }));
+            }
+            let mut attributes = BTreeSet::from([label]);
+            if *mode == TypeMatchMode::Isa {
+                attributes.extend(resolved.subtypes().iter().cloned());
+            }
+            attributes.retain(|id| {
+                schema
+                    .types()
+                    .get(id)
+                    .is_some_and(|ty| ty.is_constructible())
+                    && domains[attribute].contains(id)
+            });
+            let owners = schema
+                .types()
+                .iter()
+                .filter(|(id, ty)| {
+                    ty.is_constructible()
+                        && domains[owner].contains(*id)
+                        && attributes.iter().any(|attribute| {
+                            ty.owns()
+                                .keys()
+                                .any(|owned| owned.label() == attribute.label())
+                        })
+                })
+                .map(|(id, _)| id.clone())
+                .collect::<BTreeSet<_>>();
+            attributes.retain(|attribute| {
+                owners.iter().any(|owner| {
+                    schema.types()[owner]
+                        .owns()
+                        .keys()
+                        .any(|owned| owned.label() == attribute.label())
+                })
+            });
+            let changed = intersect_mut(domains.get_mut(owner).expect("declared owner"), &owners);
+            Ok(intersect_mut(
+                domains.get_mut(attribute).expect("declared attribute"),
+                &attributes,
+            ) || changed)
+        }
         QueryPattern::Has {
             attribute,
             attribute_id,
@@ -669,17 +614,25 @@ fn refine_pattern(
             Ok(owner_changed || attribute_changed)
         }
         QueryPattern::Links {
+            include_subtypes,
             players,
             relation,
             relation_id,
         } => {
-            if relation_id.kind() != TypeKind::Relation || !schema.types().contains_key(relation_id)
-            {
+            let Some(resolved) = schema
+                .types()
+                .get(relation_id)
+                .filter(|_| relation_id.kind() == TypeKind::Relation)
+            else {
                 return Err(fail(codes.unknown_relation));
+            };
+            let mut allowed = BTreeSet::from([relation_id.clone()]);
+            if *include_subtypes {
+                allowed.extend(resolved.subtypes().iter().cloned());
             }
             let mut changed = intersect_mut(
                 domains.get_mut(relation).expect("declared relation"),
-                &BTreeSet::from([relation_id.clone()]),
+                &allowed,
             );
             for player in players {
                 let role = schema
@@ -773,9 +726,11 @@ fn refine_pattern(
             }
             Ok(changed)
         }
-        QueryPattern::Value { .. }
+        QueryPattern::Iid { .. }
+        | QueryPattern::Value { .. }
         | QueryPattern::Not { .. }
         | QueryPattern::Try { .. }
+        | QueryPattern::Let { .. }
         | QueryPattern::FunctionCall { .. } => Ok(false),
     }
 }
@@ -786,24 +741,35 @@ fn intersect_mut(target: &mut BTreeSet<TypeId>, allowed: &BTreeSet<TypeId>) -> b
     target.len() != before
 }
 
-fn collect_scope_topology(
+fn collect_scope(
     patterns: &[QueryPattern],
     positive: &mut BTreeSet<BindingId>,
     referenced: &mut BTreeSet<BindingId>,
-    topology: &mut BTreeMap<BindingId, BTreeSet<BindingId>>,
 ) {
     for pattern in patterns {
         match pattern {
+            QueryPattern::Let { binding, expr } => {
+                referenced.insert(*binding);
+                positive.insert(*binding);
+                expr.visit_bindings(&mut |read| {
+                    referenced.insert(read);
+                });
+            }
+            QueryPattern::Iid { binding, .. } => {
+                referenced.insert(*binding);
+            }
             QueryPattern::Isa { binding, .. } => {
                 referenced.insert(*binding);
                 positive.insert(*binding);
             }
             QueryPattern::Has {
                 attribute, owner, ..
+            }
+            | QueryPattern::HasType {
+                attribute, owner, ..
             } => {
                 referenced.extend([*owner, *attribute]);
                 positive.extend([*owner, *attribute]);
-                connect(topology, *owner, *attribute);
             }
             QueryPattern::Links {
                 relation, players, ..
@@ -812,43 +778,22 @@ fn collect_scope_topology(
                 for player in players {
                     referenced.insert(player.player());
                     positive.extend([*relation, player.player()]);
-                    connect(topology, *relation, player.player());
                 }
             }
             QueryPattern::Value { left, right, .. } => {
                 let left = operand_binding(left);
                 let right = operand_binding(right);
                 referenced.extend(left.into_iter().chain(right));
-                if let (Some(left), Some(right)) = (left, right) {
-                    connect(topology, left, right);
-                }
             }
             QueryPattern::Or { branches } => {
                 let mut branch_positive = Vec::with_capacity(branches.len());
-                let mut common_references: Option<BTreeSet<BindingId>> = None;
                 let mut external_references = BTreeSet::new();
                 for branch in branches {
                     let mut local_positive = BTreeSet::new();
                     let mut local_referenced = BTreeSet::new();
-                    let mut local_topology = topology
-                        .keys()
-                        .copied()
-                        .map(|binding| (binding, BTreeSet::new()))
-                        .collect::<BTreeMap<_, _>>();
-                    collect_scope_topology(
-                        branch,
-                        &mut local_positive,
-                        &mut local_referenced,
-                        &mut local_topology,
-                    );
+                    collect_scope(branch, &mut local_positive, &mut local_referenced);
                     external_references
                         .extend(local_referenced.difference(&local_positive).copied());
-                    match &mut common_references {
-                        Some(common) => {
-                            common.retain(|binding| local_referenced.contains(binding));
-                        }
-                        None => common_references = Some(local_referenced),
-                    }
                     branch_positive.push(local_positive);
                 }
                 let mut guaranteed = branch_positive.pop().unwrap_or_default();
@@ -858,20 +803,11 @@ fn collect_scope_topology(
                 referenced.extend(guaranteed.iter().copied());
                 referenced.extend(external_references);
                 positive.extend(guaranteed);
-                let common_references = common_references.unwrap_or_default();
-                for left in &common_references {
-                    for right in common_references
-                        .range((std::ops::Bound::Excluded(left), std::ops::Bound::Unbounded))
-                    {
-                        connect(topology, *left, *right);
-                    }
-                }
             }
             QueryPattern::Not { .. } | QueryPattern::Try { .. } => {}
             QueryPattern::Reachable { source, target, .. } => {
                 referenced.extend([*source, *target]);
                 positive.extend([*source, *target]);
-                connect(topology, *source, *target);
             }
             QueryPattern::FunctionCall {
                 arguments,
@@ -883,46 +819,10 @@ fn collect_scope_topology(
                 for argument in arguments {
                     if let Some(binding) = operand_binding(argument) {
                         referenced.insert(binding);
-                        connect(topology, *assigned, binding);
                     }
                 }
             }
         }
-    }
-}
-
-/// Remove call-result vertices that cannot introduce row multiplicity.
-///
-/// This runs only after every call has resolved to a scalar, non-optional
-/// signature. A call whose arguments are all literals or invocation inputs
-/// produces one result for the invocation row, so combining it with an
-/// independent graph component is not a Cartesian product. Calls with any
-/// binding argument remain in the topology and retain the ordinary
-/// cross-product guard.
-fn prune_singleton_function_sources(
-    patterns: &[QueryPattern],
-    topology: &mut BTreeMap<BindingId, BTreeSet<BindingId>>,
-) {
-    let singleton_sources = patterns
-        .iter()
-        .filter_map(|pattern| {
-            let QueryPattern::FunctionCall {
-                arguments,
-                assigned,
-                ..
-            } = pattern
-            else {
-                return None;
-            };
-            arguments
-                .iter()
-                .all(|argument| operand_binding(argument).is_none())
-                .then_some(*assigned)
-        })
-        .collect::<BTreeSet<_>>();
-    topology.retain(|binding, _| !singleton_sources.contains(binding));
-    for neighbors in topology.values_mut() {
-        neighbors.retain(|binding| !singleton_sources.contains(binding));
     }
 }
 
@@ -948,27 +848,17 @@ fn validate_negations(
             for branch in branches {
                 let mut branch_positive = BTreeSet::new();
                 let mut branch_references = BTreeSet::new();
-                let mut branch_topology = outer_domains
-                    .keys()
-                    .copied()
-                    .map(|id| (id, BTreeSet::new()))
-                    .collect::<BTreeMap<_, _>>();
-                collect_scope_topology(
-                    branch,
-                    &mut branch_positive,
-                    &mut branch_references,
-                    &mut branch_topology,
-                );
+                collect_scope(branch, &mut branch_positive, &mut branch_references);
                 match &mut guaranteed {
                     Some(intersection) => {
                         intersection.retain(|binding| branch_positive.contains(binding));
                     }
                     None => guaranteed = Some(branch_positive.clone()),
                 }
-                branch_states.push((branch, branch_positive, branch_references, branch_topology));
+                branch_states.push((branch, branch_positive, branch_references));
             }
             let guaranteed = guaranteed.unwrap_or_default();
-            for (branch, branch_positive, branch_references, mut branch_topology) in branch_states {
+            for (branch, branch_positive, branch_references) in branch_states {
                 let mut branch_scope = outer_positive.clone();
                 branch_scope.extend(branch_positive.iter().copied());
                 if branch_references
@@ -993,8 +883,6 @@ fn validate_negations(
                     value_bindings,
                     codes,
                 )?;
-                retain_topology(&mut branch_topology, &branch_references);
-                ensure_connected(&branch_topology, codes)?;
                 scoped_positive.extend(branch_positive.difference(&guaranteed).copied());
                 validate_negations(
                     branch,
@@ -1011,17 +899,7 @@ fn validate_negations(
         } else if let QueryPattern::Not { patterns } = pattern {
             let mut body_positive = BTreeSet::new();
             let mut body_references = BTreeSet::new();
-            let mut topology = outer_domains
-                .keys()
-                .copied()
-                .map(|id| (id, BTreeSet::new()))
-                .collect::<BTreeMap<_, _>>();
-            collect_scope_topology(
-                patterns,
-                &mut body_positive,
-                &mut body_references,
-                &mut topology,
-            );
+            collect_scope(patterns, &mut body_positive, &mut body_references);
             let mut body_scope = outer_positive.clone();
             body_scope.extend(body_positive.iter().copied());
             if body_references.iter().any(|id| !body_scope.contains(id)) {
@@ -1038,8 +916,6 @@ fn validate_negations(
                 return Err(fail(codes.empty_negated_domain));
             }
             validate_values_shallow(patterns, &nested, schema, inputs, value_bindings, codes)?;
-            retain_topology(&mut topology, &body_references);
-            ensure_connected(&topology, codes)?;
             scoped_positive.extend(body_positive.iter().copied());
             validate_negations(
                 patterns,
@@ -1084,17 +960,7 @@ fn validate_tries(
         };
         let mut body_positive = BTreeSet::new();
         let mut body_references = BTreeSet::new();
-        let mut topology = domains
-            .keys()
-            .copied()
-            .map(|id| (id, BTreeSet::new()))
-            .collect::<BTreeMap<_, _>>();
-        collect_scope_topology(
-            body,
-            &mut body_positive,
-            &mut body_references,
-            &mut topology,
-        );
+        collect_scope(body, &mut body_positive, &mut body_references);
         let mut body_scope = outer_positive.clone();
         body_scope.extend(body_positive.iter().copied());
         if body_references.iter().any(|id| !body_scope.contains(id)) {
@@ -1114,8 +980,6 @@ fn validate_tries(
             return Err(fail(codes.empty_try_domain));
         }
         validate_values_shallow(body, &nested, schema, inputs, value_bindings, codes)?;
-        retain_topology(&mut topology, &body_references);
-        ensure_connected(&topology, codes)?;
         for id in &body_positive {
             if !outer_positive.contains(id) {
                 if !optional_positive.insert(*id) {
@@ -1206,10 +1070,19 @@ fn operand_value_type(
 fn collect_references(patterns: &[QueryPattern], output: &mut BTreeSet<BindingId>) {
     for pattern in patterns {
         match pattern {
-            QueryPattern::Isa { binding, .. } => {
+            QueryPattern::Isa { binding, .. } | QueryPattern::Iid { binding, .. } => {
                 output.insert(*binding);
             }
+            QueryPattern::Let { binding, expr } => {
+                output.insert(*binding);
+                expr.visit_bindings(&mut |read| {
+                    output.insert(read);
+                });
+            }
             QueryPattern::Has {
+                attribute, owner, ..
+            }
+            | QueryPattern::HasType {
                 attribute, owner, ..
             } => {
                 output.extend([*owner, *attribute]);
@@ -1256,61 +1129,6 @@ fn operand_binding(operand: &QueryOperand) -> Option<BindingId> {
     }
 }
 
-fn connect(
-    topology: &mut BTreeMap<BindingId, BTreeSet<BindingId>>,
-    left: BindingId,
-    right: BindingId,
-) {
-    topology
-        .get_mut(&left)
-        .expect("declared binding")
-        .insert(right);
-    topology
-        .get_mut(&right)
-        .expect("declared binding")
-        .insert(left);
-}
-
-fn retain_topology(
-    topology: &mut BTreeMap<BindingId, BTreeSet<BindingId>>,
-    retained: &BTreeSet<BindingId>,
-) {
-    topology.retain(|binding, _| retained.contains(binding));
-    for neighbors in topology.values_mut() {
-        neighbors.retain(|binding| retained.contains(binding));
-    }
-}
-
-fn ensure_connected(
-    topology: &BTreeMap<BindingId, BTreeSet<BindingId>>,
-    codes: &EngineCodes,
-) -> Result<(), Diagnostic> {
-    let Some(start) = topology.keys().next().copied() else {
-        return Ok(());
-    };
-    let mut seen = BTreeSet::from([start]);
-    let mut queue = VecDeque::from([start]);
-    while let Some(id) = queue.pop_front() {
-        let Some(neighbors) = topology.get(&id) else {
-            continue;
-        };
-        for neighbor in neighbors {
-            if seen.insert(*neighbor) {
-                queue.push_back(*neighbor);
-            }
-        }
-    }
-    if seen.len() == topology.len() {
-        Ok(())
-    } else {
-        Err(fail(codes.disconnected_topology))
-    }
-}
-
 fn fail(code: EngineCode) -> Diagnostic {
-    Diagnostic::new(
-        DiagnosticCategory::InvalidContract,
-        DiagnosticCode::new(code.code).expect("static engine diagnostic code"),
-        code.message,
-    )
+    Diagnostic::new(code.code, code.message)
 }

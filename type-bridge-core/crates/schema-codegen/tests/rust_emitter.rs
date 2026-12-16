@@ -19,7 +19,7 @@ fn projected(
         SchemaDocumentSet::parse([(DocumentId::new("rust-emitter.yaml").unwrap(), source)])
             .unwrap();
     let declared = normalize_documents(&documents).unwrap();
-    let profile = SemanticProfileId::new("typedb-3.12.1/v1").unwrap();
+    let profile = SemanticProfileId::new("typedb-3.13.6/v1").unwrap();
     let resolved = resolve(&declared, &profile).unwrap();
     let projection = project(
         &resolved,
@@ -50,16 +50,24 @@ fn emits_exact_deterministic_single_dependency_crate() {
             "Cargo.toml",
             "src/create.rs",
             "src/declaration.rs",
-            "src/functions.rs",
             "src/lib.rs",
             "src/read.rs",
             "src/reference.rs",
             "src/runtime.rs",
             "src/schema.rs",
+            "src/steps.rs",
             "src/structs.rs",
             "src/tokens.rs",
             "typebridge/migration-history.json",
         ]),
+    );
+    let steps = std::str::from_utf8(first.get("src/steps.rs").unwrap()).unwrap();
+    assert!(steps.contains("Insert<Counter, A0::Card, type_bridge::step::New>"));
+    assert!(steps.contains("Insert<Counter, A0::Card, type_bridge::step::Put>"));
+    assert!(steps.contains("pub fn qualifying_score("));
+    assert!(
+        !steps.contains("find_events"),
+        "stream returns have no step callable"
     );
     let schema = String::from_utf8(first.get("src/schema.rs").unwrap().to_vec()).unwrap();
     assert!(schema.contains("pub fn open_migration_catalog()"));
@@ -86,9 +94,9 @@ fn emits_exact_deterministic_single_dependency_crate() {
         .unwrap();
     let materialize = person_impl.find("Person::materialize").unwrap();
     assert!(identity < materialize);
-    assert!(
-        person_impl.contains("ValidationError::new(\"type_id\", \"wrong_concrete_model_type\")")
-    );
+    assert!(person_impl.contains(
+        "ValidationError::new(\"type_id\", type_bridge::ErrorCode::WRONG_CONCRETE_MODEL_TYPE)"
+    ));
     let membership_start = declarations
         .find("impl SubtypeRootModel for Membership")
         .unwrap();
@@ -99,7 +107,7 @@ fn emits_exact_deterministic_single_dependency_crate() {
     assert!(membership_impl.contains("Employment::TYPE_ID_JSON => Employment::materialize(__tb_row, __tb_cap).map(MembershipFamily::Employment)"));
     assert!(
         membership_impl
-            .contains("_ => Err(ValidationError::new(\"type_id\", \"wrong_concrete_model_type\"))")
+            .contains("_ => Err(ValidationError::new(\"type_id\", type_bridge::ErrorCode::WRONG_CONCRETE_MODEL_TYPE))")
     );
     assert!(
         declarations.find("impl Model for Membership").unwrap()
@@ -121,20 +129,22 @@ fn emits_exact_deterministic_single_dependency_crate() {
         "duplicate_role_evidence",
         "unexpected_role_evidence",
     ] {
-        assert!(create.contains(evidence));
+        assert!(create.contains(&format!("ErrorCode::{}", evidence.to_ascii_uppercase())));
     }
-    assert!(create.contains("pub struct ContainerCreate"));
+    assert!(create.contains("pub struct ContainerNew"));
     assert!(create.contains("pub fn try_new"));
     let read = String::from_utf8(first.get("src/read.rs").unwrap().to_vec()).unwrap();
     assert!(read.contains("impl QueryValued for Identifier { type Domain = String; }"));
     let tokens = String::from_utf8(first.get("src/tokens.rs").unwrap().to_vec()).unwrap();
-    assert!(tokens.contains("pub struct ContainerType"));
+    assert!(tokens.contains("impl Container {"));
+    assert!(tokens.contains("pub const ITEM: RoleToken<"));
+    assert!(!tokens.contains("pub struct ContainerType"));
     assert!(tokens.contains("pub enum ContainerItemPlayer"));
     assert!(tokens.contains("impl RolePlayer<Person> for EmploymentEmployeePlayer {}"));
     assert!(tokens.contains("pub const plays_event_container_item"));
     let manifest = String::from_utf8(first.get("Cargo.toml").unwrap().to_vec()).unwrap();
     assert!(manifest.contains("[dependencies]"));
-    assert!(manifest.contains("type-bridge = { version = \"=2.3.4\", default-features = false }"));
+    assert!(manifest.contains("type-bridge = { version = \"=3.0.0\", default-features = false }"));
     let schema = String::from_utf8(first.get("src/schema.rs").unwrap().to_vec()).unwrap();
     assert!(schema.contains("pub(crate) const SCHEMA_AUTHORITY_JSON"));
     assert!(schema.contains("typebridge.schema-authority/v1"));
@@ -227,27 +237,177 @@ fn rejects_projection_without_exact_resource_evidence() {
 }
 
 #[test]
-fn rejects_schema_name_colliding_with_runtime_export() {
+fn escapes_schema_name_colliding_with_runtime_export() {
     let emitter = RustEmitter::new();
     let resources = emitter.code_resources().unwrap();
     let (projection, authority) = projected(
         "format: typebridge.schema/v2\nentities:\n  cardinality: {}\n",
         &resources,
     );
-    let error = emitter.emit(&projection, &authority).unwrap_err();
-    assert!(error.to_string().contains("rust_emitter_name_collision"));
-    assert!(error.to_string().contains("Cardinality"));
+    let package = emitter.emit(&projection, &authority).unwrap();
+    let read = std::str::from_utf8(package.get("src/read.rs").unwrap()).unwrap();
+    assert!(read.contains("pub struct Cardinality_"));
 }
 
 #[test]
-fn rejects_schema_name_colliding_with_injected_schema_export() {
+fn escapes_schema_name_colliding_with_injected_schema_export() {
     let emitter = RustEmitter::new();
     let resources = emitter.code_resources().unwrap();
     let (projection, authority) = projected(
         "format: typebridge.schema/v2\nentities:\n  app_schema: {}\n",
         &resources,
     );
-    let error = emitter.emit(&projection, &authority).unwrap_err();
+    let package = emitter.emit(&projection, &authority).unwrap();
+    let read = std::str::from_utf8(package.get("src/read.rs").unwrap()).unwrap();
+    assert!(read.contains("pub struct AppSchema_"));
+}
+
+#[test]
+fn read_imports_token_unions_only_when_used() {
+    let emitter = RustEmitter::new();
+    for (source, needs_union) in [
+        (include_str!("acceptance/schema.yaml"), true),
+        (include_str!("acceptance/schema-plan-idioms.yaml"), true),
+        (
+            "format: typebridge.schema/v2\nentities:\n  person: {}\nrelations:\n  friendship:\n    relates: { friend: { card: 1 } }\nplays:\n  person:\n    friendship: { friend: {} }\n",
+            false,
+        ),
+    ] {
+        let projection = support::rust_projection(source, "read-import.yaml");
+        let package = emitter
+            .emit(&projection, &support::authority(source))
+            .unwrap();
+        let read = std::str::from_utf8(package.get("src/read.rs").unwrap()).unwrap();
+        assert_eq!(read.contains("use crate::tokens::*;"), needs_union);
+    }
+}
+
+#[test]
+fn plan_helper_names_follow_existing_collision_refusal() {
+    let source = "format: typebridge.schema/v2\nentities:\n  item: {}\n  item-handle: {}\n";
+    let projection = support::rust_projection(source, "plan-name.yaml");
+    let error = RustEmitter::new()
+        .emit(&projection, &support::authority(source))
+        .unwrap_err();
     assert!(error.to_string().contains("rust_emitter_name_collision"));
-    assert!(error.to_string().contains("AppSchema"));
+}
+
+#[test]
+fn reserved_step_names_escape_before_emission() {
+    let source = "format: typebridge.schema/v2\nattributes:\n  where_: { value: string }\nentities:\n  item:\n    owns: { where_: {} }\n";
+    let projection = support::rust_projection(source, "plan-name.yaml");
+    let package = RustEmitter::new()
+        .emit(&projection, &support::authority(source))
+        .unwrap();
+    let read = std::str::from_utf8(package.get("src/read.rs").unwrap()).unwrap();
+    let steps = std::str::from_utf8(package.get("src/steps.rs").unwrap()).unwrap();
+    assert!(read.contains("pub fn where__(&self)"));
+    assert!(steps.contains("pub fn where_(condition"));
+    assert!(steps.contains("fn where__<A: type_bridge::step::Arg<String"));
+}
+
+#[test]
+fn model_token_collision_is_reported_and_emits_the_reported_constant() {
+    let source = "format: typebridge.schema/v2\nattributes:\n  token: { value: string }\nentities:\n  item:\n    owns: { token: {} }\n";
+    let documents =
+        SchemaDocumentSet::parse([(DocumentId::new("token.yaml").unwrap(), source)]).unwrap();
+    let declared = normalize_documents(&documents).unwrap();
+    let resolved = resolve(
+        &declared,
+        &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
+    )
+    .unwrap();
+    let emitter = RustEmitter::new();
+    let (projection, escapes) = type_bridge_schema::project_with_member_escapes(
+        &resolved,
+        BindingTarget::Rust,
+        &ProjectionConfig::rust(),
+        &emitter.generator_handlers(),
+        &emitter.code_resources().unwrap(),
+    )
+    .unwrap();
+    assert!(
+        escapes
+            .iter()
+            .any(|e| e.owner == "Item" && e.label == "token" && e.projected == "token_")
+    );
+    let package = emitter
+        .emit(&projection, &support::authority(source))
+        .unwrap();
+    let tokens = std::str::from_utf8(package.get("src/tokens.rs").unwrap()).unwrap();
+    assert!(tokens.contains("pub const TOKEN_: FieldToken<Item, Token>"));
+}
+
+#[test]
+fn family_labels_and_dispatch_share_the_projection_type_identity() {
+    let source = include_str!("acceptance/schema.yaml");
+    let projection = support::rust_projection(source, "family-labels.yaml");
+    let package = RustEmitter::new()
+        .emit(&projection, &support::authority(source))
+        .unwrap();
+    let read = std::str::from_utf8(package.get("src/read.rs").unwrap()).unwrap();
+    let mut checked = 0;
+    for root in projection.models().values().filter(|model| {
+        matches!(
+            model.id().kind(),
+            type_bridge_contract::id::TypeKind::Entity
+                | type_bridge_contract::id::TypeKind::Relation
+        )
+    }) {
+        let family = format!("{}Family", root.target_name().as_str());
+        let Some((_, variants)) = read.split_once(&format!("pub enum {family} {{")) else {
+            continue;
+        };
+        let variants = variants.split_once("\n}").unwrap().0;
+        let implementation = read
+            .split_once(&format!("impl {family} {{"))
+            .unwrap()
+            .1
+            .split_once(&format!("impl MaterializeModel for {family}"))
+            .unwrap()
+            .0;
+        for variant in variants
+            .lines()
+            .filter_map(|line| line.trim().split_once('(').map(|(variant, _)| variant))
+        {
+            let model = projection
+                .models()
+                .values()
+                .find(|model| model.target_name().as_str() == variant)
+                .unwrap();
+            let physical = model.id().label().as_str();
+            assert!(implementation.contains(&format!("Self::{variant}(..) => {physical:?},")));
+            assert!(read.contains(&format!("{variant}::TYPE_ID_JSON =>")));
+            checked += 1;
+        }
+    }
+    assert!(checked > 0);
+}
+
+#[test]
+fn nominal_iid_runtime_name_cannot_be_shadowed_by_a_model() {
+    use type_bridge_contract::id::{TypeId, TypeKind};
+    let source = "format: typebridge.schema/v2\nentities:\n  person: {}\n";
+    let authority = support::authority(source);
+    let resolved = authority.resolved_schema();
+    let emitter = RustEmitter::new();
+    let config = ProjectionConfig::rust()
+        .with_type_name_override(TypeId::new(TypeKind::Entity, "person").unwrap(), "Iid")
+        .unwrap();
+    let projection = project(
+        resolved,
+        BindingTarget::Rust,
+        &config,
+        &emitter.generator_handlers_for(resolved),
+        &emitter.code_resources_for(resolved).unwrap(),
+    )
+    .unwrap();
+    let error = emitter.emit(&projection, &authority).unwrap_err();
+    assert_eq!(error.code().as_str(), "rust_emitter_name_collision");
+    assert!(
+        error
+            .message()
+            .contains("generated Rust runtime export `Iid`")
+    );
+    assert!(error.message().contains("complete model"));
 }

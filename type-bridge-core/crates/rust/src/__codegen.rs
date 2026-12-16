@@ -8,6 +8,26 @@ use core::marker::PhantomData;
 
 pub use crate::schema::{Schema, SchemaPackage, Unbound, sealed};
 
+mod mode_sealed {
+    pub trait Sealed {}
+}
+
+/// Sealed marker for a binding's exact-versus-subtypes selection behavior.
+pub trait SelectionMode: mode_sealed::Sealed + 'static {}
+
+/// Exact-match selection: results materialize as the bound concrete model.
+#[derive(Clone, Copy, Debug)]
+pub struct Exact;
+impl mode_sealed::Sealed for Exact {}
+impl SelectionMode for Exact {}
+
+/// Subtype-inclusive selection: results materialize as the generated leaf or
+/// closed family associated with the bound root.
+#[derive(Clone, Copy, Debug)]
+pub struct Subtypes;
+impl mode_sealed::Sealed for Subtypes {}
+impl SelectionMode for Subtypes {}
+
 /// An owned, nestable validation path.
 #[derive(Clone, Debug, Eq, PartialEq, Default)]
 pub struct ValidationPath {
@@ -54,16 +74,16 @@ impl ValidationPath {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ValidationError {
     path: String,
-    code: String,
+    code: crate::ErrorCode,
 }
 
 impl ValidationError {
-    /// Construct a failure for a canonical validation path and stable code.
+    /// Construct a failure for a canonical validation path and table code.
     #[must_use]
-    pub fn new(path: impl Into<String>, code: impl Into<String>) -> Self {
+    pub fn new(path: impl Into<String>, code: crate::ErrorCode) -> Self {
         Self {
             path: path.into(),
-            code: code.into(),
+            code,
         }
     }
 
@@ -73,10 +93,10 @@ impl ValidationError {
         &self.path
     }
 
-    /// Return the stable language-neutral validation code.
+    /// Return the table code of the refused rule.
     #[must_use]
-    pub fn code(&self) -> &str {
-        &self.code
+    pub const fn code(&self) -> crate::ErrorCode {
+        self.code
     }
 }
 
@@ -187,10 +207,14 @@ impl<T> Sequence<T> {
         cardinality: Cardinality,
         path: &ValidationPath,
     ) -> Result<Self, ValidationError> {
-        let length = u64::try_from(values.len())
-            .map_err(|_| ValidationError::new(path.path(), "cardinality_overflow"))?;
+        let length = u64::try_from(values.len()).map_err(|_| {
+            ValidationError::new(path.path(), crate::ErrorCode::CARDINALITY_OVERFLOW)
+        })?;
         if length < cardinality.min() || cardinality.max().is_some_and(|maximum| length > maximum) {
-            return Err(ValidationError::new(path.path(), "cardinality_violation"));
+            return Err(ValidationError::new(
+                path.path(),
+                crate::ErrorCode::CARDINALITY_VIOLATION,
+            ));
         }
         Ok(Self {
             values,
@@ -240,10 +264,13 @@ impl CanonicalDouble {
     ///
     /// # Errors
     ///
-    /// Returns `noncanonical_double` for NaN or either infinity.
+    /// Returns `wrong_scalar_domain` for NaN or either infinity.
     pub fn try_new(value: f64) -> Result<Self, ValidationError> {
         if value.is_nan() || value.is_infinite() {
-            return Err(ValidationError::new("", "noncanonical_double"));
+            return Err(ValidationError::new(
+                "",
+                crate::ErrorCode::WRONG_SCALAR_DOMAIN,
+            ));
         }
         Ok(Self(value.to_bits()))
     }
@@ -252,11 +279,14 @@ impl CanonicalDouble {
     ///
     /// # Errors
     ///
-    /// Returns `noncanonical_double` when `bits` encodes NaN or infinity.
+    /// Returns `wrong_scalar_domain` when `bits` encodes NaN or infinity.
     pub fn try_from_bits(bits: u64) -> Result<Self, ValidationError> {
         let val = f64::from_bits(bits);
         if val.is_nan() || val.is_infinite() {
-            return Err(ValidationError::new("", "noncanonical_double"));
+            return Err(ValidationError::new(
+                "",
+                crate::ErrorCode::WRONG_SCALAR_DOMAIN,
+            ));
         }
         Ok(Self(bits))
     }
@@ -290,7 +320,10 @@ macro_rules! canonical_scalar {
             pub fn try_new(value: impl Into<String>) -> Result<Self, ValidationError> {
                 let s = value.into();
                 if type_bridge_contract::value::CanonicalString::new(&s).is_err() {
-                    return Err(ValidationError::new("", "string_limit_exceeded"));
+                    return Err(ValidationError::new(
+                        "",
+                        crate::ErrorCode::STRING_LIMIT_EXCEEDED,
+                    ));
                 }
                 let check_fn: fn(&str) -> bool = $parse_expr;
                 if !check_fn(&s) {
@@ -311,7 +344,7 @@ macro_rules! canonical_scalar {
 canonical_scalar!(
     Decimal,
     "A decimal value in the shared canonical lexical form.",
-    "noncanonical_decimal",
+    crate::ErrorCode::NONCANONICAL_DECIMAL,
     |s| {
         if let Some(dec) = type_bridge_contract::decimal::parse_decimal(s) {
             dec.canonical_string() == s
@@ -324,7 +357,7 @@ canonical_scalar!(
 canonical_scalar!(
     Date,
     "A calendar date in the shared canonical lexical form.",
-    "noncanonical_date",
+    crate::ErrorCode::NONCANONICAL_DATE,
     |s| {
         if let Ok(d) = s.parse::<type_bridge_contract::temporal::CanonicalDate>() {
             d.to_string() == s
@@ -337,7 +370,7 @@ canonical_scalar!(
 canonical_scalar!(
     DateTime,
     "A timezone-free date-time in the shared canonical lexical form.",
-    "noncanonical_datetime",
+    crate::ErrorCode::NONCANONICAL_DATETIME,
     |s| {
         if let Ok(dt) = s.parse::<type_bridge_contract::temporal::CanonicalDateTime>() {
             dt.to_string() == s
@@ -378,12 +411,18 @@ impl DateTimeTz {
     pub fn try_new(value: impl Into<String>) -> Result<Self, ValidationError> {
         let spelling = value.into();
         if type_bridge_contract::value::CanonicalString::new(&spelling).is_err() {
-            return Err(ValidationError::new("", "string_limit_exceeded"));
+            return Err(ValidationError::new(
+                "",
+                crate::ErrorCode::STRING_LIMIT_EXCEEDED,
+            ));
         }
         let canonical = type_bridge_schema::parse_provider_datetime_tz(&spelling)
-            .map_err(|_| ValidationError::new("", "noncanonical_datetime_tz"))?;
+            .map_err(|_| ValidationError::new("", crate::ErrorCode::NONCANONICAL_DATETIME_TZ))?;
         if canonical.to_string() != spelling {
-            return Err(ValidationError::new("", "noncanonical_datetime_tz"));
+            return Err(ValidationError::new(
+                "",
+                crate::ErrorCode::NONCANONICAL_DATETIME_TZ,
+            ));
         }
         Ok(Self {
             spelling,
@@ -416,7 +455,7 @@ impl DateTimeTz {
 canonical_scalar!(
     Duration,
     "A duration in the shared canonical lexical form.",
-    "noncanonical_duration",
+    crate::ErrorCode::NONCANONICAL_DURATION,
     |s| {
         if let Ok(dur) = s.parse::<type_bridge_contract::temporal::CanonicalDuration>() {
             dur.to_string() == s
@@ -456,6 +495,12 @@ pub fn materialize_model_for_test<M: MaterializeModel>(
 pub trait IntoEncodedScalar {
     #[allow(clippy::wrong_self_convention)]
     fn into_encoded_scalar(&self) -> EncodedScalar;
+}
+
+impl IntoEncodedScalar for crate::Iid {
+    fn into_encoded_scalar(&self) -> EncodedScalar {
+        EncodedScalar::String(self.as_str().to_owned())
+    }
 }
 
 impl IntoEncodedScalar for String {
@@ -512,6 +557,12 @@ impl IntoEncodedScalar for Duration {
     }
 }
 
+impl IntoEncodedScalar for Vec<f32> {
+    fn into_encoded_scalar(&self) -> EncodedScalar {
+        EncodedScalar::Vector(self.clone())
+    }
+}
+
 impl IntoEncodedScalar for EncodedScalar {
     fn into_encoded_scalar(&self) -> EncodedScalar {
         self.clone()
@@ -538,10 +589,13 @@ pub trait QueryValued: IntoEncodedScalar {
 /// A generated attribute wrapper that can materialize a validated grouped
 /// query key from its canonical scalar evidence.
 #[doc(hidden)]
-pub trait GroupedQueryValue: QueryValued + Sized {
+pub trait GroupedQueryValue: QueryValued + Sized + 'static {
     fn from_group_scalar(value: EncodedScalar) -> Result<Self, ValidationError>;
 }
 
+impl QueryValued for crate::Iid {
+    type Domain = String;
+}
 impl QueryValued for String {
     type Domain = String;
 }
@@ -569,6 +623,9 @@ impl QueryValued for DateTimeTz {
 impl QueryValued for Duration {
     type Domain = Duration;
 }
+impl QueryValued for Vec<f32> {
+    type Domain = Vec<f32>;
+}
 impl<T: QueryValued> QueryValued for &T {
     type Domain = T::Domain;
 }
@@ -583,7 +640,7 @@ pub enum ThingKind {
 }
 
 /// A sealed generated schema model associated with its schema marker `S`.
-pub trait Model: sealed::Sealed {
+pub trait Model: sealed::Sealed + 'static {
     /// The generated schema that owns this model.
     type Schema: Schema;
     /// Canonical JSON identity for the projected schema type.
@@ -628,7 +685,20 @@ impl TextValued for String {}
 
 /// Marker for generated attribute values whose canonical domain admits
 /// canonical ordering for range comparisons.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` values have no order",
+    label = "`lt`, `le`, `gt`, `ge`, `max` and `min` need an ordered value type"
+)]
 pub trait OrderedValued {}
+
+/// The kind of field a generated attribute value is on `Owner`:
+/// [`crate::step::Key`], [`crate::step::Required`] or
+/// [`crate::step::Optional`]. Generated per owned field.
+#[doc(hidden)]
+pub trait FieldKind<Owner: Model> {
+    /// The field's kind.
+    type Kind;
+}
 
 /// Marker for generated attribute values whose canonical domain admits
 /// numeric reduction, carrying the canonical reduced scalar domain.
@@ -642,13 +712,14 @@ impl NumericValued for i64 {
 impl NumericValued for CanonicalDouble {
     type Reduced = f64;
 }
+impl OrderedValued for String {}
 impl OrderedValued for i64 {}
 impl OrderedValued for CanonicalDouble {}
+impl OrderedValued for f64 {}
 impl OrderedValued for Date {}
 impl OrderedValued for DateTime {}
 impl OrderedValued for DateTimeTz {}
 impl OrderedValued for Decimal {}
-impl OrderedValued for Duration {}
 
 /// A nonrecursive generated reference model. Key-based references may not have an IID initially.
 pub trait ReferenceModel: ThingModel {
@@ -656,7 +727,7 @@ pub trait ReferenceModel: ThingModel {
     fn iid(&self) -> Option<&str>;
 }
 
-/// A closed client scalar value over all nine canonical domains.
+/// A closed client scalar value over the canonical domains.
 #[doc(hidden)]
 #[derive(Clone, Debug, PartialEq)]
 pub enum EncodedScalar {
@@ -669,6 +740,7 @@ pub enum EncodedScalar {
     DateTime(DateTime),
     DateTimeTz(DateTimeTz),
     Duration(Duration),
+    Vector(Vec<f32>),
 }
 
 impl EncodedScalar {
@@ -735,6 +807,13 @@ impl EncodedScalar {
         }
     }
 
+    pub fn as_vector(&self) -> Option<&[f32]> {
+        match self {
+            Self::Vector(v) => Some(v),
+            _ => None,
+        }
+    }
+
     pub(crate) fn to_canonical_value(
         &self,
         path: &ValidationPath,
@@ -744,39 +823,83 @@ impl EncodedScalar {
         match self {
             Self::String(s) => CanonicalString::new(s)
                 .map(CanonicalValue::String)
-                .map_err(|_| ValidationError::new(path.path(), "string_limit_exceeded")),
+                .map_err(|_| {
+                    ValidationError::new(path.path(), crate::ErrorCode::STRING_LIMIT_EXCEEDED)
+                }),
             Self::Long(n) => Ok(CanonicalValue::Long(*n)),
             Self::Double(d) => CanonicalDouble::new(d.get())
                 .map(CanonicalValue::Double)
-                .map_err(|_| ValidationError::new(path.path(), "noncanonical_double")),
+                .map_err(|_| {
+                    ValidationError::new(path.path(), crate::ErrorCode::WRONG_SCALAR_DOMAIN)
+                }),
             Self::Boolean(b) => Ok(CanonicalValue::Boolean(*b)),
             Self::Decimal(d) => {
                 if type_bridge_contract::decimal::parse_decimal(d.as_str()).is_some() {
                     type_bridge_contract::value::DecimalValue::new(d.as_str())
                         .map(CanonicalValue::Decimal)
-                        .map_err(|_| ValidationError::new(path.path(), "noncanonical_decimal"))
+                        .map_err(|_| {
+                            ValidationError::new(
+                                path.path(),
+                                crate::ErrorCode::NONCANONICAL_DECIMAL,
+                            )
+                        })
                 } else {
-                    Err(ValidationError::new(path.path(), "noncanonical_decimal"))
+                    Err(ValidationError::new(
+                        path.path(),
+                        crate::ErrorCode::NONCANONICAL_DECIMAL,
+                    ))
                 }
             }
             Self::Date(d) => d
                 .as_str()
                 .parse::<CanonicalDate>()
                 .map(CanonicalValue::Date)
-                .map_err(|_| ValidationError::new(path.path(), "noncanonical_date")),
+                .map_err(|_| {
+                    ValidationError::new(path.path(), crate::ErrorCode::NONCANONICAL_DATE)
+                }),
             Self::DateTime(dt) => dt
                 .as_str()
                 .parse::<CanonicalDateTime>()
                 .map(CanonicalValue::DateTime)
-                .map_err(|_| ValidationError::new(path.path(), "noncanonical_datetime")),
+                .map_err(|_| {
+                    ValidationError::new(path.path(), crate::ErrorCode::NONCANONICAL_DATETIME)
+                }),
             Self::DateTimeTz(dtz) => Ok(CanonicalValue::DateTimeTz(dtz.canonical().clone())),
             Self::Duration(dur) => dur
                 .as_str()
                 .parse::<CanonicalDuration>()
                 .map(CanonicalValue::Duration)
-                .map_err(|_| ValidationError::new(path.path(), "noncanonical_duration")),
+                .map_err(|_| {
+                    ValidationError::new(path.path(), crate::ErrorCode::NONCANONICAL_DURATION)
+                }),
+            Self::Vector(v) => type_bridge_contract::value::CanonicalVector::new(v.iter().copied())
+                .map(CanonicalValue::Vector)
+                .map_err(|source| ValidationError::new(path.path(), source.code())),
         }
     }
+}
+
+/// Validate a vector against its attribute's length: a vector of another
+/// length is another value type, `wrong_scalar_domain` at `path`, as the
+/// core refuses it. An empty or non-finite one keeps its canonical refusal.
+///
+/// # Errors
+///
+/// Returns the canonical vector refusal or `wrong_scalar_domain` at `path`.
+pub fn validate_vector_length(
+    value: &[f32],
+    length: u16,
+    path: &ValidationPath,
+) -> Result<(), ValidationError> {
+    let vector = type_bridge_contract::value::CanonicalVector::new(value.iter().copied())
+        .map_err(|source| ValidationError::new(path.path(), source.code()))?;
+    if vector.length() != length {
+        return Err(ValidationError::new(
+            path.path(),
+            crate::ErrorCode::WRONG_SCALAR_DOMAIN,
+        ));
+    }
+    Ok(())
 }
 
 /// Validate a string against the shared canonical string ceiling.
@@ -789,18 +912,23 @@ pub fn validate_canonical_string(
     path: &ValidationPath,
 ) -> Result<(), ValidationError> {
     if type_bridge_contract::value::CanonicalString::new(value).is_err() {
-        return Err(ValidationError::new(path.path(), "string_limit_exceeded"));
+        return Err(ValidationError::new(
+            path.path(),
+            crate::ErrorCode::STRING_LIMIT_EXCEEDED,
+        ));
     }
     Ok(())
 }
 
-/// Prefix a nested validation failure with its generated parent path.
+/// Prefix a nested validation failure with its generated parent path. A
+/// wrapper's own refusal names its attribute; given for a field, it names
+/// the field instead.
 pub fn prefix_validation_path(
     err: ValidationError,
     parent_path: &ValidationPath,
 ) -> ValidationError {
     let sub_path = err.field();
-    let full_path = if sub_path.is_empty() || sub_path == "value" {
+    let full_path = if sub_path.is_empty() || sub_path.starts_with("attribute:") {
         parent_path.path()
     } else {
         format!("{}.{}", parent_path.path(), sub_path)
@@ -841,12 +969,19 @@ impl ConstraintDescriptor {
     ) -> Result<(), ValidationError> {
         if let Some(pattern) = self.regex {
             let Some(s) = value.as_string() else {
-                return Err(ValidationError::new(path.path(), "wrong_scalar_domain"));
+                return Err(ValidationError::new(
+                    path.path(),
+                    crate::ErrorCode::WRONG_SCALAR_DOMAIN,
+                ));
             };
-            let re = regex::Regex::new(pattern)
-                .map_err(|_| ValidationError::new(path.path(), "invalid_regex_pattern"))?;
+            let re = regex::Regex::new(pattern).map_err(|_| {
+                ValidationError::new(path.path(), crate::ErrorCode::INVALID_REGEX_PATTERN)
+            })?;
             if !re.is_match(s) {
-                return Err(ValidationError::new(path.path(), "regex_violation"));
+                return Err(ValidationError::new(
+                    path.path(),
+                    crate::ErrorCode::REGEX_CONSTRAINT_VIOLATION,
+                ));
             }
         }
 
@@ -857,7 +992,10 @@ impl ConstraintDescriptor {
             for item in allowed {
                 let allowed_canon = item.to_canonical_value(path)?;
                 if canonical_val.value_type() != allowed_canon.value_type() {
-                    return Err(ValidationError::new(path.path(), "wrong_scalar_domain"));
+                    return Err(ValidationError::new(
+                        path.path(),
+                        crate::ErrorCode::WRONG_SCALAR_DOMAIN,
+                    ));
                 }
                 let equal = match canonical_val.semantic_cmp_same_domain(&allowed_canon) {
                     Some(std::cmp::Ordering::Equal) => true,
@@ -870,25 +1008,38 @@ impl ConstraintDescriptor {
                 }
             }
             if !found {
-                return Err(ValidationError::new(path.path(), "values_violation"));
+                return Err(ValidationError::new(
+                    path.path(),
+                    crate::ErrorCode::VALUES_CONSTRAINT_VIOLATION,
+                ));
             }
         }
         if let Some(min) = &self.range_min {
             let min_canon = min.to_canonical_value(path)?;
             let cmp = canonical_val
                 .semantic_cmp_same_domain(&min_canon)
-                .ok_or_else(|| ValidationError::new(path.path(), "wrong_scalar_domain"))?;
+                .ok_or_else(|| {
+                    ValidationError::new(path.path(), crate::ErrorCode::WRONG_SCALAR_DOMAIN)
+                })?;
             if cmp == std::cmp::Ordering::Less {
-                return Err(ValidationError::new(path.path(), "range_violation"));
+                return Err(ValidationError::new(
+                    path.path(),
+                    crate::ErrorCode::RANGE_CONSTRAINT_VIOLATION,
+                ));
             }
         }
         if let Some(max) = &self.range_max {
             let max_canon = max.to_canonical_value(path)?;
             let cmp = canonical_val
                 .semantic_cmp_same_domain(&max_canon)
-                .ok_or_else(|| ValidationError::new(path.path(), "wrong_scalar_domain"))?;
+                .ok_or_else(|| {
+                    ValidationError::new(path.path(), crate::ErrorCode::WRONG_SCALAR_DOMAIN)
+                })?;
             if cmp == std::cmp::Ordering::Greater {
-                return Err(ValidationError::new(path.path(), "range_violation"));
+                return Err(ValidationError::new(
+                    path.path(),
+                    crate::ErrorCode::RANGE_CONSTRAINT_VIOLATION,
+                ));
             }
         }
         Ok(())
@@ -904,36 +1055,27 @@ impl ConstraintDescriptor {
 #[derive(Clone, Default)]
 pub struct ReferenceOrigin {
     projected: Option<type_bridge_orm::ProjectedReferenceOrigin>,
-    detached_snapshot: bool,
 }
 
 impl ReferenceOrigin {
+    /// Whether this generated value retains a deleted root snapshot.
+    #[must_use]
+    pub fn deleted(&self) -> bool {
+        self.projected
+            .as_ref()
+            .is_some_and(|origin| origin.is_deleted())
+    }
+
     #[must_use]
     pub(crate) const fn from_projected(
         origin: Option<type_bridge_orm::ProjectedReferenceOrigin>,
     ) -> Self {
-        Self {
-            projected: origin,
-            detached_snapshot: false,
-        }
+        Self { projected: origin }
     }
 
     #[must_use]
     pub(crate) fn projected(&self) -> Option<type_bridge_orm::ProjectedReferenceOrigin> {
         self.projected.clone()
-    }
-
-    #[must_use]
-    pub(crate) const fn detached_snapshot() -> Self {
-        Self {
-            projected: None,
-            detached_snapshot: true,
-        }
-    }
-
-    #[must_use]
-    pub(crate) const fn is_detached_snapshot(&self) -> bool {
-        self.detached_snapshot
     }
 }
 
@@ -980,27 +1122,30 @@ impl EncodedReference {
         path: &ValidationPath,
     ) -> Result<Self, ValidationError> {
         if iid.as_deref().is_some_and(|value| value.trim().is_empty()) {
-            return Err(ValidationError::new(path.join("iid").path(), "empty_iid"));
+            return Err(ValidationError::new(
+                path.join("iid").path(),
+                crate::ErrorCode::EMPTY_IID,
+            ));
         }
         let mut seen = std::collections::BTreeSet::new();
         for (index, (token, _)) in keys.iter().enumerate() {
             if !seen.insert(*token) {
                 return Err(ValidationError::new(
                     path.join("keys").join_index(index).path(),
-                    "duplicate_reference_key",
+                    crate::ErrorCode::DUPLICATE_REFERENCE_KEY,
                 ));
             }
         }
         if iid.is_none() && keys.is_empty() {
             return Err(ValidationError::new(
                 path.path(),
-                "missing_reference_identity",
+                crate::ErrorCode::MISSING_REFERENCE_IDENTITY,
             ));
         }
         if iid.is_none() && keys.len() > 1 {
             return Err(ValidationError::new(
                 path.path(),
-                "multiple_reference_keys_without_iid",
+                crate::ErrorCode::MULTIPLE_REFERENCE_KEYS_WITHOUT_IID,
             ));
         }
         Ok(Self {
@@ -1289,8 +1434,10 @@ impl HydratedRow {
         }
     }
 
+    /// Drop the row's provider origin: a decoded record is detached from
+    /// the database it was read from.
     pub(crate) fn mark_detached_snapshot(&mut self) {
-        self.origin = ReferenceOrigin::detached_snapshot();
+        self.origin = ReferenceOrigin::default();
     }
 
     #[must_use]
@@ -1329,7 +1476,7 @@ impl HydratedRow {
         if self.type_id_json != expected_type_id {
             return Err(ValidationError::new(
                 path.path(),
-                "wrong_concrete_model_type",
+                crate::ErrorCode::WRONG_CONCRETE_MODEL_TYPE,
             ));
         }
         let mut seen_fields = std::collections::BTreeSet::new();
@@ -1337,25 +1484,28 @@ impl HydratedRow {
             if !seen_fields.insert(k.as_str()) {
                 return Err(ValidationError::new(
                     path.path(),
-                    "duplicate_scalar_evidence",
+                    crate::ErrorCode::DUPLICATE_SCALAR_EVIDENCE,
                 ));
             }
             if !expected_fields.contains(&k.as_str()) {
                 return Err(ValidationError::new(
                     path.path(),
-                    "unexpected_field_evidence",
+                    crate::ErrorCode::UNEXPECTED_FIELD_EVIDENCE,
                 ));
             }
         }
         let mut seen_roles = std::collections::BTreeSet::new();
         for (r, _) in &self.roles {
             if !seen_roles.insert(r.as_str()) {
-                return Err(ValidationError::new(path.path(), "duplicate_role_evidence"));
+                return Err(ValidationError::new(
+                    path.path(),
+                    crate::ErrorCode::DUPLICATE_ROLE_EVIDENCE,
+                ));
             }
             if !expected_roles.contains(&r.as_str()) {
                 return Err(ValidationError::new(
                     path.path(),
-                    "unexpected_role_evidence",
+                    crate::ErrorCode::UNEXPECTED_ROLE_EVIDENCE,
                 ));
             }
         }
@@ -1563,7 +1713,43 @@ impl DecodedStruct {
     }
 }
 
+/// How a binding of a generated model plays a role: a concrete model as
+/// itself ([`Exact`]), a family as its root and every subtype
+/// ([`Subtypes`]).
+#[diagnostic::on_unimplemented(
+    message = "a binding of `{Self}` cannot play a role",
+    label = "only bindings of generated models and families play roles"
+)]
+pub trait Playing: Model {
+    /// The model the role's players are checked against.
+    type Root: ThingModel;
+    /// [`Exact`] or [`Subtypes`].
+    type Mode;
+}
+
+/// A role whose players may be written as a binding of `Player` in
+/// `Mode`: a concrete player as itself, a family only when every concrete
+/// model in it plays the role, since TypeDB refuses to write a variable
+/// that may hold a non-player.
+#[diagnostic::on_unimplemented(
+    message = "a binding of `{Player}` cannot be written in this role",
+    label = "some concrete model in `{Player}` does not play the role",
+    note = "insert one subtype's binding, or match through the family with a condition"
+)]
+pub trait RoleWritePlayer<Player: ThingModel, Mode> {}
+
+impl<Players, Player> RoleWritePlayer<Player, Exact> for Players
+where
+    Player: ThingModel,
+    Players: RolePlayer<Player>,
+{
+}
+
 /// A resolver-proven nominal upcast relation.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not `{Target}` or one of its subtypes",
+    label = "a field or condition of `{Target}` does not apply to `{Self}`"
+)]
 pub trait NominalUpcast<Target: Model>: Model {}
 
 /// A resolver-proven specialized-role upcast relation.
@@ -1578,12 +1764,20 @@ pub trait RoleTokenCompatible<Owner: RelationModel, Players>: RelationModel {}
 
 /// Positive generated evidence that a role's exact player union admits one
 /// bound player model.
+#[diagnostic::on_unimplemented(
+    message = "`{Player}` cannot play this role",
+    label = "the role's players are listed in `{Self}`"
+)]
 pub trait RolePlayer<Player: ThingModel> {}
 
 /// Positive generated evidence that a role admits one binding mode and model.
+#[diagnostic::on_unimplemented(
+    message = "`{Player}` cannot play this role",
+    label = "the role's players are listed in `{Self}`"
+)]
 pub trait RolePlayerBinding<Player: ThingModel, Mode> {}
 
-impl<Players, Player> RolePlayerBinding<Player, crate::query::Exact> for Players
+impl<Players, Player> RolePlayerBinding<Player, Exact> for Players
 where
     Player: ThingModel,
     Players: RolePlayer<Player>,
@@ -1684,6 +1878,11 @@ impl<Owner: Model, Players> RoleToken<Owner, Players> {
         self.role_id_json
     }
 
+    /// Borrow the canonical role identity JSON without consuming the token.
+    pub(crate) const fn role_json(&self) -> &'static str {
+        self.role_id_json
+    }
+
     /// Return the token's canonical metadata JSON.
     #[must_use]
     pub const fn metadata_json(self) -> &'static str {
@@ -1724,46 +1923,6 @@ impl<Player: Model, Owner: Model, Players> PlaysToken<Player, Owner, Players> {
     }
 }
 
-/// A typed schema-function token branded by schema `S`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct FunctionToken<S: Schema, Arguments, Output> {
-    function_id: &'static str,
-    metadata_json: &'static str,
-    marker: PhantomData<fn(Arguments) -> (S, Output)>,
-}
-
-impl<S: Schema, Arguments, Output> FunctionToken<S, Arguments, Output> {
-    /// Construct a token from a function identifier and canonical metadata JSON.
-    #[must_use]
-    pub const fn new(function_id: &'static str, metadata_json: &'static str) -> Self {
-        Self {
-            function_id,
-            metadata_json,
-            marker: PhantomData,
-        }
-    }
-
-    /// Return the schema function identifier to the generated query facade.
-    ///
-    /// Application code invokes the nominal generated function wrapper rather
-    /// than resolving a function by this provider-facing spelling.
-    #[doc(hidden)]
-    #[must_use]
-    pub const fn __function_id(self) -> &'static str {
-        self.function_id
-    }
-
-    /// Return the token's canonical metadata JSON.
-    #[must_use]
-    pub const fn metadata_json(self) -> &'static str {
-        self.metadata_json
-    }
-}
-
-/// A typed asynchronous stream result marker.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Stream<T>(PhantomData<fn() -> T>);
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1790,11 +1949,11 @@ mod tests {
         assert_eq!(double_ok.get(), 3.125);
         assert_eq!(
             CanonicalDouble::try_new(f64::NAN).unwrap_err().code(),
-            "noncanonical_double"
+            "wrong_scalar_domain"
         );
         assert_eq!(
             CanonicalDouble::try_new(f64::INFINITY).unwrap_err().code(),
-            "noncanonical_double"
+            "wrong_scalar_domain"
         );
         let neg_zero = CanonicalDouble::try_new(-0.0).unwrap();
         let pos_zero = CanonicalDouble::try_new(0.0).unwrap();

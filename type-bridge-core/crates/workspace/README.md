@@ -10,19 +10,21 @@ the `type-bridge` CLI rather than instantiate these services directly.
 
 ```toml
 [dependencies]
-type-bridge-workspace = "2.3.4"
+type-bridge-workspace = "3.0.0"
 ```
 
 Begin with `TypeBridgeConfigSpec` and `TypeBridgeWorkspace` in the
-[crate API](https://docs.rs/type-bridge-workspace/2.3.4). Provide explicit
+[crate API](https://docs.rs/type-bridge-workspace/3.0.0). Provide explicit
 source, secret-reference, and extension services, then keep generated paths
 confined to the validated workspace authority.
 
 This crate has no optional features. It is released in lockstep with TypeBridge
-2.3.4 and requires Rust 1.88+. Each workspace selects one frozen
-`typedb-3.11.5/v1`, `typedb-3.12.1/v1`, or `typedb-3.13.6/v1` semantic profile;
-database operations support TypeDB 3.11.x–3.14.x where capabilities permit.
+3.0.0 and requires Rust 1.88+. Each workspace selects the frozen
+`typedb-3.13.6/v1` semantic profile.
+
+TypeBridge 3.0 supports only TypeDB 3.16, starting with `3.16.0-rc0`.
+Older servers are unsupported and refused at connect.
 
 [Repository](https://github.com/ds1sqe/type-bridge) ·
-[API documentation](https://docs.rs/type-bridge-workspace/2.3.4) ·
+[API documentation](https://docs.rs/type-bridge-workspace/3.0.0) ·
 [MIT license](https://github.com/ds1sqe/type-bridge/blob/master/LICENSE)

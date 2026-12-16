@@ -1,3 +1,4 @@
+use type_bridge_contract::error_code::ErrorCode;
 mod render;
 
 use type_bridge_contract::diagnostic::Diagnostic;
@@ -7,8 +8,8 @@ use type_bridge_contract::projection::{
 use type_bridge_schema::{ResolvedSchema, VerifiedSchemaAuthority, project};
 
 use crate::{
-    GeneratedPackage, embedded_authority, invalid, projection_uses_ordered_collections,
-    resolved_schema_uses_ordered_collections,
+    GeneratedPackage, embedded_authority, projection_uses_ordered_collections,
+    refuse_vector_signatures, resolved_schema_uses_ordered_collections,
 };
 
 const CMAKE_TEMPLATE: &[u8] = include_bytes!("CMakeLists.txt.in");
@@ -76,26 +77,45 @@ impl CEmitter {
         Ok(resources)
     }
 
+    /// Inspect the actual token names allocated for an emitted projection.
+    pub fn allocated_token_symbols(
+        &self,
+        projection: &RuntimeProjection,
+    ) -> Result<std::collections::BTreeSet<String>, Diagnostic> {
+        render::allocated_token_symbols(projection)
+    }
+
     /// Emit one deterministic C source package bound to exact verified authority.
     pub fn emit(
         &self,
         projection: &RuntimeProjection,
         authority: &VerifiedSchemaAuthority,
     ) -> Result<GeneratedPackage, Diagnostic> {
+        self.emit_with_token_escapes(projection, authority)
+            .map(|(package, _)| package)
+    }
+
+    /// Emit a C package and report disambiguated token identifiers.
+    pub fn emit_with_token_escapes(
+        &self,
+        projection: &RuntimeProjection,
+        authority: &VerifiedSchemaAuthority,
+    ) -> Result<(GeneratedPackage, Vec<type_bridge_schema::MemberEscape>), Diagnostic> {
         let ordered = projection_uses_ordered_collections(projection);
         let handlers = self.handlers_for_ordered(ordered);
         let resources = self.resources()?;
         if projection.target() != BindingTarget::C
-            || projection.config().c_naming_policy() != Some(CNamingPolicy::TypeBridgeV1)
+            || projection.config().c_naming_policy() != Some(CNamingPolicy::TypeBridgeV2)
             || projection.config().c_symbol_prefix().is_none()
             || projection.generator_handlers() != handlers
             || projection.code_resources() != resources
         {
-            return Err(invalid(
-                "c_emitter_evidence_mismatch",
+            return Err(Diagnostic::new(
+                ErrorCode::C_EMITTER_EVIDENCE_MISMATCH,
                 "projection target, config, handler, or resource evidence does not match this emitter",
             ));
         }
+        refuse_vector_signatures(projection)?;
         let embedded = embedded_authority(projection, authority)?;
         let canonical_projection = project(
             authority.resolved_schema(),
@@ -105,14 +125,14 @@ impl CEmitter {
             &resources,
         )
         .map_err(|_| {
-            invalid(
-                "c_emitter_projection_rejected",
+            Diagnostic::new(
+                ErrorCode::C_EMITTER_PROJECTION_REJECTED,
                 "verified schema authority could not be projected through the shipped C policy",
             )
         })?;
         if &canonical_projection != projection {
-            return Err(invalid(
-                "c_emitter_projection_mismatch",
+            return Err(Diagnostic::new(
+                ErrorCode::C_EMITTER_PROJECTION_MISMATCH,
                 "C projection is not the exact shipped projection of the verified schema authority",
             ));
         }

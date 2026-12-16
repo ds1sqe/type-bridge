@@ -2,7 +2,7 @@
 
 #![deny(missing_docs)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 mod c;
 mod package;
@@ -16,16 +16,32 @@ pub use python::PythonEmitter;
 pub use rust::RustEmitter;
 pub use typescript::TypeScriptEmitter;
 
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
+use type_bridge_contract::id::TypeId;
 use type_bridge_contract::projection::{
-    BindingTarget, ModelProjection, ProjectedAnnotation, ProjectionConfig, RuntimeProjection,
+    BindingTarget, FunctionReturnProjection, ModelProjection, ProjectedAnnotation,
+    ProjectedTypeRef, ProjectionConfig, RuntimeProjection,
 };
 use type_bridge_contract::schema::{
     AnnotationFactId, AnnotationKindId, SchemaAnnotationValue, encode_declared_schema,
 };
+use type_bridge_contract::value::ValueTypeTag;
 use type_bridge_schema::{
     ResolvedSchema, VerifiedSchemaAuthority, encode_schema_authority, project,
 };
+
+/// The domain of a function that returns one required scalar: the
+/// functions a step expression calls, in the Rust and C step layers.
+pub(crate) fn required_scalar_result(returns: &FunctionReturnProjection) -> Option<ValueTypeTag> {
+    let FunctionReturnProjection::Scalar(element) = returns else {
+        return None;
+    };
+    match element.type_ref() {
+        ProjectedTypeRef::Scalar(domain) if !element.optional() => Some(*domain),
+        _ => None,
+    }
+}
 
 /// Verify that a runtime projection carries the exact feature-selected
 /// handler and fixed-resource evidence emitted for its binding target.
@@ -44,10 +60,7 @@ pub fn verify_projection_evidence(
          handlers: &[type_bridge_contract::projection::ProjectionHandler],
          resources: &[type_bridge_contract::projection::CodeResourceDigest]| {
             project(schema, target, projection.config(), handlers, resources).map_err(|_| {
-            invalid(
-                "schema_codegen_projection_evidence_mismatch",
-                "runtime projection cannot be reproduced from the verified schema authority and emitter evidence",
-            )
+            Diagnostic::new(ErrorCode::SCHEMA_CODEGEN_PROJECTION_EVIDENCE_MISMATCH, "runtime projection cannot be reproduced from the verified schema authority and emitter evidence")
         })
         };
     let expected = match projection.target() {
@@ -55,8 +68,8 @@ pub fn verify_projection_evidence(
             if projection.config().python_naming_policy()
                 != ProjectionConfig::python().python_naming_policy()
             {
-                return Err(invalid(
-                    "schema_codegen_projection_evidence_mismatch",
+                return Err(Diagnostic::new(
+                    ErrorCode::SCHEMA_CODEGEN_PROJECTION_EVIDENCE_MISMATCH,
                     "Python runtime projection carries a foreign target configuration",
                 ));
             }
@@ -71,8 +84,8 @@ pub fn verify_projection_evidence(
             if projection.config().typescript_naming_policy()
                 != ProjectionConfig::typescript().typescript_naming_policy()
             {
-                return Err(invalid(
-                    "schema_codegen_projection_evidence_mismatch",
+                return Err(Diagnostic::new(
+                    ErrorCode::SCHEMA_CODEGEN_PROJECTION_EVIDENCE_MISMATCH,
                     "TypeScript runtime projection carries a foreign target configuration",
                 ));
             }
@@ -89,8 +102,8 @@ pub fn verify_projection_evidence(
                 || projection.config().rust_create_policy()
                     != ProjectionConfig::rust().rust_create_policy()
             {
-                return Err(invalid(
-                    "schema_codegen_projection_evidence_mismatch",
+                return Err(Diagnostic::new(
+                    ErrorCode::SCHEMA_CODEGEN_PROJECTION_EVIDENCE_MISMATCH,
                     "Rust runtime projection carries a foreign target configuration",
                 ));
             }
@@ -103,8 +116,8 @@ pub fn verify_projection_evidence(
         }
         BindingTarget::C => {
             if projection.config().c_symbol_prefix().is_none() {
-                return Err(invalid(
-                    "schema_codegen_projection_evidence_mismatch",
+                return Err(Diagnostic::new(
+                    ErrorCode::SCHEMA_CODEGEN_PROJECTION_EVIDENCE_MISMATCH,
                     "C runtime projection omits its generated link-namespace configuration",
                 ));
             }
@@ -116,19 +129,58 @@ pub fn verify_projection_evidence(
             )?
         }
         _ => {
-            return Err(invalid(
-                "schema_codegen_projection_evidence_mismatch",
+            return Err(Diagnostic::new(
+                ErrorCode::SCHEMA_CODEGEN_PROJECTION_EVIDENCE_MISMATCH,
                 "runtime projection targets an unsupported generated binding",
             ));
         }
     };
     if &expected != projection {
-        return Err(invalid(
-            "schema_codegen_projection_evidence_mismatch",
+        return Err(Diagnostic::new(
+            ErrorCode::SCHEMA_CODEGEN_PROJECTION_EVIDENCE_MISMATCH,
             "runtime projection differs from the exact feature-selected emitter evidence",
         ));
     }
     Ok(())
+}
+
+/// Refuse a projection whose schema functions or structs carry a vector
+/// value: no generator spells a vector there yet.
+fn refuse_vector_signatures(projection: &RuntimeProjection) -> Result<(), Diagnostic> {
+    let scalar = |type_ref: &ProjectedTypeRef| {
+        matches!(
+            type_ref,
+            ProjectedTypeRef::Scalar(ValueTypeTag::Vector { .. })
+        )
+    };
+    let function = projection.functions().values().find_map(|function| {
+        let elements = match function.returns() {
+            FunctionReturnProjection::Scalar(element) => std::slice::from_ref(element),
+            FunctionReturnProjection::Tuple(elements)
+            | FunctionReturnProjection::Stream(elements) => elements.as_slice(),
+        };
+        (function
+            .parameters()
+            .iter()
+            .any(|parameter| scalar(parameter.type_ref()))
+            || elements.iter().any(|element| scalar(element.type_ref())))
+        .then(|| function.id().label().as_str().to_owned())
+    });
+    let structure = projection.structs().values().find_map(|structure| {
+        structure
+            .fields()
+            .iter()
+            .any(|field| matches!(field.value_type(), ValueTypeTag::Vector { .. }))
+            .then(|| structure.id().label().as_str().to_owned())
+    });
+    match function.or(structure) {
+        None => Ok(()),
+        Some(label) => Err(Diagnostic::new(
+            ErrorCode::VECTOR_VALUE_UNSUPPORTED,
+            "a vector value in a schema function or struct has no generated form yet",
+        )
+        .with_detail("label", label)),
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -144,23 +196,23 @@ fn embedded_authority(
     authority: &VerifiedSchemaAuthority,
 ) -> Result<EmbeddedAuthority, Diagnostic> {
     if projection.semantic_fingerprint() != authority.resolved_schema().semantic_fingerprint() {
-        return Err(invalid(
-            "schema_codegen_authority_mismatch",
+        return Err(Diagnostic::new(
+            ErrorCode::SCHEMA_CODEGEN_AUTHORITY_MISMATCH,
             "runtime projection and verified schema authority have different semantic fingerprints",
         ));
     }
 
     let canonical_envelope_json =
         String::from_utf8(encode_schema_authority(authority)).map_err(|_| {
-            invalid(
-                "schema_codegen_non_utf8_authority",
+            Diagnostic::new(
+                ErrorCode::SCHEMA_CODEGEN_NON_UTF8_AUTHORITY,
                 "canonical schema-authority JSON must be UTF-8",
             )
         })?;
     let declared_schema_json =
         String::from_utf8(encode_declared_schema(authority.declared_schema())?).map_err(|_| {
-            invalid(
-                "schema_codegen_non_utf8_declared_schema",
+            Diagnostic::new(
+                ErrorCode::SCHEMA_CODEGEN_NON_UTF8_DECLARED_SCHEMA,
                 "canonical declared-schema JSON must be UTF-8",
             )
         })?;
@@ -171,14 +223,6 @@ fn embedded_authority(
         managed_scope_id: authority.managed_scope().id().as_str().to_owned(),
         semantic_profile_id: authority.semantic_profile().id().as_str().to_owned(),
     })
-}
-
-fn invalid(code: &'static str, message: impl Into<String>) -> Diagnostic {
-    Diagnostic::new(
-        DiagnosticCategory::InvalidContract,
-        DiagnosticCode::new(code).expect("schema-codegen diagnostic code is valid"),
-        message,
-    )
 }
 
 fn resolved_schema_uses_ordered_collections(schema: &ResolvedSchema) -> bool {
@@ -207,6 +251,73 @@ fn projection_uses_ordered_collections(projection: &RuntimeProjection) -> bool {
                 .values()
                 .any(|role| !role.multiplicity().collection_mode().is_unordered())
     })
+}
+
+/// Where a binding stands for a role's player.
+#[derive(Clone, Copy)]
+enum RoleUse {
+    /// A condition: TypeDB narrows an abstract binding to the descendants
+    /// that play the role, so any abstract ancestor of a player stands.
+    Condition,
+    /// An insert, link or unlink: TypeDB refuses an abstract binding when
+    /// one of its concrete descendants plays no such role (INF4).
+    Write,
+}
+
+/// The abstract models a role admits as players besides its concrete
+/// `accepted_players`, as TypeDB matches an abstract type's binding against
+/// its concrete descendants: in a condition, every abstract ancestor of a
+/// player; in a write, those whose concrete descendants all play it. Errs
+/// when a player or an ancestor is absent.
+fn abstract_role_players(
+    projection: &RuntimeProjection,
+    accepted_players: &BTreeSet<TypeId>,
+    role_use: RoleUse,
+) -> Result<BTreeSet<TypeId>, &'static str> {
+    let incompatible_ancestors: BTreeSet<_> = match role_use {
+        RoleUse::Condition => BTreeSet::new(),
+        RoleUse::Write => projection
+            .models()
+            .values()
+            .filter(|model| {
+                !model.declaration().is_abstract() && !accepted_players.contains(model.id())
+            })
+            .flat_map(|model| model.complete_read().nominal_upcasts())
+            .collect(),
+    };
+    let mut players = BTreeSet::new();
+    for player in accepted_players {
+        let projected = projection
+            .models()
+            .get(player)
+            .ok_or("role token references an absent player model")?;
+        for ancestor in projected.complete_read().nominal_upcasts() {
+            let ancestor = projection
+                .models()
+                .get(ancestor)
+                .ok_or("role token references an absent nominal ancestor")?;
+            if ancestor.declaration().is_abstract()
+                && !incompatible_ancestors.contains(ancestor.id())
+            {
+                players.insert(ancestor.id().clone());
+            }
+        }
+    }
+    Ok(players)
+}
+
+fn supports_scalar_plan_writes(model: &ModelProjection) -> bool {
+    model.create().enabled()
+        && model.create().fields().iter().all(|field| {
+            field.multiplicity().container()
+                == type_bridge_contract::projection::ProjectedContainer::Scalar
+                && field.multiplicity().collection_mode().is_unordered()
+        })
+        && model
+            .create()
+            .roles()
+            .values()
+            .all(|role| role.multiplicity().collection_mode().is_unordered())
 }
 
 fn model_documentation(model: &ModelProjection) -> Option<String> {

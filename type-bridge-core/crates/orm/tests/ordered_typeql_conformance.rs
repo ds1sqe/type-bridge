@@ -41,7 +41,7 @@ relations:
 const SDK_MODELS_SCHEMA: &str =
     include_str!("../../../../tests/contracts/sdk_conformance/models/schema.yaml");
 const SDK_MODELS_PROVIDER_SCHEMA: &str =
-    include_str!("../../../../tests/contracts/sdk_conformance/models/provider-3.12.1.tql");
+    include_str!("../../../../tests/contracts/sdk_conformance/models/provider.tql");
 
 #[test]
 fn canonical_ordered_projection_renders_exact_typeql_3_12_list_interfaces() {
@@ -53,7 +53,7 @@ fn canonical_ordered_projection_renders_exact_typeql_3_12_list_interfaces() {
     let declared = normalize_documents(&documents).unwrap();
     let resolved = resolve(
         &declared,
-        &SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
     )
     .unwrap();
     let projection = project(
@@ -91,7 +91,7 @@ fn sdk_models_fixture_projects_the_exact_ordered_provider_interfaces() {
     let declared = normalize_documents(&documents).unwrap();
     let resolved = resolve(
         &declared,
-        &SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
     )
     .unwrap();
     let projection = project(

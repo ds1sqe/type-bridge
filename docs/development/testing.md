@@ -77,7 +77,7 @@ cargo test --workspace
 Generated projection live acceptance additionally exercises a dependency-
 isolated consumer crate, preventing success through workspace-private paths.
 
-### Internal C foundation checks
+### C SDK and runtime checks
 
 ```bash
 ./scripts/check.sh c
@@ -92,91 +92,58 @@ Clang/clang++ are available on macOS, or both MSVC and clang-cl are available
 on Windows. Current accepted evidence covers the native-host run; the
 configured hosted macOS and Windows lanes remain unverified and cannot support
 platform claims. Linux additionally runs address/undefined-behavior sanitizers
-and checks the Rust-owned C boundary on MSRV 1.88. ABI 1.6 coverage includes
+and checks the Rust-owned C boundary on MSRV 1.88. ABI 3.0 coverage includes
 verified flat and chunked schema packages, projected values/models, synchronous
 runtime, policy-aware database and distinct read/write transactions,
 cancellation, classified commit outcomes, parent/child ownership, generated
 nominal exact entity and relation CRUD/count, homogeneous atomic mutation
 batches, and closed role-player unions. It also covers bounded generated create
 arguments and the native streaming create builder, plus the generated nominal
-query, reduction, schema-function, caller-owned remote-transport, and ordered
-field-token manager-filter facades. Manager-filter coverage includes immutable
-siblings, strict identity-first validation, and reusable borrowed reads without
-adding C runtime exports.
+query, reduction, schema-function, and caller-owned remote-transport facades.
 
 The full integration suite runs the ordinary generated C17 CRUD and typed-query
-consumer and strict generated C17/C++17 ABI-1.6 successor consumers on the
-3.12.3, 3.13.6 and 3.14.0 lanes. A focused four-binding lane compares the same generated
-Python, Node, Rust, and C manager-filter observation. The successor lane leaves
+consumer and strict generated C17/C++17 ABI 3.0 consumers on the
+3.16 lane. The successor lane leaves
 ordered attributes and ordered role-player lists empty and therefore does not
 claim live list-instance evidence. These checks do not make C a supported SDK
 or release artifact.
 
-Run the focused generated manager-filter parity lane with:
-
-```bash
-uv run python scripts/ci/run_generated_live.py manager
-```
-
 ### Live integration
 
 ```bash
-./test.sh                          # live tier on TypeDB 3.14.0 (default line)
-./test.sh --typedb 3.12.3          # live tier on one supported line
-./test.sh --typedb all             # every line, then the two-server upgrade lane
-./test.sh --typedb all --tls       # the same, with the TLS lane on each line
+./test.sh         # live tier on TypeDB 3.16, the tested server
+./test.sh --tls   # the same, with the TLS lane
 ```
 
-Each live lane creates and removes its own isolated TypeDB and runs under that
-line's semantic profile: 3.11.5 with `typedb-3.11.5/v1`, 3.12.3 with
-`typedb-3.12.1/v1`, and 3.13.6 and 3.14.0 with `typedb-3.13.6/v1`. The offline tiers run
-once. With `--typedb all`, each line is its own compose project
-(`tb-<worktree>-typedb-<line>`), and the summary lists every lane.
-`--no-integration` runs offline Rust, Python, Node, and internal C-foundation
+The live tier creates and removes its own isolated TypeDB 3.16 (today
+`3.16.0-rc1`) and runs under the semantic profile `typedb-3.13.6/v1`; see
+[TypeDB integration](typedb.md#server-and-driver-compatibility) for the
+supported window. The offline tiers run once.
+`--no-integration` runs offline Rust, Python, Node, and C SDK and runtime
 tiers. `--no-isolated` uses an existing server; its version picks the lane.
 
-| Live step | 3.11.5 | 3.12.3 | 3.13.6 | 3.14.0 |
-| --- | --- | --- | --- | --- |
-| Rust ORM, production V2 server, generated Rust | yes | yes | yes | yes |
-| Python and Node integration, generated projections | yes | yes | yes | yes |
-| SDK report fan-in, projected exact-live parity | — | yes | yes | — |
-| C runtime and generated C CRUD live | — | yes | yes | — |
-| CLI workspace and migration recovery lifecycles | — | yes | yes | yes |
-| Unsupported-server migration refusal | yes | — | — | — |
-| TLS lane (`--tls`) | — | yes | yes | — |
+The live tier runs the Rust ORM, production staged server and generated Rust;
+Python and Node integration and generated projections; SDK report fan-in and
+projected exact-live parity; the C runtime and generated C CRUD; the staged C
+ABI plans and the four-language writes suites; and the CLI workspace and
+migration recovery lifecycles. Steps bound to the SDK conformance contracts
+run because the SDK version matrix pairs `typedb-3.13.6/v1` with the lane's
+server. TLS steps (`--tls`) assert the band-10 driver and apply a workspace
+migration.
 
-Steps bound to the SDK conformance contracts run where the lane's profile is in
-the SDK version matrix and pairs with the lane's server; the matrix pairs
-`typedb-3.13.6/v1` with 3.13.6, so the 3.14.0 lane skips them, as well as
-the staged C ABI plans and the four-language writes suites. Connected migrations refuse TypeDB 3.11, so that lane
-proves the refusal instead of the lifecycles. Its TLS lane is skipped too: the
-TLS steps assert the band-9 driver and apply a workspace migration.
-
-The upgrade lane starts a 3.12.3 and a 3.13.6 server together and moves a
-migration history across a profile bridge
-(`live_profile_upgrade` and the CLI `upgrade-profile` test). The tests move
-the databases between the servers with the Rust TypeDB driver's database
-export and import, so the lane needs no TypeDB console and always runs under
-`./test.sh --typedb all`.
-
-On the 3.12.3, 3.13.6 and 3.14.0 lanes, a compiled generated C17 consumer independently
+A compiled generated C17 consumer independently
 verifies the detected server version and exercises read close, write commit,
 rollback, active-write close, and parent-in-use behavior. A separate generated
 C17 consumer exercises the exact Person and Membership database/read/write
 CRUD paths, immutable typed queries, reductions and grouping, schema-function
 calls, caller-owned remote transport, structured diagnostics, cancellation,
 limits, and explicit query-resource close; it ends with every created resource
-deleted. The ABI-1.6 successor lane compiles one generated consumer as both C17
+deleted. The ABI 3.0 lane compiles one generated consumer as both C17
 and C++17, exercises both package-admission forms, policy entries, keyed entity
 and relation batches, unkeyed IID lifecycles, and later-row rollback, then
 removes its isolated database before evaluating process assertions. These
 remain internal foundation evidence, not a public C support or distribution
 claim.
-
-Both server bands run the same generated application assertions. The 3.11.5
-lane emits from `schema-3.11.5.yaml` and defines `provider-3.11.5.tql`; an
-offline guard proves those fixtures differ from the 3.12.1 pair only by the
-removal of 3.12-only plays-side documentation annotations.
 
 The generated live journeys cover, where advertised by each binding:
 
@@ -201,13 +168,13 @@ For an application operation:
 5. Run the equivalent bindings that advertise the operation.
 
 Do not subclass private query-engine classes, build runtime descriptors by
-hand, or widen generated values to `object`/`Any`. The retained raw query
-builders may use private handwritten fixtures only in tests explicitly scoped
-to those contracts.
+hand, or widen generated values to `object`/`Any`. Exercise generated queries
+and staged plans through their public binding APIs.
 
-Historical migration and TOML fixtures are read-only evidence. Tests may load,
-verify, convert, and adopt them, but must not use them as active authoring
-authority or generate new root Python/JSON histories.
+Historical migration fixtures are read-only evidence. Existing adopted
+canonical histories retain ledger and anchor verification; new archive
+adoption and TOML conversion require TypeBridge 2.3.x before upgrading.
+Historical fixtures are never active authoring authority.
 
 ## Release and artifact gates
 
@@ -238,3 +205,38 @@ When a generated API changes, update the generated acceptance evidence,
 declaration baselines, user guide, capability manifest, and applicable
 sdk contracts together. Keep the old operation inventory as retained
 cutover evidence.
+
+The live Python docs test executes the Markdown blocks in page order against
+generated packages on direct and HTTP connections. It includes the README,
+quick start, task guides and current maintainer examples. With a configured
+live server, run `uv run pytest -m integration tests/integration/schema/test_python_docs_live.py`.
+The 2.x upgrade instructions and recorded compatibility transcripts have their
+own SDK versions and evidence.
+
+### Native manager statement fixtures
+
+Regenerate the ORM's native manager TypeQL captures from its deterministic
+mock-provider suite after changing shared lowering:
+
+```bash
+TYPE_BRIDGE_UPDATE_PLAN_FIXTURES=1 cargo test \
+  --manifest-path type-bridge-core/Cargo.toml \
+  -p type-bridge-orm --test projected_batch_executor
+```
+
+Run the command again without the environment variable to check the recorded
+statements. The helper writes only the fixture selected by each test.
+
+The schema integration tier runs the size-16 chain/star complex-query fixture
+through Python, Node, Rust and C, alongside generated projection acceptance:
+
+```bash
+USE_DOCKER=false TYPEDB_ADDRESS=localhost:1729 TYPEDB_HTTP_PORT=8000 \
+uv run pytest tests/integration/schema/test_query_complex_live.py -m integration -q
+```
+
+CI's Python schema integration job installs the Node consumer dependencies and
+uses the same existing TypeDB service for all four SDKs. Install the repository
+Python/dev and Node dependencies before running it locally. The standalone
+`tests/live/query_complex/run.py --size N` command retains parameterized data
+sizes for scaling measurements; see its README for multi-server invocation.

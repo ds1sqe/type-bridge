@@ -31,13 +31,13 @@ functions:
     doc: Function */ documentation.
     parameters:
       - {name: person, type: person}
-    returns:
-      stream: [person]
+    returns: { scalar: integer }
     body:
       typeql: |-
         match
           $person isa person;
-        return { $person };
+          let $one = 1;
+        return first $one;
 "#;
 
 fn projected(
@@ -54,7 +54,7 @@ fn projected(
     let declared = normalize_documents(&documents).unwrap();
     let resolved = resolve(
         &declared,
-        &SemanticProfileId::new("typedb-3.12.1/v1").unwrap(),
+        &SemanticProfileId::new("typedb-3.13.6/v1").unwrap(),
     )
     .unwrap();
     project(&resolved, target, &config, handlers, resources).unwrap()
@@ -86,7 +86,8 @@ fn every_annotatable_doc_subject_reaches_safe_cross_target_documentation() {
         python_models.contains("    #: Relates */ documentation.\n    employee: _RoleDescriptor[")
     );
     assert!(
-        python_models.contains("#: Function */ documentation.\ndocumented: Final[FunctionRef[")
+        python_models
+            .contains("#: Function */ documentation.\n__tb_documented_token: Final[FunctionRef[")
     );
     assert!(python_schema.contains("    #: Plays */ documentation.\n"));
 
@@ -121,7 +122,7 @@ fn every_annotatable_doc_subject_reaches_safe_cross_target_documentation() {
     ));
     assert!(
         typescript_functions
-            .contains("/**\n * Function *\\/ documentation.\n */\nexport const documented:")
+            .contains("/**\n * Function *\\/ documentation.\n */\nexport function documented(")
     );
     let rust_emitter = RustEmitter::new();
     let rust_resources = rust_emitter.code_resources().unwrap();
@@ -134,22 +135,22 @@ fn every_annotatable_doc_subject_reaches_safe_cross_target_documentation() {
     let rust = rust_emitter.emit(&rust_projection, &authority).unwrap();
     let rust_read = std::str::from_utf8(rust.get("src/read.rs").unwrap()).unwrap();
     let rust_tokens = std::str::from_utf8(rust.get("src/tokens.rs").unwrap()).unwrap();
-    let rust_functions = std::str::from_utf8(rust.get("src/functions.rs").unwrap()).unwrap();
+    let rust_steps = std::str::from_utf8(rust.get("src/steps.rs").unwrap()).unwrap();
     let rust_manifest = std::str::from_utf8(rust.get("Cargo.toml").unwrap()).unwrap();
     assert!(rust_read.contains(
         "/// Type */ documentation.\n/// \n/// Direct subtype of `actor`:\n/// Sub */ documentation."
     ));
     assert!(
-        rust_tokens.contains("  /// Owns */ documentation.\n  pub const display_name: FieldToken<")
+        rust_tokens.contains("  /// Owns */ documentation.\n  pub const DISPLAY_NAME: FieldToken<")
     );
     assert!(
-        rust_tokens.contains("  /// Relates */ documentation.\n  pub const employee: RoleToken<")
+        rust_tokens.contains("  /// Relates */ documentation.\n  pub const EMPLOYEE: RoleToken<")
     );
     assert!(rust_tokens.contains(
         "/// Plays */ documentation.\n#[allow(non_upper_case_globals)]\npub const plays_person_employment_employee:"
     ));
-    assert!(rust_functions.contains(
-        "/// Function */ documentation.\n#[allow(non_upper_case_globals)]\npub const documented:"
+    assert!(rust_steps.contains(
+        "/// Function */ documentation.\n/// Call the scalar schema function `documented` in a step expression.\npub fn documented("
     ));
     assert!(rust_manifest.contains("doctest = false"));
 }

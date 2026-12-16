@@ -83,8 +83,10 @@ def test_workflow_producers_are_read_only_and_store_waits_for_all() -> None:
     workflow = yaml.safe_load((suite.REPO_ROOT / ".github/workflows/perf.yml").read_text())
     assert workflow["permissions"] == {"contents": "read"}
     jobs = workflow["jobs"]
+    # The released-version comparison is skipped until the final
+    # performance pass, so the store does not wait for it.
     assert set(jobs["store"]["needs"]) == {
-        "micro", "build", "size", "suite", "pipeline", "binding", "versions", "released",
+        "micro", "build", "size", "suite", "pipeline", "binding",
     }  # fmt: skip
     assert jobs["suite"]["if"] == "github.event_name != 'pull_request'"
     for family in ["micro", "build", "size", "suite", "pipeline", "binding"]:

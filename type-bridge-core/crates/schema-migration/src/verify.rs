@@ -14,8 +14,6 @@ use type_bridge_contract::schema::{DeclaredSchema, ManagedSchemaState};
 use type_bridge_contract::schema_fingerprint::ManagedSemanticSchemaFingerprint;
 use type_bridge_schema::{ManagedDeltaContext, managed_schema_state};
 
-use type_bridge_contract::diagnostic::{DiagnosticCategory, DiagnosticCode};
-
 use crate::apply_plan::MigrationApplyPlanError;
 use crate::history::MigrationHistoryGraph;
 use crate::manifest::delta_diagnostic;
@@ -26,8 +24,9 @@ use crate::manifest::delta_diagnostic;
 /// proposed repair.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum MigrationDriftFinding {
-    /// The applied ledger is not a valid downward-closed prefix/DAG frontier
-    /// of verified history, or its frontier identifies no single state.
+    /// The applied ledger is not a valid applied set of verified history,
+    /// its frontier identifies no single state, or the head cannot be
+    /// reached from it.
     AppliedLedger {
         /// The exact ledger validation failure.
         diagnostic: Diagnostic,
@@ -62,6 +61,7 @@ pub enum MigrationDriftFinding {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MigrationVerifyReport {
     findings: Vec<MigrationDriftFinding>,
+    retired: Vec<MigrationId>,
     applied_frontier: Vec<MigrationId>,
     frontier_semantics: Option<ManagedSemanticSchemaFingerprint>,
     observed_semantics: Option<ManagedSemanticSchemaFingerprint>,
@@ -91,6 +91,17 @@ impl MigrationVerifyReport {
     /// Return the observed live managed semantics, when supplied.
     pub const fn observed_semantics(&self) -> Option<&ManagedSemanticSchemaFingerprint> {
         self.observed_semantics.as_ref()
+    }
+
+    /// Return the migrations absent from history whose ledger records were
+    /// accepted as applied-then-rolled-back pairs: information, not drift.
+    pub fn retired(&self) -> &[MigrationId] {
+        &self.retired
+    }
+
+    /// Record the retired migrations a backend's ledger read accepted.
+    pub fn set_retired(&mut self, retired: impl IntoIterator<Item = MigrationId>) {
+        self.retired = retired.into_iter().collect();
     }
 
     /// Prepend one independently observed applied-ledger drift.
@@ -172,9 +183,14 @@ pub fn verify_migration_state(
     }
 
     if graph.applied_frontier(applied).is_ok() {
-        let pending = graph.plan_apply_to_default_head(applied)?;
-        if !pending.is_empty() {
-            findings.push(MigrationDriftFinding::PendingMigrations { pending });
+        match graph.plan_apply_to_default_head(applied) {
+            Ok(pending) if !pending.is_empty() => {
+                findings.push(MigrationDriftFinding::PendingMigrations { pending });
+            }
+            Ok(_) => {}
+            // The ledger sits on a branch the head no longer reaches: an
+            // applied join superseded it, or no join parent continues it.
+            Err(diagnostic) => findings.push(MigrationDriftFinding::AppliedLedger { diagnostic }),
         }
     }
 
@@ -189,6 +205,7 @@ pub fn verify_migration_state(
     }
 
     Ok(MigrationVerifyReport {
+        retired: Vec::new(),
         findings,
         applied_frontier,
         frontier_semantics,
@@ -201,8 +218,7 @@ fn plan_error_diagnostic(error: MigrationApplyPlanError) -> Diagnostic {
         MigrationApplyPlanError::Contract(diagnostic) => diagnostic,
         MigrationApplyPlanError::Schema(delta) => delta_diagnostic(delta),
         MigrationApplyPlanError::Lowering(lowering) => Diagnostic::new(
-            DiagnosticCategory::InvalidContract,
-            DiagnosticCode::new(lowering.code()).expect("lowering diagnostic codes are canonical"),
+            lowering.code(),
             "frontier verification failed in provider lowering",
         ),
     }

@@ -17,7 +17,7 @@ Node has no hand-written models, so the workload
 The package is generated from ``perf/released/workspace`` by the matching
 PyPI ``type-bridge`` CLI in a venv, as ``perf.harness.released`` installs it
 (``head`` from the source tree and ``--core-wheel``), at semantic profile
-``typedb-3.12.1/v1``. ``MISSING`` names the ops a version line's generated
+``typedb-3.13.6/v1``. ``MISSING`` names the ops a version line's generated
 manager does not have; those ops are skipped and have no metric, so the
 page shows a gap, never a value.
 
@@ -195,7 +195,7 @@ def measure(
     shutil.copytree(released.SCHEMA, root / "schema")
     (root / released.MIGRATION.parent).mkdir(parents=True)
     (root / "typebridge.yaml").write_text(manifest(database, address, http_port), encoding="utf-8")
-    cli = [str(venv / "bin" / "type-bridge"), "--manifest", str(root / "typebridge.yaml")]
+    cli = released.cli_command(python, root / "typebridge.yaml")
     subprocess.run([*cli, "schema", "generate"], check=True, stdout=subprocess.DEVNULL)
 
     # Beneath the prefix, so the package resolves @type-bridge/node from it.

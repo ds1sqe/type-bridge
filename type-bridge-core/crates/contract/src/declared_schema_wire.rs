@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::capability::CapabilitySet;
 use crate::codec::{FormatVersion, from_canonical_json, to_canonical_json};
-use crate::diagnostic::{Diagnostic, DiagnosticCategory};
+use crate::diagnostic::Diagnostic;
 use crate::schema::{
     DeclaredIdentityFingerprint, DeclaredSchema, DocumentId, SourceSpan, SourcedSchemaFact,
 };
@@ -47,16 +47,14 @@ pub(crate) fn decode_declared_schema(bytes: &[u8]) -> Result<DeclaredSchema, Dia
         .map_err(first_schema_diagnostic)?;
 
     if &expected_identity != trusted.declared_identity_fingerprint() {
-        return Err(wire_diagnostic(
-            DiagnosticCategory::Integrity,
-            "declared_schema_fingerprint_mismatch",
+        return Err(Diagnostic::new(
+            crate::error_code::ErrorCode::DECLARED_SCHEMA_FINGERPRINT_MISMATCH,
             "declared schema fingerprint does not match its reconstructed identity",
         ));
     }
     if to_canonical_json(&trusted)? != bytes {
-        return Err(wire_diagnostic(
-            DiagnosticCategory::InvalidContract,
-            "non_canonical_declared_schema",
+        return Err(Diagnostic::new(
+            crate::error_code::ErrorCode::NON_CANONICAL_DECLARED_SCHEMA,
             "declared schema bytes normalize after trusted reconstruction",
         ));
     }
@@ -65,16 +63,14 @@ pub(crate) fn decode_declared_schema(bytes: &[u8]) -> Result<DeclaredSchema, Dia
 
 fn compiled_provenance(index: usize) -> Result<SourceSpan, Diagnostic> {
     let byte = u64::try_from(index).map_err(|_| {
-        wire_diagnostic(
-            DiagnosticCategory::ResourceLimit,
-            "declared_schema_provenance_overflow",
+        Diagnostic::new(
+            crate::error_code::ErrorCode::DECLARED_SCHEMA_PROVENANCE_OVERFLOW,
             "declared schema contains too many facts for compiled provenance",
         )
     })?;
     let column = u32::try_from(index + 1).map_err(|_| {
-        wire_diagnostic(
-            DiagnosticCategory::ResourceLimit,
-            "declared_schema_provenance_overflow",
+        Diagnostic::new(
+            crate::error_code::ErrorCode::DECLARED_SCHEMA_PROVENANCE_OVERFLOW,
             "declared schema contains too many facts for compiled provenance",
         )
     })?;
@@ -95,18 +91,9 @@ fn first_schema_diagnostic(diagnostics: crate::schema::SchemaDiagnostics) -> Dia
         .next()
         .map(|diagnostic| diagnostic.diagnostic().clone())
         .unwrap_or_else(|| {
-            wire_diagnostic(
-                DiagnosticCategory::InvalidContract,
-                "invalid_declared_schema",
+            Diagnostic::new(
+                crate::error_code::ErrorCode::INVALID_DECLARED_SCHEMA,
                 "declared schema reconstruction failed without a diagnostic",
             )
         })
-}
-
-fn wire_diagnostic(
-    category: DiagnosticCategory,
-    code: &'static str,
-    message: &'static str,
-) -> Diagnostic {
-    Diagnostic::stable(category, code, message)
 }

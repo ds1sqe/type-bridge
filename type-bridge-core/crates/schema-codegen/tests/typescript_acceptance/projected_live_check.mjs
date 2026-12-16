@@ -18,6 +18,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   ProducerError,
   canonicalString,
+  expectedServerVersion,
   publishReport,
   realDirectory,
   requireCondition,
@@ -31,18 +32,18 @@ export {
 } from "./live_support.mjs";
 
 export const REPORT_FORMAT = "typebridge.projected-live-report/v1";
-export const SEMANTIC_PROFILE = "typedb-3.12.1/v1";
+export const SEMANTIC_PROFILE = "typedb-3.13.6/v1";
 export const SEMANTIC_SCHEMA_FINGERPRINT = Object.freeze({
   algorithm: "sha256",
   canonicalization: "typebridge.schema-canonical-json/v1",
-  digest: "3c8d072b60c575b4c0381c1ea44088a9c18e01ed52e90730311aadccb72cd0c8",
+  digest: "c12a59e1ac1ec08936b71338453108f553a26d007ece4d5efb765c223e0995e3",
   domain: "typebridge.schema.semantic",
   semantic_profile: SEMANTIC_PROFILE,
 });
 export const PROJECTION_FINGERPRINT = Object.freeze({
   algorithm: "sha256",
   canonicalization: "typebridge.binding-projection/v1",
-  digest: "1b13ebac51cdb22fb71f11ea27a0007449bb0b1139c23e3c95efd35c89ce0cdf",
+  digest: "6f2bcadc604d7e7403633f2fbd264ea045ad6434567af92a4ee59816747e1a85",
   domain: "typebridge.binding.projection",
   semantic_profile: SEMANTIC_PROFILE,
 });
@@ -85,7 +86,7 @@ export function profileIdentity(root = MODULE_REPOSITORY_ROOT, environment = {})
   );
   return Object.freeze({
     semanticProfile: profile,
-    liveServerVersion: entry.live_server_version,
+    liveServerVersion: expectedServerVersion(profile, entry.live_server_version, environment),
     semantic: fingerprints.semantic,
     projection: fingerprints.projections.node,
   });
@@ -108,11 +109,11 @@ export const SOURCE_PATHS = Object.freeze({
   schema: "tests/contracts/sdk_conformance/models/schema.yaml",
   journey: "tests/contracts/sdk_conformance/models/journey.json",
   provider:
-    "tests/contracts/sdk_conformance/models/provider-3.12.1.tql",
+    "tests/contracts/sdk_conformance/models/provider.tql",
 });
 export const SOURCE_SHA256 = Object.freeze({
   schema: "74b9161e3d8fd70a1f22c3a8b7fc70a823b18cb07973064e2e10ce0940f76f1f",
-  journey: "f05bce76c200f7425a39ed844e8ac520424185650bb95285d7e86d00b95a4e5f",
+  journey: "e58da433dedfd46f6e76fa7f5ad3f8d090637242acc781afbdfbaff4c356c86f",
   provider: "af61aaece22d666e19d2c1357f8ebc39b8cbcf4bff7b98a19a56daf171a1faba",
 });
 export const OBSERVATION_REFS = Object.freeze([
@@ -233,7 +234,7 @@ export function sourceAuthority(root) {
     if (digest !== SOURCE_SHA256[label]) {
       throw new ProducerError(
         "authority_hash_mismatch",
-        `Projected ${label} is not the frozen exact-3.12.1 authority`,
+        `Projected ${label} is not the frozen exact authority`,
       );
     }
     authority[label] = { path: relative, sha256: digest };
@@ -339,14 +340,20 @@ export function validateGeneratedPackage(package_, identity = catalogIdentity())
       "generated package is not the frozen Models schema projection",
     );
   }
+  const declared = new Map(
+    (runtimeProjection.models ?? []).map((model) => [
+      model.target_name,
+      canonicalString(model.id),
+    ]),
+  );
   for (const [name, typeKey] of Object.entries(EXPECTED_MODEL_TYPES)) {
     const model = package_[name];
     if (
       model === null ||
       typeof model !== "object" ||
-      model.typeKey !== typeKey ||
-      typeof model.create !== "function" ||
-      typeof model.manager !== "function"
+      declared.get(name) !== typeKey ||
+      typeof model.insert !== "function" ||
+      typeof model.where !== "function"
     ) {
       throw new ProducerError(
         "generated_package_identity",
@@ -400,11 +407,11 @@ export async function loadGeneratedPackage(packageRoot, identity = catalogIdenti
   if (
     runtime === null ||
     typeof runtime !== "object" ||
-    typeof runtime.RustDatabase?.connect !== "function"
+    typeof runtime.Database?.connect !== "function"
   ) {
     throw new ProducerError(
       "generated_package_import",
-      "@type-bridge/node has no public RustDatabase connection facade",
+      "@type-bridge/node has no public Database connection facade",
     );
   }
   return { package_, runtime };
@@ -498,7 +505,7 @@ export async function detectServerVersion(
       typeof document !== "object" ||
       Array.isArray(document) ||
       typeof document.version !== "string" ||
-      !/^\d+\.\d+\.\d+$/.test(document.version)
+      !/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(document.version)
     ) {
       throw new ProducerError(
         "server_version_probe_failed",
@@ -815,8 +822,8 @@ function reportScalar(kind, value) {
   );
 }
 
-function canonicalScalars(package_, person) {
-  if (person.__typebridgeModel !== package_.Person.typeKey) {
+function canonicalScalars(person) {
+  if (person.__typebridgeModel !== EXPECTED_MODEL_TYPES.Person) {
     throw new ProducerError("invalid_hydration", "Ada did not hydrate as Person");
   }
   const hydrated = Object.fromEntries(
@@ -828,37 +835,31 @@ function canonicalScalars(package_, person) {
   return { hydrated, model: modelLabel(person), ref: "data-ada" };
 }
 
-function roleLabel(token) {
-  let identity;
-  try {
-    identity = JSON.parse(token.role);
-  } catch (error) {
+/** A member's projection fact, as the package's runtime projection states it. */
+function fact(package_, model, member) {
+  const entry = JSON.parse(package_.RUNTIME_PROJECTION_JSON).models.find(
+    (candidate) => candidate.target_name === model,
+  );
+  const tokens = entry?.query_tokens;
+  const found = [...(tokens?.fields ?? []), ...(tokens?.roles ?? [])].find(
+    (token) => token.target_name === member,
+  );
+  if (found === undefined) {
     throw new ProducerError(
-      "generated_package_identity",
-      "generated role token identity is malformed",
-      { cause: error },
+      "invalid_projection",
+      `${model}.${member} has no projection fact`,
     );
   }
-  if (
-    identity === null ||
-    typeof identity !== "object" ||
-    typeof identity.label !== "string"
-  ) {
-    throw new ProducerError(
-      "generated_package_identity",
-      "generated role token has no label",
-    );
-  }
-  return identity;
+  return found;
 }
 
-function actorIdentity(package_, actor) {
+function actorIdentity(actor) {
   if (actor === null) return null;
   const model = modelLabel(actor);
-  if (actor.__typebridgeModel === package_.Person.typeKey) {
+  if (actor.__typebridgeModel === EXPECTED_MODEL_TYPES.Person) {
     return { key: actor.identifier.value, model };
   }
-  if (actor.__typebridgeModel === package_.Robot.typeKey) {
+  if (actor.__typebridgeModel === EXPECTED_MODEL_TYPES.Robot) {
     return { key: actor.robotId.value.toString(), model };
   }
   throw new ProducerError(
@@ -867,22 +868,25 @@ function actorIdentity(package_, actor) {
   );
 }
 
-function insertOne(ref, manager, value, created, actualOrder) {
-  const inserted = manager.insert(value);
+function byIid(model, iid) {
+  return model.where(model.iid.eq(iid));
+}
+
+async function insertOne(package_, database, ref, model, statement, created, actualOrder) {
+  const inserted = await database.write(statement.one());
   if (
     inserted === null ||
     typeof inserted !== "object" ||
-    typeof inserted.iid !== "string" ||
-    inserted.iid.length === 0
+    !(inserted.iid instanceof package_.Iid)
   ) {
     throw new ProducerError(
       "invalid_crud_result",
       `insert did not return an attached generated value for ${ref}`,
     );
   }
-  created.set(ref, { manager, value: inserted, iid: inserted.iid });
+  created.set(ref, { model, iid: inserted.iid });
   actualOrder.push(ref);
-  const hydrated = manager.getByIid(inserted.iid);
+  const hydrated = await database.read(byIid(model, inserted.iid).first());
   if (hydrated === null) {
     throw new ProducerError(
       "invalid_crud_result",
@@ -899,7 +903,7 @@ function countNumber(value, label) {
   return Number(value);
 }
 
-function cleanupCreated(created, cleanupOrder, managers) {
+async function cleanupCreated(database, created, cleanupOrder, models) {
   const actualOrder = [];
   const countsAtDelete = new Map();
   const readsAfterDelete = new Map();
@@ -908,8 +912,9 @@ function cleanupCreated(created, cleanupOrder, managers) {
     const entry = created.get(ref);
     if (entry === undefined) continue;
     try {
-      entry.manager.delete(entry.value);
-      const remained = entry.manager.getByIid(entry.iid) !== null;
+      await database.write(byIid(entry.model, entry.iid).delete());
+      const remained =
+        (await database.read(byIid(entry.model, entry.iid).first())) !== null;
       readsAfterDelete.set(ref, remained);
       if (remained) {
         throw new ProducerError(
@@ -920,16 +925,16 @@ function cleanupCreated(created, cleanupOrder, managers) {
       actualOrder.push(ref);
       countsAtDelete.set(
         ref,
-        countNumber(entry.manager.count(), `${ref} manager`),
+        countNumber(await database.read(entry.model.all().count()), ref),
       );
     } catch (error) {
       failures.push(error);
     }
   }
   const zeroChecks = [];
-  for (const model of [...managers.keys()].sort()) {
+  for (const model of [...models.keys()].sort()) {
     try {
-      const count = countNumber(managers.get(model).count(), `${model} manager`);
+      const count = countNumber(await database.read(models.get(model).all().count()), model);
       zeroChecks.push({ count_after_cleanup: count, model });
       if (count !== 0) {
         throw new ProducerError(
@@ -951,26 +956,26 @@ function cleanupCreated(created, cleanupOrder, managers) {
   return { actualOrder, countsAtDelete, readsAfterDelete, zeroChecks };
 }
 
-export function runJourney(
+export async function runJourney(
   package_,
   database,
   records,
   createOrder,
   cleanupOrder,
 ) {
-  const managers = new Map([
-    ["container", package_.Container.manager(database)],
-    ["event", package_.Event.manager(database)],
-    ["interaction", package_.Interaction.manager(database)],
-    ["person", package_.Person.manager(database)],
-    ["plain-activity", package_.PlainActivity.manager(database)],
-    ["robot", package_.Robot.manager(database)],
+  const models = new Map([
+    ["container", package_.Container],
+    ["event", package_.Event],
+    ["interaction", package_.Interaction],
+    ["person", package_.Person],
+    ["plain-activity", package_.PlainActivity],
+    ["robot", package_.Robot],
   ]);
-  for (const [model, manager] of managers) {
-    if (manager.count() !== 0n) {
+  for (const [label, model] of models) {
+    if ((await database.read(model.all().count())) !== 0n) {
       throw new ProducerError(
         "database_not_empty",
-        `new database contains ${model} values`,
+        `new database contains ${label} values`,
       );
     }
   }
@@ -982,97 +987,71 @@ export function runJourney(
   let plainRolePreserved = false;
   let plainParticipant = null;
   let cleanup;
+  const insert = (ref, model, statement) =>
+    insertOne(package_, database, ref, model, statement, created, actualCreateOrder);
   try {
-    const ada = personValue(package_, record(records, "data-ada", "person"));
-    const dana = personValue(package_, record(records, "data-dana", "person"));
-    const hydratedAda = insertOne(
+    const { Container, Event, Interaction, Person, PlainActivity, Robot } = package_;
+    const hydratedAda = await insert(
       "data-ada",
-      managers.get("person"),
-      ada,
-      created,
-      actualCreateOrder,
+      Person,
+      Person.insert(personValue(package_, record(records, "data-ada", "person"))),
     );
-    const hydratedDana = insertOne(
+    const hydratedDana = await insert(
       "data-dana",
-      managers.get("person"),
-      dana,
-      created,
-      actualCreateOrder,
+      Person,
+      Person.insert(personValue(package_, record(records, "data-dana", "person"))),
     );
-    observations.canonical_scalar_values = canonicalScalars(
-      package_,
-      hydratedAda,
-    );
+    observations.canonical_scalar_values = canonicalScalars(hydratedAda);
+    const adaPlayer = byIid(Person, hydratedAda.iid);
+    const danaPlayer = byIid(Person, hydratedDana.iid);
 
-    const hydratedRobot7 = insertOne(
+    const hydratedRobot7 = await insert(
       "robot-7",
-      managers.get("robot"),
-      robotValue(package_, record(records, "robot-7", "robot")),
-      created,
-      actualCreateOrder,
+      Robot,
+      Robot.insert(robotValue(package_, record(records, "robot-7", "robot"))),
     );
-    const hydratedRobotNegative7 = insertOne(
+    const hydratedRobotNegative7 = await insert(
       "robot-negative-7",
-      managers.get("robot"),
-      robotValue(package_, record(records, "robot-negative-7", "robot")),
-      created,
-      actualCreateOrder,
+      Robot,
+      Robot.insert(robotValue(package_, record(records, "robot-negative-7", "robot"))),
     );
 
-    const interactionRecords = Object.fromEntries(
-      ["interaction-robot", "interaction-absent", "interaction-person"].map(
-        (ref) => [ref, record(records, ref, "interaction")],
-      ),
-    );
+    // A step field takes its host value.
     const interactionIdentifier = (ref) =>
-      attribute(
-        package_,
-        "Identifier",
-        field(fields(interactionRecords[ref], "Interaction"), "identifier", "string"),
+      primitive(
+        field(fields(record(records, ref, "interaction"), "Interaction"), "identifier", "string"),
       );
     const interactions = {
-      "interaction-robot": package_.Interaction.create({
+      "interaction-robot": Interaction.insert({
         identifier: interactionIdentifier("interaction-robot"),
-        actor: hydratedRobot7,
-        target: hydratedAda,
+        actor: byIid(Robot, hydratedRobot7.iid),
+        target: adaPlayer,
       }),
-      "interaction-absent": package_.Interaction.create({
+      "interaction-absent": Interaction.insert({
         identifier: interactionIdentifier("interaction-absent"),
-        target: hydratedDana,
+        target: danaPlayer,
       }),
-      "interaction-person": package_.Interaction.create({
+      "interaction-person": Interaction.insert({
         identifier: interactionIdentifier("interaction-person"),
-        actor: hydratedAda,
-        target: hydratedDana,
+        actor: adaPlayer,
+        target: danaPlayer,
       }),
     };
     const hydratedInteractions = {};
-    for (const ref of [
-      "interaction-robot",
-      "interaction-absent",
-      "interaction-person",
-    ]) {
-      hydratedInteractions[ref] = insertOne(
-        ref,
-        managers.get("interaction"),
-        interactions[ref],
-        created,
-        actualCreateOrder,
-      );
+    for (const [ref, statement] of Object.entries(interactions)) {
+      hydratedInteractions[ref] = await insert(ref, Interaction, statement);
     }
 
-    const hydratedPlain = insertOne(
+    const hydratedPlain = await insert(
       "plain-activity-ada",
-      managers.get("plain-activity"),
-      package_.PlainActivity.create({ participant: hydratedAda }),
-      created,
-      actualCreateOrder,
+      PlainActivity,
+      PlainActivity.insert({ participant: adaPlayer }),
     );
-    const inheritedRole = roleLabel(package_.PlainActivity.participant);
-    plainParticipant = actorIdentity(package_, hydratedPlain.participant);
+    const inheritedRole = fact(package_, "PlainActivity", "participant").role;
+    plainParticipant = actorIdentity(hydratedPlain.participant);
     plainReadAfterCreate =
-      hydratedPlain.__typebridgeModel === package_.PlainActivity.typeKey &&
-      hydratedPlain.participant.__typebridgeModel === package_.Person.typeKey &&
+      hydratedPlain.__typebridgeModel === EXPECTED_MODEL_TYPES.PlainActivity &&
+      hydratedPlain.participant.__typebridgeModel === EXPECTED_MODEL_TYPES.Person &&
       plainParticipant?.key === "data-ada";
     plainRolePreserved =
       inheritedRole.declaring_relation === "base-activity" &&
@@ -1083,30 +1062,41 @@ export function runJourney(
         "inherited PlainActivity role drifted",
       );
     }
+    // BaseActivity has no instances of its own (its role is abstract);
+    // read through it, TypeDB answers the plain activity as itself.
+    const asBase = byIid(package_.BaseActivity, hydratedPlain.iid);
+    const readAsBase = [
+      await database.read(asBase.first()),
+      ...(await database.read(asBase)),
+    ];
+    if (
+      readAsBase.length !== 2 ||
+      !readAsBase.every(
+        (value) =>
+          value?.__typebridgeModel === EXPECTED_MODEL_TYPES.PlainActivity &&
+          value.iid.equals(hydratedPlain.iid),
+      )
+    ) {
+      throw new ProducerError("invalid_hydration", "BaseActivity read drifted");
+    }
 
-    const hydratedEvent = insertOne(
+    const hydratedEvent = await insert(
       "event-ada",
-      managers.get("event"),
-      package_.Event.create({ subject: hydratedAda }),
-      created,
-      actualCreateOrder,
+      Event,
+      Event.insert({ subject: adaPlayer }),
     );
-    const hydratedContainer = insertOne(
+    const hydratedContainer = await insert(
       "container-event",
-      managers.get("container"),
-      package_.Container.create({
-        item: [package_.Event.reference(hydratedEvent.iid, {})],
-      }),
-      created,
-      actualCreateOrder,
+      Container,
+      Container.insert({ item: byIid(Event, hydratedEvent.iid) }),
     );
     const relationPlayer = hydratedContainer.item[0];
     const relationPlayerPreserved =
-      hydratedContainer.__typebridgeModel === package_.Container.typeKey &&
+      hydratedContainer.__typebridgeModel === EXPECTED_MODEL_TYPES.Container &&
       hydratedContainer.item.length === 1 &&
-      relationPlayer?.__typebridgeModel === package_.Event.typeKey &&
+      relationPlayer?.__typebridgeModel === EXPECTED_MODEL_TYPES.Event &&
       relationPlayer.__typebridgeForm === "reference" &&
-      relationPlayer.iid === hydratedEvent.iid;
+      relationPlayer.iid.equals(hydratedEvent.iid);
     if (!relationPlayerPreserved) {
       throw new ProducerError(
         "invalid_hydration",
@@ -1117,7 +1107,7 @@ export function runJourney(
       owner: { model: modelLabel(hydratedContainer), ref: "container-event" },
       player: { model: modelLabel(relationPlayer), ref: "event-ada" },
       preserved: relationPlayerPreserved,
-      role: roleLabel(package_.Container.item).label,
+      role: fact(package_, "Container", "item").role.label,
     };
 
     const expectedLiveCreate = createOrder.filter((ref) => LIVE_REFS.has(ref));
@@ -1144,22 +1134,23 @@ export function runJourney(
         ref,
         value: robot.robotId.value.toString(),
       })),
-      optional_role: roleLabel(package_.Interaction.actor).label,
+      optional_role: fact(package_, "Interaction", "actor").role.label,
       relation: modelLabel(hydratedInteractions["interaction-person"]),
       states: [
         "interaction-absent",
         "interaction-person",
         "interaction-robot",
       ].map((ref) => ({
-        actor: actorIdentity(package_, hydratedInteractions[ref].actor),
+        actor: actorIdentity(hydratedInteractions[ref].actor),
         relation_ref: ref,
       })),
     };
   } finally {
-    cleanup = cleanupCreated(
+    cleanup = await cleanupCreated(
+      database,
       created,
       cleanupOrder.filter((ref) => LIVE_REFS.has(ref)),
-      managers,
+      models,
     );
   }
 
@@ -1226,7 +1217,7 @@ export async function runOwnedDatabase({
   journeyRunner = runJourney,
   liveServerVersion = catalogIdentity().liveServerVersion,
 }) {
-  const database = runtime.RustDatabase.connect(address, databaseName, {
+  const database = runtime.Database.connect(address, databaseName, {
     httpPort: port,
   });
   let ownsDatabase = false;
@@ -1255,19 +1246,8 @@ export async function runOwnedDatabase({
         "isolated database was not created",
       );
     }
-    const transaction = database.transaction("schema");
-    try {
-      transaction.query(providerSchema);
-      transaction.commit();
-    } catch (error) {
-      try {
-        transaction.close();
-      } catch {
-        // Database deletion below is the authoritative schema-failure teardown.
-      }
-      throw error;
-    }
-    observations = journeyRunner(
+    await database.executeQuery(providerSchema, "schema");
+    observations = await journeyRunner(
       package_,
       database,
       records,

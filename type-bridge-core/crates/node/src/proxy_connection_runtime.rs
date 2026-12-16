@@ -18,24 +18,42 @@ use type_bridge_orm::{
 
 use crate::match_runtime::{
     NodeMatchBindingHandle, NodeMatchFieldHandle, NodeMatchQueryHandle, NodeQueryCancellation,
-    NodeQueryExecutionResources, napi_sdk_diagnostic, napi_target_error,
+    NodeQueryExecutionResources, NodeQueryLimits, napi_sdk_diagnostic, napi_target_error,
 };
-use crate::query_v2_model_remote_runtime::{
+use crate::plan_model_remote_runtime::{
     count_request, exists_request, owned_advertisement, page_request, reduce_by_field_request,
     reduce_by_fields_request, reduce_request, rows_request,
 };
-use crate::query_v2_runtime::NodeQueryV2Authority;
+use crate::plan_runtime::{NodePlanAuthority, coded_error};
 use crate::runtime_projection::direct_tls_from_node;
+use type_bridge_contract::error_code::ErrorCode;
 
 /// A verified connection to a TypeBridge server reached over HTTP.
 #[napi]
 pub struct NodeProxyConnection {
     connection: Arc<ProxyQueryConnection>,
     runtime: Arc<ProviderRuntimeOwner>,
+    /// Limits tighter than the connection's, set by `withAnswerLimits`.
+    limits: Option<QueryExecutionResourceLimits>,
+}
+
+impl NodeProxyConnection {
+    /// The limits this handle's plans run under: the connection's, or the
+    /// tighter ones of `withAnswerLimits`.
+    fn limits(&self) -> QueryExecutionResourceLimits {
+        self.limits
+            .unwrap_or_else(|| self.connection.answer_limits())
+    }
 }
 
 #[napi]
 impl NodeProxyConnection {
+    /// Request delivery window in milliseconds; execution is independent.
+    #[napi(getter, js_name = "admissionWindowMilliseconds")]
+    pub fn admission_window_milliseconds(&self) -> napi::bindgen_prelude::BigInt {
+        self.connection.admission_window_milliseconds().into()
+    }
+
     /// Open `endpoint`, fetch its advertisement unless one is pinned, and
     /// verify it.
     ///
@@ -46,7 +64,7 @@ impl NodeProxyConnection {
     #[allow(clippy::too_many_arguments, reason = "flat explicit connect contract")]
     pub fn connect(
         env: Env,
-        authority: &NodeQueryV2Authority,
+        authority: &NodePlanAuthority,
         endpoint: String,
         tls_mode: String,
         tls_root_ca: Option<String>,
@@ -57,13 +75,30 @@ impl NodeProxyConnection {
         answer_limits: Option<&NodeQueryExecutionResources>,
         cancellation: Option<&NodeQueryCancellation>,
         staged_advertisement: Option<Unknown>,
+        admission_window_milliseconds: Option<napi::bindgen_prelude::BigInt>,
+        query_limits: Option<&NodeQueryLimits>,
     ) -> napi::Result<Object<'static>> {
+        let query_limits = query_limits
+            .map(|limits| limits.inner().validate_plan())
+            .transpose()
+            .map_err(|error| coded_error(ErrorCode::QUERY_LIMITS_INVALID, error.to_string()))?;
         if header_names.len() != header_values.len() {
-            return Err(napi::Error::new(
-                napi::Status::InvalidArg,
+            return Err(coded_error(
+                ErrorCode::INTERNAL_FAILURE,
                 "proxy header names and values must have the same length",
             ));
         }
+        let admission_window_milliseconds = admission_window_milliseconds
+            .map(|value| crate::match_runtime::bigint_u64(&value, "admissionWindowMilliseconds"))
+            .transpose()?
+            .unwrap_or(type_bridge_contract::query_remote::DEFAULT_ADMISSION_WINDOW_MILLISECONDS);
+        let admission_window_milliseconds =
+            std::num::NonZeroU64::new(admission_window_milliseconds).ok_or_else(|| {
+                coded_error(
+                    ErrorCode::PROXY_ADMISSION_WINDOW_INVALID,
+                    "admissionWindowMilliseconds must be positive",
+                )
+            })?;
         let endpoint = header_names.into_iter().zip(header_values).fold(
             ProxyEndpoint::new(endpoint).tls(direct_tls_from_node(&tls_mode, tls_root_ca)?),
             |endpoint, (name, value)| endpoint.header(name, value),
@@ -80,13 +115,17 @@ impl NodeProxyConnection {
         let proxy_default = || QueryExecutionResourceLimits::default_for(AnswerTransport::Proxy);
         let connection_limits =
             connection_limits.map_or_else(proxy_default, NodeQueryExecutionResources::inner);
+        let caller_item_limit = answer_limits.map(|limits| limits.inner().items);
         let answer_limits =
             answer_limits.map_or_else(proxy_default, NodeQueryExecutionResources::inner);
         let cancellation = cancellation
             .map(NodeQueryCancellation::inner)
             .unwrap_or_default();
         let runtime = ProviderRuntimeOwner::new().map(Arc::new).map_err(|error| {
-            napi::Error::from_reason(format!("Failed to create Tokio runtime: {error}"))
+            coded_error(
+                ErrorCode::INTERNAL_FAILURE,
+                format!("Failed to create Tokio runtime: {error}"),
+            )
         })?;
         let owner = Arc::clone(&runtime);
         settle(&env, &runtime, async move {
@@ -99,7 +138,15 @@ impl NodeProxyConnection {
                 &cancellation,
             )
             .await
-            .map_err(napi_sdk_diagnostic)?;
+            .map_err(napi_sdk_diagnostic)?
+            .with_admission_window_milliseconds(admission_window_milliseconds)
+            .with_caller_item_limit(caller_item_limit);
+            let connection = match query_limits {
+                Some(limits) => connection.with_query_limits(limits).map_err(|error| {
+                    coded_error(ErrorCode::QUERY_LIMITS_INVALID, error.to_string())
+                })?,
+                None => connection,
+            };
             // A pinned staged advertisement must name the connection's
             // executor and reply key.
             let connection = match staged_advertisement {
@@ -111,6 +158,7 @@ impl NodeProxyConnection {
             Ok(Self {
                 connection: Arc::new(connection),
                 runtime: owner,
+                limits: None,
             })
         })
     }
@@ -126,10 +174,31 @@ impl NodeProxyConnection {
         kind: Option<String>,
         cancellation: Option<&NodeQueryCancellation>,
     ) -> napi::Result<Object<'static>> {
-        let options = crate::staged_transaction_runtime::staged_options(kind.as_deref())?;
-        let cancellation = cancellation
-            .map(NodeQueryCancellation::inner)
-            .unwrap_or_default();
+        let mut options =
+            crate::staged_transaction_runtime::staged_options(kind.as_deref(), None, None)?;
+        let limits = self.limits();
+        let token = cancellation.map(NodeQueryCancellation::inner);
+        if self.limits.is_some() || token.is_some() {
+            // A derived handle's limits bound every staged answer, value
+            // plans included; the connection tightens them again. A
+            // cancellable handle's token interrupts them.
+            options = options.with_answer_limits(
+                crate::staged_transaction_runtime::staged_answer_limits(
+                    limits,
+                    token.clone().unwrap_or_default(),
+                ),
+            );
+        }
+        if self.limits.is_some() {
+            options.collect_phase_timestamps |= limits.collect_phase_timestamps;
+            options.timeout = Some(
+                options
+                    .timeout
+                    .unwrap_or(limits.timeout_milliseconds)
+                    .constrained_by(limits.timeout_milliseconds),
+            );
+        }
+        let cancellation = token.clone().unwrap_or_default();
         let connection = Arc::clone(&self.connection);
         let owner = Arc::clone(&self.runtime);
         settle(&env, &self.runtime, async move {
@@ -137,14 +206,77 @@ impl NodeProxyConnection {
                 .staged_transaction(options, &cancellation)
                 .await
                 .map_err(napi_sdk_diagnostic)?;
-            Ok(crate::staged_transaction_runtime::NodeStagedTransaction::new(transaction, owner))
+            Ok(
+                crate::staged_transaction_runtime::NodeStagedTransaction::new(transaction, owner)
+                    .with_limits(limits)
+                    .with_cancellation(token),
+            )
+        })
+    }
+
+    /// A handle over the same proxy connection whose plans and transactions
+    /// run under `limits`. Limits only tighten: a limit looser than this
+    /// handle's own (the connection's policy) is clamped to it.
+    #[napi(js_name = "withAnswerLimits")]
+    pub fn with_answer_limits(&self, limits: &NodeQueryExecutionResources) -> NodeProxyConnection {
+        NodeProxyConnection {
+            connection: Arc::clone(&self.connection),
+            runtime: Arc::clone(&self.runtime),
+            limits: Some(limits.inner().constrained_by(self.limits())),
+        }
+    }
+
+    /// Fetch the server's schema-authority fingerprint (64 hex) on demand.
+    /// No query path calls this.
+    #[napi(ts_return_type = "Promise<string>")]
+    pub fn authority_fingerprint(
+        &self,
+        env: Env,
+        cancellation: Option<&NodeQueryCancellation>,
+    ) -> napi::Result<Object<'static>> {
+        let cancellation = cancellation
+            .map(NodeQueryCancellation::inner)
+            .unwrap_or_default();
+        let connection = Arc::clone(&self.connection);
+        settle(&env, &self.runtime, async move {
+            connection
+                .authority_fingerprint(&cancellation)
+                .await
+                .map_err(napi_sdk_diagnostic)
+        })
+    }
+
+    /// Download the server's exact canonical schema-authority bytes on
+    /// demand, unverified. No query path calls this.
+    #[napi(ts_return_type = "Promise<Buffer>")]
+    pub fn schema_authority(
+        &self,
+        env: Env,
+        cancellation: Option<&NodeQueryCancellation>,
+    ) -> napi::Result<Object<'static>> {
+        let cancellation = cancellation
+            .map(NodeQueryCancellation::inner)
+            .unwrap_or_default();
+        let connection = Arc::clone(&self.connection);
+        settle(&env, &self.runtime, async move {
+            connection
+                .schema_authority(&cancellation)
+                .await
+                .map(napi::bindgen_prelude::Buffer::from)
+                .map_err(napi_sdk_diagnostic)
         })
     }
 
     /// The ceiling every terminal on this connection is constrained by.
     #[napi(getter)]
     pub fn answer_limits(&self) -> NodeQueryExecutionResources {
-        NodeQueryExecutionResources::from_inner(self.connection.answer_limits())
+        NodeQueryExecutionResources::from_inner(self.limits())
+    }
+
+    /// Query policy tightened by the currently pinned staged server ceiling.
+    #[napi(getter)]
+    pub fn query_limits(&self) -> NodeQueryLimits {
+        NodeQueryLimits::from_inner(self.connection.query_limits())
     }
 
     /// Run a selected-row or exactly-one query.
@@ -263,6 +395,10 @@ impl NodeProxyConnection {
 }
 
 impl NodeProxyConnection {
+    pub(crate) fn handles(&self) -> (Arc<ProxyQueryConnection>, Arc<ProviderRuntimeOwner>) {
+        (Arc::clone(&self.connection), Arc::clone(&self.runtime))
+    }
+
     /// Validate one request on the JavaScript thread, then run it on this
     /// connection under the query session's policy constrained by the
     /// connection's ceiling.
@@ -308,8 +444,9 @@ where
         match execution.await {
             Ok(Ok(output)) => deferred.resolve(move |_env| Ok(output)),
             Ok(Err(error)) => deferred.reject(error),
-            Err(_) => deferred.reject(napi::Error::from_reason(
-                "query_worker_failed: query worker terminated unexpectedly",
+            Err(_) => deferred.reject(coded_error(
+                ErrorCode::INTERNAL_FAILURE,
+                "query worker terminated unexpectedly",
             )),
         }
         drop(owner);

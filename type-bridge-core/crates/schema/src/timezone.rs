@@ -1,18 +1,50 @@
 use chrono::{FixedOffset, LocalResult, NaiveDate, NaiveDateTime, NaiveTime, Offset, TimeZone};
-use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticCode};
+use type_bridge_contract::diagnostic::Diagnostic;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::temporal::{
     CanonicalDateTime, CanonicalDateTimeTz, CanonicalDuration, TimeZoneDesignator,
 };
 use type_bridge_contract::value::CanonicalValue;
 
-/// Exact named-timezone database policy used by the TypeDB 3.12.1 schema profile.
+/// Exact named-timezone database policy of every TypeDB schema profile.
 ///
-/// `chrono-tz` 0.9.0 embeds IANA tzdb 2024a, matching TypeDB 3.12.1. A policy
+/// `chrono-tz` 0.9.0 embeds IANA tzdb 2024a, matching the TypeDB release the
+/// policy was measured on (3.12.1, the source of the frozen name). A policy
 /// change must use a new identifier because it can change resolved UTC instants.
 pub const TYPEDB_3_12_1_TIMEZONE_POLICY_ID: &str = "typedb-iana-2024a/v1";
 
-/// Exact temporal scalar domain accepted by the TypeDB 3.12.1 Rust driver.
+/// Exact temporal scalar domain accepted by the TypeDB Rust driver.
+///
+/// The frozen name records the release it was measured on; the domain is
+/// unchanged on every supported line.
 pub const TYPEDB_3_12_1_TEMPORAL_POLICY_ID: &str = "typedb-3.12.1-temporal/v1";
+
+/// Parse provider or legacy local datetime spelling without losing precision.
+/// Insignificant fractional zeros are normalized before strict canonical parsing.
+pub fn parse_provider_datetime(value: &str) -> Result<CanonicalDateTime, Diagnostic> {
+    if let Ok(canonical) = value.parse() {
+        return Ok(canonical);
+    }
+    let (seconds, fraction) = value.rsplit_once('.').ok_or_else(|| {
+        timezone_diagnostic(
+            ErrorCode::INVALID_PROVIDER_DATETIME,
+            "provider datetime is outside its scalar grammar",
+        )
+    })?;
+    if fraction.is_empty()
+        || fraction.len() > 9
+        || !fraction.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return value.parse();
+    }
+    let significant = fraction.trim_end_matches('0');
+    let canonical = if significant.is_empty() {
+        seconds.to_owned()
+    } else {
+        format!("{seconds}.{significant}")
+    };
+    canonical.parse()
+}
 
 /// Parse a canonical timezone-aware scalar and resolve named zones under the
 /// exact TypeDB 3.12.1 timezone policy.
@@ -20,13 +52,13 @@ pub fn parse_provider_datetime_tz(value: &str) -> Result<CanonicalDateTimeTz, Di
     if let Some(body) = value.strip_suffix(']') {
         let (local, name) = body.rsplit_once('[').ok_or_else(|| {
             timezone_diagnostic(
-                "invalid_provider_datetime_tz",
+                ErrorCode::INVALID_PROVIDER_DATETIME_TZ,
                 "named timezone values must end with one bracketed IANA zone",
             )
         })?;
         if local.contains(['[', ']']) || name.is_empty() {
             return Err(timezone_diagnostic(
-                "invalid_provider_datetime_tz",
+                ErrorCode::INVALID_PROVIDER_DATETIME_TZ,
                 "named timezone values must contain one non-empty bracketed IANA zone",
             ));
         }
@@ -46,20 +78,23 @@ pub fn parse_provider_datetime_tz_evidence(value: &str) -> Result<CanonicalDateT
     if let Some(body) = value.strip_suffix(']') {
         let (prefix, name) = body.rsplit_once('[').ok_or_else(|| {
             timezone_diagnostic(
-                "invalid_provider_datetime_tz_evidence",
+                ErrorCode::INVALID_PROVIDER_DATETIME_TZ_EVIDENCE,
                 "named datetime-tz evidence must end with one bracketed IANA zone",
             )
         })?;
         if prefix.contains(['[', ']']) || name.is_empty() {
             return Err(timezone_diagnostic(
-                "invalid_provider_datetime_tz_evidence",
+                ErrorCode::INVALID_PROVIDER_DATETIME_TZ_EVIDENCE,
                 "named datetime-tz evidence must contain one non-empty bracketed IANA zone",
             ));
         }
-        if let Ok(fixed) = prefix.parse::<CanonicalDateTimeTz>() {
+        if let Ok(fixed) = prefix
+            .parse::<CanonicalDateTimeTz>()
+            .or_else(|error| parse_legacy_driver_fixed_datetime_tz(prefix).ok_or(error))
+        {
             return resolve_named_evidence(fixed.local(), name, fixed.effective_offset_seconds());
         }
-        let local = prefix.parse::<CanonicalDateTime>()?;
+        let local = parse_provider_datetime(prefix)?;
         return resolve_named(local, name);
     }
     if let Some((local, name)) = value.rsplit_once(' ')
@@ -69,7 +104,7 @@ pub fn parse_provider_datetime_tz_evidence(value: &str) -> Result<CanonicalDateT
         let local = local.parse::<CanonicalDateTime>().or_else(|_| {
             parse_legacy_driver_local_datetime(local).ok_or_else(|| {
                 timezone_diagnostic(
-                    "invalid_provider_datetime_tz_evidence",
+                    ErrorCode::INVALID_PROVIDER_DATETIME_TZ_EVIDENCE,
                     "legacy named datetime-tz evidence is not an upstream driver display",
                 )
             })
@@ -79,30 +114,48 @@ pub fn parse_provider_datetime_tz_evidence(value: &str) -> Result<CanonicalDateT
     value.parse::<CanonicalDateTimeTz>().or_else(|_| {
         parse_legacy_driver_fixed_datetime_tz(value).ok_or_else(|| {
             timezone_diagnostic(
-                "invalid_provider_datetime_tz_evidence",
+                ErrorCode::INVALID_PROVIDER_DATETIME_TZ_EVIDENCE,
                 "datetime-tz evidence is outside the exact or legacy driver grammar",
             )
         })
     })
 }
 
-/// Parse the `%FT%T%.9f` local datetime emitted by every released driver band.
+/// Format the exact datetime-tz evidence that
+/// [`parse_provider_datetime_tz_evidence`] reads back.
+///
+/// A named zone keeps its effective offset beside the name,
+/// `<local><offset>[<name>]` (`2026-10-25T01:30:00+01:00[Europe/London]`),
+/// so both sides of a daylight-saving overlap stay distinct. UTC and fixed
+/// offsets use their canonical spelling.
+pub fn format_provider_datetime_tz_evidence(value: &CanonicalDateTimeTz) -> String {
+    let TimeZoneDesignator::Named(name) = value.zone() else {
+        return value.to_string();
+    };
+    let seconds = value.effective_offset_seconds();
+    if seconds == 0 {
+        return format!("{}Z[{name}]", value.local());
+    }
+    let sign = if seconds < 0 { '-' } else { '+' };
+    let absolute = seconds.unsigned_abs();
+    let (hours, minutes, seconds) = (absolute / 3_600, absolute % 3_600 / 60, absolute % 60);
+    if seconds == 0 {
+        format!("{}{sign}{hours:02}:{minutes:02}[{name}]", value.local())
+    } else {
+        format!(
+            "{}{sign}{hours:02}:{minutes:02}:{seconds:02}[{name}]",
+            value.local()
+        )
+    }
+}
+
+/// Parse local datetime evidence emitted by released driver bands.
 ///
 /// This intentionally lives only on the provider-evidence compatibility path.
 /// Canonical V2 documents continue to reject insignificant trailing fractional
 /// zeroes rather than accepting and normalizing them.
 fn parse_legacy_driver_local_datetime(value: &str) -> Option<CanonicalDateTime> {
-    let (whole_seconds, fraction) = value.rsplit_once('.')?;
-    if fraction.len() != 9 || !fraction.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    let significant = fraction.trim_end_matches('0');
-    let canonical = if significant.is_empty() {
-        whole_seconds.to_owned()
-    } else {
-        format!("{whole_seconds}.{significant}")
-    };
-    canonical.parse().ok()
+    parse_provider_datetime(value).ok()
 }
 
 /// Parse the `%FT%T%.9f%:z` fixed-zone display emitted by released drivers.
@@ -189,8 +242,8 @@ pub fn validate_provider_datetime_tz(value: &CanonicalDateTimeTz) -> Result<(), 
     Ok(())
 }
 
-/// Validate the exact unsigned component domain used by the TypeDB 3.12.1
-/// driver duration type (`u32` months/days and `u64` total nanoseconds).
+/// Validate the exact unsigned component domain used by the TypeDB driver
+/// duration type (`u32` months/days and `u64` total nanoseconds).
 pub fn validate_provider_duration(value: CanonicalDuration) -> Result<(), Diagnostic> {
     let (negative, months, days, seconds, nanosecond) = value.components();
     let nanos = seconds
@@ -199,14 +252,14 @@ pub fn validate_provider_duration(value: CanonicalDuration) -> Result<(), Diagno
     if negative || u32::try_from(months).is_err() || u32::try_from(days).is_err() || nanos.is_none()
     {
         return Err(temporal_diagnostic(
-            "provider_duration_out_of_range",
-            "duration is outside the exact TypeDB 3.12.1 driver scalar domain",
+            ErrorCode::PROVIDER_DURATION_OUT_OF_RANGE,
+            "duration is outside the exact TypeDB driver scalar domain",
         ));
     }
     Ok(())
 }
 
-/// Validate temporal values that may cross the TypeDB 3.12.1 driver API.
+/// Validate temporal values that may cross the TypeDB driver API.
 pub fn validate_provider_temporal_value(value: &CanonicalValue) -> Result<(), Diagnostic> {
     match value {
         CanonicalValue::DateTimeTz(value) => validate_provider_datetime_tz(value),
@@ -217,13 +270,14 @@ pub fn validate_provider_temporal_value(value: &CanonicalValue) -> Result<(), Di
         | CanonicalValue::Boolean(_)
         | CanonicalValue::Date(_)
         | CanonicalValue::DateTime(_)
-        | CanonicalValue::Decimal(_) => Ok(()),
+        | CanonicalValue::Decimal(_)
+        | CanonicalValue::Vector(_) => Ok(()),
     }
 }
 
 /// Validate temporal values that must be written as TypeQL literals.
 ///
-/// The 3.12.1 grammar admits fixed datetime-tz offsets only to minute
+/// The TypeQL grammar admits fixed datetime-tz offsets only to minute
 /// resolution. Driver-bound `given` values retain seconds and use the broader
 /// validator above; literal-only paths fail closed instead of truncating.
 pub fn validate_provider_temporal_literal(value: &CanonicalValue) -> Result<(), Diagnostic> {
@@ -238,8 +292,8 @@ pub fn validate_provider_temporal_literal(value: &CanonicalValue) -> Result<(), 
             }
             TimeZoneDesignator::OffsetSeconds(seconds) if seconds % 60 != 0 => {
                 return Err(temporal_diagnostic(
-                    "provider_datetime_tz_literal_offset_precision",
-                    "TypeDB 3.12.1 TypeQL literals cannot represent fixed offsets with seconds",
+                    ErrorCode::PROVIDER_DATETIME_TZ_LITERAL_OFFSET_PRECISION,
+                    "TypeDB TypeQL literals cannot represent fixed offsets with seconds",
                 ));
             }
             TimeZoneDesignator::Utc | TimeZoneDesignator::OffsetSeconds(_) => {}
@@ -250,7 +304,7 @@ pub fn validate_provider_temporal_literal(value: &CanonicalValue) -> Result<(), 
 
 fn named_offset_mismatch(value: &CanonicalDateTimeTz, name: &str) -> Diagnostic {
     timezone_diagnostic(
-        "provider_datetime_tz_offset_mismatch",
+        ErrorCode::PROVIDER_DATETIME_TZ_OFFSET_MISMATCH,
         "named timezone effective offset does not match the pinned provider resolution",
     )
     .with_detail("zone", name)
@@ -270,14 +324,14 @@ fn resolve_named(
         LocalResult::Single(value) => value,
         LocalResult::Ambiguous(_, _) => {
             return Err(timezone_diagnostic(
-                "ambiguous_named_timezone_local_datetime",
+                ErrorCode::AMBIGUOUS_NAMED_TIMEZONE_LOCAL_DATETIME,
                 "named timezone local datetime maps to multiple UTC instants",
             )
             .with_detail("zone", authored_name));
         }
         LocalResult::None => {
             return Err(timezone_diagnostic(
-                "nonexistent_named_timezone_local_datetime",
+                ErrorCode::NONEXISTENT_NAMED_TIMEZONE_LOCAL_DATETIME,
                 "named timezone local datetime does not map to a UTC instant",
             )
             .with_detail("zone", authored_name));
@@ -285,7 +339,7 @@ fn resolve_named(
     };
     CanonicalDateTimeTz::new_named_resolved(
         local,
-        authored_name,
+        timezone.name(),
         resolved.offset().fix().local_minus_utc(),
     )
 }
@@ -305,7 +359,7 @@ fn resolve_named_evidence(
         LocalResult::Ambiguous(earlier, later) => offset_matches(earlier) || offset_matches(later),
         LocalResult::None => {
             return Err(timezone_diagnostic(
-                "nonexistent_named_timezone_local_datetime",
+                ErrorCode::NONEXISTENT_NAMED_TIMEZONE_LOCAL_DATETIME,
                 "named timezone local datetime does not map to a UTC instant",
             )
             .with_detail("zone", authored_name));
@@ -313,7 +367,7 @@ fn resolve_named_evidence(
     };
     if !matches {
         return Err(timezone_diagnostic(
-            "provider_datetime_tz_evidence_offset_mismatch",
+            ErrorCode::PROVIDER_DATETIME_TZ_EVIDENCE_OFFSET_MISMATCH,
             "provider datetime-tz evidence offset does not match the named timezone",
         )
         .with_detail("zone", authored_name)
@@ -322,9 +376,11 @@ fn resolve_named_evidence(
             effective_offset_seconds.to_string(),
         ));
     }
-    CanonicalDateTimeTz::new_named_resolved(local, authored_name, effective_offset_seconds)
+    CanonicalDateTimeTz::new_named_resolved(local, timezone.name(), effective_offset_seconds)
 }
 
+/// TypeDB matches a zone name in any case and stores the database's own
+/// spelling (`Europe/LONDON` is stored as `Europe/London`).
 fn named_timezone(authored_name: &str) -> Result<chrono_tz::Tz, Diagnostic> {
     chrono_tz::TZ_VARIANTS
         .iter()
@@ -332,7 +388,7 @@ fn named_timezone(authored_name: &str) -> Result<chrono_tz::Tz, Diagnostic> {
         .find(|timezone| timezone.name().eq_ignore_ascii_case(authored_name))
         .ok_or_else(|| {
             timezone_diagnostic(
-                "unknown_named_timezone",
+                ErrorCode::UNKNOWN_NAMED_TIMEZONE,
                 "named timezone is not present in the pinned IANA database",
             )
             .with_detail("zone", authored_name)
@@ -356,27 +412,17 @@ fn chrono_datetime(value: CanonicalDateTime) -> Result<NaiveDateTime, Diagnostic
 
 fn provider_datetime_tz_out_of_range() -> Diagnostic {
     timezone_diagnostic(
-        "provider_datetime_tz_out_of_range",
+        ErrorCode::PROVIDER_DATETIME_TZ_OUT_OF_RANGE,
         "datetime-tz instant is outside the pinned provider implementation range",
     )
 }
 
-fn timezone_diagnostic(code: &'static str, message: &'static str) -> Diagnostic {
-    Diagnostic::new(
-        DiagnosticCategory::InvalidContract,
-        DiagnosticCode::new(code).expect("static timezone diagnostic code is valid"),
-        message,
-    )
-    .with_detail("timezone_policy", TYPEDB_3_12_1_TIMEZONE_POLICY_ID)
+fn timezone_diagnostic(code: ErrorCode, message: &'static str) -> Diagnostic {
+    Diagnostic::new(code, message).with_detail("timezone_policy", TYPEDB_3_12_1_TIMEZONE_POLICY_ID)
 }
 
-fn temporal_diagnostic(code: &'static str, message: &'static str) -> Diagnostic {
-    Diagnostic::new(
-        DiagnosticCategory::InvalidContract,
-        DiagnosticCode::new(code).expect("static temporal diagnostic code is valid"),
-        message,
-    )
-    .with_detail("temporal_policy", TYPEDB_3_12_1_TEMPORAL_POLICY_ID)
+fn temporal_diagnostic(code: ErrorCode, message: &'static str) -> Diagnostic {
+    Diagnostic::new(code, message).with_detail("temporal_policy", TYPEDB_3_12_1_TEMPORAL_POLICY_ID)
 }
 
 #[cfg(test)]
@@ -388,14 +434,14 @@ mod tests {
     }
 
     #[test]
-    fn pinned_policy_resolves_case_insensitively_and_preserves_authored_name() {
+    fn pinned_policy_resolves_case_insensitively_to_the_database_spelling() {
         let value = resolve_provider_datetime_tz(
             local("2024-07-01T12:00:00"),
             TimeZoneDesignator::Named("europe/paris".to_owned()),
         )
         .expect("ordinary local datetime resolves");
         assert_eq!(value.effective_offset_seconds(), 7_200);
-        assert_eq!(value.to_string(), "2024-07-01T12:00:00[europe/paris]");
+        assert_eq!(value.to_string(), "2024-07-01T12:00:00[Europe/Paris]");
     }
 
     #[test]
@@ -574,8 +620,15 @@ mod tests {
                 .is_err(),
             "the canonical V2 parser must not inherit legacy display normalization"
         );
+        let short_fraction =
+            parse_provider_datetime_tz_evidence("2024-01-02T03:04:05.00000000 Europe/Amsterdam")
+                .expect("provider fractions accept one through nine digits");
+        assert_eq!(short_fraction.local().to_string(), "2024-01-02T03:04:05");
+        assert_eq!(
+            short_fraction.zone(),
+            &TimeZoneDesignator::Named("Europe/Amsterdam".to_owned())
+        );
         for invalid in [
-            "2024-01-02T03:04:05.00000000 Europe/Amsterdam",
             "2024-01-02T03:04:05.0000000000 Europe/Amsterdam",
             "2024-01-02T03:04:05.00000000x Europe/Amsterdam",
             "2024-01-02T03:04:05.000000000  Europe/Amsterdam",
@@ -619,5 +672,40 @@ mod tests {
                 "provider_duration_out_of_range"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod local_ingress_tests {
+    use super::*;
+    #[test]
+    fn insignificant_fractional_zeros_preserve_nanosecond_precision() {
+        for (source, expected) in [
+            ("2026-08-14T10:30:00.000000000", "2026-08-14T10:30:00"),
+            ("2026-08-14T10:30:00.120000000", "2026-08-14T10:30:00.12"),
+            (
+                "2026-08-14T10:30:00.123456789",
+                "2026-08-14T10:30:00.123456789",
+            ),
+        ] {
+            assert_eq!(
+                parse_provider_datetime(source).unwrap().to_string(),
+                expected
+            );
+        }
+        for invalid in [
+            "2026-08-14T10:30.000",
+            "2026-08-14T10:30:00Z",
+            "2026-08-14T10:30:00.0000000000",
+            "2026-08-14T10:30:00.",
+            "2026-08-14T10:30:00.120000000Z",
+        ] {
+            assert!(parse_provider_datetime(invalid).is_err(), "{invalid}");
+        }
+        assert!(
+            "2026-08-14T10:30:00.120000000"
+                .parse::<CanonicalDateTime>()
+                .is_err()
+        );
     }
 }

@@ -30,7 +30,7 @@ use type_bridge_contract::limits::MAX_CANONICAL_STRING_BYTES;
 use type_bridge_contract::managed_scope::ManagedScopeId;
 use type_bridge_contract::projection::{
     BindingTarget, CSymbolPrefix, ProjectedTokenIdentity, ProjectionConfig, RuntimeProjection,
-    TYPE_BRIDGE_PROJECTED_TOKEN_VERSION,
+    TYPE_BRIDGE_C_ABI_MAJOR, TYPE_BRIDGE_C_ABI_MINOR, TYPE_BRIDGE_PROJECTED_TOKEN_VERSION,
 };
 use type_bridge_contract::schema::{
     DeclaredIdentityFingerprint, DocumentId, OwnsFactId, encode_declared_schema,
@@ -104,10 +104,10 @@ unsafe extern "C" {
     fn type_bridge_cancellation_close(
         cancellation: *mut *mut TypeBridgeCancellation,
     ) -> TypeBridgeStatus;
-    fn type_bridge_schema_package_open_v1(
+    fn type_bridge_schema_package_open(
         descriptor: *const TypeBridgeSchemaPackageDescriptorV1,
         out_package: *mut *mut TypeBridgeSchemaPackage,
-        out_diagnostics: *mut *mut type_bridge_c::TypeBridgeDiagnostics,
+        out_diagnostics: *mut *mut type_bridge_c::TypeBridgeExecutionDiagnostics,
     ) -> TypeBridgeStatus;
     fn type_bridge_schema_package_close(
         package: *mut *mut TypeBridgeSchemaPackage,
@@ -150,14 +150,14 @@ unsafe extern "C" {
         out_value: *mut *mut TypeBridgeProjectedValue,
         out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
     ) -> TypeBridgeStatus;
-    fn type_bridge_projected_value_long_open(
+    fn type_bridge_projected_value_integer_64_open(
         package: *const TypeBridgeSchemaPackage,
         token: *const TypeBridgeProjectedTokenV1,
         input: i64,
         out_value: *mut *mut TypeBridgeProjectedValue,
         out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
     ) -> TypeBridgeStatus;
-    fn type_bridge_projected_value_double_open(
+    fn type_bridge_projected_value_double_64_open(
         package: *const TypeBridgeSchemaPackage,
         token: *const TypeBridgeProjectedTokenV1,
         input: u64,
@@ -219,11 +219,11 @@ unsafe extern "C" {
         value: *const TypeBridgeProjectedValue,
         out_text: *mut TypeBridgeByteView,
     ) -> TypeBridgeStatus;
-    fn type_bridge_projected_value_long(
+    fn type_bridge_projected_value_integer_64(
         value: *const TypeBridgeProjectedValue,
         out_long: *mut i64,
     ) -> TypeBridgeStatus;
-    fn type_bridge_projected_value_double_bits(
+    fn type_bridge_projected_value_double_64_bits(
         value: *const TypeBridgeProjectedValue,
         out_bits: *mut u64,
     ) -> TypeBridgeStatus;
@@ -358,7 +358,7 @@ unsafe extern "C" {
         out_member: *mut *mut TypeBridgeProjectedStructMember,
         out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
     ) -> TypeBridgeStatus;
-    fn type_bridge_projected_struct_member_long(
+    fn type_bridge_projected_struct_member_integer_64(
         value: *const TypeBridgeProjectedStructMember,
         out_value: *mut i64,
     ) -> TypeBridgeStatus;
@@ -534,7 +534,7 @@ fn open_fixture(source: &str, prefix: &str, scope: &str) -> Fixture {
     )])
     .expect("fixture schema parses");
     let declared = normalize_documents(&documents).expect("fixture schema normalizes");
-    let profile = SemanticProfileId::new("typedb-3.12.1/v1").expect("profile is valid");
+    let profile = SemanticProfileId::new("typedb-3.13.6/v1").expect("profile is valid");
     let resolved = resolve(&declared, &profile).expect("fixture schema resolves");
     let capabilities: CapabilitySet = BUILTIN_SCHEMA_CAPABILITY_IDS
         .iter()
@@ -570,8 +570,8 @@ fn open_fixture(source: &str, prefix: &str, scope: &str) -> Fixture {
     let descriptor = TypeBridgeSchemaPackageDescriptorV1 {
         struct_size: u32::try_from(size_of::<TypeBridgeSchemaPackageDescriptorV1>())
             .expect("descriptor size fits u32"),
-        abi_major: 1,
-        abi_minor: 6,
+        abi_major: TYPE_BRIDGE_C_ABI_MAJOR,
+        abi_minor: TYPE_BRIDGE_C_ABI_MINOR,
         schema_authority_json: bytes(&authority_json),
         declared_schema_json: bytes(&declared_json),
         runtime_projection_json: bytes(&projection_json),
@@ -585,7 +585,7 @@ fn open_fixture(source: &str, prefix: &str, scope: &str) -> Fixture {
     let mut diagnostics = ptr::null_mut();
     // SAFETY: descriptor inputs live for the call and outputs are writable.
     assert_eq!(
-        unsafe { type_bridge_schema_package_open_v1(&descriptor, &mut package, &mut diagnostics) },
+        unsafe { type_bridge_schema_package_open(&descriptor, &mut package, &mut diagnostics) },
         TypeBridgeStatus::Ok,
     );
     assert!(!package.is_null());
@@ -773,7 +773,7 @@ fn all_nine_domains_person_create_reference_and_membership_are_package_branded()
     // SAFETY: inputs and outputs satisfy the constructor contract.
     assert_eq!(
         unsafe {
-            type_bridge_projected_value_long_open(
+            type_bridge_projected_value_integer_64_open(
                 fixture.package,
                 &attribute_tokens[1],
                 -10,
@@ -789,7 +789,7 @@ fn all_nine_domains_person_create_reference_and_membership_are_package_branded()
     // SAFETY: inputs and outputs satisfy the constructor contract.
     assert_eq!(
         unsafe {
-            type_bridge_projected_value_double_open(
+            type_bridge_projected_value_double_64_open(
                 fixture.package,
                 &attribute_tokens[2],
                 expected_bits,
@@ -1746,7 +1746,7 @@ fn all_nine_domains_person_create_reference_and_membership_are_package_branded()
     let mut score = 0;
     // SAFETY: member handle and scalar output remain live.
     assert_eq!(
-        unsafe { type_bridge_projected_struct_member_long(score_member, &mut score) },
+        unsafe { type_bridge_projected_struct_member_integer_64(score_member, &mut score) },
         TypeBridgeStatus::Ok,
     );
     assert_eq!(score, 42);
@@ -2220,14 +2220,14 @@ fn all_nine_domains_person_create_reference_and_membership_are_package_branded()
     let mut actual_long = 0;
     // SAFETY: the retained value is live and output is writable.
     assert_eq!(
-        unsafe { type_bridge_projected_value_long(values[1], &mut actual_long) },
+        unsafe { type_bridge_projected_value_integer_64(values[1], &mut actual_long) },
         TypeBridgeStatus::Ok,
     );
     assert_eq!(actual_long, -10);
     let mut actual_bits = 0;
     // SAFETY: the retained value is live and output is writable.
     assert_eq!(
-        unsafe { type_bridge_projected_value_double_bits(values[2], &mut actual_bits) },
+        unsafe { type_bridge_projected_value_double_64_bits(values[2], &mut actual_bits) },
         TypeBridgeStatus::Ok,
     );
     assert_eq!(actual_bits, expected_bits);
@@ -2851,7 +2851,7 @@ fn generated_create_graph_rejects_null_cycle_and_nested_alias_without_writes() {
     // SAFETY: all constructor inputs and outputs remain live.
     assert_eq!(
         unsafe {
-            type_bridge_projected_value_long_open(
+            type_bridge_projected_value_integer_64_open(
                 fixture.package,
                 &long_token,
                 1,
@@ -2977,7 +2977,7 @@ fn generated_create_graph_rejects_malformed_layouts_offsets_and_direct_aliases_r
     // SAFETY: all constructor inputs and outputs remain live.
     assert_eq!(
         unsafe {
-            type_bridge_projected_value_long_open(
+            type_bridge_projected_value_integer_64_open(
                 fixture.package,
                 &long_token,
                 1,
@@ -3144,7 +3144,7 @@ fn generated_create_graph_matches_exact_value_and_reference_resource_boundaries(
     // SAFETY: retained package/token and output slots satisfy the constructor contract.
     assert_eq!(
         unsafe {
-            type_bridge_projected_value_long_open(
+            type_bridge_projected_value_integer_64_open(
                 fixture.package,
                 &long_token,
                 1,
@@ -3444,12 +3444,12 @@ fn scalar_role_helper_returns_optional_null_and_constructors_reject_impossible_c
         )
     };
     assert!(thing.is_null());
-    assert_execution_error(
+    // A snapshot's broken rule is stored data, not the caller's input.
+    assert_stored_value_error(
         status,
-        TypeBridgeStatus::ExecutionFailed,
         diagnostics,
-        TypeBridgeExecutionDiagnosticCategory::Integrity,
         "missing_required_role",
+        &["actual_count", "maximum_count", "minimum_count"],
     );
 
     let person_model = model_token(&fixture.projection, TypeKind::Entity, "person");
@@ -3497,16 +3497,87 @@ fn scalar_role_helper_returns_optional_null_and_constructors_reject_impossible_c
         )
     };
     assert!(thing.is_null());
-    assert_execution_error(
+    // A snapshot's broken rule is stored data, not the caller's input.
+    assert_stored_value_error(
         status,
-        TypeBridgeStatus::ExecutionFailed,
         diagnostics,
-        TypeBridgeExecutionDiagnosticCategory::Integrity,
         "role_cardinality_violation",
+        &["actual_count", "maximum_count", "minimum_count"],
     );
     // SAFETY: this slot uniquely owns the player reference.
     assert_eq!(
         unsafe { type_bridge_projected_reference_close(&mut player) },
+        TypeBridgeStatus::Ok,
+    );
+}
+
+/// A refused snapshot: `stored_value_constraint_violation` (`INTEGRITY`)
+/// whose details are the input refusal's `details` plus the TEXT `rule`.
+fn assert_stored_value_error(
+    status: TypeBridgeStatus,
+    mut diagnostics: *mut TypeBridgeExecutionDiagnostics,
+    rule: &str,
+    details: &[&str],
+) {
+    assert_eq!(status, TypeBridgeStatus::ExecutionFailed);
+    assert!(!diagnostics.is_null());
+    let mut item = TypeBridgeExecutionDiagnosticViewV1 {
+        struct_size: 0,
+        version: 0,
+        category: TypeBridgeExecutionDiagnosticCategory::Internal,
+        reserved0: 0,
+        code: bytes(&[]),
+        message: bytes(&[]),
+        path_count: 0,
+        detail_count: 0,
+        reserved: [0; 4],
+    };
+    // SAFETY: diagnostics is live and output is writable.
+    assert_eq!(
+        unsafe { type_bridge_execution_diagnostics_get_v1(diagnostics, 0, &mut item) },
+        TypeBridgeStatus::Ok,
+    );
+    assert_eq!(
+        item.category,
+        TypeBridgeExecutionDiagnosticCategory::Integrity
+    );
+    assert_eq!(copied(item.code), b"stored_value_constraint_violation");
+    let mut keys = Vec::new();
+    for index in 0..item.detail_count {
+        let mut detail = TypeBridgeExecutionDiagnosticDetailViewV1 {
+            struct_size: 0,
+            kind: TypeBridgeExecutionDiagnosticDetailKind::Unknown,
+            boolean_value: 0,
+            reserved0: [0; 7],
+            unsigned_value: 0,
+            key: bytes(&[]),
+            primary: bytes(&[]),
+            secondary: bytes(&[]),
+            tertiary: bytes(&[]),
+            quaternary: bytes(&[]),
+            reserved: [0; 4],
+        };
+        // SAFETY: diagnostics is live and output is writable.
+        assert_eq!(
+            unsafe {
+                type_bridge_execution_diagnostics_detail_get_v1(diagnostics, 0, index, &mut detail)
+            },
+            TypeBridgeStatus::Ok,
+        );
+        let key = String::from_utf8(copied(detail.key)).unwrap();
+        if key == "rule" {
+            assert_eq!(detail.kind, TypeBridgeExecutionDiagnosticDetailKind::Text);
+            assert_eq!(copied(detail.primary), rule.as_bytes());
+        }
+        keys.push(key);
+    }
+    let mut expected: Vec<String> = details.iter().map(|key| (*key).to_owned()).collect();
+    expected.push("rule".to_owned());
+    expected.sort();
+    assert_eq!(keys, expected);
+    // SAFETY: test owns this exact diagnostics slot.
+    assert_eq!(
+        unsafe { type_bridge_execution_diagnostics_close(&mut diagnostics) },
         TypeBridgeStatus::Ok,
     );
 }
@@ -3583,13 +3654,13 @@ fn invalid_scalar_token_layout_and_cross_package_inputs_fail_with_typed_diagnost
         TypeBridgeStatus::InvalidArgument,
         diagnostics,
         TypeBridgeExecutionDiagnosticCategory::InvalidInput,
-        "c_projected_value_boolean_invalid",
+        "wrong_scalar_domain",
     );
 
     diagnostics = ptr::null_mut();
     // SAFETY: inputs and outputs satisfy the constructor contract.
     let status = unsafe {
-        type_bridge_projected_value_double_open(
+        type_bridge_projected_value_double_64_open(
             fixture.package,
             &double_token,
             f64::INFINITY.to_bits(),
@@ -3602,7 +3673,7 @@ fn invalid_scalar_token_layout_and_cross_package_inputs_fail_with_typed_diagnost
         TypeBridgeStatus::InvalidArgument,
         diagnostics,
         TypeBridgeExecutionDiagnosticCategory::InvalidInput,
-        "c_projected_value_double_non_finite",
+        "wrong_scalar_domain",
     );
 
     let malformed = [0xff_u8];
@@ -3675,7 +3746,7 @@ fn invalid_scalar_token_layout_and_cross_package_inputs_fail_with_typed_diagnost
         diagnostics = ptr::null_mut();
         // SAFETY: inputs and outputs satisfy the constructor contract.
         let status = unsafe {
-            type_bridge_projected_value_long_open(
+            type_bridge_projected_value_integer_64_open(
                 fixture.package,
                 &long_token,
                 input,

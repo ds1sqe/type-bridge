@@ -1,11 +1,10 @@
 use std::collections::BTreeMap;
+use type_bridge_contract::error_code::ErrorCode;
 
 use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_schema_migration::{
     VerifiedMigrationHistoryBundle, encode_verified_migration_history_bundle,
 };
-
-use crate::invalid;
 
 /// Fixed language-neutral generated resource containing canonical migration history.
 pub const MIGRATION_HISTORY_BUNDLE_RESOURCE: &str = "typebridge/migration-history.json";
@@ -30,14 +29,14 @@ impl GeneratedPackage {
                     .split('/')
                     .any(|part| part.is_empty() || matches!(part, "." | ".."))
             {
-                return Err(invalid(
-                    "invalid_generated_package_path",
+                return Err(Diagnostic::new(
+                    ErrorCode::INVALID_GENERATED_PACKAGE_PATH,
                     "generated package paths must be normalized relative paths",
                 ));
             }
             if ordered.insert(path, bytes).is_some() {
-                return Err(invalid(
-                    "duplicate_generated_package_path",
+                return Err(Diagnostic::new(
+                    ErrorCode::DUPLICATE_GENERATED_PACKAGE_PATH,
                     "a generated package path may be emitted only once",
                 ));
             }
@@ -69,8 +68,8 @@ impl GeneratedPackage {
         match self.files.get_mut(MIGRATION_HISTORY_BUNDLE_RESOURCE) {
             Some(placeholder) if placeholder.is_empty() => *placeholder = bytes,
             Some(_) => {
-                return Err(invalid(
-                    "duplicate_generated_migration_history_resource",
+                return Err(Diagnostic::new(
+                    ErrorCode::DUPLICATE_GENERATED_MIGRATION_HISTORY_RESOURCE,
                     "an emitter attempted to replace the canonical migration-history resource",
                 ));
             }

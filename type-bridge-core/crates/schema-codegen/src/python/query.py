@@ -4,16 +4,24 @@ from __future__ import annotations
 
 import asyncio
 import json
-import warnings
-from collections.abc import Awaitable, Callable, Iterable, Iterator, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Iterable, Iterator, Sequence
 from dataclasses import fields, is_dataclass
-from datetime import date, datetime, timedelta
-from decimal import Decimal
 from os import PathLike
-from typing import Literal, Protocol, TypeGuard, get_args, get_origin, get_type_hints, overload
+from typing import (
+    Generic,
+    Literal,
+    Protocol,
+    TypeGuard,
+    cast,
+    get_args,
+    get_origin,
+    get_type_hints,
+    overload,
+)
 
 from type_bridge_core import (
     DynamicValue,
+    Iid,
     MatchBindingHandle,
     MatchFieldHandle,
     MatchFunctionArgumentHandle,
@@ -25,32 +33,40 @@ from type_bridge_core import (
     MatchRoleHandle,
     MatchSelectionHandle,
     MatchSessionHandle,
+    Pending,
     PendingRemoteModelQuery,
     ProxyConnection,
+    PyDatabase,
     PyRuntimeProjection,
-    PyRustDatabase,
-    PyRustTransactionContext,
+    PyTransactionContext,
     QueryCancellation,
     QueryExecutionResourceLimits,
     QueryLimits,
     RemoteModelQueryContext,
+    TypeBridgeError,
     ValidatedMatchResultHandle,
     ValidatedMatchRowHandle,
-    query_v2_authority_from_schema_authority,
-    query_v2_prepare_remote_model_count,
-    query_v2_prepare_remote_model_exists,
-    query_v2_prepare_remote_model_page,
-    query_v2_prepare_remote_model_reduce,
-    query_v2_prepare_remote_model_reduce_by_field,
-    query_v2_prepare_remote_model_reduce_by_fields,
-    query_v2_prepare_remote_model_rows,
-    query_v2_remote_model_context_with_resources,
+    plan_authority_from_schema_authority,
+    plan_prepare_remote_model_count,
+    plan_prepare_remote_model_exists,
+    plan_prepare_remote_model_page,
+    plan_prepare_remote_model_reduce,
+    plan_prepare_remote_model_reduce_by_field,
+    plan_prepare_remote_model_reduce_by_fields,
+    plan_prepare_remote_model_rows,
+    plan_remote_model_context_with_resources,
 )
 from type_bridge_core import (
-    QueryV2Authority as _QueryV2Authority,
+    PlanAuthority as _PlanAuthority,
 )
+from type_bridge_core import (
+    Transaction as StagedTransaction,
+)
+from typing_extensions import TypeVar
 
-from type_bridge._rust_runtime import rust_database_for, rust_transaction_for
+from type_bridge._native import core_database_for, core_transaction_for
+from type_bridge.migration import MigrationTransaction
+from type_bridge.plan import ExecutionProgramExplanation
 from type_bridge.session import Database, TransactionContext
 
 from ._authority import SCHEMA_AUTHORITY_BYTES
@@ -63,9 +79,14 @@ from ._runtime import (
     RelationBase,
     RoleToken,
     attribute_model_for_query_label,
+    attribute_scalar_domain,
     function_identity_for_query,
+    model_is_abstract,
+    wrap_attribute_input,
 )
 from ._schema import SEMANTIC_SCHEMA_FINGERPRINT_JSON
+
+_Mode = TypeVar("_Mode", bound=bool, covariant=True, default=Literal[False])
 
 
 def _model_label(model: type[ModelBase]) -> str:
@@ -86,7 +107,7 @@ def _exact_projection(model: type[ModelBase]) -> PyRuntimeProjection:
 
 
 _package_projection: PyRuntimeProjection | None = None
-_package_query_authority: _QueryV2Authority = query_v2_authority_from_schema_authority(
+_package_query_authority: _PlanAuthority = plan_authority_from_schema_authority(
     SCHEMA_AUTHORITY_BYTES,
     SEMANTIC_SCHEMA_FINGERPRINT_JSON.encode("utf-8"),
 )
@@ -105,7 +126,7 @@ def _installed_projection() -> PyRuntimeProjection:
     return _package_projection
 
 
-def _installed_query_authority() -> _QueryV2Authority:
+def _installed_query_authority() -> _PlanAuthority:
     return _package_query_authority
 
 
@@ -129,6 +150,9 @@ class Predicate(_Frozen):
     def __init__(self, handle: MatchPredicateHandle, projection: PyRuntimeProjection) -> None:
         object.__setattr__(self, "_Predicate__handle", handle)
         object.__setattr__(self, "_Predicate__projection", projection)
+
+    def __bool__(self) -> bool:
+        raise TypeError("a query predicate has no truth value; pass it to where()")
 
     def and_(self, other: Predicate) -> Predicate:
         _require_projection(other.projection_identity(), self.__projection, "predicate")
@@ -200,55 +224,55 @@ class FunctionCall[DomainT](_Frozen):
     def eq_field(self, field: BoundField) -> Predicate:
         return self.__compare_field("equal", field)
 
-    def neq_field(self, field: BoundField) -> Predicate:
+    def ne_field(self, field: BoundField) -> Predicate:
         return self.__compare_field("not_equal", field)
 
     def lt_field(self, field: BoundField) -> Predicate:
         return self.__compare_field("less_than", field)
 
-    def lte_field(self, field: BoundField) -> Predicate:
+    def le_field(self, field: BoundField) -> Predicate:
         return self.__compare_field("less_than_or_equal", field)
 
     def gt_field(self, field: BoundField) -> Predicate:
         return self.__compare_field("greater_than", field)
 
-    def gte_field(self, field: BoundField) -> Predicate:
+    def ge_field(self, field: BoundField) -> Predicate:
         return self.__compare_field("greater_than_or_equal", field)
 
     def eq_value(self, value: FunctionInput[DomainT]) -> Predicate:
         return self.__compare_value("equal", value)
 
-    def neq_value(self, value: FunctionInput[DomainT]) -> Predicate:
+    def ne_value(self, value: FunctionInput[DomainT]) -> Predicate:
         return self.__compare_value("not_equal", value)
 
     def lt_value(self, value: FunctionInput[DomainT]) -> Predicate:
         return self.__compare_value("less_than", value)
 
-    def lte_value(self, value: FunctionInput[DomainT]) -> Predicate:
+    def le_value(self, value: FunctionInput[DomainT]) -> Predicate:
         return self.__compare_value("less_than_or_equal", value)
 
     def gt_value(self, value: FunctionInput[DomainT]) -> Predicate:
         return self.__compare_value("greater_than", value)
 
-    def gte_value(self, value: FunctionInput[DomainT]) -> Predicate:
+    def ge_value(self, value: FunctionInput[DomainT]) -> Predicate:
         return self.__compare_value("greater_than_or_equal", value)
 
     def eq_call(self, other: FunctionCall[DomainT]) -> Predicate:
         return self.__compare_call("equal", other)
 
-    def neq_call(self, other: FunctionCall[DomainT]) -> Predicate:
+    def ne_call(self, other: FunctionCall[DomainT]) -> Predicate:
         return self.__compare_call("not_equal", other)
 
     def lt_call(self, other: FunctionCall[DomainT]) -> Predicate:
         return self.__compare_call("less_than", other)
 
-    def lte_call(self, other: FunctionCall[DomainT]) -> Predicate:
+    def le_call(self, other: FunctionCall[DomainT]) -> Predicate:
         return self.__compare_call("less_than_or_equal", other)
 
     def gt_call(self, other: FunctionCall[DomainT]) -> Predicate:
         return self.__compare_call("greater_than", other)
 
-    def gte_call(self, other: FunctionCall[DomainT]) -> Predicate:
+    def ge_call(self, other: FunctionCall[DomainT]) -> Predicate:
         return self.__compare_call("greater_than_or_equal", other)
 
     def native_argument(self) -> MatchFunctionArgumentHandle:
@@ -309,22 +333,27 @@ type _Reducer = Literal["count", "sum", "min", "max", "mean", "median", "std"]
 
 
 class Aggregate(_Frozen):
-    __slots__ = ("__input", "__projection", "__reducer")
+    """One reducer term; `count` carries the binding it counts."""
+
+    __slots__ = ("__counted", "__input", "__projection", "__reducer")
+    __counted: MatchBindingHandle | None
     __input: MatchFieldHandle | None
-    __projection: PyRuntimeProjection | None
+    __projection: PyRuntimeProjection
     __reducer: _Reducer
 
     def __init__(
         self,
         reducer: _Reducer,
         input_: MatchFieldHandle | None,
-        projection: PyRuntimeProjection | None,
+        counted: MatchBindingHandle | None,
+        projection: PyRuntimeProjection,
         token: object,
     ) -> None:
         if token is not _AGGREGATE_TOKEN:
             raise TypeError("generated aggregate terms must come from aggregate constructors")
         object.__setattr__(self, "_Aggregate__reducer", reducer)
         object.__setattr__(self, "_Aggregate__input", input_)
+        object.__setattr__(self, "_Aggregate__counted", counted)
         object.__setattr__(self, "_Aggregate__projection", projection)
 
     def native_reducer(self) -> _Reducer:
@@ -333,7 +362,10 @@ class Aggregate(_Frozen):
     def native_input(self) -> MatchFieldHandle | None:
         return self.__input
 
-    def projection_identity(self) -> PyRuntimeProjection | None:
+    def counted_binding(self) -> MatchBindingHandle | None:
+        return self.__counted
+
+    def projection_identity(self) -> PyRuntimeProjection:
         return self.__projection
 
 
@@ -390,8 +422,16 @@ class Page(_Frozen, Sequence[object]):
 
 
 class BoundField(_Frozen):
-    __slots__ = ("__attribute_label", "__attribute_model", "__handle", "__projection")
+    __slots__ = (
+        "__attribute_label",
+        "__attribute_model",
+        "__binding",
+        "__scalar",
+        "__handle",
+        "__projection",
+    )
     __attribute_label: str
+    __binding: MatchBindingHandle
     __handle: MatchFieldHandle
     __projection: PyRuntimeProjection
 
@@ -401,59 +441,71 @@ class BoundField(_Frozen):
         projection: PyRuntimeProjection,
         attribute_label: str,
         attribute_model: type[AttributeBase],
+        binding: MatchBindingHandle,
     ) -> None:
+        object.__setattr__(self, "_BoundField__binding", binding)
         object.__setattr__(self, "_BoundField__attribute_label", attribute_label)
         object.__setattr__(self, "_BoundField__attribute_model", attribute_model)
+        object.__setattr__(self, "_BoundField__scalar", attribute_scalar_domain(attribute_model))
         object.__setattr__(self, "_BoundField__handle", handle)
         object.__setattr__(self, "_BoundField__projection", projection)
 
-    def eq(self, value: AttributeBase | BoundField) -> Predicate:
+    def eq(self, value: object) -> Predicate:
         return self.__compare("equal", value)
 
     def eq_field(self, field: BoundField) -> Predicate:
         return self.__compare_field("equal", field)
 
-    def neq(self, value: AttributeBase | BoundField) -> Predicate:
+    def ne(self, value: object) -> Predicate:
         return self.__compare("not_equal", value)
 
-    def neq_field(self, field: BoundField) -> Predicate:
+    def ne_field(self, field: BoundField) -> Predicate:
         return self.__compare_field("not_equal", field)
 
-    def lt(self, value: AttributeBase | BoundField) -> Predicate:
+    def lt(self, value: object) -> Predicate:
         return self.__compare("less_than", value)
 
     def lt_field(self, field: BoundField) -> Predicate:
         return self.__compare_field("less_than", field)
 
-    def lte(self, value: AttributeBase | BoundField) -> Predicate:
+    def le(self, value: object) -> Predicate:
         return self.__compare("less_than_or_equal", value)
 
-    def lte_field(self, field: BoundField) -> Predicate:
+    def le_field(self, field: BoundField) -> Predicate:
         return self.__compare_field("less_than_or_equal", field)
 
-    def gt(self, value: AttributeBase | BoundField) -> Predicate:
+    def gt(self, value: object) -> Predicate:
         return self.__compare("greater_than", value)
 
     def gt_field(self, field: BoundField) -> Predicate:
         return self.__compare_field("greater_than", field)
 
-    def gte(self, value: AttributeBase | BoundField) -> Predicate:
+    def ge(self, value: object) -> Predicate:
         return self.__compare("greater_than_or_equal", value)
 
-    def gte_field(self, field: BoundField) -> Predicate:
+    def ge_field(self, field: BoundField) -> Predicate:
         return self.__compare_field("greater_than_or_equal", field)
 
-    def contains(self, value: AttributeBase) -> Predicate:
+    def contains(self, value: object) -> Predicate:
         return self.__compare("contains", value)
 
-    def starts_with(self, value: AttributeBase) -> Predicate:
+    def starts_with(self, value: object) -> Predicate:
         return self.__compare("starts_with", value)
 
-    def ends_with(self, value: AttributeBase) -> Predicate:
+    def ends_with(self, value: object) -> Predicate:
         return self.__compare("ends_with", value)
 
-    def regex(self, value: AttributeBase) -> Predicate:
+    def like(self, value: object) -> Predicate:
         return self.__compare("regex", value)
+
+    __hash__ = object.__hash__
+    # Field equality constructs a query predicate.
+    __eq__ = eq  # pyright: ignore[reportAssignmentType]
+    __ne__ = ne  # pyright: ignore[reportAssignmentType]
+    __lt__ = lt
+    __le__ = le
+    __gt__ = gt
+    __ge__ = ge
 
     def is_present(self) -> Predicate:
         return Predicate(self.__handle.presence(True), self.__projection)
@@ -461,13 +513,13 @@ class BoundField(_Frozen):
     def is_missing(self) -> Predicate:
         return Predicate(self.__handle.presence(False), self.__projection)
 
-    def asc(self, *, missing: str = "reject") -> QueryOrder:
-        return QueryOrder(self.__handle.order("ascending", missing), self.__projection)
+    def asc(self) -> QueryOrder:
+        return QueryOrder(self.__handle.order("ascending"), self.__projection)
 
-    def desc(self, *, missing: str = "reject") -> QueryOrder:
-        return QueryOrder(self.__handle.order("descending", missing), self.__projection)
+    def desc(self) -> QueryOrder:
+        return QueryOrder(self.__handle.order("descending"), self.__projection)
 
-    def __compare(self, operator: str, value: AttributeBase | BoundField) -> Predicate:
+    def __compare(self, operator: str, value: object) -> Predicate:
         if isinstance(value, BoundField):
             if value.attribute_label() != self.__attribute_label:
                 raise TypeError(
@@ -475,9 +527,23 @@ class BoundField(_Frozen):
                 )
             return self.__compare_field(operator, value)
         else:
+            if not isinstance(value, AttributeBase):
+                if value is None:
+                    raise TypeError(
+                        f"{self.__attribute_label}: use is_missing() to test for absence"
+                    )
+                try:
+                    value = wrap_attribute_input(self.__attribute_model, self.__scalar, value)
+                except (TypeError, ValueError, OverflowError, TypeBridgeError) as error:
+                    raise TypeError(
+                        f"{self.__attribute_label} received {type(value).__name__}: {error}"
+                    ) from error
             _require_projection(_exact_projection(type(value)), self.__projection, "attribute")
             if _model_label(type(value)) != self.__attribute_label:
-                raise TypeError("generated field comparison requires its exact attribute wrapper")
+                raise TypeError(
+                    f"{self.__attribute_label} received {type(value).__name__}; "
+                    f"expected {self.__attribute_model.__name__} or its raw value"
+                )
             handle = self.__handle.compare_value(operator, _dynamic_value(value))
         return Predicate(handle, self.__projection)
 
@@ -494,6 +560,10 @@ class BoundField(_Frozen):
     def native_handle(self) -> MatchFieldHandle:
         return self.__handle
 
+    def binding_handle(self) -> MatchBindingHandle:
+        """The binding this field was resolved against."""
+        return self.__binding
+
     def attribute_model(self) -> type[AttributeBase]:
         return self.__attribute_model
 
@@ -501,46 +571,52 @@ class BoundField(_Frozen):
         return self.__projection
 
 
-class _AggregateFactory(_Frozen):
-    __slots__ = ()
-
-    def count(self) -> Aggregate:
-        return Aggregate("count", None, None, _AGGREGATE_TOKEN)
-
-    def sum(self, field: BoundField) -> Aggregate:
-        return self.__field("sum", field)
-
-    def min(self, field: BoundField) -> Aggregate:
-        return self.__field("min", field)
-
-    def max(self, field: BoundField) -> Aggregate:
-        return self.__field("max", field)
-
-    def mean(self, field: BoundField) -> Aggregate:
-        return self.__field("mean", field)
-
-    def median(self, field: BoundField) -> Aggregate:
-        return self.__field("median", field)
-
-    def std(self, field: BoundField) -> Aggregate:
-        return self.__field("std", field)
-
-    def __field(
-        self,
-        reducer: Literal["sum", "min", "max", "mean", "median", "std"],
-        field: BoundField,
-    ) -> Aggregate:
-        if type(field) is not BoundField:
-            raise TypeError("generated reductions require an exact BoundField")
-        return Aggregate(
-            reducer,
-            field.native_handle(),
-            field.projection_identity(),
-            _AGGREGATE_TOKEN,
-        )
+def count(binding: object) -> Aggregate:
+    """Count the distinct identities of `binding`, the query's selected root."""
+    if not isinstance(binding, BoundVar):
+        raise TypeError("count requires a generated BoundVar")
+    return Aggregate(
+        "count", None, binding.native_handle(), binding.projection_identity(), _AGGREGATE_TOKEN
+    )
 
 
-aggregate = _AggregateFactory()
+def sum_(field: BoundField) -> Aggregate:
+    return _field_aggregate("sum", field)
+
+
+def min_(field: BoundField) -> Aggregate:
+    return _field_aggregate("min", field)
+
+
+def max_(field: BoundField) -> Aggregate:
+    return _field_aggregate("max", field)
+
+
+def mean(field: BoundField) -> Aggregate:
+    return _field_aggregate("mean", field)
+
+
+def median(field: BoundField) -> Aggregate:
+    return _field_aggregate("median", field)
+
+
+def std(field: BoundField) -> Aggregate:
+    return _field_aggregate("std", field)
+
+
+def _field_aggregate(
+    reducer: Literal["sum", "min", "max", "mean", "median", "std"],
+    field: BoundField,
+) -> Aggregate:
+    if type(field) is not BoundField:
+        raise TypeError("generated reductions require an exact BoundField")
+    return Aggregate(
+        reducer,
+        field.native_handle(),
+        None,
+        field.projection_identity(),
+        _AGGREGATE_TOKEN,
+    )
 
 
 class BoundRole(_Frozen):
@@ -559,14 +635,11 @@ class BoundRole(_Frozen):
         object.__setattr__(self, "_BoundRole__handle", handle)
         object.__setattr__(self, "_BoundRole__projection", projection)
 
-    def connects(self, player: BoundVar) -> Predicate:
+    def links(self, player: BoundVar) -> Predicate:
         _require_projection(player.projection_identity(), self.__projection, "role player")
         if self.__accepted.isdisjoint(player.model_domain_labels()):
             raise TypeError("generated role does not accept this projected player type")
         return Predicate(self.__handle.connects(player.native_handle()), self.__projection)
-
-    def is_(self, player: BoundVar) -> Predicate:
-        return self.connects(player)
 
 
 class BoundVar(_Frozen):
@@ -611,6 +684,7 @@ class BoundVar(_Frozen):
             self.__projection,
             attribute,
             _attribute_model(attribute),
+            self.__handle,
         )
 
     def role[OwnerT: ModelBase, PlayerT: ModelBase](
@@ -637,10 +711,10 @@ class BoundVar(_Frozen):
             accepted,
         )
 
-    def iid(self, iid: str) -> Predicate:
+    def iid(self, iid: Iid) -> Predicate:
         return Predicate(self.__handle.iid(iid), self.__projection)
 
-    def iid_in(self, iids: Iterable[str]) -> Predicate:
+    def iid_in(self, iids: Iterable[Iid]) -> Predicate:
         return Predicate(self.__handle.iid_in(list(iids)), self.__projection)
 
     def collect(self) -> Collected:
@@ -656,7 +730,7 @@ class BoundVar(_Frozen):
         return self.__projection
 
     def model_domain_labels(self) -> frozenset[str]:
-        if not self.__subtypes:
+        if not self.__subtypes and not model_is_abstract(self.__model):
             return frozenset((_model_label(self.__model),))
         pending = [self.__model]
         labels: set[str] = set()
@@ -702,6 +776,31 @@ def _require_aggregate_groups(
     return tuple(fields)
 
 
+def install_binding_members(model: type[ModelBase], fields: list[str], roles: list[str]) -> None:
+    def member(name: str, role: bool) -> property:
+        def get(binding: BoundVar) -> BoundField | BoundRole:
+            token: object = getattr(model, name)
+            if role and isinstance(token, RoleToken):
+                return binding.role(cast("RoleToken[ModelBase, ModelBase, BoundVar]", token))
+            if isinstance(token, FieldToken):
+                return binding.field(cast("FieldToken[ModelBase, AttributeBase]", token))
+            raise TypeError(f"invalid binding member {model.__name__}.{name}")
+
+        return property(get)
+
+    attributes: dict[str, object] = {"__slots__": (), "__module__": model.__module__}
+    attributes.update({name: member(name, False) for name in fields})
+    attributes.update({name: member(name, True) for name in roles})
+    exact = (
+        None
+        if model_is_abstract(model)
+        else type(f"_Exact{model.__name__}", (BoundVar,), attributes)
+    )
+    subtypes = type(f"_Subtypes{model.__name__}", (SubtypeBoundVar,), attributes)
+    setattr(model, "__query_exact_binding__", exact)
+    setattr(model, "__query_subtypes_binding__", subtypes)
+
+
 class Collected(_Frozen):
     __slots__ = ("__handle", "__model", "__projection")
     __handle: MatchSelectionHandle
@@ -721,7 +820,7 @@ class Collected(_Frozen):
     def distinct(self, enabled: bool = True) -> Collected:
         return Collected(self.__handle.distinct(enabled), self.__model, self.__projection)
 
-    def order_by(self, order: QueryOrder) -> Collected:
+    def sort(self, order: QueryOrder) -> Collected:
         _require_projection(order.projection_identity(), self.__projection, "selection order")
         return Collected(
             self.__handle.order_by(order.native_handle()),
@@ -743,58 +842,92 @@ class Collected(_Frozen):
 
 
 type _Cardinality = Literal["exactly_one", "bounded_many"]
+type _ExplainTarget = (
+    PyDatabase
+    | PyTransactionContext
+    | ProxyConnection
+    | RemoteModelQueryContext
+    | StagedTransaction
+)
 type _Group = BoundVar | BoundField | tuple[BoundField, ...]
+
+
+def _decode_count(result: ValidatedMatchResultHandle) -> int:
+    return result.count_value()
+
+
+def _decode_exists(result: ValidatedMatchResultHandle) -> bool:
+    return result.exists_value()
 
 
 class _Terminal[*ArgsT]:
     """One terminal kind's native entry point for each connection kind.
 
-    The arguments after the connection are the same for all four, so a
-    terminal is written once and `_execute` picks the entry point.
+    A terminal is written once and `_execute` picks the entry point.
     """
 
-    __slots__ = ("borrowed", "owned", "prepare", "proxy")
+    __slots__ = ("borrowed", "explain", "owned", "prepare", "proxy", "staged")
 
     def __init__(
         self,
-        owned: Callable[[MatchQueryHandle, PyRustDatabase, *ArgsT], ValidatedMatchResultHandle],
+        owned: Callable[[MatchQueryHandle, PyDatabase, *ArgsT], ValidatedMatchResultHandle],
         borrowed: Callable[
-            [MatchQueryHandle, PyRustTransactionContext, *ArgsT], ValidatedMatchResultHandle
+            [MatchQueryHandle, PyTransactionContext, *ArgsT], ValidatedMatchResultHandle
         ],
         proxy: Callable[[MatchQueryHandle, ProxyConnection, *ArgsT], ValidatedMatchResultHandle],
         prepare: Callable[
             [MatchQueryHandle, RemoteModelQueryContext, *ArgsT], PendingRemoteModelQuery
         ],
+        staged: Callable[
+            [
+                MatchQueryHandle,
+                StagedTransaction,
+                Callable[[ValidatedMatchResultHandle], object],
+                *ArgsT,
+            ],
+            Pending[object],
+        ],
+        explain: Callable[[MatchQueryHandle, _ExplainTarget, *ArgsT], str],
     ) -> None:
         self.owned = owned
         self.borrowed = borrowed
         self.proxy = proxy
         self.prepare = prepare
+        self.staged = staged
+        self.explain = explain
 
 
 _FETCH_ROWS: _Terminal[list[MatchOrderHandle], int, int, _Cardinality] = _Terminal(
     MatchQueryHandle.execute_fetch_rows_owned,
     MatchQueryHandle.execute_fetch_rows_borrowed,
     MatchQueryHandle.execute_fetch_rows_proxy,
-    query_v2_prepare_remote_model_rows,
+    plan_prepare_remote_model_rows,
+    MatchQueryHandle.stage_fetch_rows,
+    MatchQueryHandle.explain_fetch_rows,
 )
 _PAGE_BY: _Terminal[MatchBindingHandle, list[MatchOrderHandle], int, int, bool] = _Terminal(
     MatchQueryHandle.execute_page_by_owned,
     MatchQueryHandle.execute_page_by_borrowed,
     MatchQueryHandle.execute_page_by_proxy,
-    query_v2_prepare_remote_model_page,
+    plan_prepare_remote_model_page,
+    MatchQueryHandle.stage_page_by,
+    MatchQueryHandle.explain_page_by,
 )
 _COUNT_BY: _Terminal[MatchBindingHandle] = _Terminal(
     MatchQueryHandle.execute_count_by_owned,
     MatchQueryHandle.execute_count_by_borrowed,
     MatchQueryHandle.execute_count_by_proxy,
-    query_v2_prepare_remote_model_count,
+    plan_prepare_remote_model_count,
+    MatchQueryHandle.stage_count_by,
+    MatchQueryHandle.explain_count_by,
 )
 _EXISTS_BY: _Terminal[MatchBindingHandle] = _Terminal(
     MatchQueryHandle.execute_exists_by_owned,
     MatchQueryHandle.execute_exists_by_borrowed,
     MatchQueryHandle.execute_exists_by_proxy,
-    query_v2_prepare_remote_model_exists,
+    plan_prepare_remote_model_exists,
+    MatchQueryHandle.stage_exists_by,
+    MatchQueryHandle.explain_exists_by,
 )
 _REDUCE_BY: _Terminal[
     MatchBindingHandle,
@@ -805,7 +938,9 @@ _REDUCE_BY: _Terminal[
     MatchQueryHandle.execute_reduce_by_owned,
     MatchQueryHandle.execute_reduce_by_borrowed,
     MatchQueryHandle.execute_reduce_by_proxy,
-    query_v2_prepare_remote_model_reduce,
+    plan_prepare_remote_model_reduce,
+    MatchQueryHandle.stage_reduce_by,
+    MatchQueryHandle.explain_reduce_by,
 )
 _REDUCE_BY_FIELD: _Terminal[
     MatchBindingHandle,
@@ -816,7 +951,9 @@ _REDUCE_BY_FIELD: _Terminal[
     MatchQueryHandle.execute_reduce_by_field_owned,
     MatchQueryHandle.execute_reduce_by_field_borrowed,
     MatchQueryHandle.execute_reduce_by_field_proxy,
-    query_v2_prepare_remote_model_reduce_by_field,
+    plan_prepare_remote_model_reduce_by_field,
+    MatchQueryHandle.stage_reduce_by_field,
+    MatchQueryHandle.explain_reduce_by_field,
 )
 _REDUCE_BY_FIELDS: _Terminal[
     MatchBindingHandle,
@@ -827,16 +964,18 @@ _REDUCE_BY_FIELDS: _Terminal[
     MatchQueryHandle.execute_reduce_by_fields_owned,
     MatchQueryHandle.execute_reduce_by_fields_borrowed,
     MatchQueryHandle.execute_reduce_by_fields_proxy,
-    query_v2_prepare_remote_model_reduce_by_fields,
+    plan_prepare_remote_model_reduce_by_fields,
+    MatchQueryHandle.stage_reduce_by_fields,
+    MatchQueryHandle.explain_reduce_by_fields,
 )
 
 
 class ExchangeConnection(_Frozen):
     """A proxy connection whose transport the host performs.
 
-    `exchange` sends one request to the server's query route and returns its
+    `exchange` posts one request to `/v3/staged` and returns its
     reply; the host owns routing and authentication. `advertisement` is the
-    server's capability advertisement. `answer_limits`, when given, is the
+    exact `/v3/capabilities` advertisement. `answer_limits`, when given, is the
     ceiling every session on this connection runs under; left out, the proxy
     (wire) defaults are.
     """
@@ -876,7 +1015,14 @@ class ExchangeConnection(_Frozen):
         return self.__answer_limits
 
 
-type QueryConnection = Database | TransactionContext | ProxyConnection | ExchangeConnection
+type QueryConnection = (
+    Database
+    | TransactionContext
+    | MigrationTransaction
+    | ProxyConnection
+    | ExchangeConnection
+    | StagedTransaction
+)
 
 
 def connect_proxy(
@@ -888,6 +1034,7 @@ def connect_proxy(
     advertisement: bytes | None = None,
     connection_limits: QueryExecutionResourceLimits | None = None,
     answer_limits: QueryExecutionResourceLimits | None = None,
+    query_limits: QueryLimits | None = None,
     cancellation: QueryCancellation | None = None,
 ) -> ProxyConnection:
     """Open a connection to a TypeBridge server's HTTP routes for this package.
@@ -906,6 +1053,7 @@ def connect_proxy(
         advertisement=advertisement,
         connection_limits=connection_limits,
         answer_limits=answer_limits,
+        query_limits=query_limits,
         cancellation=cancellation,
     )
 
@@ -924,7 +1072,7 @@ class _ExchangeTarget(_Frozen):
         resources: QueryExecutionResourceLimits,
         cancellation: QueryCancellation,
     ) -> None:
-        context = query_v2_remote_model_context_with_resources(
+        context = plan_remote_model_context_with_resources(
             _installed_query_authority(),
             connection.advertisement,
             resources,
@@ -965,7 +1113,14 @@ class _ExchangeTarget(_Frozen):
         return await asyncio.to_thread(pending.decode_reply, response)
 
 
-type _Target = Database | TransactionContext | ProxyConnection | _ExchangeTarget
+type _Target = (
+    Database
+    | TransactionContext
+    | MigrationTransaction
+    | ProxyConnection
+    | _ExchangeTarget
+    | StagedTransaction
+)
 
 
 def _target(
@@ -975,11 +1130,14 @@ def _target(
 ) -> _Target:
     if isinstance(connection, ExchangeConnection):
         return _ExchangeTarget(connection, resources, cancellation)
-    if isinstance(connection, (Database, TransactionContext, ProxyConnection)):
+    if isinstance(
+        connection,
+        (Database, TransactionContext, MigrationTransaction, ProxyConnection, StagedTransaction),
+    ):
         return connection
     raise TypeError(
-        "generated QuerySession requires a Database, TransactionContext, "
-        "ProxyConnection, or ExchangeConnection"
+        "generated QuerySession requires a Database, TransactionContext, MigrationTransaction, "
+        "ProxyConnection, ExchangeConnection, or staged Transaction"
     )
 
 
@@ -987,27 +1145,62 @@ async def _execute[*ArgsT](
     target: _Target,
     query: MatchQueryHandle,
     terminal: _Terminal[*ArgsT],
+    decode: Callable[[ValidatedMatchResultHandle], object],
     *arguments: *ArgsT,
-) -> ValidatedMatchResultHandle:
+) -> object:
     """Run one terminal on the session's connection.
 
     This is the only place that branches on the connection kind. Native
     terminals detach the GIL, so a worker thread keeps the event loop free.
     """
+    if isinstance(target, StagedTransaction):
+        return terminal.staged(query, target, decode, *arguments)
     if isinstance(target, _ExchangeTarget):
-        return await target.exchange(terminal.prepare(query, target.context, *arguments))
-    if isinstance(target, ProxyConnection):
-        proxy = target
-        return await asyncio.to_thread(lambda: terminal.proxy(query, proxy, *arguments))
-    if isinstance(target, TransactionContext):
-        transaction = rust_transaction_for(target)
+        result = await target.exchange(terminal.prepare(query, target.context, *arguments))
+    elif isinstance(target, ProxyConnection):
+        result = await asyncio.to_thread(lambda: terminal.proxy(query, target, *arguments))
+    elif isinstance(target, (TransactionContext, MigrationTransaction)):
+        transaction = core_transaction_for(target)
         if transaction is None:
             raise RuntimeError("generated query transaction is not active")
-        return await asyncio.to_thread(lambda: terminal.borrowed(query, transaction, *arguments))
-    database = target
-    return await asyncio.to_thread(
-        lambda: terminal.owned(query, rust_database_for(database), *arguments)
-    )
+        result = await asyncio.to_thread(lambda: terminal.borrowed(query, transaction, *arguments))
+    else:
+        result = await asyncio.to_thread(
+            lambda: terminal.owned(query, core_database_for(target), *arguments)
+        )
+    return decode(result)
+
+
+def _explain[*ArgsT](
+    target: _Target,
+    query: MatchQueryHandle,
+    terminal: _Terminal[*ArgsT],
+    *arguments: *ArgsT,
+) -> ExecutionProgramExplanation:
+    """Explain one terminal on the connection `_execute` would run it on."""
+    native: _ExplainTarget
+    if isinstance(target, _ExchangeTarget):
+        native = target.context
+    elif isinstance(target, (ProxyConnection, StagedTransaction)):
+        native = target
+    elif isinstance(target, (TransactionContext, MigrationTransaction)):
+        transaction = core_transaction_for(target)
+        if transaction is None:
+            raise RuntimeError("generated query transaction is not active")
+        native = transaction
+    else:
+        native = core_database_for(target)
+    return ExecutionProgramExplanation.from_json(terminal.explain(query, native, *arguments))
+
+
+def _complete[T](terminal: Coroutine[object, object, T]) -> T:
+    """Run an explaining terminal, which never suspends, to its result."""
+    try:
+        terminal.send(None)
+    except StopIteration as done:
+        return cast(T, done.value)
+    terminal.close()
+    raise RuntimeError("an explained terminal must not await provider I/O")
 
 
 class Query(_Frozen):
@@ -1015,16 +1208,24 @@ class Query(_Frozen):
         "__collected",
         "__connection",
         "__declaration",
+        "__explaining",
         "__handle",
         "__names",
+        "__matched",
+        "__orders",
         "__projection",
+        "__root",
     )
     __collected: tuple[bool, ...]
     __connection: _Target
     __declaration: type[object] | None
+    __explaining: bool
     __handle: MatchQueryHandle
     __names: tuple[str, ...] | None
+    __matched: tuple[MatchBindingHandle, ...]
+    __orders: tuple[QueryOrder, ...]
     __projection: PyRuntimeProjection
+    __root: BoundVar | None
 
     def __init__(
         self,
@@ -1034,13 +1235,22 @@ class Query(_Frozen):
         collected: tuple[bool, ...],
         names: tuple[str, ...] | None = None,
         declaration: type[object] | None = None,
+        *,
+        root: BoundVar | None = None,
+        orders: tuple[QueryOrder, ...] = (),
+        matched: tuple[MatchBindingHandle, ...] = (),
+        explaining: bool = False,
     ) -> None:
+        object.__setattr__(self, "_Query__explaining", explaining)
         object.__setattr__(self, "_Query__handle", handle)
         object.__setattr__(self, "_Query__projection", projection)
         object.__setattr__(self, "_Query__connection", connection)
         object.__setattr__(self, "_Query__collected", collected)
         object.__setattr__(self, "_Query__names", names)
         object.__setattr__(self, "_Query__declaration", declaration)
+        object.__setattr__(self, "_Query__root", root)
+        object.__setattr__(self, "_Query__orders", orders)
+        object.__setattr__(self, "_Query__matched", matched)
 
     def close(self) -> None:
         """Close only this query; persistent ancestors and descendants stay usable."""
@@ -1054,16 +1264,23 @@ class Query(_Frozen):
         """Return an independently closable value-equivalent query."""
         return self.__clone(self.__handle.fork())
 
+    @property
+    def explain(self) -> QueryExplain:
+        """This query's terminals, returning the program each would send."""
+        return QueryExplain(self.__clone(self.__handle, explaining=True))
+
     def match(self, *bindings: object) -> Query:
         if not bindings:
             raise TypeError("Query.match requires at least one generated binding")
         handle = self.__handle
+        matched = self.__matched
         for binding in bindings:
             if not isinstance(binding, BoundVar):
                 raise TypeError("Query.match requires generated BoundVar values")
             _require_projection(binding.projection_identity(), self.__projection, "query binding")
             handle = handle.add_hidden(binding.native_handle())
-        return self.__clone(handle)
+            matched = (*matched, binding.native_handle())
+        return self.__clone(handle, matched=matched)
 
     def where(self, *predicates: Predicate) -> Query:
         if not predicates:
@@ -1087,14 +1304,32 @@ class Query(_Frozen):
             self.__handle.allow_cross_join(left.native_handle(), right.native_handle())
         )
 
+    def sort(self, *orders: object) -> Query:
+        """Order `rows`, `first` and `page_by`; later calls append terms."""
+        if not orders:
+            raise TypeError("Query.sort requires at least one generated QueryOrder")
+        terms: list[QueryOrder] = []
+        for order in orders:
+            if not isinstance(order, QueryOrder):
+                raise TypeError("sort terms must be generated QueryOrder values")
+            _require_projection(order.projection_identity(), self.__projection, "query order")
+            terms.append(order)
+        # A fork keeps the sorted query independently closable, as `where`
+        # does, and refuses a closed parent.
+        return self.__clone(self.__handle.fork(), (*self.__orders, *terms))
+
     async def one(self) -> object:
-        result = await self.__fetch(0, 1, "exactly_one", ())
+        return await self.__fetch(self.__one, 0, 1, "exactly_one", ())
+
+    def __one(self, result: ValidatedMatchResultHandle) -> object:
         if result.row_count() != 1:
             raise RuntimeError("validated exactly-one result did not contain one row")
         return self.materialize_row(result.row(0))
 
-    async def first(self, *, order_by: Iterable[QueryOrder] = ()) -> object | None:
-        result = await self.__fetch(0, 1, "bounded_many", order_by)
+    async def first(self) -> object | None:
+        return await self.__fetch(self.__first, 0, 1, "bounded_many", self.__orders)
+
+    def __first(self, result: ValidatedMatchResultHandle) -> object | None:
         if result.row_count() == 0:
             return None
         return self.materialize_row(result.row(0))
@@ -1104,10 +1339,16 @@ class Query(_Frozen):
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
-    ) -> list[object]:
-        result = await self.__fetch(offset, limit, "bounded_many", order_by)
-        return [self.materialize_row(result.row(index)) for index in range(result.row_count())]
+    ) -> list[object] | Pending[list[object]]:
+        return await self.__fetch(
+            lambda result: [
+                self.materialize_row(result.row(index)) for index in range(result.row_count())
+            ],
+            offset,
+            limit,
+            "bounded_many",
+            self.__orders,
+        )
 
     async def page_by(
         self,
@@ -1115,49 +1356,79 @@ class Query(_Frozen):
         *,
         limit: int,
         offset: int = 0,
-        order_by: Iterable[QueryOrder] = (),
         include_total: bool = False,
-    ) -> Page:
+    ) -> Page | Pending[Page]:
         self.__require_root(root, "query root")
         if type(include_total) is not bool:
             raise TypeError("include_total must be an exact bool")
-        handles = self.order_handles(order_by)
-        result = await self.__run(
-            _PAGE_BY, root.native_handle(), handles, offset, limit, include_total
+        handles = self.order_handles(self.__orders)
+        return await self.__run(
+            _PAGE_BY,
+            self.materialize_page,
+            root.native_handle(),
+            handles,
+            offset,
+            limit,
+            include_total,
         )
-        return self.materialize_page(result)
 
-    async def count_by(self, root: BoundVar) -> int:
+    async def count_by(self, root: BoundVar) -> int | Pending[int]:
         self.__require_root(root, "query root")
-        return (await self.__run(_COUNT_BY, root.native_handle())).count_value()
+        return await self.__run(_COUNT_BY, _decode_count, root.native_handle())
 
-    async def exists_by(self, root: BoundVar) -> bool:
+    async def exists_by(self, root: BoundVar) -> bool | Pending[bool]:
         self.__require_root(root, "query root")
-        return (await self.__run(_EXISTS_BY, root.native_handle())).exists_value()
+        return await self.__run(_EXISTS_BY, _decode_exists, root.native_handle())
 
-    async def aggregate(self, root: BoundVar, *terms: Aggregate) -> tuple[object, ...]:
-        result = await self.reduction_result(root, None, terms)
-        materialized = self.materialize_reduction(result, len(terms), group=None)
-        if not _is_object_tuple(materialized):
-            raise RuntimeError("validated aggregate returned an invalid result")
-        return materialized
+    async def count(self) -> int | Pending[int]:
+        """Count the distinct identities of the one selected binding."""
+        return await self.count_by(self.selected_root("count"))
 
-    def group_by(self, root: BoundVar, *groups: BoundVar | BoundField) -> GroupedQuery:
-        self.__require_root(root, "aggregate root")
-        group = _require_aggregate_groups(groups, self.__projection, "aggregate group")
+    async def exists(self) -> bool | Pending[bool]:
+        """Test whether the one selected binding has any identity."""
+        return await self.exists_by(self.selected_root("exists"))
+
+    async def reduce(self, *terms: Aggregate) -> tuple[object, ...] | Pending[tuple[object, ...]]:
+        def decode(result: ValidatedMatchResultHandle) -> tuple[object, ...]:
+            materialized = self.materialize_reduction(result, len(terms), group=None)
+            if not _is_object_tuple(materialized):
+                raise RuntimeError("validated aggregate returned an invalid result")
+            return materialized
+
+        return await self.reduction_result(None, terms, decode)
+
+    def group_by(self, *keys: BoundVar | BoundField) -> GroupedQuery:
+        self.selected_root("group_by")
+        group = _require_aggregate_groups(keys, self.__projection, "aggregate group")
         fields = (group,) if isinstance(group, BoundField) else group
         if isinstance(fields, tuple):
-            # The core refuses too many group fields here, not at aggregate().
+            # The core refuses too many group fields here, not at reduce().
             self.__handle.check_group_fields([field.native_handle() for field in fields])
-        return GroupedQuery(self.clone(), root, group)
+        return GroupedQuery(self.clone(), group)
 
-    async def reduction_result(
+    def selected_root(self, terminal: str) -> BoundVar:
+        """The one selected binding that roots count, exists and reductions."""
+        if self.__root is None:
+            raise TypeError(
+                f"Query.{terminal} requires a selection of one generated binding; "
+                f"use the _by form for wider selections"
+            )
+        return self.__root
+
+    async def reduction_result[OutputT](
         self,
-        root: BoundVar,
         group: _Group | None,
         terms: tuple[Aggregate, ...],
-    ) -> ValidatedMatchResultHandle:
-        self.__require_root(root, "aggregate root")
+        decode: Callable[[ValidatedMatchResultHandle], OutputT],
+    ) -> OutputT | Pending[OutputT]:
+        root = self.selected_root("reduce")
+        counted = [
+            binding
+            for term in terms
+            if type(term) is Aggregate and (binding := term.counted_binding()) is not None
+        ]
+        if counted:
+            self.__handle.check_count_roots(root.native_handle(), counted)
         if isinstance(group, BoundVar):
             self.__require_root(group, "aggregate group")
         elif isinstance(group, BoundField):
@@ -1173,14 +1444,20 @@ class Query(_Frozen):
         if isinstance(group, tuple):
             handles = [field.native_handle() for field in group]
             return await self.__run(
-                _REDUCE_BY_FIELDS, root.native_handle(), handles, reducers, inputs
+                _REDUCE_BY_FIELDS, decode, root.native_handle(), handles, reducers, inputs
             )
         if isinstance(group, BoundField):
             return await self.__run(
-                _REDUCE_BY_FIELD, root.native_handle(), group.native_handle(), reducers, inputs
+                _REDUCE_BY_FIELD,
+                decode,
+                root.native_handle(),
+                group.native_handle(),
+                reducers,
+                inputs,
             )
         return await self.__run(
             _REDUCE_BY,
+            decode,
             root.native_handle(),
             None if group is None else group.native_handle(),
             reducers,
@@ -1241,22 +1518,31 @@ class Query(_Frozen):
     def __require_root(self, root: BoundVar, context: str) -> None:
         _require_projection(root.projection_identity(), self.__projection, context)
 
-    async def __fetch(
+    async def __fetch[OutputT](
         self,
+        decode: Callable[[ValidatedMatchResultHandle], OutputT],
         offset: int,
         limit: int,
         cardinality: _Cardinality,
-        order_by: Iterable[QueryOrder],
-    ) -> ValidatedMatchResultHandle:
-        handles = self.order_handles(order_by)
-        return await self.__run(_FETCH_ROWS, handles, offset, limit, cardinality)
+        sort: Iterable[QueryOrder],
+    ) -> OutputT | Pending[OutputT]:
+        handles = self.order_handles(sort)
+        return await self.__run(_FETCH_ROWS, decode, handles, offset, limit, cardinality)
 
-    async def __run[*ArgsT](
+    async def __run[OutputT, *ArgsT](
         self,
         terminal: _Terminal[*ArgsT],
+        decode: Callable[[ValidatedMatchResultHandle], OutputT],
         *arguments: *ArgsT,
-    ) -> ValidatedMatchResultHandle:
-        return await _execute(self.__connection, self.__handle, terminal, *arguments)
+    ) -> OutputT | Pending[OutputT]:
+        if self.__explaining:
+            # The explain view drives this terminal: same arguments, no I/O.
+            explained: object = _explain(self.__connection, self.__handle, terminal, *arguments)
+            return cast(OutputT, explained)
+        return cast(
+            OutputT | Pending[OutputT],
+            await _execute(self.__connection, self.__handle, terminal, decode, *arguments),
+        )
 
     def materialize_row(self, row: ValidatedMatchRowHandle) -> object:
         if row.slot_count() != len(self.__collected):
@@ -1309,16 +1595,23 @@ class Query(_Frozen):
             total=result.page_total(),
         )
 
-    def order_handles(self, order_by: Iterable[object]) -> list[MatchOrderHandle]:
+    def order_handles(self, sort: Iterable[object]) -> list[MatchOrderHandle]:
         handles: list[MatchOrderHandle] = []
-        for order in order_by:
+        for order in sort:
             if not isinstance(order, QueryOrder):
-                raise TypeError("order_by entries must be generated QueryOrder values")
+                raise TypeError("sort entries must be generated QueryOrder values")
             _require_projection(order.projection_identity(), self.__projection, "query order")
             handles.append(order.native_handle())
         return handles
 
-    def __clone(self, handle: MatchQueryHandle) -> Query:
+    def __clone(
+        self,
+        handle: MatchQueryHandle,
+        orders: tuple[QueryOrder, ...] | None = None,
+        *,
+        matched: tuple[MatchBindingHandle, ...] | None = None,
+        explaining: bool | None = None,
+    ) -> Query:
         return Query(
             handle,
             self.__projection,
@@ -1326,7 +1619,33 @@ class Query(_Frozen):
             self.__collected,
             self.__names,
             self.__declaration,
+            root=self.__root,
+            orders=self.__orders if orders is None else orders,
+            matched=self.__matched if matched is None else matched,
+            explaining=self.__explaining if explaining is None else explaining,
         )
+
+    def with_group_bindings(self, group: _Group) -> Query:
+        """This query with each unattached group binding matched, as Rust does.
+
+        The bindings are appended after every explicit `match`, so the plan
+        equals the one written with a trailing `.match(group_binding)`.
+        """
+        root = self.selected_root("group_by").native_handle()
+        if isinstance(group, BoundVar):
+            bindings = [group.native_handle()]
+        elif isinstance(group, BoundField):
+            bindings = [group.binding_handle()]
+        else:
+            bindings = [field.binding_handle() for field in group]
+        handle = self.__handle
+        matched = self.__matched
+        for binding in bindings:
+            if binding is root or any(binding is known for known in matched):
+                continue
+            handle = handle.add_hidden(binding)
+            matched = (*matched, binding)
+        return self if handle is self.__handle else self.__clone(handle, matched=matched)
 
     def native_handle(self) -> MatchQueryHandle:
         return self.__handle
@@ -1335,20 +1654,21 @@ class Query(_Frozen):
         return self.__projection
 
 
+NamedQuery = Query
+"""A `query_as` query; at run time the same class as `Query`."""
+
+
 class GroupedQuery(_Frozen):
-    __slots__ = ("__group", "__query", "__root")
+    __slots__ = ("__group", "__query")
     __group: _Group
     __query: Query
-    __root: BoundVar
 
     def __init__(
         self,
         query: Query,
-        root: BoundVar,
         group: _Group,
     ) -> None:
         object.__setattr__(self, "_GroupedQuery__query", query)
-        object.__setattr__(self, "_GroupedQuery__root", root)
         object.__setattr__(self, "_GroupedQuery__group", group)
 
     def close(self) -> None:
@@ -1359,24 +1679,124 @@ class GroupedQuery(_Frozen):
         return self.__query.is_closed
 
     def match(self, *bindings: BoundVar) -> GroupedQuery:
-        return GroupedQuery(self.__query.match(*bindings), self.__root, self.__group)
+        return GroupedQuery(self.__query.match(*bindings), self.__group)
 
     def where(self, *predicates: Predicate) -> GroupedQuery:
-        return GroupedQuery(self.__query.where(*predicates), self.__root, self.__group)
+        return GroupedQuery(self.__query.where(*predicates), self.__group)
 
     def allow_cross_join(self, left: BoundVar, right: BoundVar) -> GroupedQuery:
-        return GroupedQuery(
-            self.__query.allow_cross_join(left, right),
-            self.__root,
-            self.__group,
+        return GroupedQuery(self.__query.allow_cross_join(left, right), self.__group)
+
+    async def reduce(
+        self, *terms: Aggregate
+    ) -> (
+        tuple[tuple[object, tuple[object, ...]], ...]
+        | Pending[tuple[tuple[object, tuple[object, ...]], ...]]
+    ):
+        def decode(
+            result: ValidatedMatchResultHandle,
+        ) -> tuple[tuple[object, tuple[object, ...]], ...]:
+            materialized = self.__query.materialize_reduction(
+                result, len(terms), group=self.__group
+            )
+            if not _is_grouped_reduction(materialized):
+                raise RuntimeError("validated grouped aggregate returned an invalid result")
+            return materialized
+
+        return await self.reduction_query().reduction_result(self.__group, terms, decode)
+
+    def reduction_query(self) -> Query:
+        """The query the reduction runs on, with unattached group bindings matched."""
+        return self.__query.with_group_bindings(self.__group)
+
+    @property
+    def explain(self) -> GroupedQueryExplain:
+        """This grouped query's `reduce`, returning the program it would send."""
+        return GroupedQueryExplain(
+            GroupedQuery(_explaining_query(self.__query.explain), self.__group)
         )
 
-    async def aggregate(self, *terms: Aggregate) -> tuple[tuple[object, tuple[object, ...]], ...]:
-        result = await self.__query.reduction_result(self.__root, self.__group, terms)
-        materialized = self.__query.materialize_reduction(result, len(terms), group=self.__group)
-        if not _is_grouped_reduction(materialized):
-            raise RuntimeError("validated grouped aggregate returned an invalid result")
-        return materialized
+    def native_handle(self) -> MatchQueryHandle:
+        return self.reduction_query().native_handle()
+
+
+class QueryExplain(_Frozen):
+    """The terminals of one query, explained instead of executed.
+
+    Each method takes its terminal's arguments and returns the ordered
+    program that terminal would send on the query's connection, without
+    provider I/O. Sort comes from the query, as for the terminals.
+    """
+
+    __slots__ = ("__query",)
+    __query: Query
+
+    def __init__(self, query: Query) -> None:
+        object.__setattr__(self, "_QueryExplain__query", query)
+
+    def one(self) -> ExecutionProgramExplanation:
+        return _explained(self.__query.one())
+
+    def first(self) -> ExecutionProgramExplanation:
+        return _explained(self.__query.first())
+
+    def rows(self, *, limit: int, offset: int = 0) -> ExecutionProgramExplanation:
+        return _explained(self.__query.rows(limit=limit, offset=offset))
+
+    def page_by(
+        self,
+        root: BoundVar,
+        *,
+        limit: int,
+        offset: int = 0,
+        include_total: bool = False,
+    ) -> ExecutionProgramExplanation:
+        return _explained(
+            self.__query.page_by(root, limit=limit, offset=offset, include_total=include_total)
+        )
+
+    def count_by(self, root: BoundVar) -> ExecutionProgramExplanation:
+        return _explained(self.__query.count_by(root))
+
+    def exists_by(self, root: BoundVar) -> ExecutionProgramExplanation:
+        return _explained(self.__query.exists_by(root))
+
+    def count(self) -> ExecutionProgramExplanation:
+        return _explained(self.__query.count())
+
+    def exists(self) -> ExecutionProgramExplanation:
+        return _explained(self.__query.exists())
+
+    def reduce(self, *terms: Aggregate) -> ExecutionProgramExplanation:
+        return _explained(self.__query.reduce(*terms))
+
+
+class GroupedQueryExplain(_Frozen):
+    """The `reduce` terminal of one grouped query, explained instead of executed."""
+
+    __slots__ = ("__grouped",)
+    __grouped: GroupedQuery
+
+    def __init__(self, grouped: GroupedQuery) -> None:
+        object.__setattr__(self, "_GroupedQueryExplain__grouped", grouped)
+
+    def reduce(self, *terms: Aggregate) -> ExecutionProgramExplanation:
+        return _explained(self.__grouped.reduce(*terms))
+
+
+def _explaining_query(view: QueryExplain) -> Query:
+    """The explaining query a view keeps private, for the grouped view."""
+    query = object.__getattribute__(view, "_QueryExplain__query")
+    if not isinstance(query, Query):
+        raise RuntimeError("an explain view lost its query")
+    return query
+
+
+def _explained(terminal: Coroutine[object, object, object]) -> ExecutionProgramExplanation:
+    explained = _complete(terminal)
+    if not isinstance(explained, ExecutionProgramExplanation):
+        raise RuntimeError("an explaining terminal returned no explanation")
+    return explained
 
 
 class _Selection(Protocol):
@@ -1386,7 +1806,7 @@ class _Selection(Protocol):
     def is_collection(self) -> bool: ...
 
 
-class QuerySession(_Frozen):
+class QuerySession(_Frozen, Generic[_Mode]):
     """Author and run queries over one connection.
 
     The connection is a direct `Database` or `TransactionContext`, a
@@ -1534,9 +1954,9 @@ class QuerySession(_Frozen):
             self.__projection,
         )
 
-    def query(self, *selections: _Selection) -> Query:
+    def select(self, *selections: _Selection) -> Query:
         if not selections:
-            raise TypeError("QuerySession.query requires at least one generated selection")
+            raise TypeError("QuerySession.select requires at least one generated selection")
         handles: list[MatchSelectionHandle] = []
         collected: list[bool] = []
         for selection in selections:
@@ -1548,11 +1968,13 @@ class QuerySession(_Frozen):
             handles.append(selection.selection_handle())
             collected.append(isinstance(selection, Collected))
         shape = self.__handle.positional(handles)
+        only = selections[0] if len(selections) == 1 else None
         return Query(
             self.__handle.query(shape),
             self.__projection,
             self.__connection,
             tuple(collected),
+            root=only if isinstance(only, BoundVar) else None,
         )
 
     def query_as(
@@ -1608,89 +2030,13 @@ class QuerySession(_Frozen):
             raise TypeError("generated query variables require an entity or relation model")
         label = _model_label(model)
         handle = self.__handle.subtypes(label) if subtypes else self.__handle.exact(label)
-        binding = SubtypeBoundVar if subtypes else BoundVar
+        member = "__query_subtypes_binding__" if subtypes else "__query_exact_binding__"
+        binding: type[BoundVar] = model.__dict__[member]
         return binding(handle, model, self.__projection, subtypes=subtypes)
 
 
-# Deprecated 2.2 remote-session names, removed in 3.0. Each builds the 2.3
-# type it names; none adds behaviour.
-
-RemoteQuery = Query
-"""Deprecated: use `Query`; removed in 3.0."""
-
-RemoteGroupedQuery = GroupedQuery
-"""Deprecated: use `GroupedQuery`; removed in 3.0."""
-
-
-class _RemoteQueryLimitsType(type):
-    # `RemoteQueryLimits(...)` returns the native limits type, which cannot be
-    # subclassed; keep 2.2 `isinstance(limits, RemoteQueryLimits)` checks true.
-    def __instancecheck__(cls, instance: object) -> bool:
-        return type(instance) is QueryExecutionResourceLimits
-
-
-class RemoteQueryLimits(metaclass=_RemoteQueryLimitsType):
-    """Deprecated: use `QueryExecutionResourceLimits`; removed in 3.0.
-
-    Takes the 2.2 field names and returns a `QueryExecutionResourceLimits`.
-    `deadline_ms=None` takes the default timeout.
-    """
-
-    __slots__ = ()
-
-    def __new__(
-        cls,
-        *,
-        max_items: int,
-        max_bytes: int,
-        max_collection_members: int,
-        max_graph_nodes: int,
-        max_attribute_values: int,
-        max_role_players: int,
-        deadline_ms: int | None = None,
-    ) -> QueryExecutionResourceLimits:
-        warnings.warn(
-            "RemoteQueryLimits is deprecated and will be removed in 3.0; "
-            "use QueryExecutionResourceLimits",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        return QueryExecutionResourceLimits(
-            timeout_milliseconds=deadline_ms,
-            items=max_items,
-            bytes=max_bytes,
-            graph_nodes=max_graph_nodes,
-            attribute_values=max_attribute_values,
-            collection_members=max_collection_members,
-            role_players=max_role_players,
-        )
-
-
-class RemoteQuerySession(QuerySession):
-    """Deprecated: use `QuerySession(ExchangeConnection(advertisement, exchange),
-    resources=limits)`; removed in 3.0."""
-
-    __slots__ = ()
-
-    def __init__(
-        self,
-        advertisement: bytes,
-        exchange: Callable[[bytes], Awaitable[bytes]],
-        limits: QueryExecutionResourceLimits,
-        *,
-        cancellation: QueryCancellation | None = None,
-    ) -> None:
-        warnings.warn(
-            "RemoteQuerySession is deprecated and will be removed in 3.0; use "
-            "QuerySession(ExchangeConnection(advertisement, exchange), resources=limits)",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        super().__init__(
-            ExchangeConnection(advertisement, exchange),
-            resources=limits,
-            cancellation=cancellation,
-        )
+# The generated entry point retains the constructor's connection-specific overloads.
+query = QuerySession
 
 
 def _require_projection(
@@ -1777,33 +2123,9 @@ def _declaration_names(
 
 
 def _dynamic_value(value: AttributeBase) -> DynamicValue:
-    declaration = value.__projection__["declaration"]
-    if not _is_object_dict(declaration):
-        raise TypeError("generated attribute declaration is invalid")
-    value_type = declaration.get("value_type")
-    if not isinstance(value_type, str):
-        raise TypeError("generated attribute value type is invalid")
-    kind = value_type
-    scalar = value.value
-    if kind == "string" and isinstance(scalar, str):
-        return DynamicValue.string(scalar)
-    if kind == "long" and type(scalar) is int:
-        return DynamicValue.long(scalar)
-    if kind == "double" and type(scalar) is float:
-        return DynamicValue.double(scalar)
-    if kind == "boolean" and type(scalar) is bool:
-        return DynamicValue.boolean(scalar)
-    if kind == "date" and type(scalar) is date:
-        return DynamicValue.date(scalar.isoformat())
-    if kind == "datetime" and type(scalar) is datetime and scalar.tzinfo is None:
-        return DynamicValue.datetime(scalar.isoformat())
-    if kind == "datetime_tz" and type(scalar) is datetime and scalar.tzinfo is not None:
-        return DynamicValue.datetime_tz(scalar.isoformat())
-    if kind == "decimal" and type(scalar) is Decimal:
-        return DynamicValue.decimal(str(scalar))
-    if kind == "duration" and type(scalar) is timedelta:
-        return DynamicValue.duration(_duration_isoformat(scalar))
-    raise TypeError("generated attribute value does not match its projected scalar type")
+    return type(value).__runtime_projection__.attribute_dynamic_value(
+        type(value), value.runtime_attribute_value()
+    )
 
 
 def _is_object_dict(value: object) -> TypeGuard[dict[str, object]]:
@@ -1860,22 +2182,6 @@ def _is_untyped_dict(value: object) -> TypeGuard[dict[object, object]]:
     return isinstance(value, dict)
 
 
-def _duration_isoformat(value: timedelta) -> str:
-    total_microseconds = (
-        value.days * 86_400_000_000 + value.seconds * 1_000_000 + value.microseconds
-    )
-    sign = "-" if total_microseconds < 0 else ""
-    remaining = abs(total_microseconds)
-    days, remaining = divmod(remaining, 86_400_000_000)
-    hours, remaining = divmod(remaining, 3_600_000_000)
-    minutes, remaining = divmod(remaining, 60_000_000)
-    seconds, microseconds = divmod(remaining, 1_000_000)
-    second_text = str(seconds)
-    if microseconds:
-        second_text += f".{microseconds:06d}".rstrip("0")
-    return f"{sign}P{days}DT{hours}H{minutes}M{second_text}S"
-
-
 def _prepare_aggregate_terms(
     terms: tuple[Aggregate, ...],
     projection: PyRuntimeProjection,
@@ -1885,9 +2191,7 @@ def _prepare_aggregate_terms(
     for term in terms:
         if type(term) is not Aggregate:
             raise TypeError("generated aggregate terms must come from aggregate constructors")
-        term_projection = term.projection_identity()
-        if term_projection is not None:
-            _require_projection(term_projection, projection, "aggregate field")
+        _require_projection(term.projection_identity(), projection, "aggregate term")
         reducers.append(term.native_reducer())
         inputs.append(term.native_input())
     return reducers, inputs
@@ -1914,6 +2218,7 @@ __all__ = [
     "FunctionCall",
     "FunctionInput",
     "GroupedQuery",
+    "NamedQuery",
     "Page",
     "Predicate",
     "ProxyConnection",
@@ -1924,11 +2229,13 @@ __all__ = [
     "QueryLimits",
     "QueryOrder",
     "QuerySession",
-    "RemoteGroupedQuery",
-    "RemoteQuery",
-    "RemoteQueryLimits",
-    "RemoteQuerySession",
     "SubtypeBoundVar",
-    "aggregate",
     "connect_proxy",
+    "count",
+    "max_",
+    "mean",
+    "median",
+    "min_",
+    "std",
+    "sum_",
 ]

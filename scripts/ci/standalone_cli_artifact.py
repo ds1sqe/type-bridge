@@ -29,11 +29,19 @@ LICENSE_PATH = ROOT / "LICENSE"
 NOTICE_PATH = CORE / "crates/cli/THIRD_PARTY_NOTICES.md"
 CLI_MANIFEST = CORE / "crates/cli/Cargo.toml"
 TOOLCHAIN_INVENTORY = ROOT / "scripts/ci/cargo_release_inventory.toml"
-SDK = ROOT / "tests/contracts/sdk_conformance/administration/workspace"
+# The committed administration workspace stays on the retired
+# typedb-3.12.1/v1 profile, which this release refuses; the clean CLI runs its
+# committed native 3.13.6 copy, which the CLI tests keep equal to the native
+# per-run move.
+SDK = ROOT / "tests/contracts/sdk_conformance/administration/native-workspace"
+FORMAT2_HISTORY_PINS = (
+    ROOT / "tests/contracts/sdk_conformance/administration/new-authoring-format2-history.json"
+)
+CONNECTED_PROFILE = "typedb-3.13.6/v1"
 FORMAT = "typebridge.standalone-cli-artifact/v1"
 TARGET = "x86_64-unknown-linux-gnu"
-PUBLICATION_DISPOSITION = "artifact-only-unpublished-unsupported"
-SEMANTIC_PROFILES = ["typedb-3.11.5/v1", "typedb-3.12.1/v1", "typedb-3.13.6/v1"]
+PUBLICATION_DISPOSITION = "signed-github-release"
+SEMANTIC_PROFILES = ["typedb-3.13.6/v1"]
 SDK_MIGRATIONS = (
     "administration/0001_initial",
     "administration/0002_expand-display-name",
@@ -443,7 +451,7 @@ def validate(archive_path: Path) -> dict[str, Any]:
     if manifest["target"] != TARGET or manifest["filename"] != archive_path.name:
         raise ArtifactError("artifact target or filename drifted")
     if manifest["publication-disposition"] != PUBLICATION_DISPOSITION:
-        raise ArtifactError("artifact publication disposition widened")
+        raise ArtifactError(f"artifact publication disposition must be {PUBLICATION_DISPOSITION}")
     if manifest["semantic-profiles"] != SEMANTIC_PROFILES or manifest["abi"] != "not-applicable":
         raise ArtifactError("artifact semantic profile or ABI classification drifted")
     commit = manifest["source-commit"]
@@ -674,6 +682,15 @@ def connected_smoke(
             }
         )
         binary = installed / "bin/type-bridge"
+        run([str(binary), "schema", "generate"], cwd=workspace, env=environment)
+        history = json.loads(
+            (workspace / "generated/rust/typebridge/migration-history.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        pinned = json.loads(FORMAT2_HISTORY_PINS.read_text(encoding="utf-8"))[CONNECTED_PROFILE]
+        if history.get("fingerprint", {}).get("digest") != pinned:
+            raise ArtifactError("connected-smoke workspace is not the pinned format-2 history")
         apply = migration_apply_arguments()
         run([str(binary), *apply], cwd=workspace, env=environment)
         run(

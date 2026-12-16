@@ -1,21 +1,17 @@
-"""Run generated filtered updates and deletes."""
+"""Update matching adults and delete matching minors."""
 
-from app_models import Age, Aliases, Person
+from contextlib import closing
 
-from type_bridge import Database
-
-
-def add_adult_alias(person: Person) -> None:
-    person.aliases = (*person.aliases, Aliases("adult"))
+from app_models import DirectConnectionPolicy, Person, connect
 
 
 def main() -> None:
-    db = Database(address="localhost:1729", database="typebridge-examples")
-    db.connect()
-    adults = Person.manager(db).filter(age__gte=Age(18))
-    updated = adults.update_with(add_adult_alias)
-    deleted = Person.manager(db).filter(age__lt=Age(18)).delete()
-    print("updated:", len(updated), "deleted:", deleted)
+    policy = DirectConnectionPolicy("localhost:1729", "typebridge-examples")
+    with closing(connect(policy)) as db:
+        adults = Person.where(Person.age >= 18)
+        updated = db.write(adults.set(age=Person.age + 1))
+        deleted = db.write(Person.where(Person.age < 18).delete())
+        print("updated:", len(updated), "deleted:", len(deleted))
 
 
 if __name__ == "__main__":

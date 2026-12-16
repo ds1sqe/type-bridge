@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use type_bridge_contract::diagnostic::DiagnosticCategory;
+use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::schema::{DocumentFingerprint, DocumentId, SchemaDiagnostics};
 
 use crate::diagnostic::diagnostic;
@@ -59,8 +59,7 @@ impl SchemaSetManifestDocument {
     ) -> Result<Self, SchemaDiagnostics> {
         let document_id = DocumentId::new("schema-set-manifest").map_err(|error| {
             diagnostic(
-                DiagnosticCategory::Integrity,
-                "invalid_schema_manifest_document_id",
+                ErrorCode::INVALID_SCHEMA_MANIFEST_DOCUMENT_ID,
                 error.message(),
                 None,
             )
@@ -73,8 +72,7 @@ impl SchemaSetManifestDocument {
             {
                 let primary = error.iter().next().and_then(|item| item.primary()).cloned();
                 return Err(diagnostic(
-                    DiagnosticCategory::InvalidContract,
-                    "schema_set_root_not_mapping",
+                    ErrorCode::SCHEMA_SET_ROOT_NOT_MAPPING,
                     "the schema-set manifest root must be a mapping",
                     primary,
                 ));
@@ -142,8 +140,7 @@ fn parse_manifest(root: &YamlMapping) -> Result<SchemaSetManifest, SchemaDiagnos
             "sources" => sources = Some(entry.value()),
             key => {
                 return Err(diagnostic(
-                    DiagnosticCategory::InvalidContract,
-                    "unknown_schema_set_key",
+                    ErrorCode::UNKNOWN_SCHEMA_SET_KEY,
                     format!("schema-set manifest key `{key}` is not supported in V1"),
                     Some(entry.key().span().clone()),
                 ));
@@ -153,24 +150,21 @@ fn parse_manifest(root: &YamlMapping) -> Result<SchemaSetManifest, SchemaDiagnos
 
     let format = format.ok_or_else(|| {
         diagnostic(
-            DiagnosticCategory::InvalidContract,
-            "schema_set_format_missing",
+            ErrorCode::SCHEMA_SET_FORMAT_MISSING,
             "schema-set manifest requires `format`",
             Some(root.span().clone()),
         )
     })?;
     let format = format.as_scalar().ok_or_else(|| {
         diagnostic(
-            DiagnosticCategory::UnsupportedCapability,
-            "unsupported_schema_set_format",
+            ErrorCode::UNSUPPORTED_SCHEMA_SET_FORMAT,
             "schema-set manifest format must be `typebridge.schema-set/v1`",
             Some(format.span().clone()),
         )
     })?;
     if format.value() != SCHEMA_SET_V1_FORMAT {
         return Err(diagnostic(
-            DiagnosticCategory::UnsupportedCapability,
-            "unsupported_schema_set_format",
+            ErrorCode::UNSUPPORTED_SCHEMA_SET_FORMAT,
             format!(
                 "schema-set manifest format `{}` is not supported",
                 format.value()
@@ -181,24 +175,21 @@ fn parse_manifest(root: &YamlMapping) -> Result<SchemaSetManifest, SchemaDiagnos
 
     let sources = sources.ok_or_else(|| {
         diagnostic(
-            DiagnosticCategory::InvalidContract,
-            "schema_set_sources_missing",
+            ErrorCode::SCHEMA_SET_SOURCES_MISSING,
             "schema-set manifest requires `sources`",
             Some(root.span().clone()),
         )
     })?;
     let sequence = sources.as_sequence().ok_or_else(|| {
         diagnostic(
-            DiagnosticCategory::InvalidContract,
-            "schema_set_sources_not_sequence",
+            ErrorCode::SCHEMA_SET_SOURCES_NOT_SEQUENCE,
             "schema-set manifest `sources` must be a sequence",
             Some(sources.span().clone()),
         )
     })?;
     if sequence.items().is_empty() {
         return Err(diagnostic(
-            DiagnosticCategory::InvalidContract,
-            "empty_schema_source_patterns",
+            ErrorCode::EMPTY_SCHEMA_SOURCE_PATTERNS,
             "schema-set manifest must select at least one source pattern",
             Some(sequence.span().clone()),
         ));
@@ -207,8 +198,7 @@ fn parse_manifest(root: &YamlMapping) -> Result<SchemaSetManifest, SchemaDiagnos
     for item in sequence.items() {
         let scalar = item.as_scalar().ok_or_else(|| {
             diagnostic(
-                DiagnosticCategory::InvalidContract,
-                "schema_set_source_not_string",
+                ErrorCode::SCHEMA_SET_SOURCE_NOT_STRING,
                 "every schema-set source pattern must be a string",
                 Some(item.span().clone()),
             )

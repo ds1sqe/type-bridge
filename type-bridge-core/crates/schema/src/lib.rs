@@ -60,7 +60,9 @@ pub use observed::{
     CanonicalObservedSchema, OBSERVED_SCHEMA_CANONICALIZATION_VERSION, ObservedFactProvenance,
     ObservedFactScope, ObservedSchema, ObservedSchemaFact, canonicalize_observed_schema,
 };
-pub use project::project;
+pub use project::{
+    FUNCTION_ESCAPE_OWNER, MemberEscape, c_reserved_symbols, project, project_with_member_escapes,
+};
 pub use resolve::{
     BUILTIN_SCHEMA_CAPABILITY_IDS, DescriptorId, DescriptorIndex, EffectiveOwns, EffectivePlays,
     EffectiveRelates, EffectiveRelatesId, EffectiveSub, EffectiveValueType, ResolutionOrigin,
@@ -84,8 +86,17 @@ pub use semantic::{
     semantic_schema_fingerprint,
 };
 pub use timezone::{
-    TYPEDB_3_12_1_TEMPORAL_POLICY_ID, TYPEDB_3_12_1_TIMEZONE_POLICY_ID, parse_provider_datetime_tz,
+    TYPEDB_3_12_1_TEMPORAL_POLICY_ID, TYPEDB_3_12_1_TIMEZONE_POLICY_ID,
+    format_provider_datetime_tz_evidence, parse_provider_datetime, parse_provider_datetime_tz,
     parse_provider_datetime_tz_evidence, resolve_provider_datetime_tz,
     validate_provider_datetime_tz, validate_provider_duration, validate_provider_temporal_literal,
     validate_provider_temporal_value,
 };
+
+/// Internal migration integration; not part of the public SDK surface.
+#[doc(hidden)]
+pub mod __internal {
+    pub use crate::delta::{
+        apply_delta_with_function_dependencies, diff_managed_with_function_dependencies,
+    };
+}

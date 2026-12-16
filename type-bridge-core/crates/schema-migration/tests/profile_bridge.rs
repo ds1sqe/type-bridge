@@ -353,7 +353,9 @@ fn old_profile_history_requires_an_upgrade_bridge() {
     assert_eq!(
         error.details().get("hint"),
         Some(&DiagnosticDetailValue::Text(
-            "run `migration upgrade-profile --to typedb-3.13.6/v1`".to_owned()
+            "run TypeBridge 2.3.x `migration upgrade-profile --environment <env> \
+             --to typedb-3.13.6/v1` first"
+                .to_owned()
         ))
     );
     assert_eq!(

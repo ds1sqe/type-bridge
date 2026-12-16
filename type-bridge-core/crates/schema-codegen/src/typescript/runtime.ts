@@ -1,32 +1,19 @@
 import {
+  type StepAttributeDomain,
   installGeneratedSchemaAuthority,
   installRuntimeProjection,
-  projectedManagerNativeCall,
+  nativeCall,
+  tableError,
   type InstalledRuntimeProjection,
   type CanonicalCodecOptions,
-  type NativeProjectedManager,
-  type RuntimeProjectionConnection,
-  type RuntimeProjectionMatchBinding,
-  type RuntimeProjectionMatchField,
-  type RuntimeProjectionMatchFunctionArgument,
-  type RuntimeProjectionMatchFunctionCall,
-  type RuntimeProjectionMatchFunctionValue,
-  type RuntimeProjectionMatchOrder,
-  type RuntimeProjectionMatchPredicate,
-  type RuntimeProjectionMatchQuery,
-  type RuntimeProjectionMatchResult,
-  type RuntimeProjectionReduction,
-  type RuntimeProjectionMatchSelection,
-  type RuntimeProjectionMatchSession,
-  type RuntimeProjectionMatchThing,
-  type RuntimeProjectionRemote,
-  type RuntimeProjectionRemoteExchange,
+} from "@type-bridge/node/internal";
+import {
   type ProxyConnectionOptions,
   ProxyConnection,
   QueryCancellation,
   QueryExecutionResourceLimits,
   QueryLimits,
-} from "@type-bridge/node/runtime-projection";
+} from "@type-bridge/node";
 export {
   ProxyConnection,
   QueryCancellation,
@@ -34,82 +21,83 @@ export {
   QueryLimits,
   type ProxyConnectionOptions,
   type ProxyTlsMode,
-} from "@type-bridge/node/runtime-projection";
-import type { QueryV2Authority } from "@type-bridge/node/query-v2";
-import type { RustDatabase } from "@type-bridge/node";
+} from "@type-bridge/node";
+import type { PlanAuthority } from "@type-bridge/node";
+import type { Database, Model as StepModel } from "@type-bridge/node";
+import { Iid } from "@type-bridge/node";
+export { Iid };
+import { bindStepPackage, defineModel as defineStepModel, type StepModelSpec, type StepPackage } from "@type-bridge/node/internal";
 
+const attributeScalars = new WeakMap<object, ScalarWire>();
+
+function isTemporal(valueType: ScalarValueType): boolean {
+  return ["date", "datetime", "datetime_tz", "duration"].includes(valueType);
+}
+
+function attributeInputFromWire(wire: ScalarWire): unknown {
+  return isTemporal(wire.valueType) ? wire.value : scalarFromWire(wire);
+}
+
+function installAttributeScalar(result: Record<string | symbol, unknown>, wire: ScalarWire): void {
+  attributeScalars.set(result, Object.freeze({ ...wire }));
+  if (isTemporal(wire.valueType)) {
+    Object.defineProperties(result, {
+      value: { get: () => scalarFromWire(wire, (JSON.parse(String(result["__typebridgeModel"])) as { label: string }).label) },
+      canonical: { enumerable: true, value: wire.value },
+      toJSON: { value: () => wire.value },
+    });
+  } else {
+    result["value"] = scalarFromWire(wire);
+  }
+}
+
+const PLAYS_TOKEN_BRAND: unique symbol = Symbol("typebridge.plays-token");
 const COMPLETE_BRAND: unique symbol = Symbol("typebridge.complete");
 const REFERENCE_BRAND: unique symbol = Symbol("typebridge.reference");
 const STRUCT_BRAND: unique symbol = Symbol("typebridge.struct");
 const TYPE_TOKEN_BRAND: unique symbol = Symbol("typebridge.type-token");
-const FIELD_TOKEN_BRAND: unique symbol = Symbol("typebridge.field-token");
-const ROLE_TOKEN_BRAND: unique symbol = Symbol("typebridge.role-token");
-const PLAYS_TOKEN_BRAND: unique symbol = Symbol("typebridge.plays-token");
-const FUNCTION_TOKEN_BRAND: unique symbol = Symbol("typebridge.function-token");
 const HYDRATE_COMPLETE_BRAND: unique symbol = Symbol(
   "typebridge.hydrate-complete",
 );
-const FUNCTION_INPUT_BRAND: unique symbol = Symbol("typebridge.function-input");
-const FUNCTION_CALL_BRAND: unique symbol = Symbol("typebridge.function-call");
 
-export interface Cardinality {
+interface Cardinality {
   readonly kind: "cardinality";
   readonly min: string;
   // Canonical cardinality encodes an unlimited maximum as "unbounded".
   readonly max: string;
 }
 
-export type ProjectedModelForm = "complete" | "reference";
+type ProjectedModelForm = "complete" | "reference";
 
-export interface Multiplicity {
+interface Multiplicity {
   readonly cardinality: Cardinality;
   readonly required: boolean;
   readonly container: "scalar" | "sequence";
 }
 
-export interface ModelUse {
+interface ModelUse {
   readonly typeKey: string;
   readonly form: ProjectedModelForm;
+}
+
+declare const QUERY_DOMAIN: unique symbol;
+export interface QueryAttribute<Domain extends string> extends StepAttributeDomain<Domain> {
+  readonly [QUERY_DOMAIN]: Domain;
 }
 
 export interface CompleteFacet<Id extends string> {
   readonly __typebridgeModel: Id;
   readonly __typebridgeForm: "complete";
-  readonly iid: string | null;
+  readonly iid: Iid | null;
+  readonly deleted: boolean;
   readonly [COMPLETE_BRAND]: Id;
-}
-
-/** JSON-safe values accepted by generated manager lookup filters. */
-export type ProjectedManagerFilterValue =
-  | string
-  | number
-  | boolean
-  | null
-  | CompleteFacet<string>
-  | ReferenceFacet<string>
-  | readonly ProjectedManagerFilterValue[];
-
-export interface ProjectedModelManager<Complete> {
-  insert(instance: Complete): Complete;
-  insertMany(instances: readonly Complete[]): readonly Complete[];
-  put(instance: Complete): Complete;
-  putMany(instances: readonly Complete[]): readonly Complete[];
-  update(iid: string, replacement: Complete): Complete;
-  delete(instanceOrIid: Complete | string): void;
-  filter(
-    filters: Readonly<Record<string, ProjectedManagerFilterValue>>,
-  ): ProjectedModelManager<Complete>;
-  getByIid(iid: string): Complete | null;
-  all(): readonly Complete[];
-  first(): Complete | null;
-  count(): bigint;
-  exists(): boolean;
 }
 
 export interface ReferenceFacet<Id extends string> {
   readonly __typebridgeModel: Id;
   readonly __typebridgeForm: "reference";
-  readonly iid: string | null;
+  readonly iid: Iid | null;
+  readonly deleted: boolean;
   readonly [REFERENCE_BRAND]: Id;
 }
 
@@ -125,254 +113,9 @@ export interface TypeToken<Id extends string> {
   readonly [TYPE_TOKEN_BRAND]: Id;
 }
 
-export interface FieldToken<
-  Owner extends string,
-  Attribute extends string,
-  Value,
-> {
-  readonly kind: "field";
-  readonly owner: Owner;
-  readonly attribute: Attribute;
-  readonly name: string;
-  readonly multiplicity: Multiplicity;
-  readonly key: boolean;
-  readonly unique: boolean;
-  readonly metadata: unknown;
-  readonly [FIELD_TOKEN_BRAND]: (value: Value) => readonly [Owner, Attribute];
-}
-
-export interface RoleToken<
-  Owner extends string,
-  Role extends string,
-  Player,
-  SubtypeRoot = Player,
-> {
-  readonly kind: "role";
-  readonly owner: Owner;
-  readonly role: Role;
-  readonly name: string;
-  readonly acceptedPlayers: readonly string[];
-  readonly specializes: unknown | null;
-  readonly multiplicity: Multiplicity;
-  readonly abstract: boolean;
-  readonly metadata: unknown;
-  readonly [ROLE_TOKEN_BRAND]: (
-    player: Player,
-    subtypeRoot: SubtypeRoot,
-  ) => readonly [Owner, Role];
-}
-
-export interface PlaysToken<Player extends string, Role extends string> {
-  readonly kind: "plays";
-  readonly player: Player;
-  readonly role: Role;
-  readonly name: string;
-  readonly multiplicity: Multiplicity;
-  readonly metadata: unknown;
-  readonly [PLAYS_TOKEN_BRAND]: readonly [Player, Role];
-}
-
-export interface FunctionToken<
-  Id extends string,
-  Arguments extends readonly unknown[],
-  Result,
-> {
-  readonly kind: "function";
-  readonly name: string;
-  readonly metadata: unknown;
-  readonly [FUNCTION_TOKEN_BRAND]: (arguments_: Arguments) => Result;
-}
-interface FunctionTokenState {
-  readonly id: string;
-}
-const functionTokenStates = new WeakMap<object, FunctionTokenState>();
-
-/** One exact session/projection-branded scalar schema-function input. */
-export interface FunctionInput<out Domain> {
-  readonly [FUNCTION_INPUT_BRAND]: () => Domain;
-}
-
-interface FunctionInputState {
-  readonly handle: RuntimeProjectionMatchFunctionValue;
-  readonly projection: InstalledRuntimeProjection;
-}
-const functionInputStates = new WeakMap<object, FunctionInputState>();
-
-/** One immutable scalar schema-function call with same-domain comparisons. */
-export class FunctionCall<out Domain> {
-  declare readonly [FUNCTION_CALL_BRAND]: () => Domain;
-
-  /** @internal */
-  constructor(
-    handle: RuntimeProjectionMatchFunctionCall,
-    projection: InstalledRuntimeProjection,
-  ) {
-    functionCallStates.set(this, { handle, projection });
-    Object.freeze(this);
-  }
-
-  eqField<Value extends { readonly value: Domain }>(
-    field: BoundField<Value>,
-  ): Predicate {
-    return this.#compareField("equal", field);
-  }
-  neField<Value extends { readonly value: Domain }>(
-    field: BoundField<Value>,
-  ): Predicate {
-    return this.#compareField("not_equal", field);
-  }
-  ltField<Value extends { readonly value: Domain }>(
-    field: BoundField<Value>,
-  ): Predicate {
-    return this.#compareField("less_than", field);
-  }
-  lteField<Value extends { readonly value: Domain }>(
-    field: BoundField<Value>,
-  ): Predicate {
-    return this.#compareField("less_than_or_equal", field);
-  }
-  gtField<Value extends { readonly value: Domain }>(
-    field: BoundField<Value>,
-  ): Predicate {
-    return this.#compareField("greater_than", field);
-  }
-  gteField<Value extends { readonly value: Domain }>(
-    field: BoundField<Value>,
-  ): Predicate {
-    return this.#compareField("greater_than_or_equal", field);
-  }
-
-  eqValue(value: FunctionInput<Domain>): Predicate {
-    return this.#compareValue("equal", value);
-  }
-  neValue(value: FunctionInput<Domain>): Predicate {
-    return this.#compareValue("not_equal", value);
-  }
-  ltValue(value: FunctionInput<Domain>): Predicate {
-    return this.#compareValue("less_than", value);
-  }
-  lteValue(value: FunctionInput<Domain>): Predicate {
-    return this.#compareValue("less_than_or_equal", value);
-  }
-  gtValue(value: FunctionInput<Domain>): Predicate {
-    return this.#compareValue("greater_than", value);
-  }
-  gteValue(value: FunctionInput<Domain>): Predicate {
-    return this.#compareValue("greater_than_or_equal", value);
-  }
-
-  eqCall(other: FunctionCall<Domain>): Predicate {
-    return this.#compareCall("equal", other);
-  }
-  neCall(other: FunctionCall<Domain>): Predicate {
-    return this.#compareCall("not_equal", other);
-  }
-  ltCall(other: FunctionCall<Domain>): Predicate {
-    return this.#compareCall("less_than", other);
-  }
-  lteCall(other: FunctionCall<Domain>): Predicate {
-    return this.#compareCall("less_than_or_equal", other);
-  }
-  gtCall(other: FunctionCall<Domain>): Predicate {
-    return this.#compareCall("greater_than", other);
-  }
-  gteCall(other: FunctionCall<Domain>): Predicate {
-    return this.#compareCall("greater_than_or_equal", other);
-  }
-
-  #compareField<Value extends { readonly value: Domain }>(
-    operator: NativeFunctionComparison,
-    field: BoundField<Value>,
-  ): Predicate {
-    const own = functionCallState(this);
-    const other = boundFieldState(field);
-    requireSameProjection(
-      own.projection,
-      other.projection,
-      "schema function field",
-    );
-    return new PredicateValue(
-      own.handle.compareField(operator, other.handle),
-      own.projection,
-    );
-  }
-
-  #compareValue(
-    operator: NativeFunctionComparison,
-    value: FunctionInput<Domain>,
-  ): Predicate {
-    const own = functionCallState(this);
-    const other = functionInputState(value);
-    requireSameProjection(
-      own.projection,
-      other.projection,
-      "schema function value",
-    );
-    return new PredicateValue(
-      own.handle.compareValue(operator, other.handle),
-      own.projection,
-    );
-  }
-
-  #compareCall(
-    operator: NativeFunctionComparison,
-    other: FunctionCall<Domain>,
-  ): Predicate {
-    const own = functionCallState(this);
-    const right = functionCallState(other);
-    requireSameProjection(
-      own.projection,
-      right.projection,
-      "schema function call",
-    );
-    return new PredicateValue(
-      own.handle.compareCall(operator, right.handle),
-      own.projection,
-    );
-  }
-}
-
-type NativeFunctionComparison =
-  | "equal"
-  | "not_equal"
-  | "less_than"
-  | "less_than_or_equal"
-  | "greater_than"
-  | "greater_than_or_equal";
-
-interface FunctionCallState {
-  readonly handle: RuntimeProjectionMatchFunctionCall;
-  readonly projection: InstalledRuntimeProjection;
-}
-const functionCallStates = new WeakMap<object, FunctionCallState>();
-
-function functionInputState(value: object): FunctionInputState {
-  const state = functionInputStates.get(value);
-  if (state === undefined)
-    throw new TypeError("invalid generated schema-function input");
-  return state;
-}
-
-function functionCallState(value: object): FunctionCallState {
-  const state = functionCallStates.get(value);
-  if (state === undefined)
-    throw new TypeError("invalid generated schema-function call");
-  return state;
-}
-
-function createFunctionInput<Domain>(
-  state: FunctionInputState,
-): FunctionInput<Domain> {
-  const value = Object.create(null) as object;
-  functionInputStates.set(value, state);
-  return Object.freeze(value) as FunctionInput<Domain>;
-}
-
-function createFunctionCall<Domain>(
-  handle: RuntimeProjectionMatchFunctionCall,
-  projection: InstalledRuntimeProjection,
-): FunctionCall<Domain> {
-  return new FunctionCall(handle, projection);
+interface SnapshotCodecs<Row> {
+  readonly encodeSnapshot: (value: Row, options?: CanonicalCodecOptions) => Uint8Array;
+  readonly decodeSnapshot: (bytes: Uint8Array, options?: CanonicalCodecOptions) => Row;
 }
 
 export type ModelToken<
@@ -380,15 +123,9 @@ export type ModelToken<
   Complete,
   CreateFactory,
   ReferenceFactory,
-  Fields extends object,
-  Roles extends object,
-> = TypeToken<Id> &
-  Fields &
-  Roles & {
+> = TypeToken<Id> & SnapshotCodecs<Complete> & {
     readonly name: string;
-    readonly fields: Fields;
-    readonly roles: Roles;
-    readonly valueType: ScalarValueType | null;
+    readonly valueType: Exclude<ScalarValueType, "long"> | "integer" | null;
     readonly create: CreateFactory;
     readonly reference: ReferenceFactory;
     readonly encodeAttribute: (value: Complete, options?: CanonicalCodecOptions) => Uint8Array;
@@ -397,11 +134,6 @@ export type ModelToken<
     readonly decodeCreate: (bytes: Uint8Array, options?: CanonicalCodecOptions) => Complete;
     readonly encodeReference: (value: FactoryResult<ReferenceFactory>, options?: CanonicalCodecOptions) => Uint8Array;
     readonly decodeReference: (bytes: Uint8Array, options?: CanonicalCodecOptions) => FactoryResult<ReferenceFactory>;
-    readonly encodeSnapshot: (value: Complete, options?: CanonicalCodecOptions) => Uint8Array;
-    readonly decodeSnapshot: (bytes: Uint8Array, options?: CanonicalCodecOptions) => Complete;
-    readonly manager: (
-      connection: RuntimeProjectionConnection,
-    ) => ProjectedModelManager<Complete>;
     readonly metadata: unknown;
     readonly __complete?: Complete;
     readonly [HYDRATE_COMPLETE_BRAND]: (
@@ -458,19 +190,16 @@ type ScalarValueType =
   | "datetime"
   | "datetime_tz"
   | "decimal"
-  | "duration";
+  | "duration"
+  | `vector(${number}, "float32")`;
 
-interface ModelDefinition<
-  Id extends string,
-  Fields extends object,
-  Roles extends object,
-> {
+interface ModelDefinition<Id extends string> {
   readonly typeKey: Id;
   readonly id: unknown;
   readonly name: string;
   readonly valueType: ScalarValueType | null;
-  readonly fields: Fields;
-  readonly roles: Roles;
+  readonly fields: Readonly<Record<string, FieldTokenDefinition<string, string>>>;
+  readonly roles: Readonly<Record<string, RoleTokenDefinition<string, string>>>;
   readonly completeMembers: readonly CreateMemberDefinition[];
   readonly createEnabled: boolean;
   readonly createMembers: readonly CreateMemberDefinition[];
@@ -482,7 +211,7 @@ interface ModelDefinition<
 interface RuntimeModelToken {
   readonly typeKey: string;
   readonly name: string;
-  readonly valueType: ScalarValueType | null;
+  readonly valueType: Exclude<ScalarValueType, "long"> | "integer" | null;
   readonly create: unknown;
   readonly reference: unknown;
   readonly [COMPLETE_BRAND]?: string;
@@ -494,6 +223,8 @@ interface RuntimeModelToken {
 }
 
 interface RuntimeModelDefinition {
+  readonly fields: object;
+  readonly roles: object;
   readonly valueType: ScalarValueType | null;
   readonly createMembers: readonly CreateMemberDefinition[];
   readonly completeMembers: readonly CreateMemberDefinition[];
@@ -508,7 +239,16 @@ interface RuntimeModelEntry {
 
 interface ScalarWire {
   readonly valueType: ScalarValueType;
-  readonly value: string | number | boolean;
+  readonly value: string | number | boolean | readonly number[];
+}
+
+/** A vector's elements: finite numbers. Its length is the plan's one check. */
+function isVectorElements(value: unknown): value is readonly number[] {
+  return Array.isArray(value) && value.every((element) => typeof element === "number" && Number.isFinite(element));
+}
+
+function isScalarWireValue(value: unknown): value is ScalarWire["value"] {
+  return typeof value === "string" || typeof value === "number" || typeof value === "boolean" || isVectorElements(value);
 }
 
 interface ProjectedWire {
@@ -520,16 +260,9 @@ interface ProjectedWire {
 }
 
 const runtimeModels = new Map<string, RuntimeModelEntry>();
-const fieldTokenStates = new WeakMap<
-  object,
-  FieldTokenDefinition<string, string>
->();
-const roleTokenStates = new WeakMap<
-  object,
-  RoleTokenDefinition<string, string>
->();
+const attributeTypeKeys = new Map<string, string>();
 let installedProjection: InstalledRuntimeProjection | null = null;
-let installedQueryAuthority: QueryV2Authority | null = null;
+let installedQueryAuthority: PlanAuthority | null = null;
 
 interface StructFieldDefinition {
   readonly name: string;
@@ -586,34 +319,37 @@ function validateAccepted(
   }
 }
 
-function validateScalar(
-  name: string,
+function matchesScalar(
   value: unknown,
   valueType: ScalarValueType,
-): void {
-  const valid = (() => {
-    switch (valueType) {
-      case "string":
-      case "decimal":
-      case "duration":
-        return typeof value === "string";
-      case "long":
-        return (
-          typeof value === "bigint" &&
-          value >= -(1n << 63n) &&
-          value <= (1n << 63n) - 1n
-        );
-      case "double":
-        return typeof value === "number" && Number.isFinite(value);
-      case "boolean":
-        return typeof value === "boolean";
-      case "date":
-      case "datetime":
-      case "datetime_tz":
-        return value instanceof Date && Number.isFinite(value.getTime());
-    }
-  })();
-  if (!valid) {
+): boolean {
+  switch (valueType) {
+    case "string":
+    case "decimal":
+    case "duration":
+      return typeof value === "string";
+    case "long":
+      return (
+        typeof value === "bigint" &&
+        value >= -(1n << 63n) &&
+        value <= (1n << 63n) - 1n
+      );
+    case "double":
+      return typeof value === "number" && Number.isFinite(value);
+    case "boolean":
+      return typeof value === "boolean";
+    case "date":
+      return typeof value === "string" || (value instanceof Date && value.getTime() % 86_400_000 === 0);
+    case "datetime":
+    case "datetime_tz":
+      return typeof value === "string" || (value instanceof Date && Number.isFinite(value.getTime()));
+    default:
+      return isVectorElements(value);
+  }
+}
+
+function validateScalar(name: string, value: unknown, valueType: ScalarValueType): void {
+  if (!matchesScalar(value, valueType)) {
     throw new TypeError(`${name} must be a canonical ${valueType} scalar`);
   }
 }
@@ -622,55 +358,74 @@ function freezeValue(value: unknown): unknown {
   return Array.isArray(value) ? Object.freeze([...value]) : value;
 }
 
-export function defineFieldToken<
-  Owner extends string,
-  Attribute extends string,
-  Value,
->(
-  definition: FieldTokenDefinition<Owner, Attribute>,
-): FieldToken<Owner, Attribute, Value> {
-  const token = { kind: "field", ...definition } as FieldToken<
-    Owner,
-    Attribute,
-    Value
-  >;
-  fieldTokenStates.set(token, definition);
-  return Object.freeze(token);
+/**
+ * Check a host value of attribute `typeKey` natively, as construction does:
+ * its scalar domain, then, unless `check` is `"domain"`, the attribute's
+ * constraints, and, when it is `"field"`, the constraints of the ownership
+ * `owns` too. A value outside the domain is `wrong_scalar_domain`; a refusal
+ * names the field `owns` when given, else the attribute.
+ */
+function checkAttributeValue(
+  typeKey: string, value: unknown, owns: string | null = null, check: "domain" | "attribute" | "field" = "attribute",
+): ScalarWire {
+  const valueType = runtimeModels.get(typeKey)?.definition.valueType;
+  if (valueType == null) throw tableError("internal_failure", "the attribute is not registered by this package");
+  // JSON turns non-finite numbers into null. Only numeric arrays reach the
+  // native vector check, so it can distinguish those elements from a host
+  // value of another domain (the whole value is null).
+  const vector = valueType.startsWith("vector(") && Array.isArray(value) ? [...value] : undefined;
+  const wire = vector !== undefined
+    ? { valueType, value: vector.every((element) => typeof element === "number") ? vector : null }
+    : matchesScalar(value, valueType) ? scalarToWire(valueType, value) : { valueType, value: null };
+  return JSON.parse(requireProjection().validateAttributeValueJson(typeKey, JSON.stringify(wire), owns, check)) as ScalarWire;
 }
 
-export function defineRoleToken<
-  Owner extends string,
-  Role extends string,
-  Player,
-  SubtypeRoot = Player,
->(
-  definition: RoleTokenDefinition<Owner, Role>,
-): RoleToken<Owner, Role, Player, SubtypeRoot> {
-  const token = { kind: "role", ...definition } as RoleToken<
-    Owner,
-    Role,
-    Player,
-    SubtypeRoot
-  >;
-  roleTokenStates.set(token, definition);
-  return Object.freeze(token);
+/**
+ * A field as its own model owns it, `{owner, attribute}`. A value given for it
+ * is refused there: TypeDB names the instance's own type, not the supertype
+ * that declares the ownership.
+ */
+function fieldIdentity(field: FieldTokenDefinition<string, string>): string {
+  return JSON.stringify({ owner: JSON.parse(field.owner) as unknown, attribute: JSON.parse(field.attribute) as unknown });
 }
 
-export function defineModel<
+/** Each attribute's constructor taking the field its value is given for. */
+const attributeConstructors = new Map<string, (input: unknown, owns: string) => unknown>();
+
+function snapshotCodecs<Row>(typeKey: string, exact: boolean): SnapshotCodecs<Row> {
+  return {
+    encodeSnapshot(value: Row, options: CanonicalCodecOptions = {}): Uint8Array {
+      const wire = lowerProjectedValue(value);
+      if ((exact && wire.typeKey !== typeKey) || wire.form !== "complete" || wire.iid === null) {
+        throw new TypeError("encodeSnapshot requires a hydrated model of the requested type");
+      }
+      return requireProjection().encodeRecordJsonControlled("snapshot", typeKey, JSON.stringify(wire), options);
+    },
+    decodeSnapshot(bytes: Uint8Array, options: CanonicalCodecOptions = {}): Row {
+      const projection = requireProjection();
+      const wire = parseProjectedWire(JSON.parse(projection.decodeRecordJsonControlled("snapshot", typeKey, bytes, options)));
+      if (wire.form !== "complete" || wire.iid === null || wire.value !== null) {
+        throw tableError("internal_failure", "decodeSnapshot returned an invalid snapshot wire");
+      }
+      return hydrateProjectedValue(wire, exact ? typeKey : undefined) as Row;
+    },
+  };
+}
+
+function defineBaseModel<
   Id extends string,
   Complete,
   CreateFactory,
   ReferenceFactory,
-  Fields extends object,
-  Roles extends object,
 >(
-  definition: ModelDefinition<Id, Fields, Roles>,
-): ModelToken<Id, Complete, CreateFactory, ReferenceFactory, Fields, Roles> {
+  definition: ModelDefinition<Id>,
+): ModelToken<Id, Complete, CreateFactory, ReferenceFactory> {
   const materializeComplete = (
     input: unknown,
     iid: string | null,
     members: readonly CreateMemberDefinition[],
     context: string,
+    owns: string | null = null,
   ): Complete => {
     const createInput = members === definition.createMembers;
     if (iid !== null && (typeof iid !== "string" || iid.length === 0)) {
@@ -679,15 +434,10 @@ export function defineModel<
     const result: Record<string | symbol, unknown> = {
       __typebridgeModel: definition.typeKey,
       __typebridgeForm: "complete",
-      iid,
+      iid: iid === null ? null : new Iid(iid),
     };
     if (definition.valueType !== null) {
-      validateScalar(`${context} value`, input, definition.valueType);
-      requireProjection().validateAttributeValueJson(
-        definition.typeKey,
-        JSON.stringify(scalarToWire(definition.valueType, input)),
-      );
-      result["value"] = freezeValue(input);
+      installAttributeScalar(result, checkAttributeValue(definition.typeKey, input, owns));
     } else {
       assertRecord(input, `${context} input`);
       const allowed = new Map(members.map((member) => [member.name, member]));
@@ -697,11 +447,33 @@ export function defineModel<
         }
       }
       for (const member of members) {
-        const value = input[member.name];
-        validateMultiplicity(member.name, value, member.multiplicity);
-        if (createInput) {
-          validateCreateMemberCount(definition.typeKey, member.name, value);
+        let value = input[member.name];
+        const attribute =
+          createInput && Object.hasOwn(definition.fields, member.name) && value != null
+            ? fieldAttributeTypeKey(definition.fields, member.name)
+            : undefined;
+        // A vector is itself an array. Count it only after wrapping it as an attribute.
+        const vector = attribute !== undefined && runtimeModels.get(attribute)?.definition.valueType?.startsWith("vector(");
+        const checkMultiplicity = (): void => {
+          validateMultiplicity(member.name, value, member.multiplicity);
+          if (createInput) {
+            validateCreateMemberCount(definition.typeKey, member.name, value);
+          }
+        };
+        if (!vector) checkMultiplicity();
+        if (attribute !== undefined) {
+          const create = attributeConstructors.get(attribute);
+          const field = (definition.fields as Readonly<Record<string, FieldTokenDefinition<string, string>>>)[member.name];
+          if (create !== undefined && field !== undefined) {
+            // A host value is constructed as its field's attribute; a model value is taken as given.
+            const wrap = (item: unknown): unknown =>
+              typeof item === "object" && item !== null && Object.hasOwn(item, "__typebridgeModel")
+                ? item
+                : create(item, fieldIdentity(field));
+            value = member.multiplicity.container === "sequence" && Array.isArray(value) ? value.map(wrap) : wrap(value);
+          }
         }
+        if (vector) checkMultiplicity();
         if (member.accepted !== undefined) {
           validateAccepted(member.name, value, member.accepted);
         }
@@ -719,6 +491,7 @@ export function defineModel<
     Object.defineProperty(result, COMPLETE_BRAND, {
       value: definition.typeKey,
     });
+    defineDeletedState(result);
     return Object.freeze(result) as Complete;
   };
   const create = definition.createEnabled
@@ -730,11 +503,15 @@ export function defineModel<
           `${definition.name}.create`,
         )
     : undefined;
+  if (definition.valueType !== null && definition.createEnabled) {
+    attributeConstructors.set(definition.typeKey, (input, owns) =>
+      materializeComplete(input, null, definition.createMembers, `${definition.name}.create`, owns));
+  }
   const reference = definition.referenceEnabled
-    ? (iid: string | null, keys: unknown): unknown => {
-        if (iid !== null && (typeof iid !== "string" || iid.length === 0)) {
+    ? (iid: Iid | null, keys: unknown): unknown => {
+        if (iid !== null && !(iid instanceof Iid)) {
           throw new TypeError(
-            `${definition.name}.reference iid must be a non-empty string`,
+            `${definition.name}.reference iid must be an Iid`,
           );
         }
         assertRecord(keys, `${definition.name}.reference keys`);
@@ -762,6 +539,7 @@ export function defineModel<
         Object.defineProperty(result, REFERENCE_BRAND, {
           value: definition.typeKey,
         });
+        defineDeletedState(result);
         return Object.freeze(result);
       }
     : undefined;
@@ -771,9 +549,7 @@ export function defineModel<
       typeKey: definition.typeKey,
       id: definition.id,
       name: definition.name,
-      valueType: definition.valueType,
-      fields: Object.freeze(definition.fields),
-      roles: Object.freeze(definition.roles),
+      valueType: definition.valueType === "long" ? "integer" as const : definition.valueType,
       create,
       reference,
       encodeAttribute: (
@@ -828,12 +604,13 @@ export function defineModel<
           wire.iid !== null ||
           wire.value === null
         ) {
-          throw new TypeError(
+          throw tableError(
+            "internal_failure",
             `${definition.name}.decodeAttribute returned an invalid attribute wire`,
           );
         }
         return materializeComplete(
-          scalarFromWire(wire.value),
+          attributeInputFromWire(wire.value),
           null,
           [],
           `${definition.name}.decodeAttribute`,
@@ -876,7 +653,8 @@ export function defineModel<
           wire.iid !== null ||
           wire.value !== null
         ) {
-          throw new TypeError(
+          throw tableError(
+            "internal_failure",
             `${definition.name}.decodeCreate returned an invalid create wire`,
           );
         }
@@ -926,7 +704,8 @@ export function defineModel<
           ) as unknown,
         );
         if (wire.typeKey !== definition.typeKey || wire.form !== "reference") {
-          throw new TypeError(
+          throw tableError(
+            "internal_failure",
             `${definition.name}.decodeReference returned an invalid reference wire`,
           );
         }
@@ -939,71 +718,11 @@ export function defineModel<
         if (typeof reference !== "function") {
           throw new TypeError(`${definition.name} has no reference projection`);
         }
-        return reference(wire.iid, keys) as FactoryResult<ReferenceFactory>;
+        return reference(wire.iid === null ? null : new Iid(wire.iid), keys) as FactoryResult<ReferenceFactory>;
       },
-      encodeSnapshot: (
-        value: Complete,
-        options: CanonicalCodecOptions = {},
-      ): Uint8Array => {
-        const wire = lowerProjectedValue(value);
-        if (
-          wire.typeKey !== definition.typeKey ||
-          wire.form !== "complete" ||
-          wire.iid === null
-        ) {
-          throw new TypeError(
-            `${definition.name}.encodeSnapshot requires its exact hydrated model`,
-          );
-        }
-        return requireProjection().encodeRecordJsonControlled(
-          "snapshot",
-          definition.typeKey,
-          JSON.stringify(wire),
-          options,
-        );
-      },
-      decodeSnapshot: (
-        bytes: Uint8Array,
-        options: CanonicalCodecOptions = {},
-      ): Complete => {
-        const wire = parseProjectedWire(
-          JSON.parse(
-            requireProjection().decodeRecordJsonControlled(
-              "snapshot",
-              definition.typeKey,
-              bytes,
-              options,
-            ),
-          ) as unknown,
-        );
-        if (
-          wire.typeKey !== definition.typeKey ||
-          wire.form !== "complete" ||
-          wire.iid === null ||
-          wire.value !== null
-        ) {
-          throw new TypeError(
-            `${definition.name}.decodeSnapshot returned an invalid snapshot wire`,
-          );
-        }
-        const values = Object.fromEntries(
-          definition.completeMembers.map((member) => [
-            member.name,
-            hydrateMemberValue(wire.values[member.name]),
-          ]),
-        );
-        const snapshot = materializeComplete(
-          values,
-          wire.iid,
-          definition.completeMembers,
-          `${definition.name}.decodeSnapshot`,
-        );
-        return retainDecodedSnapshot(requireProjection(), snapshot);
-      },
+      ...snapshotCodecs<Complete>(definition.typeKey, true),
       metadata: definition.metadata,
     },
-    definition.fields,
-    definition.roles,
   );
   Object.defineProperty(token, TYPE_TOKEN_BRAND, { value: definition.typeKey });
   Object.defineProperty(token, HYDRATE_COMPLETE_BRAND, {
@@ -1015,20 +734,11 @@ export function defineModel<
         `${definition.name}.hydrate`,
       ),
   });
-  Object.defineProperty(token, "manager", {
-    enumerable: true,
-    value: (
-      connection: RuntimeProjectionConnection,
-    ): ProjectedModelManager<Complete> =>
-      projectedManager(definition.typeKey, connection),
-  });
   const modelToken = token as ModelToken<
     Id,
     Complete,
     CreateFactory,
-    ReferenceFactory,
-    Fields,
-    Roles
+    ReferenceFactory
   >;
   if (runtimeModels.has(definition.typeKey)) {
     throw new TypeError(
@@ -1036,8 +746,20 @@ export function defineModel<
     );
   }
   runtimeModels.set(definition.typeKey, { token: modelToken, definition });
-  Object.freeze(modelToken);
+  if (definition.valueType !== null) {
+    assertRecord(definition.id, "ordered attribute definition identity");
+    const label = definition.id["label"];
+    if (definition.id["kind"] !== "attribute" || typeof label !== "string") {
+      throw new TypeError("ordered attribute definition has an invalid identity");
+    }
+    attributeTypeKeys.set(JSON.stringify(label), definition.typeKey);
+  }
   return modelToken;
+}
+
+/** Run a native composition call; a core refusal surfaces as `TypeBridgeError`. */
+function coreCall<Result>(operation: () => Result): Result {
+  return nativeCall(operation);
 }
 
 // The core decides the cardinality rule; a refusal is its structured error.
@@ -1081,275 +803,33 @@ function validateOwnedMember(
       typeKey,
       name,
       JSON.stringify(
-        scalarToWire(attribute.definition.valueType, candidate["value"]),
+        attributeScalars.get(candidate) ?? scalarToWire(attribute.definition.valueType, candidate["value"]),
       ),
     );
   }
 }
 
-/** @internal Install exact native evidence after every generated model token is linked. */
-export function __installRuntimeProjectionPackage(
-  projectionJson: string,
-  semanticFingerprintJson: string,
-  projectionFingerprintJson: string,
-  tokens: readonly object[],
-  schemaAuthorityJson: string,
-): void {
-  if (installedProjection !== null) {
-    throw new TypeError("generated runtime projection is already installed");
+function fieldAttributeTypeKey(fields: object, name: string): string {
+  const token = (fields as Readonly<Record<string, unknown>>)[name];
+  if (token === null || typeof token !== "object") {
+    throw tableError("internal_failure", `native projected wire has no field definition for ${name}`);
   }
-  const entries = tokens.map((token) => {
-    const entry = [...runtimeModels.values()].find(
-      (candidate) => candidate.token === token,
-    );
-    if (entry === undefined) {
-      throw new TypeError(
-        "runtime projection registration contains an unknown model token",
-      );
-    }
-    return entry;
-  });
-  const authority = installGeneratedSchemaAuthority({
-    schemaAuthorityJson,
-    semanticFingerprintJson,
-  });
-  const projection = installRuntimeProjection({
-    schemaAuthorityJson,
-    projectionJson,
-    semanticFingerprintJson,
-    projectionFingerprintJson,
-    bindings: entries.map(({ token }) => ({
-      typeKey: token.typeKey,
-      targetName: token.name,
-      create: typeof token.create === "function",
-      reference: typeof token.reference === "function",
-    })),
-  });
-  installedProjection = projection;
-  installedQueryAuthority = authority;
+  const field = token as FieldTokenDefinition<string, string>;
+  const attributeTypeKey = attributeTypeKeys.get(field.attribute);
+  if (attributeTypeKey === undefined) {
+    throw tableError("internal_failure", `native projected wire has no attribute model for ${name}`);
+  }
+  return attributeTypeKey;
 }
 
-function projectedManager<Complete>(
-  typeKey: string,
-  connection: RuntimeProjectionConnection,
-): ProjectedModelManager<Complete> {
-  const projection = installedProjection;
-  if (projection === null) {
-    throw new TypeError("generated runtime projection is not installed");
-  }
-  return projectedManagerForNative(
-    typeKey,
-    projection.manager(typeKey, connection),
-  );
+/** A constructed or decoded model is never a deleted row: only a step's delete answers one. */
+function defineDeletedState(value: Record<string | symbol, unknown>): void {
+  Object.defineProperty(value, "deleted", { enumerable: true, value: false });
 }
 
-function projectedManagerForNative<Complete>(
-  typeKey: string,
-  native: NativeProjectedManager,
-): ProjectedModelManager<Complete> {
-  return Object.freeze({
-    insert(instance: Complete): Complete {
-      const wire = lowerProjectedValue(instance);
-      if (wire.typeKey !== typeKey || wire.form !== "complete") {
-        throw new TypeError(
-          "projected insert requires the manager's exact complete model",
-        );
-      }
-      return hydrateNativeResult(
-        native.insertJson(JSON.stringify(wire)),
-        typeKey,
-      );
-    },
-    insertMany(instances: readonly Complete[]): readonly Complete[] {
-      const wires = lowerManagerBatch(instances, typeKey, "insertMany");
-      return hydrateNativeResults(
-        native.insertManyJson(JSON.stringify(wires)),
-        typeKey,
-      );
-    },
-    put(instance: Complete): Complete {
-      const wire = lowerProjectedValue(instance);
-      if (wire.typeKey !== typeKey || wire.form !== "complete") {
-        throw new TypeError(
-          "projected put requires the manager's exact complete model",
-        );
-      }
-      return hydrateNativeResult(native.putJson(JSON.stringify(wire)), typeKey);
-    },
-    putMany(instances: readonly Complete[]): readonly Complete[] {
-      const wires = lowerManagerBatch(instances, typeKey, "putMany");
-      return hydrateNativeResults(
-        native.putManyJson(JSON.stringify(wires)),
-        typeKey,
-      );
-    },
-    update(iid: string, replacement: Complete): Complete {
-      if (typeof iid !== "string" || iid.length === 0) {
-        throw new TypeError(
-          "projected manager update requires a non-empty TypeDB IID",
-        );
-      }
-      const wire = lowerProjectedValue(replacement);
-      if (wire.typeKey !== typeKey || wire.form !== "complete") {
-        throw new TypeError(
-          "projected update requires the manager's exact complete model",
-        );
-      }
-      return hydrateNativeResult(
-        native.updateJson(iid, JSON.stringify(wire)),
-        typeKey,
-      );
-    },
-    delete(instanceOrIid: Complete | string): void {
-      if (typeof instanceOrIid === "string") {
-        native.deleteByIid(instanceOrIid);
-        return;
-      }
-      const wire = lowerProjectedValue(instanceOrIid);
-      if (wire.typeKey !== typeKey || wire.form !== "complete") {
-        throw new TypeError(
-          "projected delete requires the manager's exact complete model",
-        );
-      }
-      if (wire.iid === null) {
-        throw new TypeError(
-          "projected manager delete requires an attached TypeDB IID",
-        );
-      }
-      native.deleteByIid(wire.iid);
-    },
-    filter(
-      filters: Readonly<Record<string, ProjectedManagerFilterValue>>,
-    ): ProjectedModelManager<Complete> {
-      if (
-        filters === null ||
-        typeof filters !== "object" ||
-        Array.isArray(filters)
-      ) {
-        throw new TypeError(
-          "projected manager filters require a string-keyed object",
-        );
-      }
-      const lowered: Record<string, unknown> = {};
-      for (const [name, value] of Object.entries(filters)) {
-        lowered[name] = lowerManagerFilterValue(value);
-      }
-      return projectedManagerForNative(
-        typeKey,
-        projectedManagerNativeCall(() =>
-          native.filterJson(JSON.stringify(lowered)),
-        ),
-      );
-    },
-    getByIid(iid: string): Complete | null {
-      const value = JSON.parse(native.getByIidJson(iid)) as unknown;
-      if (value === null) {
-        return null;
-      }
-      return hydrateProjectedValue(
-        parseProjectedWire(value),
-        typeKey,
-      ) as Complete;
-    },
-    all(): readonly Complete[] {
-      return hydrateNativeResults(native.allJson(), typeKey);
-    },
-    first(): Complete | null {
-      const value = JSON.parse(native.firstJson()) as unknown;
-      if (value === null) {
-        return null;
-      }
-      return hydrateProjectedValue(
-        parseProjectedWire(value),
-        typeKey,
-      ) as Complete;
-    },
-    count(): bigint {
-      return native.count();
-    },
-    exists(): boolean {
-      return native.exists();
-    },
-  });
-}
-
-function lowerManagerFilterValue(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map(lowerManagerFilterValue);
-  }
-  if (isProjectedModelValue(value)) {
-    return lowerProjectedValue(value);
-  }
-  if (
-    value === null ||
-    typeof value === "string" ||
-    typeof value === "boolean"
-  ) {
-    return value;
-  }
-  if (typeof value === "number" && Number.isFinite(value)) {
-    return value;
-  }
-  throw new TypeError(
-    "projected manager filter values must be finite JSON scalars, generated model values, or arrays of those values",
-  );
-}
-
-function lowerManagerBatch<Complete>(
-  instances: readonly Complete[],
-  typeKey: string,
-  operation: string,
-): readonly ProjectedWire[] {
-  if (!Array.isArray(instances)) {
-    throw new TypeError(`projected manager ${operation} requires an array`);
-  }
-  return instances.map((instance) => {
-    const wire = lowerProjectedValue(instance);
-    if (wire.typeKey !== typeKey || wire.form !== "complete") {
-      throw new TypeError(
-        `projected ${operation} requires the manager's exact complete model`,
-      );
-    }
-    return wire;
-  });
-}
-
-function isProjectedModelValue(value: unknown): value is object {
-  return (
-    typeof value === "object" && value !== null && "__typebridgeModel" in value
-  );
-}
-
-function hydrateNativeResult<Complete>(
-  json: string,
-  expectedTypeKey: string,
-): Complete {
-  const value = JSON.parse(json) as unknown;
-  return hydrateProjectedValue(
-    parseProjectedWire(value),
-    expectedTypeKey,
-  ) as Complete;
-}
-
-function hydrateNativeResults<Complete>(
-  json: string,
-  expectedTypeKey: string,
-): readonly Complete[] {
-  const values = JSON.parse(json) as unknown;
-  if (!Array.isArray(values)) {
-    throw new TypeError(
-      "native projected manager returned a non-sequence result",
-    );
-  }
-  return Object.freeze(
-    values.map(
-      (value) =>
-        hydrateProjectedValue(
-          parseProjectedWire(value),
-          expectedTypeKey,
-        ) as Complete,
-    ),
-  );
+function iidText(iid: Iid): string {
+  if (!(iid instanceof Iid)) throw new TypeError("IID arguments require Iid values");
+  return iid.toString();
 }
 
 function lowerProjectedValue(value: unknown): ProjectedWire {
@@ -1368,9 +848,10 @@ function lowerProjectedValue(value: unknown): ProjectedWire {
       "value belongs to a different generated runtime projection",
     );
   }
+  // A step row's class carries the brand; a 2.x facade carries its own.
   if (
     form === "complete" &&
-    Object.getOwnPropertyDescriptor(value, COMPLETE_BRAND)?.value !== typeKey
+    (value as Record<symbol, unknown>)[COMPLETE_BRAND] !== typeKey
   ) {
     throw new TypeError(
       "complete value does not carry the generated nominal brand",
@@ -1378,16 +859,14 @@ function lowerProjectedValue(value: unknown): ProjectedWire {
   }
   if (
     form === "reference" &&
-    Object.getOwnPropertyDescriptor(value, REFERENCE_BRAND)?.value !== typeKey
+    (value as Record<symbol, unknown>)[REFERENCE_BRAND] !== typeKey
   ) {
     throw new TypeError(
       "reference value does not carry the generated nominal brand",
     );
   }
-  const iid = value["iid"];
-  if (iid !== null && (typeof iid !== "string" || iid.length === 0)) {
-    throw new TypeError("projected IID must be null or a non-empty string");
-  }
+  const identity = value["iid"];
+  const iid = identity === null ? null : iidText(identity as Iid);
   if (entry.definition.valueType !== null) {
     if (form !== "complete") {
       throw new TypeError("attribute values cannot use a reference projection");
@@ -1396,7 +875,10 @@ function lowerProjectedValue(value: unknown): ProjectedWire {
       typeKey,
       form,
       iid,
-      value: scalarToWire(entry.definition.valueType, value["value"]),
+      value: attributeScalars.get(value)
+        ?? (isTemporal(entry.definition.valueType) && typeof value["canonical"] === "string"
+          ? { valueType: entry.definition.valueType, value: value["canonical"] }
+          : scalarToWire(entry.definition.valueType, value["value"])),
       values: {},
     };
   }
@@ -1432,27 +914,29 @@ function lowerMemberValue(value: unknown): unknown {
 
 function scalarToWire(valueType: ScalarValueType, value: unknown): ScalarWire {
   validateScalar("projected attribute value", value, valueType);
+  if (isTemporal(valueType) && typeof value === "string") return { valueType, value };
+  if (Array.isArray(value)) return { valueType, value: Object.freeze([...value]) };
   switch (valueType) {
     case "long":
       return { valueType, value: (value as bigint).toString() };
     case "double":
       return { valueType, value: Object.is(value, -0) ? "-0" : (value as number) };
     case "date": {
-      const iso = (value as Date).toISOString();
+      const iso = canonicalOrderedTemporalIso((value as Date).toISOString());
       if (!iso.endsWith("T00:00:00.000Z")) {
         throw new TypeError("date attributes require UTC midnight");
       }
-      return { valueType, value: iso.slice(0, 10) };
+      return { valueType, value: iso.slice(0, iso.indexOf("T")) };
     }
     case "datetime":
       return {
         valueType,
-        value: canonicalDateTime((value as Date).toISOString(), false),
+        value: canonicalDateTime(canonicalOrderedTemporalIso((value as Date).toISOString()), false),
       };
     case "datetime_tz":
       return {
         valueType,
-        value: canonicalDateTime((value as Date).toISOString(), true),
+        value: canonicalDateTime(canonicalOrderedTemporalIso((value as Date).toISOString()), true),
       };
     default:
       return { valueType, value: value as string | number | boolean };
@@ -1460,7 +944,10 @@ function scalarToWire(valueType: ScalarValueType, value: unknown): ScalarWire {
 }
 
 function canonicalDateTime(iso: string, timezone: boolean): string {
-  const withoutZeroFraction = iso.replace(".000Z", "Z");
+  const withoutZeroFraction = iso.replace(/\.([0-9]+)Z$/, (_match, fraction: string) => {
+    const digits = fraction.replace(/0+$/, "");
+    return digits.length === 0 ? "Z" : `.${digits}Z`;
+  });
   return timezone ? withoutZeroFraction : withoutZeroFraction.slice(0, -1);
 }
 
@@ -1491,11 +978,7 @@ function parseProjectedWire(value: unknown): ProjectedWire {
       throw new TypeError("native scalar wire has an invalid value type");
     }
     const scalarValue = scalar["value"];
-    if (
-      typeof scalarValue !== "string" &&
-      typeof scalarValue !== "number" &&
-      typeof scalarValue !== "boolean"
-    ) {
+    if (!isScalarWireValue(scalarValue)) {
       throw new TypeError("native scalar wire has an invalid value");
     }
     scalarWire = { valueType, value: scalarValue };
@@ -1528,7 +1011,7 @@ function hydrateProjectedValue(
     }
     return entry.token[HYDRATE_COMPLETE_BRAND](
       null,
-      scalarFromWire(wire.value),
+      attributeInputFromWire(wire.value),
     );
   }
   const names =
@@ -1550,7 +1033,7 @@ function hydrateProjectedValue(
       "native reference wire has no IID or reference factory",
     );
   }
-  return entry.token.reference(wire.iid, values);
+  return entry.token.reference(wire.iid === null ? null : new Iid(wire.iid), values);
 }
 
 function hydrateMemberValue(value: unknown): unknown {
@@ -1565,38 +1048,56 @@ function hydrateMemberValue(value: unknown): unknown {
   return hydrateProjectedValue(parseProjectedWire(value));
 }
 
-function scalarFromWire(wire: ScalarWire): unknown {
+function scalarFromWire(wire: ScalarWire, column?: number | string | { readonly structField: string }): unknown {
+  const context = typeof column === "number" ? `${wire.valueType} scalar column ${column}`
+    : typeof column === "object" ? `struct ${column.structField} ${wire.valueType}` : column ?? wire.valueType;
+  const advice = typeof column === "object" ? "; struct fields do not retain canonical text"
+    : "; select the attribute/model and use .canonical";
   switch (wire.valueType) {
     case "long":
       if (typeof wire.value !== "string")
-        throw new TypeError("long wire requires a string");
+        throw tableError("internal_failure", "long wire requires a string");
       return BigInt(wire.value);
     case "date":
-      if (typeof wire.value !== "string")
-        throw new TypeError("date wire requires a string");
-      return new Date(`${wire.value}T00:00:00.000Z`);
     case "datetime":
-      if (typeof wire.value !== "string")
-        throw new TypeError("datetime wire requires a string");
-      return new Date(`${wire.value}Z`);
-    case "datetime_tz":
-      if (typeof wire.value !== "string")
-        throw new TypeError("datetime-tz wire requires a string");
-      return new Date(wire.value);
+    case "datetime_tz": {
+      if (typeof wire.value !== "string") throw tableError("internal_failure", `${wire.valueType} wire requires a string`);
+      let text = wire.value.replace(/\[[^\]]+\]$/, "");
+      const year = /^([+-]?\d+)-/.exec(text)?.[1];
+      if (year !== undefined && (year.startsWith("-") || year.startsWith("+") || year.length > 4)) {
+        text = text.replace(year, `${Number(year) < 0 ? "-" : "+"}${Math.abs(Number(year)).toString().padStart(6, "0")}`);
+      }
+      if (/\.\d{3}\d*[1-9]\d*(?:Z|[+-]\d{2}:\d{2}(?::\d{2})?)?$/.test(text)) {
+        throw tableError("temporal_native_view_unrepresentable", `${context} native view loses sub-millisecond precision${advice}`);
+      }
+      if (wire.valueType === "date") text += "T00:00:00.000Z";
+      if (wire.valueType === "datetime") text += "Z";
+      const secondsOffset = /([+-])(\d{2}):(\d{2}):(\d{2})$/.exec(text);
+      let date: Date;
+      if (secondsOffset !== null) {
+        const local = new Date(`${text.slice(0, -9)}Z`);
+        const seconds = Number(secondsOffset[2]) * 3600 + Number(secondsOffset[3]) * 60 + Number(secondsOffset[4]);
+        date = new Date(local.getTime() - (secondsOffset[1] === "-" ? -seconds : seconds) * 1000);
+      } else {
+        date = new Date(text);
+      }
+      if (!Number.isFinite(date.getTime())) throw tableError("temporal_native_view_unrepresentable", `${context} native view exceeds Date's range${advice}`);
+      return date;
+    }
     case "double":
       if (wire.value === "-0") return -0;
       if (typeof wire.value !== "number")
-        throw new TypeError("double wire requires a finite number or signed zero");
+        throw tableError("internal_failure", "double wire requires a finite number or signed zero");
       return wire.value;
     default:
-      return wire.value;
+      return Array.isArray(wire.value) ? Object.freeze([...wire.value]) : wire.value;
   }
 }
 
 function isScalarValueType(value: unknown): value is ScalarValueType {
   return (
     typeof value === "string" &&
-    [
+    ([
       "string",
       "long",
       "double",
@@ -1606,410 +1107,245 @@ function isScalarValueType(value: unknown): value is ScalarValueType {
       "datetime_tz",
       "decimal",
       "duration",
-    ].includes(value)
+    ].includes(value) || /^vector\([1-9][0-9]*, "float32"\)$/.test(value))
   );
 }
 
-declare const SELECTION_BRAND: unique symbol;
-declare const BOUND_VAR_BRAND: unique symbol;
-declare const BOUND_FIELD_BRAND: unique symbol;
-declare const BOUND_ROLE_BRAND: unique symbol;
-declare const PREDICATE_BRAND: unique symbol;
-declare const ORDER_BRAND: unique symbol;
-declare const AGGREGATE_BRAND: unique symbol;
-
-/** A generated model token accepted by the package-local query facade. */
-export type QueryModelToken<
-  Id extends string,
-  Complete extends object,
-> = TypeToken<Id> & {
-  readonly __complete?: Complete;
-};
-
-/** Covariant output-only view of one generated query selection. */
-export interface Selection<out Output> {
-  readonly [SELECTION_BRAND]: () => Output;
-}
-
-/** One immutable package-local boolean predicate. */
-export interface Predicate {
-  readonly [PREDICATE_BRAND]: true;
-  and(other: Predicate): Predicate;
-  or(other: Predicate): Predicate;
-  not(): Predicate;
-}
-
-/** One immutable package-local ordering term. */
-export interface QueryOrder {
-  readonly [ORDER_BRAND]: true;
-}
-
-/** One immutable typed reducer term over a query's distinct-root stream. */
-export interface Aggregate<out Output> {
-  readonly [AGGREGATE_BRAND]: () => Output;
-}
-
-type ModelTypeKey<Model extends object> =
-  Model extends CompleteFacet<infer Id> ? Id : never;
-export type QueryMatchMode = "exact" | "subtypes";
-type RoleBindingCompatibility<
-  Actual extends object,
-  Mode extends QueryMatchMode,
-  Player extends object,
-  SubtypeRoot extends object,
-> = Mode extends "subtypes"
-  ? Actual extends SubtypeRoot
-    ? object
-    : never
-  : Actual extends Player
-    ? object
-    : never;
-
-/** One generated field token bound to one exact generated model variable. */
-export interface BoundField<Value> {
-  readonly [BOUND_FIELD_BRAND]: (value: Value) => Value;
-  eq(value: Value | BoundField<Value>): Predicate;
-  eqField<Other extends { readonly value: AttributeDomain<Value> }>(
-    field: BoundField<Other>,
-  ): Predicate;
-  ne(value: Value | BoundField<Value>): Predicate;
-  neField<Other extends { readonly value: AttributeDomain<Value> }>(
-    field: BoundField<Other>,
-  ): Predicate;
-  gt(value: Value | BoundField<Value>): Predicate;
-  gtField<Other extends { readonly value: AttributeDomain<Value> }>(
-    field: BoundField<Other>,
-  ): Predicate;
-  gte(value: Value | BoundField<Value>): Predicate;
-  gteField<Other extends { readonly value: AttributeDomain<Value> }>(
-    field: BoundField<Other>,
-  ): Predicate;
-  lt(value: Value | BoundField<Value>): Predicate;
-  ltField<Other extends { readonly value: AttributeDomain<Value> }>(
-    field: BoundField<Other>,
-  ): Predicate;
-  lte(value: Value | BoundField<Value>): Predicate;
-  lteField<Other extends { readonly value: AttributeDomain<Value> }>(
-    field: BoundField<Other>,
-  ): Predicate;
-  contains(value: Value): Predicate;
-  startsWith(value: Value): Predicate;
-  endsWith(value: Value): Predicate;
-  regex(value: Value): Predicate;
-  isPresent(): Predicate;
-  isMissing(): Predicate;
-  asc(missing?: "reject" | "first" | "last"): QueryOrder;
-  desc(missing?: "reject" | "first" | "last"): QueryOrder;
-}
-
-type AttributeDomain<Value> = Value extends { readonly value: infer Domain }
-  ? Domain
-  : never;
-
-/** One generated role token bound to one exact generated relation variable. */
-export interface BoundRole<
-  in out Player extends object,
-  in out SubtypeRoot extends object = Player,
-> {
-  readonly [BOUND_ROLE_BRAND]: (
-    player: Player,
-    subtypeRoot: SubtypeRoot,
-  ) => readonly [Player, SubtypeRoot];
-  connects<Actual extends object, Mode extends QueryMatchMode>(
-    player: BoundVar<Actual, Mode> &
-      RoleBindingCompatibility<Actual, Mode, Player, SubtypeRoot>,
-  ): Predicate;
-  is<Actual extends object, Mode extends QueryMatchMode>(
-    player: BoundVar<Actual, Mode> &
-      RoleBindingCompatibility<Actual, Mode, Player, SubtypeRoot>,
-  ): Predicate;
-}
-
-/** A singular generated model selection. */
-export interface BoundVar<
-  in out Model extends object,
-  out Mode extends QueryMatchMode = QueryMatchMode,
-> extends Selection<Model> {
-  readonly [BOUND_VAR_BRAND]: (model: Model) => readonly [Model, Mode];
-  field<Owner extends string, Attribute extends string, Value>(
-    token: FieldToken<Owner, Attribute, Value> &
-      (Owner extends ModelTypeKey<Model> ? object : never),
-  ): BoundField<Value>;
-  role<
-    Owner extends string,
-    Role extends string,
-    Player extends object,
-    SubtypeRoot extends object,
-  >(
-    token: RoleToken<Owner, Role, Player, SubtypeRoot> &
-      (Owner extends ModelTypeKey<Model> ? object : never),
-  ): BoundRole<Player, SubtypeRoot>;
-  iid(iid: string): Predicate;
-  iidIn(iids: readonly string[]): Predicate;
-  collect(): Collected<Model>;
-}
-
-/** A persistent collection selection over one generated model variable. */
-export interface Collected<in out Model extends object> extends Selection<
-  readonly Model[]
-> {
-  distinct(distinct?: boolean): Collected<Model>;
-  orderBy(order: QueryOrder): Collected<Model>;
-}
-
-export interface RowsOptions {
-  readonly orderBy?: readonly QueryOrder[];
-  readonly offset?: bigint;
-  readonly limit: bigint;
-}
-
-export interface PageOptions extends RowsOptions {
-  readonly includeTotal?: boolean;
-}
-
-/** Immutable distinct-root query page. */
-export interface Page<out Item> {
-  readonly items: readonly Item[];
-  readonly offset: bigint;
-  readonly limit: bigint;
-  readonly total: bigint | null;
-}
-
-export interface FirstOptions {
-  readonly orderBy?: readonly QueryOrder[];
-}
-
-type AttributeScalar<Value> = Value extends { readonly value: infer Scalar }
-  ? Scalar
-  : never;
-type NumericField<Value> =
-  AttributeScalar<Value> extends bigint | number ? BoundField<Value> : never;
-type NumericOutput<Value> = Extract<AttributeScalar<Value>, bigint | number>;
-type AggregateOutput<Term> =
-  Term extends Aggregate<infer Output> ? Output : never;
-export type AggregateOutputs<Terms extends readonly Aggregate<unknown>[]> =
-  Readonly<{
-    [Index in keyof Terms]: AggregateOutput<Terms[Index]>;
-  }>;
-
-type SelectionOutput<Value> =
-  Value extends Selection<infer Output> ? Output : never;
-type PositionalOutput<Selections extends readonly Selection<unknown>[]> =
-  Selections extends readonly [Selection<infer Only>]
-    ? Only
-    : {
-        readonly [Index in keyof Selections]: SelectionOutput<
-          Selections[Index]
-        >;
-      };
-type NamedOutput<Shape extends Readonly<Record<string, Selection<unknown>>>> =
-  Readonly<{
-    [Key in keyof Shape]: SelectionOutput<Shape[Key]>;
-  }>;
-type AtMostSixteen<Values extends readonly unknown[]> =
-  Values extends readonly [
-    unknown,
-    unknown,
-    unknown,
-    unknown,
-    unknown,
-    unknown,
-    unknown,
-    unknown,
-    unknown,
-    unknown,
-    unknown,
-    unknown,
-    unknown,
-    unknown,
-    unknown,
-    unknown,
-    unknown,
-    ...unknown[],
-  ]
-    ? never
-    : Values;
-type QuerySlotCount =
-  | 1
-  | 2
-  | 3
-  | 4
-  | 5
-  | 6
-  | 7
-  | 8
-  | 9
-  | 10
-  | 11
-  | 12
-  | 13
-  | 14
-  | 15
-  | 16;
-type UnionToIntersection<Union> = (
-  Union extends unknown ? (value: Union) => void : never
-) extends (value: infer Intersection) => void
-  ? Intersection
-  : never;
-type LastUnionMember<Union> =
-  UnionToIntersection<
-    Union extends unknown ? () => Union : never
-  > extends () => infer Last
-    ? Last
-    : never;
-type UnionToTuple<Union, Last = LastUnionMember<Union>> = [Union] extends [
-  never,
-]
-  ? []
-  : [...UnionToTuple<Exclude<Union, Last>>, Last];
-type NamedSelectionInput<
-  Shape extends Readonly<Record<string, Selection<unknown>>>,
-> = keyof Shape extends never
-  ? never
-  : string extends keyof Shape
-    ? never
-    : Exclude<keyof Shape, string> extends never
-      ? UnionToTuple<
-          Extract<keyof Shape, string>
-        >["length"] extends QuerySlotCount
-        ? Shape
-        : never
-      : never;
-
-type NativeRole = ReturnType<RuntimeProjectionMatchBinding["roleOwnedBy"]>;
-interface SelectionState {
-  readonly handle: RuntimeProjectionMatchSelection;
-  readonly projection: InstalledRuntimeProjection;
-  readonly modelTypeKey: string;
-  readonly collection: boolean;
-}
-interface BoundVarState extends SelectionState {
-  readonly binding: RuntimeProjectionMatchBinding;
-  readonly matchMode: QueryMatchMode;
-}
-interface BoundFieldState {
-  readonly handle: RuntimeProjectionMatchField;
-  readonly projection: InstalledRuntimeProjection;
-  readonly attributeTypeKey: string;
-}
-interface BoundRoleState {
-  readonly handle: NativeRole;
-  readonly projection: InstalledRuntimeProjection;
-  readonly acceptedPlayers: ReadonlySet<string>;
-}
-
-const selectionStates = new WeakMap<object, SelectionState>();
-const boundVarStates = new WeakMap<object, BoundVarState>();
-const boundFieldQueryStates = new WeakMap<object, BoundFieldState>();
-const boundRoleQueryStates = new WeakMap<object, BoundRoleState>();
-const predicateQueryStates = new WeakMap<
-  object,
-  Readonly<{
-    handle: RuntimeProjectionMatchPredicate;
-    projection: InstalledRuntimeProjection;
-  }>
->();
-const orderQueryStates = new WeakMap<
-  object,
-  Readonly<{
-    handle: RuntimeProjectionMatchOrder;
-    projection: InstalledRuntimeProjection;
-  }>
->();
-
-interface ReductionOutputSpec {
-  readonly kind: "count" | "long" | "double";
-  readonly optional: boolean;
-}
-
-interface AggregateState {
-  readonly reducer: RuntimeProjectionReduction;
-  readonly input: RuntimeProjectionMatchField | null;
-  readonly projection: InstalledRuntimeProjection | null;
-  readonly output: ReductionOutputSpec;
-}
-
-const aggregateQueryStates = new WeakMap<object, AggregateState>();
-
-class AggregateValue<Output> implements Aggregate<Output> {
-  declare readonly [AGGREGATE_BRAND]: () => Output;
-
-  constructor(state: AggregateState) {
-    aggregateQueryStates.set(this, Object.freeze(state));
-    Object.freeze(this);
-  }
-}
-
-function fieldAggregate<Value, Output>(
-  reducer: Exclude<RuntimeProjectionReduction, "count">,
-  field: NumericField<Value>,
-  optional: boolean,
-  forceDouble = false,
-): Aggregate<Output> {
-  const state = boundFieldState(field);
-  const valueType = runtimeModels.get(state.attributeTypeKey)?.definition
-    .valueType;
-  if (valueType !== "long" && valueType !== "double") {
-    throw new TypeError("generated reductions require a long or double field");
-  }
-  return new AggregateValue<Output>({
-    reducer,
-    input: state.handle,
-    projection: state.projection,
-    output: Object.freeze({
-      kind: forceDouble || valueType === "double" ? "double" : "long",
-      optional,
-    }),
-  });
-}
-
-/** Canonical generated reducer constructors. */
-export const aggregate = Object.freeze({
-  count(): Aggregate<bigint> {
-    return new AggregateValue<bigint>({
-      reducer: "count",
-      input: null,
-      projection: null,
-      output: Object.freeze({ kind: "count", optional: false }),
-    });
-  },
-  sum<Value>(field: NumericField<Value>): Aggregate<NumericOutput<Value>> {
-    return fieldAggregate<Value, NumericOutput<Value>>("sum", field, false);
-  },
-  min<Value>(
-    field: NumericField<Value>,
-  ): Aggregate<NumericOutput<Value> | null> {
-    return fieldAggregate<Value, NumericOutput<Value> | null>(
-      "min",
-      field,
-      true,
-    );
-  },
-  max<Value>(
-    field: NumericField<Value>,
-  ): Aggregate<NumericOutput<Value> | null> {
-    return fieldAggregate<Value, NumericOutput<Value> | null>(
-      "max",
-      field,
-      true,
-    );
-  },
-  mean<Value>(field: NumericField<Value>): Aggregate<number | null> {
-    return fieldAggregate<Value, number | null>("mean", field, true, true);
-  },
-  median<Value>(field: NumericField<Value>): Aggregate<number | null> {
-    return fieldAggregate<Value, number | null>("median", field, true, true);
-  },
-  std<Value>(field: NumericField<Value>): Aggregate<number | null> {
-    return fieldAggregate<Value, number | null>("std", field, true, true);
-  },
-});
-
 function requireProjection(): InstalledRuntimeProjection {
   if (installedProjection === null) {
-    throw new TypeError("generated runtime projection is not installed");
+    throw tableError("internal_failure", "generated runtime projection is not installed");
   }
   return installedProjection;
+}
+
+function encodePlanScalar(kind: Exclude<ScalarValueType, "long"> | "integer" | "iid", value: unknown): unknown {
+  if (kind === "iid") {
+    iidText(value as Iid);
+    return value;
+  }
+  const wire = scalarToWire(kind === "integer" ? "long" : kind, value);
+  return kind === "integer" || kind === "double" ? value : wire.value;
+}
+
+// ---- Step values: the generated models of `steps.ts`.
+
+type StepCell = readonly unknown[];
+type StepConstructor = new (cell: StepCell) => object;
+
+function stepScalar(valueType: ScalarValueType, raw: unknown): unknown {
+  return scalarFromWire({ valueType, value: raw as ScalarWire["value"] });
+}
+
+const stepAttributeClasses = new Map<string, new (raw: unknown) => object>();
+
+/** The attribute class of `typeKey`: as hydrated today, with temporal text kept as `canonical`. */
+function stepAttributeClass(typeKey: string): new (raw: unknown) => object {
+  let Attribute = stepAttributeClasses.get(typeKey);
+  if (Attribute !== undefined) return Attribute;
+  const domain = runtimeModels.get(typeKey)?.definition.valueType;
+  if (domain === undefined || domain === null) throw tableError("internal_failure", "step attribute has no scalar domain");
+  const valueType: ScalarValueType = domain;
+  const label = (JSON.parse(typeKey) as { label: string }).label;
+  if (isTemporal(valueType)) {
+    Attribute = class {
+      readonly __typebridgeModel = typeKey;
+      readonly __typebridgeForm = "complete";
+      readonly iid = null;
+      readonly deleted = false;
+      constructor(readonly canonical: unknown) {}
+      get value(): unknown { return scalarFromWire({ valueType, value: this.canonical as string }, label); }
+      toJSON(): unknown { return this.canonical; }
+    };
+  } else {
+    Attribute = class {
+      readonly __typebridgeModel = typeKey;
+      readonly __typebridgeForm = "complete";
+      readonly iid = null;
+      readonly deleted = false;
+      readonly value: unknown;
+      constructor(raw: unknown) { this.value = stepScalar(valueType, raw); }
+    };
+  }
+  Object.defineProperty(Attribute.prototype, COMPLETE_BRAND, { value: typeKey });
+  stepAttributeClasses.set(typeKey, Attribute);
+  return Attribute;
+}
+
+const stepModelClasses = new Map<string, StepConstructor>();
+const stepTypeKeys = new Map<string, string>();
+
+function stepTypeKey(label: unknown): string {
+  if (stepTypeKeys.size === 0) {
+    for (const typeKey of runtimeModels.keys()) {
+      const id = JSON.parse(typeKey) as { kind: string; label: string };
+      if (id.kind !== "attribute") stepTypeKeys.set(id.label, typeKey);
+    }
+  }
+  const typeKey = stepTypeKeys.get(label as string);
+  if (typeKey === undefined) throw tableError("hydrated_result_mismatch", "a step answered a model this package does not define");
+  return typeKey;
+}
+
+/**
+ * The class a positional cell of `typeKey` fills, built once from the
+ * definition: `[label, iid, deleted, field.., role..]` for a root,
+ * `[label, iid, field..]` for a complete player, `[label, iid, key..]` for
+ * a reference. The core proved the values; nothing is validated here.
+ */
+function stepModelClass(typeKey: string, form: "root" | "complete" | "reference"): StepConstructor {
+  const cacheKey = `${form}:${typeKey}`;
+  const cached = stepModelClasses.get(cacheKey);
+  if (cached !== undefined) return cached;
+  const entry = runtimeModels.get(typeKey);
+  if (entry === undefined) throw tableError("internal_failure", "a step answered an unregistered model");
+  const { definition } = entry;
+  const decoders: ((value: unknown) => unknown)[] = [];
+  const lines: string[] = [];
+  let column = form === "root" ? 3 : 2;
+  const members = form === "reference"
+    ? definition.referenceKeys.map((name) => ({ name, multiplicity: { container: "scalar" } as const, accepted: undefined }))
+    : definition.completeMembers.filter((member) => form === "root" || Object.hasOwn(definition.fields, member.name));
+  for (const member of members) {
+    let decode: (value: unknown) => unknown;
+    if (Object.hasOwn(definition.fields, member.name)) {
+      const Attribute = stepAttributeClass(fieldAttributeTypeKey(definition.fields, member.name));
+      decode = (raw) => new Attribute(raw);
+    } else {
+      const players = new Map((member.accepted ?? []).map((use) => [use.typeKey, use.form] as const));
+      decode = (cell) => {
+        const player = cell as StepCell;
+        const playerKey = stepTypeKey(player[0]);
+        const playerForm = players.get(playerKey);
+        if (playerForm === undefined) throw tableError("hydrated_result_mismatch", "a step answered a player its role does not accept");
+        return new (stepModelClass(playerKey, playerForm))(player);
+      };
+    }
+    decoders.push(decode);
+    const index = decoders.length - 1;
+    const value = `cell[${column}]`;
+    lines.push(member.multiplicity.container === "sequence"
+      ? `this[${JSON.stringify(member.name)}] = Object.freeze(${value}.map(decoders[${index}]));`
+      : `this[${JSON.stringify(member.name)}] = ${value} === null ? null : decoders[${index}](${value});`);
+    column += 1;
+  }
+  const deleted = form === "root" ? "cell[2]" : "false";
+  const modelForm = form === "reference" ? "reference" : "complete";
+  // One constructor per model gives V8 one hidden class per model.
+  const Model = new Function("decoders", "Iid", `return function StepModel(cell) {
+    this.__typebridgeModel = ${JSON.stringify(typeKey)};
+    this.__typebridgeForm = ${JSON.stringify(modelForm)};
+    this.iid = new Iid(cell[1]);
+    this.deleted = ${deleted};
+    ${lines.join("\n    ")}
+    Object.freeze(this);
+  };`)(decoders, Iid) as StepConstructor;
+  Object.defineProperty(Model.prototype, form === "reference" ? REFERENCE_BRAND : COMPLETE_BRAND, { value: typeKey });
+  stepModelClasses.set(cacheKey, Model);
+  return Model;
+}
+
+export const __stepPackage: StepPackage = {
+  projection: () => requireProjection().nativeHandle(),
+  literal: (kind, value, field) => {
+    // A field's value is checked as construction checks it; a comparison takes any value of the domain.
+    if (field !== undefined) checkAttributeValue(field.spec.attributeType, value, field.spec.field, field.check);
+    try {
+      return encodePlanScalar(kind as Exclude<ScalarValueType, "long"> | "integer", value);
+    } catch (error) {
+      // An operand or a function argument names no field: a host value outside its domain is the same refusal.
+      throw error instanceof TypeError ? tableError("wrong_scalar_domain") : error;
+    }
+  },
+  value: (kind, raw) => stepScalar(kind === "integer" ? "long" : kind as ScalarValueType, raw),
+  attribute: (typeKey, raw) => new (stepAttributeClass(typeKey))(raw),
+  model: (cell) => new (stepModelClass(stepTypeKey(cell[0]), "root"))(cell),
+  fields: (value, typeKey) => {
+    const wire = lowerProjectedValue(value);
+    if (wire.typeKey !== typeKey || wire.form !== "complete") {
+      throw new TypeError("insert and put take a complete model of their own type");
+    }
+    const { fields, roles } = runtimeModels.get(typeKey)!.definition;
+    // A relation's players are named, never taken from a model: name them.
+    if (Object.keys(roles).length !== 0) throw new TypeError("insert and put take a whole model of an entity only");
+    const inputs: Record<string, unknown> = {};
+    for (const [name, member] of Object.entries(wire.values)) {
+      if (member === null || !Object.hasOwn(fields, name)) continue;
+      inputs[name] = Array.isArray(member) ? member.map(stepInput) : stepInput(member);
+    }
+    return inputs;
+  },
+};
+
+/** A field value's wire as the input a named field takes: an integer as a bigint, never a number. */
+function stepInput(member: unknown): unknown {
+  const scalar = (member as ProjectedWire).value as ScalarWire;
+  if (scalar.valueType === "long") return BigInt(scalar.value as string);
+  return scalar.value === "-0" ? -0 : scalar.value;
+}
+
+/** A step model's JSON form: the object `fetch { $x.* }` prints, keyed by the schema's labels. */
+export interface StepModelJson<Complete, Row> {
+  /** Load a create value from JSON as `fetch { $x.* }` prints it; the core checks the schema's rules. */
+  readonly fromJson: (json: string) => Complete;
+  /** Print a read model as `fetch { $x.* }` prints it. */
+  readonly toJson: (value: Row) => string;
+}
+
+function stepModelJson<Complete, Row>(token: object, typeKey: string): StepModelJson<Complete, Row> {
+  return {
+    fromJson(json: string): Complete {
+      if (typeof json !== "string") throw new TypeError("fromJson takes the JSON text");
+      const create = (token as { readonly create?: (input: unknown) => Complete }).create;
+      if (create === undefined) throw tableError("model_not_creatable");
+      const wire = parseProjectedWire(JSON.parse(requireProjection().createFromJson(typeKey, json)) as unknown);
+      const { createMembers } = runtimeModels.get(typeKey)!.definition;
+      const values: Record<string, unknown> = {};
+      for (const member of createMembers) {
+        values[member.name] = member.name in wire.values ? hydrateMemberValue(wire.values[member.name]) : undefined;
+      }
+      return create(values);
+    },
+    toJson(value: Row): string {
+      const wire = lowerProjectedValue(value);
+      if (wire.form !== "complete" || wire.iid === null) {
+        throw new TypeError("toJson requires a read model");
+      }
+      return requireProjection().snapshotToJson(typeKey, JSON.stringify(wire));
+    },
+  };
+}
+
+const MODEL_CODECS = ["create", "reference", "encodeCreate", "decodeCreate", "encodeReference", "decodeReference"] as const;
+
+/** A step model keeps exact create and reference codecs, snapshots its whole subtree, and reads and prints fetch JSON. */
+export type StepModelCodecs<Token, Row> = Pick<Token, Extract<keyof Token, typeof MODEL_CODECS[number]>> & SnapshotCodecs<Row>
+  & StepModelJson<Token extends { readonly decodeCreate: (...args: never[]) => infer Complete } ? Complete : never, Row>;
+/** The canonical codec and factory of an attribute model. */
+export type StepAttributeCodecs<Token> = Pick<Token, Extract<keyof Token, "create" | "encodeAttribute" | "decodeAttribute">>;
+
+function tokenMembers(token: object, names: readonly string[]): Record<string, unknown> {
+  return Object.fromEntries(names.map((name) => [name, (token as Record<string, unknown>)[name]]));
+}
+
+/** @internal The codecs and factory of a generated attribute token (see `steps.ts`). */
+export function __stepAttribute<Token extends object>(token: Token): StepAttributeCodecs<Token> {
+  return Object.freeze(tokenMembers(token, ["create", "encodeAttribute", "decodeAttribute"])) as StepAttributeCodecs<Token>;
+}
+
+/**
+ * @internal The step model of a generated model: its spec as the generator
+ * emitted it, with the token's create and reference codecs.
+ */
+export function __stepModel<Model, Fields, Token extends object, K extends (keyof Fields & string) | null, Self, Concrete extends boolean>(
+  token: Token, spec: StepModelSpec & { readonly key: K; readonly concrete: Concrete },
+): StepModel<Model, Fields, K, Self, Concrete> & StepModelCodecs<Token, Model> {
+  const members = {
+    ...tokenMembers(token, MODEL_CODECS),
+    ...snapshotCodecs<Model>(spec.type, false),
+    ...stepModelJson(token, spec.type),
+  };
+  return defineStepModel<Model, Fields, K, Self, Concrete>(__stepPackage, spec, members) as
+    StepModel<Model, Fields, K, Self, Concrete> & StepModelCodecs<Token, Model>;
 }
 
 /** Compose exact-package canonical records into one deterministic archive. */
@@ -2050,6 +1386,7 @@ export interface DirectConnectionPolicyOptions {
   readonly tlsRootCa?: string;
   readonly connectionLimits?: QueryExecutionResourceLimits;
   readonly answerLimits?: QueryExecutionResourceLimits;
+  readonly queryLimits?: QueryLimits;
 }
 
 /** Immutable package-owned direct connection policy with redacted credentials. */
@@ -2063,6 +1400,7 @@ export class DirectConnectionPolicy {
   readonly #tlsRootCa: string | undefined;
   readonly #connectionLimits: QueryExecutionResourceLimits | undefined;
   readonly #answerLimits: QueryExecutionResourceLimits | undefined;
+  readonly #queryLimits: QueryLimits | undefined;
 
   constructor(
     endpoint: string,
@@ -2071,6 +1409,12 @@ export class DirectConnectionPolicy {
   ) {
     this.endpoint = endpoint;
     this.database = database;
+    if ((options.username === undefined) !== (options.password === undefined) ||
+        (options.username !== undefined &&
+          (typeof options.username !== "string" || options.username.length === 0 ||
+            typeof options.password !== "string" || options.password.length === 0))) {
+      throw tableError("connection_credentials_invalid", "username and password must both be nonempty when supplied");
+    }
     this.#username = options.username ?? "admin";
     this.#password = options.password ?? "password";
     this.#httpPort = options.httpPort ?? 8000;
@@ -2078,6 +1422,7 @@ export class DirectConnectionPolicy {
     this.#tlsRootCa = options.tlsRootCa;
     this.#connectionLimits = options.connectionLimits;
     this.#answerLimits = options.answerLimits;
+    this.#queryLimits = options.queryLimits;
     Object.freeze(this);
   }
 
@@ -2085,7 +1430,7 @@ export class DirectConnectionPolicy {
   __connect(
     projection: InstalledRuntimeProjection,
     cancellation?: QueryCancellation,
-  ): RustDatabase {
+  ): Database {
     return projection.connectDirect({
       endpoint: this.endpoint,
       database: this.database,
@@ -2100,6 +1445,7 @@ export class DirectConnectionPolicy {
       ...(this.#answerLimits === undefined
         ? {}
         : { answerLimits: this.#answerLimits }),
+      ...(this.#queryLimits === undefined ? {} : { queryLimits: this.#queryLimits }),
       ...(cancellation === undefined ? {} : { cancellation }),
     });
   }
@@ -2113,889 +1459,19 @@ export class DirectConnectionPolicy {
 export function connect(
   policy: DirectConnectionPolicy,
   cancellation?: QueryCancellation,
-): RustDatabase {
+): Database {
   if (!(policy instanceof DirectConnectionPolicy)) {
     throw new TypeError("connect requires this generated package's DirectConnectionPolicy");
   }
-  return policy.__connect(requireProjection(), cancellation);
+  return bindStepPackage(policy.__connect(requireProjection(), cancellation), __stepPackage);
 }
 
-function requireQueryAuthority(): QueryV2Authority {
+function requireQueryAuthority(): PlanAuthority {
   if (installedQueryAuthority === null) {
-    throw new TypeError("generated schema authority is not installed");
+    throw tableError("internal_failure", "generated schema authority is not installed");
   }
   return installedQueryAuthority;
 }
-
-function exactModelToken(token: object): RuntimeModelEntry {
-  const entry = [...runtimeModels.values()].find(
-    (candidate) => candidate.token === token,
-  );
-  if (entry === undefined) {
-    throw new TypeError(
-      "generated query requires an exact package model token",
-    );
-  }
-  return entry;
-}
-
-function requireSameProjection(
-  expected: InstalledRuntimeProjection,
-  actual: InstalledRuntimeProjection,
-  context: string,
-): void {
-  if (actual !== expected) {
-    throw new TypeError(
-      `${context} belongs to another generated package projection`,
-    );
-  }
-}
-
-class PredicateValue implements Predicate {
-  declare readonly [PREDICATE_BRAND]: true;
-
-  constructor(
-    handle: RuntimeProjectionMatchPredicate,
-    projection: InstalledRuntimeProjection,
-  ) {
-    predicateQueryStates.set(this, { handle, projection });
-    Object.freeze(this);
-  }
-
-  and(other: Predicate): Predicate {
-    const own = predicateState(this);
-    const right = predicateState(other);
-    requireSameProjection(
-      own.projection,
-      right.projection,
-      "generated predicate",
-    );
-    return new PredicateValue(own.handle.and(right.handle), own.projection);
-  }
-
-  or(other: Predicate): Predicate {
-    const own = predicateState(this);
-    const right = predicateState(other);
-    requireSameProjection(
-      own.projection,
-      right.projection,
-      "generated predicate",
-    );
-    return new PredicateValue(own.handle.or(right.handle), own.projection);
-  }
-
-  not(): Predicate {
-    const own = predicateState(this);
-    return new PredicateValue(own.handle.not(), own.projection);
-  }
-}
-
-class QueryOrderValue implements QueryOrder {
-  declare readonly [ORDER_BRAND]: true;
-
-  constructor(
-    handle: RuntimeProjectionMatchOrder,
-    projection: InstalledRuntimeProjection,
-  ) {
-    orderQueryStates.set(this, { handle, projection });
-    Object.freeze(this);
-  }
-}
-
-class BoundFieldValue<Value> implements BoundField<Value> {
-  declare readonly [BOUND_FIELD_BRAND]: (value: Value) => Value;
-
-  constructor(state: BoundFieldState) {
-    boundFieldQueryStates.set(this, state);
-    Object.freeze(this);
-  }
-
-  eq(value: Value | BoundField<Value>): Predicate {
-    return this.#compare("equal", value);
-  }
-  eqField<Other extends { readonly value: AttributeDomain<Value> }>(
-    field: BoundField<Other>,
-  ): Predicate {
-    return this.#compareField("equal", field);
-  }
-  ne(value: Value | BoundField<Value>): Predicate {
-    return this.#compare("not_equal", value);
-  }
-  neField<Other extends { readonly value: AttributeDomain<Value> }>(
-    field: BoundField<Other>,
-  ): Predicate {
-    return this.#compareField("not_equal", field);
-  }
-  gt(value: Value | BoundField<Value>): Predicate {
-    return this.#compare("greater_than", value);
-  }
-  gtField<Other extends { readonly value: AttributeDomain<Value> }>(
-    field: BoundField<Other>,
-  ): Predicate {
-    return this.#compareField("greater_than", field);
-  }
-  gte(value: Value | BoundField<Value>): Predicate {
-    return this.#compare("greater_than_or_equal", value);
-  }
-  gteField<Other extends { readonly value: AttributeDomain<Value> }>(
-    field: BoundField<Other>,
-  ): Predicate {
-    return this.#compareField("greater_than_or_equal", field);
-  }
-  lt(value: Value | BoundField<Value>): Predicate {
-    return this.#compare("less_than", value);
-  }
-  ltField<Other extends { readonly value: AttributeDomain<Value> }>(
-    field: BoundField<Other>,
-  ): Predicate {
-    return this.#compareField("less_than", field);
-  }
-  lte(value: Value | BoundField<Value>): Predicate {
-    return this.#compare("less_than_or_equal", value);
-  }
-  lteField<Other extends { readonly value: AttributeDomain<Value> }>(
-    field: BoundField<Other>,
-  ): Predicate {
-    return this.#compareField("less_than_or_equal", field);
-  }
-  contains(value: Value): Predicate {
-    return this.#compare("contains", value);
-  }
-  startsWith(value: Value): Predicate {
-    return this.#compare("starts_with", value);
-  }
-  endsWith(value: Value): Predicate {
-    return this.#compare("ends_with", value);
-  }
-  regex(value: Value): Predicate {
-    return this.#compare("regex", value);
-  }
-  isPresent(): Predicate {
-    return this.#presence(true);
-  }
-  isMissing(): Predicate {
-    return this.#presence(false);
-  }
-
-  asc(missing: "reject" | "first" | "last" = "reject"): QueryOrder {
-    return this.#order("ascending", missing);
-  }
-
-  desc(missing: "reject" | "first" | "last" = "reject"): QueryOrder {
-    return this.#order("descending", missing);
-  }
-
-  #compare(
-    operator:
-      | "equal"
-      | "not_equal"
-      | "greater_than"
-      | "greater_than_or_equal"
-      | "less_than"
-      | "less_than_or_equal"
-      | "contains"
-      | "starts_with"
-      | "ends_with"
-      | "regex",
-    value: Value | BoundField<Value>,
-  ): Predicate {
-    const own = boundFieldState(this);
-    const other = boundFieldQueryStates.get(value as object);
-    if (other !== undefined) {
-      requireSameProjection(
-        own.projection,
-        other.projection,
-        "generated field",
-      );
-      if (other.attributeTypeKey !== own.attributeTypeKey) {
-        throw new TypeError(
-          "cross-attribute field comparisons require the explicit *Field method",
-        );
-      }
-      return new PredicateValue(
-        own.handle.compareField(operator, other.handle),
-        own.projection,
-      );
-    }
-    const wire = lowerProjectedValue(value);
-    if (
-      wire.typeKey !== own.attributeTypeKey ||
-      wire.form !== "complete" ||
-      wire.value === null
-    ) {
-      throw new TypeError(
-        "generated field comparison requires its exact attribute wrapper",
-      );
-    }
-    const dynamic = JSON.stringify({
-      value_type: wire.value.valueType,
-      value: wire.value.value,
-    });
-    return new PredicateValue(
-      own.handle.compareValueJson(operator, dynamic),
-      own.projection,
-    );
-  }
-
-  #compareField<Other extends { readonly value: AttributeDomain<Value> }>(
-    operator:
-      | "equal"
-      | "not_equal"
-      | "greater_than"
-      | "greater_than_or_equal"
-      | "less_than"
-      | "less_than_or_equal",
-    field: BoundField<Other>,
-  ): Predicate {
-    const own = boundFieldState(this);
-    const other = boundFieldState(field);
-    requireSameProjection(own.projection, other.projection, "generated field");
-    return new PredicateValue(
-      own.handle.compareField(operator, other.handle),
-      own.projection,
-    );
-  }
-
-  #order(
-    direction: "ascending" | "descending",
-    missing: "reject" | "first" | "last",
-  ): QueryOrder {
-    const own = boundFieldState(this);
-    return new QueryOrderValue(
-      coreCall(() => own.handle.order(direction, missing)),
-      own.projection,
-    );
-  }
-
-  #presence(present: boolean): Predicate {
-    const own = boundFieldState(this);
-    return new PredicateValue(own.handle.presence(present), own.projection);
-  }
-}
-
-class BoundRoleValue<
-  Player extends object,
-  SubtypeRoot extends object,
-> implements BoundRole<Player, SubtypeRoot> {
-  declare readonly [BOUND_ROLE_BRAND]: (
-    player: Player,
-    subtypeRoot: SubtypeRoot,
-  ) => readonly [Player, SubtypeRoot];
-
-  constructor(state: BoundRoleState) {
-    boundRoleQueryStates.set(this, state);
-    Object.freeze(this);
-  }
-
-  connects<Actual extends object, Mode extends QueryMatchMode>(
-    player: BoundVar<Actual, Mode> &
-      RoleBindingCompatibility<Actual, Mode, Player, SubtypeRoot>,
-  ): Predicate {
-    const own = boundRoleState(this);
-    const target = boundVarState(player);
-    requireSameProjection(
-      own.projection,
-      target.projection,
-      "generated role player",
-    );
-    if (setsDisjoint(own.acceptedPlayers, modelDomainTypeKeys(target))) {
-      throw new TypeError(
-        "generated role does not accept this projected player type",
-      );
-    }
-    return new PredicateValue(
-      own.handle.connects(target.binding),
-      own.projection,
-    );
-  }
-
-  is<Actual extends object, Mode extends QueryMatchMode>(
-    player: BoundVar<Actual, Mode> &
-      RoleBindingCompatibility<Actual, Mode, Player, SubtypeRoot>,
-  ): Predicate {
-    return this.connects(player);
-  }
-}
-
-class BoundVarValue<
-  Model extends object,
-  Mode extends QueryMatchMode,
-> implements BoundVar<Model, Mode> {
-  declare readonly [SELECTION_BRAND]: () => Model;
-  declare readonly [BOUND_VAR_BRAND]: (model: Model) => readonly [Model, Mode];
-
-  constructor(state: BoundVarState) {
-    boundVarStates.set(this, state);
-    selectionStates.set(this, state);
-    Object.freeze(this);
-  }
-
-  field<Owner extends string, Attribute extends string, Value>(
-    token: FieldToken<Owner, Attribute, Value> &
-      (Owner extends ModelTypeKey<Model> ? object : never),
-  ): BoundField<Value> {
-    const own = boundVarState(this);
-    const definition = fieldTokenStates.get(token);
-    if (definition === undefined || definition.owner !== own.modelTypeKey) {
-      throw new TypeError(
-        "generated field token owner does not match the bound model",
-      );
-    }
-    const attributeTypeKey = attributeModelTypeKey(definition.attribute);
-    return new BoundFieldValue({
-      handle: own.binding.fieldOwnedBy(
-        own.projection.matchModelType(definition.owner),
-        definition.name,
-      ),
-      projection: own.projection,
-      attributeTypeKey,
-    });
-  }
-
-  role<
-    Owner extends string,
-    Role extends string,
-    Player extends object,
-    SubtypeRoot extends object,
-  >(
-    token: RoleToken<Owner, Role, Player, SubtypeRoot> &
-      (Owner extends ModelTypeKey<Model> ? object : never),
-  ): BoundRole<Player, SubtypeRoot> {
-    const own = boundVarState(this);
-    const definition = roleTokenStates.get(token);
-    if (definition === undefined || definition.owner !== own.modelTypeKey) {
-      throw new TypeError(
-        "generated role token owner does not match the bound model",
-      );
-    }
-    return new BoundRoleValue<Player, SubtypeRoot>({
-      handle: own.binding.roleOwnedBy(
-        own.projection.matchModelType(definition.owner),
-        roleIdentityLabel(definition.role),
-      ),
-      projection: own.projection,
-      acceptedPlayers: new Set(definition.acceptedPlayers),
-    });
-  }
-
-  iid(iid: string): Predicate {
-    const own = boundVarState(this);
-    return new PredicateValue(own.binding.iid(iid), own.projection);
-  }
-
-  iidIn(iids: readonly string[]): Predicate {
-    const own = boundVarState(this);
-    return new PredicateValue(own.binding.iidIn([...iids]), own.projection);
-  }
-
-  collect(): Collected<Model> {
-    const own = boundVarState(this);
-    return new CollectedValue({
-      ...own,
-      handle: own.binding.collect(),
-      collection: true,
-    });
-  }
-}
-
-class CollectedValue<Model extends object> implements Collected<Model> {
-  declare readonly [SELECTION_BRAND]: () => readonly Model[];
-
-  constructor(state: SelectionState) {
-    selectionStates.set(this, state);
-    Object.freeze(this);
-  }
-
-  distinct(distinct = true): Collected<Model> {
-    const own = selectionState(this);
-    return new CollectedValue({
-      ...own,
-      handle: own.handle.distinct(distinct),
-    });
-  }
-
-  orderBy(order: QueryOrder): Collected<Model> {
-    const own = selectionState(this);
-    const term = orderState(order);
-    requireSameProjection(own.projection, term.projection, "generated order");
-    return new CollectedValue({
-      ...own,
-      handle: own.handle.orderBy(term.handle),
-    });
-  }
-}
-
-interface QueryState {
-  readonly handle: RuntimeProjectionMatchQuery;
-  readonly projection: InstalledRuntimeProjection;
-  /** The session's executor, chosen once from its connection kind. */
-  readonly executor: RuntimeProjectionRemote;
-}
-const queryStates = new WeakMap<object, QueryState>();
-
-/**
- * Immutable generated query. Composition is synchronous; every terminal
- * returns a promise on every connection kind.
- */
-export class Query<out Output> {
-  private constructor(state: QueryState) {
-    queryStates.set(this, state);
-    Object.freeze(this);
-  }
-
-  /** Close only this query value. Ancestors, descendants, and siblings remain usable. */
-  close(): void {
-    queryStateUnchecked(this).handle.close();
-  }
-
-  /** Whether this query or its owning session has been closed. */
-  get isClosed(): boolean {
-    return queryStateUnchecked(this).handle.isClosed;
-  }
-
-  /** Create an independently closable value-equivalent query. */
-  clone(): Query<Output> {
-    const state = queryState(this);
-    return createQuery({ ...state, handle: state.handle.fork() });
-  }
-
-  match<const Models extends readonly [object, ...object[]]>(
-    ...bindings: { readonly [Index in keyof Models]: BoundVar<Models[Index]> }
-  ): Query<Output> {
-    const state = queryState(this);
-    let handle = state.handle;
-    for (const binding of bindings) {
-      const item = boundVarState(binding);
-      requireSameProjection(
-        state.projection,
-        item.projection,
-        "generated binding",
-      );
-      handle = handle.addHidden(item.binding);
-    }
-    return createQuery({ ...state, handle });
-  }
-
-  where(...predicates: readonly [Predicate, ...Predicate[]]): Query<Output> {
-    const state = queryState(this);
-    let handle = state.handle;
-    for (const predicate of predicates) {
-      const item = predicateState(predicate);
-      requireSameProjection(
-        state.projection,
-        item.projection,
-        "generated predicate",
-      );
-      handle = handle.wherePredicate(item.handle);
-    }
-    return createQuery({ ...state, handle });
-  }
-
-  allowCrossJoin<Left extends object, Right extends object>(
-    left: BoundVar<Left>,
-    right: BoundVar<Right>,
-  ): Query<Output> {
-    const state = queryState(this);
-    const leftState = boundVarState(left);
-    const rightState = boundVarState(right);
-    requireSameProjection(
-      state.projection,
-      leftState.projection,
-      "generated binding",
-    );
-    requireSameProjection(
-      state.projection,
-      rightState.projection,
-      "generated binding",
-    );
-    return createQuery({
-      ...state,
-      handle: state.handle.allowCrossJoin(
-        leftState.binding,
-        rightState.binding,
-      ),
-    });
-  }
-
-  async one(): Promise<Output> {
-    const state = queryState(this);
-    const result = await state.executor.rows(
-      state.handle,
-      [],
-      0n,
-      1n,
-      "exactly_one",
-    );
-    return materializeRows(state, result)[0] as Output;
-  }
-
-  async first(options: FirstOptions = {}): Promise<Output | null> {
-    const state = queryState(this);
-    const result = await state.executor.rows(
-      state.handle,
-      nativeOrders(options.orderBy ?? [], state.projection),
-      0n,
-      1n,
-      "bounded_many",
-    );
-    return (materializeRows(state, result)[0] as Output | undefined) ?? null;
-  }
-
-  async rows(options: RowsOptions): Promise<readonly Output[]> {
-    const state = queryState(this);
-    const result = await state.executor.rows(
-      state.handle,
-      nativeOrders(options.orderBy ?? [], state.projection),
-      options.offset ?? 0n,
-      options.limit,
-      "bounded_many",
-    );
-    return Object.freeze(materializeRows(state, result)) as readonly Output[];
-  }
-
-  async pageBy<Root extends object>(
-    root: BoundVar<Root>,
-    options: PageOptions,
-  ): Promise<Page<Output>> {
-    const state = queryState(this);
-    const rootState = boundVarState(root);
-    requireSameProjection(
-      state.projection,
-      rootState.projection,
-      "generated page root",
-    );
-    const result = await state.executor.page(
-      state.handle,
-      rootState.binding,
-      nativeOrders(options.orderBy ?? [], state.projection),
-      options.offset ?? 0n,
-      options.limit,
-      options.includeTotal ?? false,
-    );
-    return Object.freeze({
-      items: Object.freeze(
-        materializePageRows(state, result),
-      ) as readonly Output[],
-      offset: result.pageOffset(state.handle),
-      limit: result.pageLimit(state.handle),
-      total: result.pageTotal(state.handle),
-    });
-  }
-
-  async countBy<Root extends object>(root: BoundVar<Root>): Promise<bigint> {
-    const state = queryState(this);
-    const item = boundVarState(root);
-    requireSameProjection(
-      state.projection,
-      item.projection,
-      "generated count root",
-    );
-    const result = await state.executor.count(state.handle, item.binding);
-    return result.countValue(state.handle);
-  }
-
-  async existsBy<Root extends object>(root: BoundVar<Root>): Promise<boolean> {
-    const state = queryState(this);
-    const item = boundVarState(root);
-    requireSameProjection(
-      state.projection,
-      item.projection,
-      "generated exists root",
-    );
-    const result = await state.executor.exists(state.handle, item.binding);
-    return result.existsValue(state.handle);
-  }
-
-  async aggregate<
-    Root extends object,
-    const Terms extends readonly [Aggregate<unknown>, ...Aggregate<unknown>[]],
-  >(
-    root: BoundVar<Root>,
-    terms: Terms & AtMostSixteen<Terms>,
-  ): Promise<AggregateOutputs<Terms>> {
-    const state = queryState(this);
-    const rootState = boundVarState(root);
-    requireSameProjection(
-      state.projection,
-      rootState.projection,
-      "generated aggregate root",
-    );
-    const prepared = prepareAggregateTerms(terms, state.projection);
-    const result = await state.executor.reduce(
-      state.handle,
-      rootState.binding,
-      null,
-      prepared.reducers,
-      prepared.inputs,
-    );
-    return materializeUngroupedReduction(
-      state,
-      result,
-      prepared.outputs,
-    ) as AggregateOutputs<Terms>;
-  }
-
-  groupBy<Root extends object, Group extends object>(
-    root: BoundVar<Root>,
-    group: BoundVar<Group>,
-  ): GroupedQuery<Group>;
-  groupBy<Root extends object, Group extends object>(
-    root: BoundVar<Root>,
-    group: BoundField<Group>,
-  ): GroupedQuery<Group>;
-  groupBy<
-    Root extends object,
-    const Groups extends readonly [object, object, ...object[]],
-  >(
-    root: BoundVar<Root>,
-    ...groups: AtMostSixteen<{
-      readonly [Index in keyof Groups]: BoundField<Groups[Index]>;
-    }>
-  ): GroupedQuery<Groups>;
-  groupBy<Root extends object>(
-    root: BoundVar<Root>,
-    ...groups: readonly object[]
-  ): GroupedQuery<object> {
-    const state = queryState(this);
-    const rootState = boundVarState(root);
-    requireSameProjection(
-      state.projection,
-      rootState.projection,
-      "generated aggregate root",
-    );
-    const group = runtimeReductionGroup(groups, state.projection);
-    // The core refuses too many group fields here, not at aggregate().
-    if (group.kind !== "binding") {
-      const fields =
-        group.kind === "field" ? [group.handle] : [...group.handles];
-      coreCall(() => state.handle.checkGroupFields(fields));
-    }
-    return createGroupedQuery<object>(
-      createQuery({ ...state, handle: state.handle.fork() }),
-      rootState.binding,
-      group,
-    );
-  }
-}
-
-type RuntimeReductionGroup =
-  | Readonly<{ kind: "binding"; handle: RuntimeProjectionMatchBinding }>
-  | Readonly<{
-      kind: "field";
-      handle: RuntimeProjectionMatchField;
-      attributeTypeKey: string;
-    }>
-  | Readonly<{
-      kind: "fields";
-      handles: readonly RuntimeProjectionMatchField[];
-      attributeTypeKeys: readonly string[];
-    }>;
-
-function runtimeReductionGroup(
-  groups: readonly object[],
-  projection: InstalledRuntimeProjection,
-): RuntimeReductionGroup {
-  if (groups.length === 0) {
-    throw new TypeError(
-      "generated aggregate grouping requires at least one group",
-    );
-  }
-  const binding =
-    groups.length === 1 ? boundVarStates.get(groups[0]!) : undefined;
-  if (binding !== undefined) {
-    requireSameProjection(
-      projection,
-      binding.projection,
-      "generated aggregate group",
-    );
-    return Object.freeze({ kind: "binding", handle: binding.binding });
-  }
-  const fields = groups.map((group) => {
-    const field = boundFieldQueryStates.get(group);
-    if (field === undefined) {
-      throw new TypeError(
-        "generated aggregate grouping requires one BoundVar or one or more BoundFields",
-      );
-    }
-    requireSameProjection(
-      projection,
-      field.projection,
-      "generated aggregate group field",
-    );
-    return field;
-  });
-  if (fields.length === 1) {
-    return Object.freeze({
-      kind: "field",
-      handle: fields[0]!.handle,
-      attributeTypeKey: fields[0]!.attributeTypeKey,
-    });
-  }
-  return Object.freeze({
-    kind: "fields",
-    handles: Object.freeze(fields.map((field) => field.handle)),
-    attributeTypeKeys: Object.freeze(
-      fields.map((field) => field.attributeTypeKey),
-    ),
-  });
-}
-
-interface GroupedQueryState {
-  readonly query: Query<unknown>;
-  readonly root: RuntimeProjectionMatchBinding;
-  readonly group: RuntimeReductionGroup;
-}
-const groupedQueryStates = new WeakMap<object, GroupedQueryState>();
-
-/** Immutable generated grouped-reduction query. */
-export class GroupedQuery<out Group extends object> {
-  private constructor(state: GroupedQueryState) {
-    groupedQueryStates.set(this, Object.freeze(state));
-    Object.freeze(this);
-  }
-
-  close(): void {
-    groupedQueryState(this).query.close();
-  }
-  get isClosed(): boolean {
-    return groupedQueryState(this).query.isClosed;
-  }
-
-  match<const Models extends readonly [object, ...object[]]>(
-    ...bindings: { readonly [Index in keyof Models]: BoundVar<Models[Index]> }
-  ): GroupedQuery<Group> {
-    const state = groupedQueryState(this);
-    let query = state.query;
-    for (const binding of bindings) {
-      query = query.match(binding);
-    }
-    return createGroupedQuery(query, state.root, state.group);
-  }
-
-  where(
-    ...predicates: readonly [Predicate, ...Predicate[]]
-  ): GroupedQuery<Group> {
-    const state = groupedQueryState(this);
-    return createGroupedQuery(
-      state.query.where(...predicates),
-      state.root,
-      state.group,
-    );
-  }
-
-  allowCrossJoin<Left extends object, Right extends object>(
-    left: BoundVar<Left>,
-    right: BoundVar<Right>,
-  ): GroupedQuery<Group> {
-    const state = groupedQueryState(this);
-    return createGroupedQuery(
-      state.query.allowCrossJoin(left, right),
-      state.root,
-      state.group,
-    );
-  }
-
-  async aggregate<
-    const Terms extends readonly [Aggregate<unknown>, ...Aggregate<unknown>[]],
-  >(
-    terms: Terms & AtMostSixteen<Terms>,
-  ): Promise<readonly (readonly [Group, AggregateOutputs<Terms>])[]> {
-    const grouped = groupedQueryState(this);
-    const state = queryState(grouped.query);
-    const prepared = prepareAggregateTerms(terms, state.projection);
-    const result =
-      grouped.group.kind === "binding"
-        ? await state.executor.reduce(
-            state.handle,
-            grouped.root,
-            grouped.group.handle,
-            prepared.reducers,
-            prepared.inputs,
-          )
-        : grouped.group.kind === "field"
-          ? await state.executor.reduceByField(
-              state.handle,
-              grouped.root,
-              grouped.group.handle,
-              prepared.reducers,
-              prepared.inputs,
-            )
-          : await state.executor.reduceByFields(
-              state.handle,
-              grouped.root,
-              [...grouped.group.handles],
-              prepared.reducers,
-              prepared.inputs,
-            );
-    return materializeGroupedReduction(
-      state,
-      result,
-      grouped.group,
-      prepared.outputs,
-    ) as readonly (readonly [Group, AggregateOutputs<Terms>])[];
-  }
-}
-
-/**
- * A proxy connection whose transport the host performs.
- *
- * `exchange` sends one request to the server's query route and resolves to
- * its reply; the host owns routing and authentication, and no retry is
- * performed. `advertisement` is the server's capability advertisement.
- * `answerLimits`, when given, is the ceiling every session on this
- * connection runs under; left out, the proxy (wire) defaults are.
- */
-export class ExchangeConnection {
-  readonly #advertisement: Uint8Array;
-  readonly #exchange: RuntimeProjectionRemoteExchange;
-  readonly #answerLimits: QueryExecutionResourceLimits | undefined;
-
-  constructor(
-    advertisement: Uint8Array,
-    exchange: RuntimeProjectionRemoteExchange,
-    options: Readonly<{ answerLimits?: QueryExecutionResourceLimits }> = {},
-  ) {
-    if (!(advertisement instanceof Uint8Array)) {
-      throw new TypeError(
-        "generated remote advertisement must be a Uint8Array",
-      );
-    }
-    if (typeof exchange !== "function") {
-      throw new TypeError("generated remote exchange must be callable");
-    }
-    const answerLimits = options.answerLimits;
-    if (
-      answerLimits !== undefined &&
-      !(answerLimits instanceof QueryExecutionResourceLimits)
-    ) {
-      throw new TypeError(
-        "generated answer limits must be QueryExecutionResourceLimits",
-      );
-    }
-    // Snapshot so later caller writes cannot change the verified bytes.
-    this.#advertisement = advertisement.slice();
-    this.#exchange = exchange;
-    this.#answerLimits = answerLimits;
-    Object.freeze(this);
-  }
-
-  /** A copy of the server's capability advertisement. */
-  get advertisement(): Uint8Array {
-    return this.#advertisement.slice();
-  }
-  get exchange(): RuntimeProjectionRemoteExchange {
-    return this.#exchange;
-  }
-  get answerLimits(): QueryExecutionResourceLimits | undefined {
-    return this.#answerLimits;
-  }
-}
-
-/** Every connection a {@link QuerySession} runs on. */
-export type QueryConnection =
-  | RuntimeProjectionConnection
-  | ProxyConnection
-  | ExchangeConnection;
 
 /**
  * Open a connection to a TypeBridge server's HTTP routes for this package.
@@ -3009,915 +1485,35 @@ export function connectProxy(
   endpoint: string,
   options: ProxyConnectionOptions = {},
 ): Promise<ProxyConnection> {
-  return ProxyConnection.connect(requireQueryAuthority(), endpoint, options);
+  return ProxyConnection.connect(requireQueryAuthority(), endpoint, options).then(connection => bindStepPackage(connection, __stepPackage));
 }
 
-/** Bind one connection to the session's executor. The only connection-kind branch. */
-function queryExecutor(
-  projection: InstalledRuntimeProjection,
-  connection: QueryConnection,
-  resources: QueryExecutionResourceLimits,
-  cancellation: QueryCancellation,
-): RuntimeProjectionRemote {
-  if (connection instanceof ExchangeConnection) {
-    return projection.remote(
-      requireQueryAuthority(),
-      connection.advertisement,
-      connection.exchange,
-      resources,
-      cancellation,
-      connection.answerLimits,
-    );
-  }
-  if (connection instanceof ProxyConnection) {
-    return connection;
-  }
-  if (typeof connection !== "object" || connection === null) {
-    throw new TypeError(
-      "generated QuerySession requires a RustDatabase, RustTransactionContext, ProxyConnection, or ExchangeConnection",
-    );
-  }
-  return projection.direct(connection);
+
+/** One schema playing fact: a player type and the role it plays. */
+export interface PlaysToken<Player extends string, Role extends string> {
+  readonly kind: "plays";
+  readonly player: Player;
+  readonly role: Role;
+  readonly name: string;
+  readonly multiplicity: Multiplicity;
+  readonly metadata: unknown;
+  readonly [PLAYS_TOKEN_BRAND]: readonly [Player, Role];
 }
 
-/**
- * Author and run queries over one connection.
- *
- * The connection is a direct `RustDatabase` or transaction, a
- * `ProxyConnection` from `connectProxy`, or an `ExchangeConnection`. The
- * session, its queries, and their results are the same on every kind;
- * terminals return promises on all of them.
- */
-export class QuerySession {
-  readonly #executor: RuntimeProjectionRemote;
-  readonly #projection: InstalledRuntimeProjection;
-  readonly #session: RuntimeProjectionMatchSession;
-
-  constructor(
-    connection: QueryConnection,
-    options: Readonly<{
-      resources?: QueryExecutionResourceLimits;
-      cancellation?: QueryCancellation;
-      queryLimits?: QueryLimits;
-    }> = {},
-  ) {
-    const resources = options.resources ?? new QueryExecutionResourceLimits();
-    const cancellation = options.cancellation ?? new QueryCancellation();
-    if (!(resources instanceof QueryExecutionResourceLimits)) {
-      throw new TypeError(
-        "generated query resources must be QueryExecutionResourceLimits",
-      );
-    }
-    if (!(cancellation instanceof QueryCancellation)) {
-      throw new TypeError(
-        "generated query cancellation must be QueryCancellation",
-      );
-    }
-    if (
-      options.queryLimits !== undefined &&
-      !(options.queryLimits instanceof QueryLimits)
-    ) {
-      throw new TypeError("generated query limits must be QueryLimits");
-    }
-    this.#projection = requireProjection();
-    this.#executor = queryExecutor(
-      this.#projection,
-      connection,
-      resources,
-      cancellation,
-    );
-    this.#session = this.#projection.matchSession(
-      resources,
-      cancellation,
-      options.queryLimits,
-    );
-    Object.freeze(this);
-  }
-
-  /** Close this authoring session and invalidate every descendant query terminal. */
-  close(): void {
-    this.#session.close();
-  }
-  get isClosed(): boolean {
-    return this.#session.isClosed;
-  }
-
-  var<Id extends string, Model extends object>(
-    model: QueryModelToken<Id, Model>,
-    matchMode?: "exact",
-  ): BoundVar<Model, "exact">;
-  var<Id extends string, Model extends object>(
-    model: QueryModelToken<Id, Model>,
-    matchMode: "subtypes",
-  ): BoundVar<Model, "subtypes">;
-  var<Id extends string, Model extends object>(
-    model: QueryModelToken<Id, Model>,
-    matchMode: QueryMatchMode = "exact",
-  ): BoundVar<Model, "exact"> | BoundVar<Model, "subtypes"> {
-    const entry = exactModelToken(model);
-    const label = this.#projection.matchModelType(entry.token.typeKey);
-    // The core parses the mode; an unknown spelling is `unknown_enum_value`.
-    const binding = coreCall(() => this.#session.binding(label, matchMode));
-    const state: BoundVarState = {
-      binding,
-      handle: binding.one(),
-      projection: this.#projection,
-      modelTypeKey: entry.token.typeKey,
-      collection: false,
-      matchMode,
-    };
-    return matchMode === "exact"
-      ? new BoundVarValue<Model, "exact">(state)
-      : new BoundVarValue<Model, "subtypes">(state);
-  }
-
-  exact<Id extends string, Model extends object>(
-    model: QueryModelToken<Id, Model>,
-  ): BoundVar<Model, "exact"> {
-    return this.var(model, "exact");
-  }
-
-  subtypes<Id extends string, Model extends object>(
-    model: QueryModelToken<Id, Model>,
-  ): BoundVar<Model, "subtypes"> {
-    return this.var(model, "subtypes");
-  }
-
-  /** @internal Construct one nominal projected scalar function input. */
-  __functionInput<Value extends { readonly value: unknown }>(
-    value: Value,
-  ): FunctionInput<Value["value"]> {
-    const wire = lowerProjectedValue(value);
-    if (wire.form !== "complete" || wire.value === null) {
-      throw new TypeError(
-        "schema-function inputs require projected attribute values",
-      );
-    }
-    return createFunctionInput({
-      handle: this.#session.functionValueJson(
-        wire.typeKey,
-        JSON.stringify({
-          value_type: wire.value.valueType,
-          value: wire.value.value,
-        }),
-      ),
-      projection: this.#projection,
-    });
-  }
-
-  /** @internal Invoke one exact nominal generated scalar schema function. */
-  __callFunction<
-    Id extends string,
-    Arguments extends readonly unknown[],
-    Domain,
-  >(
-    token: FunctionToken<Id, Arguments, Domain>,
-    arguments_: readonly unknown[],
-  ): FunctionCall<Domain> {
-    const tokenState = functionTokenStates.get(token);
-    if (tokenState === undefined) {
-      throw new TypeError(
-        "generated schema-function token is not installed by this package",
-      );
-    }
-    const argumentsNative: RuntimeProjectionMatchFunctionArgument[] =
-      arguments_.map((argument) => {
-        const binding = boundVarStates.get(argument as object);
-        if (binding !== undefined) {
-          requireSameProjection(
-            this.#projection,
-            binding.projection,
-            "schema function binding",
-          );
-          return binding.binding.functionArgument();
-        }
-        const input = functionInputStates.get(argument as object);
-        if (input !== undefined) {
-          requireSameProjection(
-            this.#projection,
-            input.projection,
-            "schema function input",
-          );
-          return input.handle.functionArgument();
-        }
-        const call = functionCallStates.get(argument as object);
-        if (call !== undefined) {
-          requireSameProjection(
-            this.#projection,
-            call.projection,
-            "schema function call",
-          );
-          return call.handle.functionArgument();
-        }
-        throw new TypeError("invalid generated schema-function argument");
-      });
-    const handle = this.#session
-      .functionById(tokenState.id)
-      .call(argumentsNative);
-    return createFunctionCall(handle, this.#projection);
-  }
-
-  reachable<
-    Source extends object,
-    SourceMode extends QueryMatchMode,
-    Target extends object,
-    TargetMode extends QueryMatchMode,
-    RelationId extends string,
-    Relation extends object,
-    FromOwner extends string,
-    FromRole extends string,
-    FromPlayer extends object,
-    FromSubtypeRoot extends object,
-    ToOwner extends string,
-    ToRole extends string,
-    ToPlayer extends object,
-    ToSubtypeRoot extends object,
-  >(
-    source: BoundVar<Source, SourceMode> &
-      RoleBindingCompatibility<Source, SourceMode, FromPlayer, FromSubtypeRoot>,
-    target: BoundVar<Target, TargetMode> &
-      RoleBindingCompatibility<Target, TargetMode, ToPlayer, ToSubtypeRoot>,
-    relation: QueryModelToken<RelationId, Relation>,
-    roleFrom: RoleToken<FromOwner, FromRole, FromPlayer, FromSubtypeRoot> &
-      (RelationId extends FromOwner ? object : never),
-    roleTo: RoleToken<ToOwner, ToRole, ToPlayer, ToSubtypeRoot> &
-      (RelationId extends ToOwner ? object : never),
-    bounds: Readonly<{ minDepth: number; maxDepth: number }>,
-  ): Predicate {
-    const sourceState = boundVarState(source);
-    const targetState = boundVarState(target);
-    requireSameProjection(
-      this.#projection,
-      sourceState.projection,
-      "generated reachable source",
-    );
-    requireSameProjection(
-      this.#projection,
-      targetState.projection,
-      "generated reachable target",
-    );
-    const relationEntry = exactModelToken(relation);
-    const from = exactRoleToken(
-      roleFrom,
-      relationEntry.token.typeKey,
-      sourceState,
-      "roleFrom",
-    );
-    const to = exactRoleToken(
-      roleTo,
-      relationEntry.token.typeKey,
-      targetState,
-      "roleTo",
-    );
-    return new PredicateValue(
-      coreCall(() =>
-        this.#session.reachable(
-          this.#projection.matchModelType(relationEntry.token.typeKey),
-          roleIdentityLabel(from.role),
-          roleIdentityLabel(to.role),
-          sourceState.binding,
-          targetState.binding,
-          bounds.minDepth,
-          bounds.maxDepth,
-        ),
-      ),
-      this.#projection,
-    );
-  }
-
-  query<
-    const Selections extends readonly [
-      Selection<unknown>,
-      ...Selection<unknown>[],
-    ],
-  >(
-    ...selections: Selections & AtMostSixteen<Selections>
-  ): Query<PositionalOutput<Selections>> {
-    const states = querySelections(selections, this.#projection);
-    const shape = coreCall(() =>
-      this.#session.positional(states.map((state) => state.handle)),
-    );
-    return createQuery({
-      handle: this.#session.query(shape),
-      projection: this.#projection,
-      executor: this.#executor,
-    });
-  }
-
-  queryNamed<const Shape extends Readonly<Record<string, Selection<unknown>>>>(
-    selections: NamedSelectionInput<Shape>,
-  ): Query<NamedOutput<Shape>> {
-    const entries = Object.entries(selections) as [
-      string,
-      Selection<unknown>,
-    ][];
-    const states = querySelections(
-      entries.map(([, selection]) => selection),
-      this.#projection,
-    );
-    const shape = coreCall(() =>
-      this.#session.named(
-        entries.map(([name]) => name),
-        states.map((state) => state.handle),
-      ),
-    );
-    return createQuery({
-      handle: this.#session.query(shape),
-      projection: this.#projection,
-      executor: this.#executor,
-    });
-  }
-}
-
-// Deprecated 2.2 remote-session names, removed in 3.0. Each builds the 2.3
-// type it names; none adds behaviour.
-
-/** @deprecated Use {@link Query}; removed in 3.0. */
-export type RemoteQuery<Output> = Query<Output>;
-/** @deprecated Use {@link Query}; removed in 3.0. */
-export const RemoteQuery = Query;
-
-/** @deprecated Use {@link GroupedQuery}; removed in 3.0. */
-export type RemoteGroupedQuery<Group extends object> = GroupedQuery<Group>;
-/** @deprecated Use {@link GroupedQuery}; removed in 3.0. */
-export const RemoteGroupedQuery = GroupedQuery;
-
-/**
- * @deprecated Use the `exchange` parameter type of {@link ExchangeConnection};
- * removed in 3.0.
- */
-export type RemoteQueryExchange = RuntimeProjectionRemoteExchange;
-
-/**
- * @deprecated Use {@link QueryExecutionResourceLimits}; removed in 3.0. The
- * 2.2 field shape, converted to `QueryExecutionResourceLimits` by
- * {@link RemoteQuerySession}; `deadlineMs` left out takes the default
- * timeout.
- */
-export type RemoteQueryLimits =
-  | Readonly<{
-      maxItems: bigint;
-      maxBytes: bigint;
-      maxCollectionMembers: bigint;
-      maxGraphNodes: bigint;
-      maxAttributeValues: bigint;
-      maxRolePlayers: bigint;
-      deadlineMs?: bigint | null;
-    }>
-  | QueryExecutionResourceLimits;
-
-/**
- * @deprecated Use
- * `new QuerySession(new ExchangeConnection(advertisement, exchange), { resources })`;
- * removed in 3.0.
- */
-export class RemoteQuerySession extends QuerySession {
-  constructor(
-    advertisement: Uint8Array,
-    exchange: RemoteQueryExchange,
-    limits: RemoteQueryLimits,
-    cancellation?: QueryCancellation,
-  ) {
-    const resources =
-      limits instanceof QueryExecutionResourceLimits
-        ? limits
-        : new QueryExecutionResourceLimits({
-            ...(limits.deadlineMs === undefined || limits.deadlineMs === null
-              ? {}
-              : { timeoutMilliseconds: limits.deadlineMs }),
-            items: limits.maxItems,
-            bytes: limits.maxBytes,
-            collectionMembers: limits.maxCollectionMembers,
-            graphNodes: limits.maxGraphNodes,
-            attributeValues: limits.maxAttributeValues,
-            rolePlayers: limits.maxRolePlayers,
-          });
-    super(new ExchangeConnection(advertisement, exchange), {
-      resources,
-      ...(cancellation === undefined ? {} : { cancellation }),
-    });
-  }
-}
-
-/** Run a native composition call; a core refusal surfaces as `QueryV2Error`. */
-function coreCall<Result>(operation: () => Result): Result {
-  return projectedManagerNativeCall(operation);
-}
-
-function createQuery<Output>(state: QueryState): Query<Output> {
-  const Constructor = Query as unknown as new (
-    state: QueryState,
-  ) => Query<Output>;
-  return new Constructor(state);
-}
-
-function queryState(query: object): QueryState {
-  return queryStateUnchecked(query);
-}
-
-function queryStateUnchecked(query: object): QueryState {
-  const state = queryStates.get(query);
-  if (state === undefined)
-    throw new TypeError("generated Query has invalid lineage");
-  return state;
-}
-
-function createGroupedQuery<Group extends object>(
-  query: Query<unknown>,
-  root: RuntimeProjectionMatchBinding,
-  group: RuntimeReductionGroup,
-): GroupedQuery<Group> {
-  const Constructor = GroupedQuery as unknown as new (
-    state: GroupedQueryState,
-  ) => GroupedQuery<Group>;
-  return new Constructor({ query, root, group });
-}
-
-function groupedQueryState(query: object): GroupedQueryState {
-  const state = groupedQueryStates.get(query);
-  if (state === undefined)
-    throw new TypeError("generated GroupedQuery has invalid lineage");
-  return state;
-}
-
-interface PreparedAggregateTerms {
-  readonly reducers: RuntimeProjectionReduction[];
-  readonly inputs: (RuntimeProjectionMatchField | null)[];
-  readonly outputs: readonly ReductionOutputSpec[];
-}
-
-function prepareAggregateTerms(
-  terms: readonly Aggregate<unknown>[],
-  projection: InstalledRuntimeProjection,
-): PreparedAggregateTerms {
-  const reducers: RuntimeProjectionReduction[] = [];
-  const inputs: (RuntimeProjectionMatchField | null)[] = [];
-  const outputs: ReductionOutputSpec[] = [];
-  for (const term of terms) {
-    const state = aggregateQueryStates.get(term as object);
-    if (state === undefined) {
-      throw new TypeError("generated aggregate term has invalid lineage");
-    }
-    if (state.projection !== null) {
-      requireSameProjection(
-        projection,
-        state.projection,
-        "generated aggregate field",
-      );
-    }
-    reducers.push(state.reducer);
-    inputs.push(state.input);
-    outputs.push(state.output);
-  }
-  return { reducers, inputs, outputs: Object.freeze(outputs) };
-}
-
-function selectionState(selection: object): SelectionState {
-  const state = selectionStates.get(selection);
-  if (state === undefined)
-    throw new TypeError("generated selection has invalid lineage");
-  return state;
-}
-
-function boundVarState(binding: object): BoundVarState {
-  const state = boundVarStates.get(binding);
-  if (state === undefined)
-    throw new TypeError("generated binding has invalid lineage");
-  return state;
-}
-
-function setsDisjoint(
-  left: ReadonlySet<string>,
-  right: ReadonlySet<string>,
-): boolean {
-  for (const value of left) {
-    if (right.has(value)) return false;
-  }
-  return true;
-}
-
-function typeIdentityKey(value: unknown, context: string): string {
-  assertRecord(value, context);
-  const kind = value["kind"];
-  const label = value["label"];
-  if (typeof kind !== "string" || typeof label !== "string") {
-    throw new TypeError(`${context} has no model kind and label`);
-  }
-  return JSON.stringify({ kind, label });
-}
-
-function nominalUpcastTypeKeys(entry: RuntimeModelEntry): ReadonlySet<string> {
-  const metadata = entry.definition.metadata;
-  assertRecord(metadata, "generated model metadata");
-  const completeRead = metadata["complete_read"];
-  assertRecord(completeRead, "generated complete-read metadata");
-  const upcasts = completeRead["nominal_upcasts"];
-  if (!Array.isArray(upcasts)) {
-    throw new TypeError(
-      "generated complete-read metadata has no nominal upcasts",
-    );
-  }
-  return new Set(
-    upcasts.map((identity) =>
-      typeIdentityKey(identity, "generated nominal upcast"),
-    ),
-  );
-}
-
-function modelDomainTypeKeys(state: BoundVarState): ReadonlySet<string> {
-  if (state.matchMode === "exact") return new Set([state.modelTypeKey]);
-  const domain = new Set<string>();
-  for (const [typeKey, entry] of runtimeModels) {
-    if (
-      typeKey === state.modelTypeKey ||
-      nominalUpcastTypeKeys(entry).has(state.modelTypeKey)
-    ) {
-      domain.add(typeKey);
-    }
-  }
-  return domain;
-}
-
-function boundFieldState(field: object): BoundFieldState {
-  const state = boundFieldQueryStates.get(field);
-  if (state === undefined)
-    throw new TypeError("generated field has invalid lineage");
-  return state;
-}
-
-function boundRoleState(role: object): BoundRoleState {
-  const state = boundRoleQueryStates.get(role);
-  if (state === undefined)
-    throw new TypeError("generated role has invalid lineage");
-  return state;
-}
-
-function predicateState(predicate: object): Readonly<{
-  handle: RuntimeProjectionMatchPredicate;
-  projection: InstalledRuntimeProjection;
-}> {
-  const state = predicateQueryStates.get(predicate);
-  if (state === undefined)
-    throw new TypeError("generated predicate has invalid lineage");
-  return state;
-}
-
-function orderState(order: object): Readonly<{
-  handle: RuntimeProjectionMatchOrder;
-  projection: InstalledRuntimeProjection;
-}> {
-  const state = orderQueryStates.get(order);
-  if (state === undefined)
-    throw new TypeError("generated order has invalid lineage");
-  return state;
-}
-
-function tokenForTypeKey(typeKey: string): RuntimeModelToken {
-  const entry = runtimeModels.get(typeKey);
-  if (entry === undefined)
-    throw new TypeError("generated token identifies an unknown package model");
-  return entry.token;
-}
-
-function attributeModelTypeKey(identity: string): string {
-  if (runtimeModels.has(identity)) return identity;
-  try {
-    const label = JSON.parse(identity) as unknown;
-    if (typeof label === "string") {
-      const typeKey = JSON.stringify({ kind: "attribute", label });
-      tokenForTypeKey(typeKey);
-      return typeKey;
-    }
-  } catch {
-    // Fall through to the exact package-model rejection below.
-  }
-  throw new TypeError(
-    "generated field token identifies an unknown package attribute model",
-  );
-}
-
-function roleIdentityLabel(identity: string): string {
-  try {
-    const parsed = JSON.parse(identity) as unknown;
-    assertRecord(parsed, "generated role identity");
-    if (typeof parsed["label"] === "string") return parsed["label"];
-  } catch {
-    // Some providers encode a role identity directly as its label.
-  }
-  return identity;
-}
-
-function exactRoleToken(
-  token: object,
-  owner: string,
-  player: BoundVarState,
-  context: string,
-): RoleTokenDefinition<string, string> {
-  const definition = roleTokenStates.get(token);
-  if (definition === undefined || definition.owner !== owner) {
-    throw new TypeError(
-      `generated ${context} token has the wrong relation owner`,
-    );
-  }
-  if (
-    setsDisjoint(
-      new Set(definition.acceptedPlayers),
-      modelDomainTypeKeys(player),
-    )
-  ) {
-    throw new TypeError(
-      `generated ${context} token does not accept its endpoint`,
-    );
-  }
-  return definition;
-}
-
-function querySelections(
-  selections: readonly Selection<unknown>[],
-  projection: InstalledRuntimeProjection,
-): readonly SelectionState[] {
-  if (selections.length === 0)
-    throw new TypeError("generated query requires at least one selection");
-  return selections.map((selection) => {
-    const state = selectionState(selection);
-    requireSameProjection(projection, state.projection, "generated selection");
-    return state;
-  });
-}
-
-function nativeOrders(
-  orders: readonly QueryOrder[],
-  projection: InstalledRuntimeProjection,
-): RuntimeProjectionMatchOrder[] {
-  return orders.map((order) => {
-    const state = orderState(order);
-    requireSameProjection(projection, state.projection, "generated order");
-    return state.handle;
-  });
-}
-
-function materializeThing(
-  state: QueryState,
-  thing: RuntimeProjectionMatchThing,
-): unknown {
-  const encoded = state.projection.materializeMatchThingJson(thing);
-  return hydrateProjectedValue(
-    parseProjectedWire(JSON.parse(encoded) as unknown),
-  );
-}
-
-let retainDecodedSnapshot = <Complete>(
-  _projection: InstalledRuntimeProjection,
-  value: Complete,
-): Complete => value;
-
-function materializeUngroupedReduction(
-  state: QueryState,
-  result: RuntimeProjectionMatchResult,
-  outputs: readonly ReductionOutputSpec[],
-): readonly unknown[] {
-  if (result.reductionRowCount(state.handle) !== 1) {
-    throw new TypeError(
-      "generated ungrouped aggregate did not return exactly one row",
-    );
-  }
-  return materializeReductionValues(state, result, 0, outputs);
-}
-
-function materializeGroupedReduction(
-  state: QueryState,
-  result: RuntimeProjectionMatchResult,
-  group: RuntimeReductionGroup,
-  outputs: readonly ReductionOutputSpec[],
-): readonly (readonly [unknown, readonly unknown[]])[] {
-  return Object.freeze(
-    Array.from(
-      { length: result.reductionRowCount(state.handle) },
-      (_, rowIndex) =>
-        Object.freeze([
-          group.kind === "binding"
-            ? materializeThing(
-                state,
-                result.reductionGroup(state.handle, rowIndex),
-              )
-            : group.kind === "field"
-              ? materializeFieldGroup(
-                  state,
-                  result,
-                  rowIndex,
-                  group.attributeTypeKey,
-                )
-              : materializeFieldGroups(
-                  state,
-                  result,
-                  rowIndex,
-                  group.attributeTypeKeys,
-                ),
-          materializeReductionValues(state, result, rowIndex, outputs),
-        ] as const),
-    ),
-  );
-}
-
-function materializeFieldGroup(
-  state: QueryState,
-  result: RuntimeProjectionMatchResult,
-  rowIndex: number,
-  attributeTypeKey: string,
-): unknown {
-  const parsed = JSON.parse(
-    result.reductionGroupValueJson(state.handle, rowIndex),
-  ) as unknown;
-  assertRecord(parsed, "native field group value");
-  const valueType = parsed["valueType"];
-  const value = parsed["value"];
-  if (
-    !isScalarValueType(valueType) ||
-    (typeof value !== "string" &&
-      typeof value !== "number" &&
-      typeof value !== "boolean")
-  ) {
-    throw new TypeError("native field group value has an invalid scalar wire");
-  }
-  const entry = runtimeModels.get(attributeTypeKey);
-  if (entry === undefined || entry.definition.valueType !== valueType) {
-    throw new TypeError(
-      "native field group value differs from its generated attribute type",
-    );
-  }
-  return entry.token[HYDRATE_COMPLETE_BRAND](
-    null,
-    scalarFromWire({ valueType, value }),
-  );
-}
-
-function materializeFieldGroups(
-  state: QueryState,
-  result: RuntimeProjectionMatchResult,
-  rowIndex: number,
-  attributeTypeKeys: readonly string[],
-): readonly unknown[] {
-  const parsed = JSON.parse(
-    result.reductionGroupValuesJson(state.handle, rowIndex),
-  ) as unknown;
-  if (!Array.isArray(parsed) || parsed.length !== attributeTypeKeys.length) {
-    throw new TypeError("native tuple field group has an invalid arity");
-  }
-  return Object.freeze(
-    parsed.map((value, index) => {
-      assertRecord(value, "native tuple field group value");
-      const valueType = value["valueType"];
-      const scalar = value["value"];
-      if (
-        !isScalarValueType(valueType) ||
-        (typeof scalar !== "string" &&
-          typeof scalar !== "number" &&
-          typeof scalar !== "boolean")
-      ) {
-        throw new TypeError(
-          "native tuple field group value has an invalid scalar wire",
-        );
-      }
-      const entry = runtimeModels.get(attributeTypeKeys[index]!);
-      if (entry === undefined || entry.definition.valueType !== valueType) {
-        throw new TypeError(
-          "native tuple field group value differs from its generated attribute type",
-        );
-      }
-      return entry.token[HYDRATE_COMPLETE_BRAND](
-        null,
-        scalarFromWire({ valueType, value: scalar }),
-      );
-    }),
-  );
-}
-
-function materializeReductionValues(
-  state: QueryState,
-  result: RuntimeProjectionMatchResult,
-  rowIndex: number,
-  outputs: readonly ReductionOutputSpec[],
-): readonly unknown[] {
-  if (result.reductionValueCount(state.handle, rowIndex) !== outputs.length) {
-    throw new TypeError(
-      "generated aggregate result term count changed after validation",
-    );
-  }
-  return Object.freeze(
-    outputs.map((output, valueIndex) => {
-      const kind = result.reductionValueKind(
-        state.handle,
-        rowIndex,
-        valueIndex,
-      );
-      if (kind !== output.kind) {
-        throw new TypeError(
-          "generated aggregate result kind changed after validation",
-        );
-      }
-      const value =
-        output.kind === "count"
-          ? result.reductionCountValue(state.handle, rowIndex, valueIndex)
-          : output.kind === "long"
-            ? result.reductionLongValue(state.handle, rowIndex, valueIndex)
-            : result.reductionDoubleValue(state.handle, rowIndex, valueIndex);
-      if (!output.optional && value === null) {
-        throw new TypeError(
-          "generated aggregate returned a missing required value",
-        );
-      }
-      return value;
-    }),
-  );
-}
-
-function materializeRows(
-  state: QueryState,
-  result: RuntimeProjectionMatchResult,
-): unknown[] {
-  const outputCount = result.outputSlotCount(state.handle);
-  const names = result.outputNames(state.handle);
-  const rows: unknown[] = [];
-  for (
-    let rowIndex = 0;
-    rowIndex < result.rowCount(state.handle);
-    rowIndex += 1
-  ) {
-    if (result.slotCount(state.handle, rowIndex) !== outputCount) {
-      throw new TypeError(
-        "generated query result slot count changed after validation",
-      );
-    }
-    const slots = Array.from({ length: outputCount }, (_, slotIndex) =>
-      materializeThing(
-        state,
-        result.slotThing(state.handle, rowIndex, slotIndex),
-      ),
-    );
-    rows.push(materializeOutput(slots, names));
-  }
-  return rows;
-}
-
-function materializePageRows(
-  state: QueryState,
-  result: RuntimeProjectionMatchResult,
-): unknown[] {
-  const outputCount = result.outputSlotCount(state.handle);
-  const names = result.outputNames(state.handle);
-  const rows: unknown[] = [];
-  for (
-    let entryIndex = 0;
-    entryIndex < result.pageEntryCount(state.handle);
-    entryIndex += 1
-  ) {
-    if (result.pageSlotCount(state.handle, entryIndex) !== outputCount) {
-      throw new TypeError(
-        "generated page result slot count changed after validation",
-      );
-    }
-    const slots: unknown[] = [];
-    for (let slotIndex = 0; slotIndex < outputCount; slotIndex += 1) {
-      const values = Array.from(
-        {
-          length: result.pageSlotValueCount(
-            state.handle,
-            entryIndex,
-            slotIndex,
-          ),
-        },
-        (_, valueIndex) =>
-          materializeThing(
-            state,
-            result.pageSlotThing(
-              state.handle,
-              entryIndex,
-              slotIndex,
-              valueIndex,
-            ),
-          ),
-      );
-      slots.push(
-        result.outputSlotIsCollection(state.handle, slotIndex)
-          ? Object.freeze(values)
-          : values[0],
-      );
-    }
-    rows.push(materializeOutput(slots, names));
-  }
-  return rows;
-}
-
-function materializeOutput(
-  slots: readonly unknown[],
-  names: readonly string[] | null,
-): unknown {
-  if (names !== null) {
-    return Object.freeze(
-      Object.fromEntries(names.map((name, index) => [name, slots[index]])),
-    );
-  }
-  return slots.length === 1 ? slots[0] : Object.freeze(slots);
+export function definePlaysToken<
+  Player extends string,
+  Role extends string,
+>(definition: {
+  readonly player: Player;
+  readonly role: Role;
+  readonly name: string;
+  readonly multiplicity: Multiplicity;
+  readonly metadata: unknown;
+}): PlaysToken<Player, Role> {
+  return Object.freeze({ kind: "plays", ...definition }) as PlaysToken<
+    Player,
+    Role
+  >;
 }
 
 export function defineStruct<Id extends string, Value, Input>(definition: {
@@ -3994,7 +1590,7 @@ export function defineStruct<Id extends string, Value, Input>(definition: {
         ) as unknown;
         assertRecord(wire, "native struct wire");
         if (wire["typeKey"] !== definition.id) {
-          throw new TypeError("native struct wire has the wrong identity");
+          throw tableError("internal_failure", "native struct wire has the wrong identity");
         }
         const values = wire["values"];
         assertRecord(values, "native struct wire values");
@@ -4006,7 +1602,9 @@ export function defineStruct<Id extends string, Value, Input>(definition: {
               assertRecord(member, `native struct member ${field.name}`);
               return [
                 field.name,
-                scalarFromWire(member as unknown as ScalarWire),
+                scalarFromWire(member as unknown as ScalarWire, {
+                  structField: `${(JSON.parse(definition.id) as { label: string }).label}.${field.name}`,
+                }),
               ];
             }),
           ),
@@ -4019,36 +1617,269 @@ export function defineStruct<Id extends string, Value, Input>(definition: {
   return Object.freeze(factory) as StructFactory<Id, Value, Input>;
 }
 
-export function definePlaysToken<
-  Player extends string,
-  Role extends string,
->(definition: {
-  readonly player: Player;
-  readonly role: Role;
-  readonly name: string;
-  readonly multiplicity: Multiplicity;
-  readonly metadata: unknown;
-}): PlaysToken<Player, Role> {
-  return Object.freeze({ kind: "plays", ...definition }) as PlaysToken<
-    Player,
-    Role
-  >;
+
+/** Canonical collection semantics shared by every generated package. */
+interface Multiplicity {
+  readonly collection_mode?: "ordered_list";
+}
+const orderedModelDefinitions = new Map<
+  string,
+  ModelDefinition<string>
+>();
+
+type OrderedPackagePathSegment =
+  | { readonly kind: "type"; readonly typeKey: string }
+  | { readonly kind: "field"; readonly name: string }
+  | { readonly kind: "role"; readonly name: string }
+  | { readonly kind: "index"; readonly value: number };
+
+function orderedMemberKind(
+  member: CreateMemberDefinition,
+): "field" | "role" {
+  return member.accepted === undefined ? "field" : "role";
 }
 
-export function defineFunctionToken<
-  Id extends string,
-  Arguments extends readonly unknown[],
-  Result,
->(definition: {
-  readonly id: Id;
-  readonly name: string;
-  readonly metadata: unknown;
-}): FunctionToken<Id, Arguments, Result> {
-  const token = Object.freeze({
-    kind: "function",
-    name: definition.name,
-    metadata: definition.metadata,
-  });
-  functionTokenStates.set(token, { id: definition.id });
-  return token as FunctionToken<Id, Arguments, Result>;
+function rejectForeignOrderedValue(
+  value: unknown,
+  path: readonly OrderedPackagePathSegment[],
+  completeRead = false,
+): void {
+  assertRecord(value, "ordered generated member");
+  const typeKey = value["__typebridgeModel"];
+  const form = value["__typebridgeForm"];
+  const entry = typeof typeKey === "string" ? runtimeModels.get(typeKey) : undefined;
+  const localBrand =
+    form === "complete"
+      ? Object.getOwnPropertyDescriptor(value, COMPLETE_BRAND)?.value
+      : form === "reference"
+        ? Object.getOwnPropertyDescriptor(value, REFERENCE_BRAND)?.value
+        : undefined;
+  if (
+    typeof typeKey !== "string" ||
+    entry === undefined ||
+    localBrand !== typeKey
+  ) {
+    requireProjection().rejectGeneratedTokenPackageMismatch(
+      JSON.stringify(path),
+    );
+    return;
+  }
+  if (entry.definition.valueType !== null) {
+    return;
+  }
+  const members =
+    form === "complete"
+      ? completeRead
+        ? entry.definition.completeMembers
+        : entry.definition.createMembers
+      : entry.definition.referenceKeys.map((name) => ({
+          name,
+          multiplicity: {
+            cardinality: { kind: "cardinality" as const, min: "1", max: "1" },
+            required: true,
+            container: "scalar" as const,
+          },
+        }));
+  for (const member of members) {
+    const nested = value[member.name];
+    if (nested === undefined || nested === null) {
+      continue;
+    }
+    const values: readonly unknown[] = Array.isArray(nested) ? nested : [nested];
+    values.forEach((candidate, index) =>
+      rejectForeignOrderedValue(
+        candidate,
+        [
+          ...path,
+          { kind: "type", typeKey },
+          { kind: orderedMemberKind(member), name: member.name },
+          { kind: "index", value: index },
+        ],
+        completeRead,
+      ),
+    );
+  }
 }
+
+function validateOrderedMemberPackages(
+  definition: ModelDefinition<string>,
+  input: unknown,
+  completeRead = false,
+): void {
+  if (definition.valueType !== null) {
+    return;
+  }
+  assertRecord(input, `${definition.name}.create result`);
+  for (const member of definition.createMembers) {
+    const value = input[member.name];
+    if (value === undefined || value === null) {
+      continue;
+    }
+    const values: readonly unknown[] = Array.isArray(value) ? value : [value];
+    values.forEach((candidate, index) =>
+      rejectForeignOrderedValue(
+        candidate,
+        [
+          { kind: "type", typeKey: definition.typeKey },
+          { kind: orderedMemberKind(member), name: member.name },
+          { kind: "index", value: index },
+        ],
+        completeRead,
+      ),
+    );
+  }
+}
+
+function canonicalOrderedTemporalIso(iso: string): string {
+  if (
+    (iso.startsWith("+") || iso.startsWith("-")) &&
+    iso.length > 7 &&
+    iso[7] === "-"
+  ) {
+    const sign = iso.slice(0, 1);
+    const magnitude = iso.slice(1, 7).replace(/^0+(?=\d)/, "");
+    const year = sign === "-" ? magnitude.padStart(4, "0") : magnitude;
+    return `${sign}${year}${iso.slice(7)}`;
+  }
+  return iso;
+}
+
+function lowerOrderedHydratedValue(value: unknown): ProjectedWire {
+  assertRecord(value, "ordered hydrated value");
+  const typeKey = value["__typebridgeModel"];
+  const form = value["__typebridgeForm"];
+  if (typeof typeKey !== "string" || (form !== "complete" && form !== "reference")) {
+    throw new TypeError("ordered hydrated value is not a generated projected model");
+  }
+  const entry = runtimeModels.get(typeKey);
+  if (entry === undefined) {
+    throw new TypeError("ordered hydrated value belongs to a different runtime projection");
+  }
+  if (form === "reference" || entry.definition.valueType !== null) {
+    return lowerProjectedValue(value);
+  }
+  if (Object.getOwnPropertyDescriptor(value, COMPLETE_BRAND)?.value !== typeKey) {
+    throw new TypeError("ordered hydrated value has no complete nominal brand");
+  }
+  const identity = value["iid"];
+  const iid = identity === null ? null : iidText(identity as Iid);
+  const values: Record<string, unknown> = {};
+  for (const member of entry.definition.completeMembers) {
+    const nested = value[member.name];
+    values[member.name] = Array.isArray(nested)
+      ? nested.map(lowerOrderedHydratedValue)
+      : nested === null || nested === undefined
+        ? null
+        : lowerOrderedHydratedValue(nested);
+  }
+  return { typeKey, form, iid, value: null, values };
+}
+
+/** @internal Define a generated model: its factories and codecs, with the common native admission. */
+export function defineModel<
+  Id extends string,
+  Complete,
+  CreateFactory,
+  ReferenceFactory,
+>(
+  definition: ModelDefinition<Id>,
+): ModelToken<Id, Complete, CreateFactory, ReferenceFactory> {
+  const original = defineBaseModel<Id, Complete, CreateFactory, ReferenceFactory>(definition);
+  const descriptors = Object.getOwnPropertyDescriptors(original) as Record<
+    PropertyKey,
+    PropertyDescriptor
+  >;
+  if (typeof original.create === "function") {
+    const create = original.create as (input: unknown) => Complete;
+    descriptors["create"] = {
+      ...descriptors["create"],
+      value: (input: unknown): Complete => {
+        const result = create(input);
+        validateOrderedMemberPackages(definition, result);
+        if (definition.valueType === null) {
+          requireProjection().validateCreateJson(
+            definition.typeKey,
+            JSON.stringify(lowerProjectedValue(result)),
+          );
+        }
+        return result;
+      },
+    };
+  }
+  const hydrate = original[HYDRATE_COMPLETE_BRAND] as (
+    iid: string | null,
+    input: unknown,
+  ) => Complete;
+  descriptors[HYDRATE_COMPLETE_BRAND] = {
+    ...descriptors[HYDRATE_COMPLETE_BRAND],
+    value: (iid: string | null, input: unknown): Complete => {
+      if (definition.valueType !== null) {
+        requireProjection().validateHydratedAttributeValueJson(
+          definition.typeKey,
+          JSON.stringify(scalarToWire(definition.valueType, input)),
+        );
+      }
+      const result = hydrate(iid, input);
+      validateOrderedMemberPackages(
+        { ...definition, createMembers: definition.completeMembers },
+        result,
+        true,
+      );
+      if (definition.valueType === null) {
+        requireProjection().validateThingJson(
+          definition.typeKey,
+          JSON.stringify(lowerOrderedHydratedValue(result)),
+        );
+      }
+      return result;
+    },
+  };
+  const token = Object.create(
+    Object.getPrototypeOf(original),
+    descriptors,
+  ) as ModelToken<Id, Complete, CreateFactory, ReferenceFactory>;
+  const entry = runtimeModels.get(definition.typeKey);
+  if (entry === undefined || entry.token !== original) {
+    throw new TypeError("ordered model token registration is inconsistent");
+  }
+  runtimeModels.set(definition.typeKey, { ...entry, token });
+  orderedModelDefinitions.set(definition.typeKey, definition);
+
+  Object.freeze(token);
+  return token;
+}
+
+
+
+/** @internal Install authority-backed evidence for an ordered generated package. */
+export function __installOrderedRuntimeProjectionPackage(
+  projectionJson: string,
+  semanticFingerprintJson: string,
+  projectionFingerprintJson: string,
+  schemaAuthorityJson: string,
+): void {
+  if (installedProjection !== null) {
+    throw tableError("internal_failure", "generated runtime projection is already installed");
+  }
+  // Every generated model registered itself; the native install refuses
+  // incomplete or foreign coverage.
+  const projection = installRuntimeProjection({
+    schemaAuthorityJson,
+    projectionJson,
+    semanticFingerprintJson,
+    projectionFingerprintJson,
+    bindings: [...runtimeModels.values()].map(({ token }) => ({
+      typeKey: token.typeKey,
+      targetName: token.name,
+      create: typeof token.create === "function",
+      reference: typeof token.reference === "function",
+    })),
+  });
+  const authority = installGeneratedSchemaAuthority({
+    schemaAuthorityJson,
+    semanticFingerprintJson,
+  });
+  installedProjection = projection;
+  installedQueryAuthority = authority;
+}
+

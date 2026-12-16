@@ -83,7 +83,7 @@ fn expect_code<T>(result: type_bridge::Result<T>, expected: &str) -> Error {
     let Err(error) = result else {
         panic!("controlled canonical operation must fail");
     };
-    assert_eq!(error.code(), Some(expected));
+    assert_eq!(error.code(), expected);
     error
 }
 
@@ -101,22 +101,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let val_datetime_tz = ValDatetimeTz::new(DateTimeTz::try_new("2026-08-22T12:34:56Z")?)?;
     let val_duration = ValDuration::new(Duration::try_new("P1D")?)?;
     let val_constrained = ValConstrained::new(50)?;
-    let person_create_value = PersonCreate::new(
-        Vec::<Aliases>::new(),
-        None,
-        identifier.clone(),
-        None,
-        score.clone(),
-        Some(ScoreGte::new(7)?),
-        val_bool.clone(),
-        val_constrained.clone(),
-        val_date.clone(),
-        val_datetime.clone(),
-        val_datetime_tz.clone(),
-        val_decimal.clone(),
-        val_double.clone(),
-        val_duration.clone(),
-    )?;
+    let person_create_value = Person::new()
+        .aliases(Vec::<Aliases>::new())
+        .identifier(identifier.clone())
+        .score(score.clone())
+        .score__gte(ScoreGte::new(7)?)
+        .val_bool(val_bool.clone())
+        .val_constrained(val_constrained.clone())
+        .val_date(val_date.clone())
+        .val_datetime(val_datetime.clone())
+        .val_datetime_tz(val_datetime_tz.clone())
+        .val_decimal(val_decimal.clone())
+        .val_double(val_double.clone())
+        .val_duration(val_duration.clone());
     let person_create = SCHEMA.encode_create(person_create_value)?;
 
     let identifier_scalar = identifier.value().into_encoded_scalar();
@@ -125,47 +122,47 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "0x501".to_owned(),
         vec![
             (
-                PersonType::identifier.owns_id_json(),
+                Person::IDENTIFIER.owns_id_json(),
                 vec![identifier_scalar.clone()],
             ),
             (
-                PersonType::score.owns_id_json(),
+                Person::SCORE.owns_id_json(),
                 vec![score.value().into_encoded_scalar()],
             ),
             (
-                PersonType::score__gte.owns_id_json(),
+                Person::SCORE__GTE.owns_id_json(),
                 vec![7_i64.into_encoded_scalar()],
             ),
             (
-                PersonType::val_bool.owns_id_json(),
+                Person::VAL_BOOL.owns_id_json(),
                 vec![val_bool.value().into_encoded_scalar()],
             ),
             (
-                PersonType::val_constrained.owns_id_json(),
+                Person::VAL_CONSTRAINED.owns_id_json(),
                 vec![val_constrained.value().into_encoded_scalar()],
             ),
             (
-                PersonType::val_date.owns_id_json(),
+                Person::VAL_DATE.owns_id_json(),
                 vec![val_date.value().into_encoded_scalar()],
             ),
             (
-                PersonType::val_datetime.owns_id_json(),
+                Person::VAL_DATETIME.owns_id_json(),
                 vec![val_datetime.value().into_encoded_scalar()],
             ),
             (
-                PersonType::val_datetime_tz.owns_id_json(),
+                Person::VAL_DATETIME_TZ.owns_id_json(),
                 vec![val_datetime_tz.value().into_encoded_scalar()],
             ),
             (
-                PersonType::val_decimal.owns_id_json(),
+                Person::VAL_DECIMAL.owns_id_json(),
                 vec![val_decimal.value().into_encoded_scalar()],
             ),
             (
-                PersonType::val_double.owns_id_json(),
+                Person::VAL_DOUBLE.owns_id_json(),
                 vec![val_double.value().into_encoded_scalar()],
             ),
             (
-                PersonType::val_duration.owns_id_json(),
+                Person::VAL_DURATION.owns_id_json(),
                 vec![val_duration.value().into_encoded_scalar()],
             ),
         ],
@@ -175,24 +172,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let person_snapshot = SCHEMA.encode_snapshot(person.clone())?;
 
     let robot_ref = generated::RobotRef::from_key(RobotId::new(9_007_199_254_740_993_i64)?)?;
-    let membership = SCHEMA.encode_create(MembershipCreate::new(MembershipMemberRef::Robot(
+    let membership = SCHEMA.encode_create(Membership::new(MembershipMemberRef::Robot(
         robot_ref.clone(),
-    ))?)?;
-    let interaction = SCHEMA.encode_create(InteractionCreate::new(
-        Identifier::new("interaction-v5")?,
-        Some(Nickname::new("Ada")?),
-        Some(InteractionActorRef::Robot(robot_ref)),
-        PersonRef::from_key(identifier.clone())?,
-    )?)?;
-    let event_ref = EventRef::from_iid("0x700")?;
-    let container = SCHEMA.encode_create(ContainerCreate::new(vec![event_ref.clone()])?)?;
+    )))?;
+    let interaction = SCHEMA.encode_create(
+        Interaction::new(
+            Identifier::new("interaction-v5")?,
+            PersonRef::from_key(identifier.clone())?,
+        )
+        .nickname(Nickname::new("Ada")?)
+        .actor(InteractionActorRef::Robot(robot_ref)),
+    )?;
+    let event_ref = EventRef::from_iid(type_bridge::Iid::new("0x700")?)?;
+    let container = SCHEMA.encode_create(Container::new().item(vec![event_ref.clone()]))?;
 
     let player = HydratedPlayer::from_complete_row(person_row);
     let employment_row = HydratedRow::new(
         Employment::TYPE_ID_JSON,
         "0x801".to_owned(),
         vec![],
-        vec![(EmploymentType::employee.role_id_json(), vec![player])],
+        vec![(Employment::EMPLOYEE.role_id_json(), vec![player])],
     );
     let employment: Employment = materialize_model_for_test(&employment_row)?;
     let employment_snapshot = SCHEMA.encode_snapshot(employment)?;
@@ -214,11 +213,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(decoded, records);
     let _: RobotId = SCHEMA.decode_attribute(&decoded[0])?;
     let _: PlayerStats = SCHEMA.decode_struct(&decoded[1])?;
-    let _: PersonCreate = SCHEMA.decode_create(&decoded[2])?;
+    let _: PersonNew = SCHEMA.decode_create(&decoded[2])?;
     let detached_person: Person = SCHEMA.decode_snapshot(&decoded[3])?;
-    let _: MembershipCreate = SCHEMA.decode_create(&decoded[4])?;
-    let _: InteractionCreate = SCHEMA.decode_create(&decoded[5])?;
-    let _: ContainerCreate = SCHEMA.decode_create(&decoded[6])?;
+    let _: MembershipNew = SCHEMA.decode_create(&decoded[4])?;
+    let _: InteractionNew = SCHEMA.decode_create(&decoded[5])?;
+    let _: ContainerNew = SCHEMA.decode_create(&decoded[6])?;
     let detached_employment: Employment = SCHEMA.decode_snapshot(&decoded[7])?;
     let _: EventRef = SCHEMA.decode_reference(&decoded[8])?;
     assert_eq!(SCHEMA.encode_snapshot(detached_person)?, decoded[3]);
@@ -266,12 +265,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         SCHEMA.encode_archive([foreign_record.as_slice()]),
         "projected_record_schema_mismatch",
     );
-    assert_eq!(foreign_error.sdk_category(), Some("invalid_input"));
+    assert_eq!(foreign_error.category().as_str(), "invalid_input");
     assert_eq!(
         foreign_error.path(),
-        Some(["declared_schema_identity".to_owned()].as_slice())
+        [type_bridge::ErrorPathSegment::ContractField(
+            "declared_schema_identity".to_owned()
+        )]
+        .as_slice()
     );
-    assert!(foreign_error.details().is_none());
+    assert!(foreign_error.details().is_empty());
+    // A foreign record alone is refused as it is in an archive.
+    let alone = expect_code(
+        SCHEMA.decode_attribute::<RobotId>(&foreign_record),
+        "projected_record_schema_mismatch",
+    );
+    assert_eq!(alone.category(), foreign_error.category());
+    assert_eq!(alone.path(), foreign_error.path());
 
     let sibling_archive = SCHEMA.encode_archive(records.iter().map(Vec::as_slice))?;
     let sibling_records = SCHEMA.decode_archive(&sibling_archive)?;
@@ -290,14 +299,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "\"resource_limits\":{{\"depth_code\":\"{}\",\"input_code\":\"{}\",\"member_code\":\"{}\",\"output_code\":\"{}\",\"partial_output\":false}},",
             "\"test_id\":\"rust_acceptance::sdk_serialization_canonical_codec\"}}"
         ),
-        cancellation_error.code().unwrap(),
-        deadline_error.code().unwrap(),
-        foreign_error.sdk_category().unwrap(),
-        foreign_error.code().unwrap(),
-        depth_error.code().unwrap(),
-        input_error.code().unwrap(),
-        member_error.code().unwrap(),
-        output_error.code().unwrap(),
+        cancellation_error.code().as_str(),
+        deadline_error.code().as_str(),
+        foreign_error.category().as_str(),
+        foreign_error.code().as_str(),
+        depth_error.code().as_str(),
+        input_error.code().as_str(),
+        member_error.code().as_str(),
+        output_error.code().as_str(),
     );
     publish_provider_free_corpus(&records, &archive)?;
     publish_operational_evidence(&operational)?;

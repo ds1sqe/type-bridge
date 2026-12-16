@@ -7,6 +7,7 @@ accepted = [
     "Apache-2.0",
     "MPL-2.0",
     "BSD-3-Clause",
+    "BSD-2-Clause",
     "ISC",
     "Unicode-3.0",
     "Apache-2.0 WITH LLVM-exception",
@@ -43,15 +44,13 @@ workarounds = [
     "rustls",
 ]
 
-# cargo-about otherwise falls back to a generic BSD-3-Clause body for this
-# crate's concatenated two-author LICENSE. Bind the complete upstream file so
-# both copyright blocks and the Go-derived portions notice remain verbatim.
+# Bind the upstream BSD-3-Clause text with all three copyright holders.
 [curve25519-dalek.clarify]
 license = "BSD-3-Clause"
 
 [[curve25519-dalek.clarify.files]]
 path = "LICENSE"
-checksum = "cca0bd3c4fcdba74145ef9d49c62337e2c9fbf9368288f11d0547f1b0273219f"
+checksum = "9a4eec2812a40c48df5d728f1829c7ca081178ff4baad9ba2c5ff424bf656077"
 
 # This crate ships both LICENSE and LICENSE-MIT.md with identical terms but
 # different whitespace. Filesystem enumeration can select either, so name the
@@ -63,3 +62,24 @@ license = "MIT OR Zlib OR Apache-2.0"
 path = "LICENSE-MIT.md"
 license = "MIT"
 checksum = "799e9ca9d179295ef372f25d3769cdda7d25bb2668add6a6a1e22d1e4c678b8d"
+
+# The crate's own LICENSE covers only its Rust code; the bundled zstd C
+# library is Meta's BSD-3-Clause text and its legacy decoders are
+# BSD-2-Clause. Bind all three so the C library's notice is reproduced.
+[zstd-sys.clarify]
+license = "BSD-3-Clause AND BSD-2-Clause"
+
+[[zstd-sys.clarify.files]]
+path = "LICENSE"
+license = "BSD-3-Clause"
+checksum = "ce4868c8e4ebe47a7d4b3c93dbf6b802033e5ae2fa7638098173f80836daac60"
+
+[[zstd-sys.clarify.files]]
+path = "LICENSE.BSD-3-Clause"
+license = "BSD-3-Clause"
+checksum = "bf7017a73a95ea63bf3716b13ec2bcd79c92942356e3408c6fb66332bad6d977"
+
+[[zstd-sys.clarify.files]]
+path = "LICENSE.BSD-2-Clause"
+license = "BSD-2-Clause"
+checksum = "982cd76c8a6b5c597aa999be672c4f16b953eb6d074fe29c0a931d7aae2c8fc2"

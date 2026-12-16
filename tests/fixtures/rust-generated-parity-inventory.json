@@ -21,7 +21,7 @@
         },
         {
           "path": "type-bridge-core/crates/rust/src/lib.rs",
-          "anchors": ["Public Rust client library for TypeBridge", "pub use entity_manager", "pub use remote"]
+          "anchors": ["Public Rust client library for TypeBridge", "pub mod step", "pub use remote"]
         }
       ]
     },
@@ -31,7 +31,7 @@
       "evidence": [
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_acceptance.rs",
-          "anchors": ["generated_external_manager_contract_compiles_exact_matrix", "\"type-bridge-orm\"", "assert_eq!(entries.len(), 2)"]
+          "anchors": ["generated_step_layer_types_plans_and_refuses_misuse", "\"type-bridge-orm\"", "assert_eq!(dependencies.len(), 2"]
         },
         {
           "path": "tests/unit/compat/test_rust_generated_parity_inventory.py",
@@ -75,7 +75,7 @@
       "evidence": [
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_acceptance.rs",
-          "anchors": ["fn narrow(value: PartyFamily)", "child-before-narrow", "family_child_only_fields_fail_at_compile_time"]
+          "anchors": ["generated_subtype_closures_cover_entity_and_relation_roots", "family_child_only_fields_fail_at_compile_time"]
         }
       ]
     },
@@ -85,11 +85,11 @@
       "evidence": [
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_acceptance.rs",
-          "anchors": ["query-specialized-away-ancestor-role", "query-role-rejects-non-player"]
+          "anchors": ["wrong-role-player", "wrong-role-condition"]
         },
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
-          "anchors": ["generated_relation_query_and_remote_lifecycle", "network update replaces attributes and roles", "F2C-03 public generated relation lifecycle: passed"]
+          "anchors": ["generated_relation_lifecycle_and_queries", "keyed.link(NetworkLink::PARTICIPANT, &c)", "F2C-03 public generated relation lifecycle: passed"]
         }
       ]
     },
@@ -99,7 +99,7 @@
       "evidence": [
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
-          "anchors": ["generated_entity_crud_batches_and_scalar_domains", "generated_write_transaction_commit_rollback_and_drop", ".insert_many(vec![", ".put_many(vec![", "F2D public write transaction lifecycle: passed"]
+          "anchors": ["generated_entity_crud_and_scalar_domains", "generated_write_transaction_commit_rollback_and_drop", "F2D public write transaction lifecycle: passed"]
         }
       ]
     },
@@ -109,7 +109,7 @@
       "evidence": [
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
-          "anchors": ["F3-06A", ".first(party_name.asc())", "F5 bounded reachability predicate", "F3 public generated query lifecycle: passed"]
+          "anchors": ["Text conditions on an inherited field find one subtype.", "Party::all().sort(Party::PARTY_NAME)", "F3 public generated query lifecycle: passed"]
         }
       ]
     },
@@ -119,7 +119,7 @@
       "evidence": [
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
-          "anchors": ["PersonGraph::select", "F4 local collected page", "F4 remote distinct root count", "F4 public selected/read/remote lifecycle: passed"]
+          "anchors": ["select((&kept, &robot, &target)).one()", "select((&participants(), &participant))", "assert_eq!(one_program(&proxy).await, direct_observed)"]
         }
       ]
     },
@@ -129,7 +129,7 @@
       "evidence": [
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_acceptance.rs",
-          "anchors": ["negative generated consumer unexpectedly compiled", "query-cross-owner-field", "query-specialized-away-ancestor-role", "query-role-rejects-non-player", "query-equality-rejects-wrong-domain"]
+          "anchors": ["wrong-value-type", "other-model-condition", "wrong-role-condition", "compare-with-a-wrong-value"]
         }
       ]
     },
@@ -139,7 +139,7 @@
       "evidence": [
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live.rs",
-          "anchors": ["generated_rust_projection_round_trips_exact_live_models", "public generated entity CRUD, batches, and scalar domains: passed", "F5 public relation parity and bounded reachability: passed"]
+          "anchors": ["generated_rust_projection_round_trips_exact_live_models", "public generated entity CRUD and scalar domains: passed", "F2C-03 public generated relation lifecycle: passed"]
         }
       ]
     },
@@ -149,11 +149,11 @@
       "evidence": [
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
-          "anchors": ["ProxyDatabase<AppSchema>", "assert_eq!(observed_page, expected_page)", "F4 public selected/read/remote lifecycle: passed"]
+          "anchors": ["ProxyConnectionPolicy::new(ProxyEndpoint::new(remote_url))", "assert_eq!(one_program(&proxy).await, direct_observed)"]
         },
         {
           "path": "type-bridge-core/crates/rust/src/remote.rs",
-          "anchors": ["local_and_remote_failures_preserve_classification_codes_and_paths", "missing_remote_capability", "crate::ErrorCategory::Capability"]
+          "anchors": ["local_and_remote_failures_preserve_classification_codes_and_paths", "missing_remote_capability", "crate::ErrorCategory::UnsupportedCapability"]
         }
       ]
     },
@@ -196,13 +196,17 @@
       "node": [
         {
           "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
-          "anchors": ["personManager.insertMany(batchPeople)", "personManager.putMany(insertedBatch)", "personManager.update", "personManager.delete(transactionPersonIid)"]
+          "anchors": ["tx.stage(person(\"ada\", 3n, {", "Observation.insert([", "Robot.put([fresh, { badge: route }])", "await target.write(right.set({ score: large }));", "Vendor.get(vendor.code.value).delete().count()"]
         }
       ],
       "rust": [
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
-          "anchors": ["generated_entity_crud_batches_and_scalar_domains", ".insert_many(vec![", ".put_many(vec![", "public generated entity CRUD, batches, and scalar domains: passed"]
+          "anchors": ["generated_entity_crud_and_scalar_domains", "Person::get(\"p-100\")", "public generated entity CRUD and scalar domains: passed"]
+        },
+        {
+          "path": "type-bridge-core/crates/schema-codegen/tests/rust_step_live.rs",
+          "anchors": ["Company::insert_many((0..10_000)", "Letter::put_many([Letter::put(\"a\"), Letter::put(\"a\")])"]
         }
       ],
       "release_exclusion": null
@@ -220,7 +224,7 @@
       "node": [
         {
           "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
-          "anchors": ["session.subtypes(Party)", "[Manager.typeKey, insertedManager.iid]"]
+          "anchors": ["Chief.exact().where(Chief.iid.eq(chief.iid))", "assert.deepEqual(memberships.map(typeOf).sort(), [\"employment\", \"membership\"]);"]
         }
       ],
       "rust": [
@@ -244,13 +248,13 @@
       "node": [
         {
           "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
-          "anchors": ["Aliases.create(\"alpha\")", "ValDatetimeTz.create", "ValDecimal.create", "storedPerson.aliases"]
+          "anchors": ["aliases: [key(\"alpha\"), key(special)]", "valDatetimeTz: later.valDatetime", "valDecimal: \"3.5\"", "stored.aliases.map("]
         }
       ],
       "rust": [
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
-          "anchors": ["generated_entity_crud_batches_and_scalar_domains", "ValBool::new", "ValDatetimeTz::new", "ValDecimal::new", "ValDuration::new", "optional absence read"]
+          "anchors": ["generated_entity_crud_and_scalar_domains", ".val_datetime_tz(DateTimeTz::try_new(", ".val_decimal(Decimal::try_new(", ".val_duration(Duration::try_new(", ".set(Person::NICKNAME, None)"]
         }
       ],
       "release_exclusion": null
@@ -268,13 +272,13 @@
       "node": [
         {
           "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
-          "anchors": ["networkManager.put", "networkManager.update", "participant: [insertedPerson, insertedBatch[0]]", "Event.reference(insertedEvent.iid, {})"]
+          "anchors": ["NetworkLink.put([values])", "await target.write(link.set({ nickname: \"updated\" }));", "await target.write(link.link({ participant: graceKey }));", "Container.insert({ item: Event.where(Event.iid.eq(event.iid)) })"]
         }
       ],
       "rust": [
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
-          "anchors": ["generated_relation_query_and_remote_lifecycle", "keyed network put hit", "keyed network put miss", "network update replaces attributes and roles", "container insert with a relation player", "F5 public relation parity and bounded reachability: passed"]
+          "anchors": ["generated_relation_lifecycle_and_queries", "NetworkLink::get(\"link-keyed\")", "keyed.link(NetworkLink::PARTICIPANT, &c)", "Container::insert().item(&events)", "F2C-03 public generated relation lifecycle: passed"]
         }
       ],
       "release_exclusion": null
@@ -286,19 +290,19 @@
       "python": [
         {
           "path": "tests/integration/schema/test_generated_projection_live.py",
-          "anchors": ["identifier_field.starts_with", "~identifier_field.neq", "offset=1", "all_people_query.first"]
+          "anchors": ["identifier_field.starts_with", "~identifier_field.ne", "offset=1", "sorted_people_query.first"]
         }
       ],
       "node": [
         {
           "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
-          "anchors": ["identifierField.startsWith", "identifierField.ne(identifierValue).not()", "offset: 1n", "allPeopleQuery.first"]
+          "anchors": ["Person.identifier.startsWith(\"ada-\").and(Person.identifier.contains(\"a-\"))", "Person.identifier.ne(key(\"grace\")).not()", "tx.stage(ours.sort(Person.identifier.desc()).offset(1).limit(1)),", "await target.read(Party.get(\"missing\").first())"]
         }
       ],
       "rust": [
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
-          "anchors": ["generated_relation_query_and_remote_lifecycle", "F3-06A", ".first(party_name.asc())", "party query exists", "F3 public generated query lifecycle: passed"]
+          "anchors": ["generated_inheritance_exact_and_subtype_reads", "Text conditions on an inherited field find one subtype.", "Party::all().sort(Party::PARTY_NAME)", "by_name.offset(1).limit(1)"]
         }
       ],
       "release_exclusion": null
@@ -310,19 +314,19 @@
       "python": [
         {
           "path": "tests/integration/schema/test_generated_projection_live.py",
-          "anchors": ["generated.aggregate.count()", "generated.aggregate.median(score_field)", "direct_tuple_field_grouped = all_people_query.group_by(", ".group_by(person_var, aggregate_employment_var)"]
+          "anchors": ["generated.count(person_var)", "generated.median(score_field)", "direct_tuple_field_grouped = all_people_query.group_by(", ".group_by(aggregate_employment_var)"]
         }
       ],
       "node": [
         {
           "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
-          "anchors": ["aggregate.count()", "aggregate.median(scoreField)", "const tupleGrouped = await terminal(() => allPeopleQuery", ".groupBy(personVariable, eventVariable)"]
+          "anchors": ["mean(Person.score), median(Person.score), std(Person.score)", "team.groupBy(Person.valBool).reduce(count(), sum(Person.score))"]
         }
       ],
       "rust": [
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
-          "anchors": ["generated_relation_query_and_remote_lifecycle", "aggregate::count()", "score.mean()", ".group_by_fields((val_bool, score))", "role-grouped"]
+          "anchors": ["generated_relation_lifecycle_and_queries", "std(Person::SCORE)", "group_by((Person::VAL_BOOL, Person::SCORE))", "grouping by a model"]
         }
       ],
       "release_exclusion": null
@@ -340,13 +344,13 @@
       "node": [
         {
           "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
-          "anchors": ["queryNamed({ person: personVariable })", "collectedPersonVariable.collect().distinct()", ".pageBy(personVariable"]
+          "anchors": ["const grouped = select(ours, collect(activity)).sort(ours.identifier);", "select(ours.identifier, optional(activity), activity.nickname)", "tx.stage(ours.count()),"]
         }
       ],
       "rust": [
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
-          "anchors": ["generated_relation_query_and_remote_lifecycle", "PersonGraph::select", "F4 local collected page", "F4 public selected/read/remote lifecycle: passed"]
+          "anchors": ["generated_relation_lifecycle_and_queries", "select((&participants(), &participant))", "F2C-03 public generated relation lifecycle: passed"]
         }
       ],
       "release_exclusion": null
@@ -364,17 +368,13 @@
       "node": [
         {
           "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
-          "anchors": ["session.reachable(", "assert.deepEqual(await queryProgram(remoteSession, oneRemoteExchange), direct)", ".allowCrossJoin(crossLeft, crossRight)"]
+          "anchors": ["const pairs = await target.read(cross(Person.get(second), Interaction.where(", "Bounded reachability has no step spelling in Node"]
         }
       ],
       "rust": [
         {
-          "path": "type-bridge-core/crates/schema-codegen/tests/rust_acceptance/positive.rs",
-          "anchors": ["bounded_reachability_compiles", "NetworkLinkType::origin", "NetworkLinkType::destination"]
-        },
-        {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
-          "anchors": ["generated_relation_query_and_remote_lifecycle", "F5 bounded reachability predicate", "F5 cycle exclusion count", "F5 cycle inclusion exists", "vec![\"p-201\", \"p-202\", \"p-203\"]"]
+          "anchors": ["generated_relation_lifecycle_and_queries", "Not spelled on steps, so not run here: bounded reachability"]
         }
       ],
       "release_exclusion": null
@@ -392,13 +392,13 @@
       "node": [
         {
           "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
-          "anchors": ["rollbackTransaction.rollback()", "Person.manager(writeTransaction)", "new QuerySession(readTransaction)"]
+          "anchors": ["const cause = new Error(\"user boom\");", "tx.stage(person(first).one()), tx.stage(person(second).one())", "const [page, total] = await target.read((tx: any) => ["]
         }
       ],
       "rust": [
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
-          "anchors": ["generated_write_transaction_commit_rollback_and_drop", "F2D public write transaction lifecycle: passed", "F4 second read count", "F4 read transaction closes"]
+          "anchors": ["generated_write_transaction_commit_rollback_and_drop", "F2D public write transaction lifecycle: passed", "let read = tx.stage(worker.clone().one())"]
         }
       ],
       "release_exclusion": null
@@ -416,17 +416,17 @@
       "node": [
         {
           "path": "type-bridge-core/crates/node/tests/projection-integration/generated-package-live.test.ts",
-          "anchors": ["new ExchangeConnection(advertisement, exchange)", "await terminal(() => pairQuery.one())", ".pageBy(personVariable, { limit: 10n, includeTotal: true })", "named: named.person.iid"]
+          "anchors": ["const remote = await sdkQueriesObserve(", "for (const [target, route] of [[database, \"direct\"], [proxy, \"proxy\"]] as const) {", "assert.deepEqual(refusals[1], refusals[0]);"]
         }
       ],
       "rust": [
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live/consumer.rs",
-          "anchors": ["generated_relation_query_and_remote_lifecycle", "ProxyDatabase<AppSchema>", "F4 remote distinct root count", "assert_eq!(observed_page, expected_page)"]
+          "anchors": ["generated_one_program_under_direct_and_proxy_connections", "assert_eq!(one_program(&proxy).await, direct_observed)"]
         },
         {
           "path": "type-bridge-core/crates/rust/src/remote.rs",
-          "anchors": ["local_and_remote_failures_preserve_classification_codes_and_paths", "missing_remote_capability", "crate::ErrorCategory::Capability"]
+          "anchors": ["local_and_remote_failures_preserve_classification_codes_and_paths", "missing_remote_capability", "crate::ErrorCategory::UnsupportedCapability"]
         }
       ],
       "release_exclusion": null
@@ -450,7 +450,7 @@
       "rust": [
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_acceptance.rs",
-          "anchors": ["generated_rust_crate_compiles_rejects_invalid_types_and_runs", "negative generated consumer unexpectedly compiled"]
+          "anchors": ["generated_step_layer_types_plans_and_refuses_misuse", "wrong-value-type"]
         }
       ],
       "release_exclusion": null
@@ -474,7 +474,7 @@
       "rust": [
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_acceptance.rs",
-          "anchors": ["positive generated consumer failed"]
+          "anchors": ["positive step consumer failed"]
         },
         {
           "path": "type-bridge-core/crates/schema-codegen/tests/rust_projection_live.rs",

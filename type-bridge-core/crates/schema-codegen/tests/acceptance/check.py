@@ -11,11 +11,15 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 CORE = HERE.parents[3]
 ROOT = HERE.parents[4]
-STAGE = CORE / "target" / "schema-codegen-python-acceptance"
+STAGE = (
+    ROOT / os.environ.get("CARGO_TARGET_DIR", CORE / "target") / "schema-codegen-python-acceptance"
+)
 DOCUMENTED_EXAMPLES = (
     ROOT / "tests" / "contracts" / "typed_query" / "python" / "documented_examples.py"
 )
-MARKER = re.compile(r"# E: (?P<marker>[a-z][a-z0-9_]*):(?P<rule>report[A-Za-z]+)$")
+MARKER = re.compile(
+    r"# E: (?P<marker>[a-z][a-z0-9_]*):(?P<rule>report[A-Za-z]+(?:,report[A-Za-z]+)*)$"
+)
 
 
 def command(
@@ -41,7 +45,9 @@ def command(
     return completed
 
 
-def pyright(path: Path, *, expected_exit: int) -> dict[str, object]:
+def pyright(
+    *paths: Path, expected_exit: int, config: str = "pyrightconfig.json"
+) -> dict[str, object]:
     completed = command(
         [
             "uv",
@@ -49,9 +55,9 @@ def pyright(path: Path, *, expected_exit: int) -> dict[str, object]:
             "pyright",
             "--outputjson",
             "--project",
-            str(STAGE / "pyrightconfig.json"),
-            str(path),
-            str(STAGE / "generated_v2"),
+            str(STAGE / config),
+            *map(str, paths),
+            str(STAGE / "generated_package"),
         ],
         expected=expected_exit,
     )
@@ -81,19 +87,111 @@ def check_negative(report: dict[str, object], path: Path) -> None:
     if set(actual) != set(expected):
         raise AssertionError(f"diagnostic lines differ: expected {expected}, actual {actual}")
     for line, (marker, rule) in expected.items():
-        if actual[line] != [rule]:
+        if sorted(actual[line]) != sorted(rule.split(",")):
             raise AssertionError(
                 f"marker {marker} expected exactly {rule}, received {actual[line]}"
             )
 
 
+def check_root_surface() -> None:
+    # The root neither imports nor types a retired name.
+    retired = """
+        Aggregate BatchWriteResult BoundField BoundRole BoundVar Collected ExchangeConnection
+        FieldToken FilterExplain FunctionCall FunctionInput FunctionRef GroupedQuery
+        GroupedQueryExplain ManagerExplain NamedQuery Page Predicate ProjectedManagerComparison
+        ProjectedModelFilter ProjectedModelManager ProjectedModelNotFoundError ProxyConnection
+        Query QueryConnection QueryExplain QueryLimits QueryOrder QuerySession RoleToken
+        SubtypeBoundVar WriteResult find_events qualifying_score IntegerCall IntegerInput integer_input query
+    """.split()
+    members = [
+        "manager",
+        "query",
+        "filter",
+        "get_by_iid",
+        "decode_create",
+        "delete_returning",
+        "delete_many_returning",
+        "put_many",
+        "positional",
+        "page_by",
+        "page",
+        "query_as",
+        "allow_cross_join",
+        "insert_many",
+        "update_many",
+        "delete_many",
+    ]
+    resources = """
+        DirectConnectionPolicy DirectTlsMode MigrationCatalog
+        MIGRATION_HISTORY_RESOURCE PLAYING_FACTS PROJECTION_FINGERPRINT_JSON RUNTIME_PROJECTION_JSON
+        SEMANTIC_SCHEMA_FINGERPRINT_JSON PlayerStats QueryCancellation QueryExecutionResourceLimits
+        decode_archive decode_archive_controlled encode_archive encode_archive_controlled
+        open_migration_catalog schema_authority
+    """.split()
+    command(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import generated_package as api\n"
+                "from generated_package import models\n"
+                "from input_models import Purchase, Basket\n"
+                "assert all(not hasattr(cls, 'decode_create') for cls in (Purchase, Basket))\n"
+                "names = {n for n in vars(models) if not n.startswith('_')}\n"
+                "assert all(getattr(api, n) is getattr(models, n) for n in names)\n"
+                f"assert set(api.__all__) == names.union({resources!r})\n"
+                f"assert not any(hasattr(api, n) for n in {retired!r})\n"
+                f"assert not any(hasattr(api.Person, n) for n in {members!r})\n"
+            ),
+        ],
+        cwd=STAGE,
+    )
+    positive = STAGE / "retained_root.py"
+    positive.write_text(
+        "import generated_package as api\n" + "".join(f"print(api.{name})\n" for name in resources)
+    )
+    pyright(positive, expected_exit=0)
+    import_rules = "reportAttributeAccessIssue,reportUnknownVariableType,reportUnusedImport"
+    imports = "".join(
+        f"try:\n    from {module} import {name} as _{module.split('.')[-1]}_{name}  # E: removed:{import_rules}\n"
+        f"except ImportError:\n    pass\nelse:\n    raise AssertionError({name!r})\n"
+        for module, name in [
+            *(("generated_package", n) for n in retired),
+            *(("generated_package", n) for n in ("CrudEvent", "CrudHook", "HookCancelled")),
+            ("input_models", "PurchaseDecodedCreate"),
+            ("input_models.models", "PurchaseDecodedCreate"),
+            ("type_bridge.model_values", "DecodedCreate"),
+        ]
+    )
+    command([sys.executable, "-c", imports], cwd=STAGE)
+    negative = STAGE / "removed_root.py"
+    names = [*retired, *(f"Person.{name}" for name in members)]
+    rules = "reportAttributeAccessIssue,reportUnknownArgumentType,reportUnknownMemberType"
+    negative.write_text(
+        "import generated_package as api\nfrom input_models import Purchase, Basket\n"
+        + imports
+        + f"print(Purchase.decode_create)  # E: removed:{rules}\n"
+        + f"print(Basket.decode_create)  # E: removed:{rules}\n"
+        + "".join(f"print(api.{name})  # E: removed:{rules}\n" for name in names)
+    )
+    check_negative(pyright(negative, expected_exit=1), negative)
+
+
 def main() -> None:
+    if shutil.which("uv") is None or shutil.which("uvx") is None:
+        raise RuntimeError("required tool is unavailable: uv (including uvx)")
     fixtures = [
         HERE / "positive.py",
         HERE / "negative.py",
         HERE / "runtime_check.py",
         HERE / "fingerprint_check.py",
         HERE / "projected_parity_check.py",
+        HERE / "reserved_runtime_check.py",
+        HERE / "negative_standard.py",
+        HERE / "step_functions.py",
+        HERE / "step_writes.py",
+        HERE / "step_plans.py",
+        HERE / "step_purchase.py",
         DOCUMENTED_EXAMPLES,
     ]
     for fixture in fixtures:
@@ -103,7 +201,7 @@ def main() -> None:
                 raise AssertionError(f"{fixture.name} contains forbidden typing escape {forbidden}")
     for fixture in (HERE / "positive.py", HERE / "runtime_check.py", DOCUMENTED_EXAMPLES):
         source = fixture.read_text()
-        for forbidden in ("QueryV2Authority", "declared-schema.json", ".read_bytes()"):
+        for forbidden in ("PlanAuthority", "declared-schema.json", ".read_bytes()"):
             if forbidden in source:
                 raise AssertionError(
                     f"{fixture.name} bypasses generated embedded authority with {forbidden}"
@@ -118,30 +216,71 @@ def main() -> None:
         "fingerprint_check.py",
         "authority_rejection_check.py",
         "projected_parity_check.py",
+        "reserved_runtime_check.py",
+        "negative_standard.py",
+        "step_functions.py",
+        "step_writes.py",
+        "step_plans.py",
+        "step_purchase.py",
         "pyrightconfig.json",
     ):
         shutil.copy2(HERE / fixture, STAGE / fixture)
+    standard_config = json.loads((HERE / "pyrightconfig.json").read_text())
+    standard_config["typeCheckingMode"] = "standard"
+    (STAGE / "pyrightconfig-standard.json").write_text(json.dumps(standard_config))
+    parity = json.loads((HERE.parent / "operator_parity.json").read_text())
+    # The redundant aliases keep strict Pyright from flagging a name one file leaves unused.
+    names = (
+        "Identifier Person Score ValBool ValDate ValDatetime ValDatetimeTz ValDecimal ValDouble"
+        " ValDuration"
+    ).split()
+    imports = (
+        "    from datetime import UTC as UTC, date as date, datetime as datetime\n"
+        "    from datetime import timedelta as timedelta\n"
+        "    from decimal import Decimal as Decimal\n"
+        + "".join(f"    from generated_package import {name} as {name}\n" for name in names)
+    )
+    for accepted, name in ((True, "positive.py"), (False, "negative.py")):
+        with (STAGE / name).open("a") as fixture:
+            fixture.write(f"\n\ndef operator_parity() -> None:\n{imports}")
+            for case in parity:
+                if case["accept"] == accepted:
+                    marker = "" if accepted else f"  # E: {case['id']}:{case['pyright']}"
+                    fixture.write(f"    {case['python']}{marker}\n")
+                    recording = case.get("recording", {})
+                    if "python" in recording:
+                        if not accepted and "pyright" in recording:
+                            marker = f"  # E: {case['id']}:{recording['pyright']}"
+                        fixture.write(f"    {recording['python']}{marker}\n")
     shutil.copy2(DOCUMENTED_EXAMPLES, STAGE / "documented_examples.py")
 
-    command(["maturin", "develop"], cwd=CORE)
+    command(["bash", str(ROOT / "scripts/ci/run_maturin.sh"), "develop"], cwd=CORE)
 
-    command(
-        [
-            "cargo",
-            "run",
-            "--quiet",
-            "--manifest-path",
-            str(CORE / "Cargo.toml"),
-            "--package",
-            "type-bridge-schema-codegen",
-            "--example",
-            "emit_python_acceptance",
-            "--",
-            str(HERE / "schema.yaml"),
-            str(STAGE / "generated_v2"),
-        ]
-    )
-    shutil.copytree(STAGE / "generated_v2", STAGE / "generated_identical")
+    for schema, package in (
+        (HERE / "schema.yaml", "generated_package"),
+        (HERE / "schema-python-step-shop.yaml", "shop"),
+        (HERE / "schema-python-step-inheritance.yaml", "rv"),
+        (HERE / "schema-shop-embedding.yaml", "embedding_shop"),
+        (CORE / "crates/cli/tests/migration_user_steps_live/person.yaml", "no_relations"),
+        (ROOT / "tests/unit/core_engine/fixtures/pydantic-models.yaml", "input_models"),
+    ):
+        command(
+            [
+                "cargo",
+                "run",
+                "--quiet",
+                "--manifest-path",
+                str(CORE / "Cargo.toml"),
+                "--package",
+                "type-bridge-schema-codegen",
+                "--example",
+                "emit_python_acceptance",
+                "--",
+                str(schema),
+                str(STAGE / package),
+            ]
+        )
+    shutil.copytree(STAGE / "generated_package", STAGE / "generated_identical")
     command(
         [
             "cargo",
@@ -158,9 +297,35 @@ def main() -> None:
             str(STAGE / "generated_ordered"),
         ]
     )
-    ordered = pyright(STAGE / "generated_ordered", expected_exit=0)
-    if ordered["summary"]["errorCount"] != 0:
-        raise AssertionError(f"ordered generated package Pyright failed: {ordered}")
+    command(
+        [
+            "cargo",
+            "run",
+            "--quiet",
+            "--manifest-path",
+            str(CORE / "Cargo.toml"),
+            "--package",
+            "type-bridge-schema-codegen",
+            "--example",
+            "emit_python_acceptance",
+            "--",
+            str(HERE.parent / "fixtures" / "reserved-member-names.yaml"),
+            str(STAGE / "generated_reserved"),
+        ]
+    )
+    command(
+        [
+            "uv",
+            "run",
+            "ruff",
+            "check",
+            "--isolated",
+            "--select",
+            "F401",
+            str(STAGE / "generated_ordered" / "_models.py"),
+            str(STAGE / "generated_ordered" / "_models.pyi"),
+        ]
+    )
 
     variant_source = (
         (HERE / "schema.yaml")
@@ -233,6 +398,7 @@ def main() -> None:
             str(STAGE / "generated_projected_foreign"),
         ]
     )
+    pyright(*(marker.parent for marker in sorted(STAGE.glob("*/py.typed"))), expected_exit=0)
     external_projected_report = os.environ.get("TYPE_BRIDGE_PROJECTED_PARITY_REPORT")
     projected_report = (
         Path(external_projected_report)
@@ -273,6 +439,25 @@ def main() -> None:
     command([sys.executable, str(STAGE / "fingerprint_check.py")])
     command([sys.executable, str(STAGE / "authority_rejection_check.py")])
 
+    for package in (
+        "generated_package",
+        "generated_ordered",
+        "generated_variant",
+        "generated_projected",
+        "generated_projected_foreign",
+    ):
+        command(
+            [
+                sys.executable,
+                str(ROOT / "scripts/ci/check_public_any.py"),
+                "--generated",
+                str(STAGE / package),
+            ]
+        )
+    check_root_surface()
+    surface = STAGE / "public_surface.py"
+    shutil.copy2(ROOT / "tests/typing/public_surface.py", surface)
+    pyright(surface, expected_exit=0)
     positive = pyright(STAGE / "positive.py", expected_exit=0)
     if positive["summary"]["errorCount"] != 0:
         raise AssertionError(f"positive Pyright fixture failed: {positive}")
@@ -282,10 +467,25 @@ def main() -> None:
         raise AssertionError(f"documented Pyright fixture failed: {documented}")
 
     negative_path = STAGE / "negative.py"
-    negative = pyright(negative_path, expected_exit=1)
-    check_negative(negative, negative_path)
+    check_negative(pyright(negative_path, expected_exit=1), negative_path)
+
+    step_functions = STAGE / "step_functions.py"
+    check_negative(pyright(step_functions, expected_exit=1), step_functions)
+    command([sys.executable, str(step_functions)])
+    step_writes = STAGE / "step_writes.py"
+    check_negative(pyright(step_writes, expected_exit=1), step_writes)
+
+    pyright(STAGE / "step_purchase.py", expected_exit=0)
+
+    step_plans = STAGE / "step_plans.py"
+    check_negative(pyright(step_plans, expected_exit=1), step_plans)
+
+    standard_path = STAGE / "negative_standard.py"
+    standard = pyright(standard_path, expected_exit=1, config="pyrightconfig-standard.json")
+    check_negative(standard, standard_path)
 
     command([sys.executable, str(STAGE / "runtime_check.py")])
+    command([sys.executable, str(STAGE / "reserved_runtime_check.py")])
     print("schema-codegen Python acceptance passed")
 
 

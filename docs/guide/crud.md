@@ -1,219 +1,71 @@
 # CRUD and transactions
 
-Every generated entity and relation class exposes a concise manager bound to
-its verified package projection.
+Python models build steps. Pass a write to `db.write(...)` or a read to
+`db.read(...)`. Each answers a list with one model per row; `.one()` narrows it
+to exactly one model and `.first()` to one or `None`. These examples use the
+[quick-start schema and connection](../getting-started/quickstart.md).
+
+TypeScript models build step values that a connection executes with `read` and
+`write`. See [TypeScript writes](typescript.md#write).
 
 ```python
-from app_models import Age, Person, PersonId
+from app_models import Person
 
-ada = Person(person_id=PersonId("ada"), age=Age(36))
-Person.manager(db).put(ada)
-people = Person.manager(db).filter(age__gte=18).all()
+ada = db.write(Person.put(person_id="ada", age=36).one())
+target = Person.get("ada")
+(updated,) = db.write(target.set(age=37))
+stored = db.read(Person.where(Person.iid == ada.iid).first())
+assert stored == updated
 ```
-
-No model registry or handwritten descriptor is involved. Native execution
-accepts only the exact generated class and value wrappers installed by that
-package.
-
-## Entity manager operations
-
-| Operation | Result |
-| --- | --- |
-| `insert(value)` | Insert one model and attach its IID. |
-| `insert_many(values)` | Insert one homogeneous batch atomically. |
-| `put(value)` | Idempotently match/insert by the declared key. |
-| `put_many(values)` | Put one homogeneous batch atomically. |
-| `update(value)` | Update by attached IID, or resolve a detached Python model by its projected key. |
-| `delete(value_or_iid)` | Delete by IID, or resolve a detached Python model by its projected key. |
-| `get_by_iid(iid)` | Return one hydrated model or `None`. |
-| `filter(**lookups)` | Return a new immutable filtered manager. |
-| `where(field, comparison, value)` | Start an immutable exact field-token filter. |
-| `all()` / `first()` | Materialize all or the first match. |
-| `count()` / `exists()` | Execute database-side terminals. |
-
-```python
-manager = Person.manager(db)
-
-ada = manager.insert(Person(person_id=PersonId("ada"), age=Age(36)))
-assert ada.iid is not None
-
-ada.age = Age(37)
-manager.update(ada)
-assert manager.get_by_iid(ada.iid).age.value == 37
-
-manager.delete(ada)
-assert manager.get_by_iid(ada.iid) is None
-```
-
-For Python, `update` and model-valued `delete` use an attached canonical TypeDB
-IID when present. A detached model is resolved by its projected key; if no row
-has that key, the operation is a no-op and the model remains detached. Passing
-an IID string to `delete` keeps exact-IID behavior. `put` requires the generated
-model's projected key contract.
 
 ## Filters
 
-Generated managers retain the compatibility `filter(...)` surface for IID,
-raw-scalar, rich-operator, and filtered-mutation workflows. Its scalar lookup
-suffixes are `eq`, `ne`, `gt`, `gte`, `lt`, and `lte`; no suffix means
-equality.
-
-```python
-adults = Person.manager(db).filter(age__gte=18)
-assert adults.exists()
-first = adults.first()
-count = adults.count()
-```
-
-Pass the exact generated attribute wrapper or a compatible target-language
-scalar. An exact wrapper is useful when the scalar domain could be ambiguous.
-
-Generated field names may contain `__`. A complete field-name match wins unless
-the key ends with a supported lookup whose prefix is also a field. Use an
-explicit trailing `__eq` to select a field that collides with a lookup spelling:
-
-```python
-manager.filter(**{"foo__bar": FooBar(7)})
-manager.filter(**{"score__gte__eq": ScoreGte(8)})
-manager.filter(score__gte=Score(18))
-```
-
-The equivalent generated TypeScript filters use an object and generated target
-names:
-
-```ts
-Person.manager(db).filter({ score__gte: Score.create(18n) }).all();
-Person.manager(db).filter({ scoreGte__eq: ScoreGte.create(8n) }).all();
-```
-
-For an exact generated-field contract, use the distinct immutable `where`
-filter. It accepts an issued field token, one of the closed six comparisons,
-and the field's exact generated attribute value. In TypeScript this surface is
-emitted by ordered successor packages; legacy unordered packages remain
-byte-exact.
-
-```python
-from app_models import ProjectedManagerComparison
-
-root = Person.manager(db).where()
-adult = root.where(Person.age, ProjectedManagerComparison.GTE, Age(18))
-assert root.count() >= adult.count()  # the parent remains reusable
-
-ada = Person.manager(db).where(
-    Person.person_id,
-    ProjectedManagerComparison.EQ,
-    PersonId("ada"),
-).first()
-```
-
-```ts
-const root = Person.manager(db).where();
-const adult = root.where(Person.fields.age, "gte", Age.create(18n));
-const ada = Person.manager(db)
-  .where(Person.fields.personId, "eq", PersonId.create("ada"))
-  .first();
-```
-
-Canonical filters expose only `where`, `all`, `first`, `count`, and `exists`.
-They cannot mutate or accept string/IID/rich-operator escapes. Their `first`
-is identity-strict: every effective reference-key field needs one semantically
-consistent equality predicate. An unkeyed, partial, conflicting, or otherwise
-nonsingular filter fails before provider I/O. Compatibility-manager `first()`
-retains its released arbitrary-first behavior.
-
-## Relation managers
-
-Relations expose the same lifecycle and terminal operations. Their generated
-constructor carries the role-player values:
-
-```python
-employment = Employment(employee=ada, employer=acme, since=Since(today))
-Employment.manager(db).insert(employment)
-
-stored = Employment.manager(db).get_by_iid(employment.iid)
-Employment.manager(db).delete(stored)
-```
-
-Role players are lowered and hydrated through the installed projection. Exact
-classes, reference forms, keys, and allowed `plays` facts are revalidated before
-execution.
+Pass comparisons to `where(...)`. `db.read(Person.where(Person.age >= 18).count())`
+counts matching people. See [queries and predicates](queries.md) for joins and windows.
 
 ## Batches
 
-```python
-people = [
-    Person(person_id=PersonId("ada"), age=Age(36)),
-    Person(person_id=PersonId("grace"), age=Age(45)),
-]
-Person.manager(db).insert_many(people)
-Person.manager(db).put_many(people)
-```
+An entity whose ownerships are all scalar accepts a list of its exact generated
+model. Inserts return models in input order. Puts run every row as TypeDB does
+and return the models TypeDB answers for them. For example:
 
-A bulk call uses one transaction and returns values in input order. On supported
-TypeDB 3.12/band-9 connections, eligible homogeneous entity inserts may use the
-compiled `given`-stage fast path; fallback execution has the same result.
+```python
+rows = db.write(Person.put([Person(person_id="grace", age=45), Person(person_id="lin", age=32)]))
+assert sorted(person.person_id.value for person in rows) == ["grace", "lin"]
+```
 
 ## Caller-owned transactions
 
-Pass a transaction instead of a database to reuse it across generated managers
-and query sessions:
+Stage related steps in one write transaction. Results become available after
+the block commits. A delete returns the pre-delete snapshot:
 
 ```python
-with db.transaction("write") as transaction:
-    person_manager = Person.manager(transaction)
-    employment_manager = Employment.manager(transaction)
-
-    person = person_manager.put(
-        Person(person_id=PersonId("ada"), age=Age(36))
-    )
-    employment_manager.insert(Employment(employee=person, employer=acme))
+with db.write() as tx:
+    removed = tx.stage(Person.get("ada").delete())
+    remaining = tx.stage(Person.all().count())
+assert removed.result()[0].deleted
 ```
-
-The context commits on normal exit and rolls back when an exception escapes.
-A generated manager never commits a caller-owned transaction. Read transactions
-can be shared with `Person.query(transaction)` for multiple terminal calls.
-Canonical manager filters can borrow that same read transaction; each terminal
-leaves it active for sibling filters and typed queries.
 
 ## Atomic conditional writes
 
-Generated managers write without a condition. When a write must happen only
-if a condition holds (enough stock, enough balance), build it as one typed
-plan and run it in a staged transaction: the check and the writes run in one
-TypeDB transaction, and a plan that matches no row writes nothing.
+Put the precondition in the write plan so both the match and the write use
+one transaction. See [an atomic purchase](models.md#an-atomic-purchase).
+For a relation write, pass a binding for each player as shown in
+[Relations](relations.md#construct-and-write-a-generated-relation).
 
-```python
-from type_bridge.plan import Matched
+## Manager results in other SDKs
 
-with db.staged_transaction("write") as tx:
-    bought = tx.stage(plan)  # one plan: match, let, update, insert
-# Committed on exit. Matched(0): the condition did not hold, nothing written.
-ok = bought.result() == Matched(1)
-```
+In Rust a single manager write returns a `WriteResult`. Its `items`
+contain every written root; `item` is present when exactly one root was
+written. Batch results also associate each returned root with its original
+input index. Missing inputs contribute no items. A returning delete captures
+the stored fields and IID before removing the model.
 
-A lost race fails the commit with `CommitConflict`; run the whole transaction
-again. Reading a value does not protect it from a concurrent change, so write
-what the rule depends on. [Concurrency and conditional writes](concurrency.md)
-has the purchase plan in every SDK, the lock rules, retries and typed failures.
-[Checkout: a whole cart in one query](checkout.md) checks and writes a whole
-shopping cart, stock and balance, in one plan.
-
-## Language differences
-
-- Generated Python values are mutable; `update(value)` replaces the attached
-  IID. Canonical filters accept only field tokens issued by that generated
-  Python package instance.
-- Generated TypeScript values are immutable; use
-  `update(iid, replacement)`. Canonical filters require the package-local
-  token identity retained by the generated runtime.
-- Generated Rust managers are async and use generated create/model/reference
-  types; write transactions expose transaction-bound managers. Rust rejects
-  foreign generated token types statically and revalidates token metadata at
-  runtime.
-
-These are language-boundary differences. Entity/relation CRUD, IID behavior,
-batch atomicity, filtering, terminals, and commit/rollback outcomes are covered
-by the cross-binding generated-operation parity gate.
-
-Use a package-local [immutable query](typed-queries.md) for joins, traversal,
-selected shapes, ordering, pages, reductions, or grouping.
+An update of a row named by its IID writes a key like any other field, as
+TypeDB does; a row named by its key uses that key to find the thing. Only
+the Rust dynamic managers can leave the key out of a replacement, which then
+keeps the stored key; the TypeScript and C managers require it. TypeDB
+refuses a write that leaves two things with one key (`CNT9`). Pass the existing transaction to
+its manager to group writes. TypeScript rows are immutable. Change stored data with a
+write plan such as `Item.get(key).set({ .. })`. The [TypeScript](typescript.md), [Rust](rust.md) and [C](c.md)
+guides give the language-specific signatures.

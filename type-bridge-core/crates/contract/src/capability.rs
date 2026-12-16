@@ -6,7 +6,7 @@ use std::fmt;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::diagnostic::{Diagnostic, DiagnosticCategory, DiagnosticDetailValue};
+use crate::diagnostic::{Diagnostic, DiagnosticDetailValue};
 
 /// Maximum ASCII byte length of one namespaced capability identifier.
 pub const MAX_CAPABILITY_ID_BYTES: usize = 255;
@@ -35,9 +35,8 @@ impl CapabilityId {
         {
             Ok(Self(value))
         } else {
-            Err(Diagnostic::stable(
-                DiagnosticCategory::InvalidContract,
-                "malformed_capability_id",
+            Err(Diagnostic::new(
+                crate::error_code::ErrorCode::MALFORMED_CAPABILITY_ID,
                 "capability ID must be a bounded lowercase namespaced identifier",
             ))
         }
@@ -110,9 +109,8 @@ impl CapabilitySet {
         if missing.is_empty() {
             return Ok(());
         }
-        Err(Diagnostic::stable(
-            DiagnosticCategory::UnsupportedCapability,
-            "unsupported_required_capability",
+        Err(Diagnostic::new(
+            crate::error_code::ErrorCode::UNSUPPORTED_REQUIRED_CAPABILITY,
             "one or more required capabilities are not advertised",
         )
         .with_detail(

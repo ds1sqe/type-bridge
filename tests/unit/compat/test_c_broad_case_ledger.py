@@ -39,8 +39,25 @@ def _rewrite(path: Path, value: dict[str, object]) -> None:
 def test_accepts_exact_digest_bound_five_slice_ledger() -> None:
     ledger = VALIDATOR.validate()
     assert tuple(ledger["ledgers"]) == VALIDATOR.CAPABILITIES
-    assert all(len(rows) == 5 for rows in ledger["ledgers"].values())
+    assert {capability: len(rows) for capability, rows in ledger["ledgers"].items()} == {
+        "G05": 5,
+        "G06": 5,
+        "G08": 5,
+        "G13": 4,
+    }
     assert ledger["publication_authority"] is False
+
+
+def test_rejects_explicit_close_evidence_in_the_data_model_slice(tmp_path: Path) -> None:
+    path, root = _stage(tmp_path)
+    ledger = json.loads(path.read_text(encoding="utf-8"))
+    ledger["ledgers"]["G13"].insert(
+        1, {"slice": "data-model", "evidence_refs": ["data_resource_lifecycle", "close"]}
+    )
+    _rewrite(path, ledger)
+    with pytest.raises(VALIDATOR.LedgerError) as raised:
+        VALIDATOR.validate(path, root)
+    assert raised.value.code == "incomplete_capability_ledger"
 
 
 def test_rejects_stale_authority_digest(tmp_path: Path) -> None:

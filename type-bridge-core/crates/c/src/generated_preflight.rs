@@ -6,6 +6,9 @@ use std::mem::size_of;
 use type_bridge_contract::limits::MAX_CANONICAL_COLLECTION_LEN;
 use type_bridge_orm::ProjectedResourceMeasure;
 
+use crate::plan_builder::TypeBridgePlanBuilder;
+use crate::plan_builder::context::TypeBridgePlanOptionsV1;
+
 use crate::abi::{
     SchemaPackageState, TypeBridgeDiagnostics, TypeBridgeSchemaPackage, TypeBridgeStatus, guarded,
 };
@@ -14,24 +17,13 @@ use crate::canonical_archive::{
     TypeBridgeProjectedCodecOptionsV1, TypeBridgeProjectedStruct, TypeBridgeProjectedStructMember,
 };
 use crate::execution_diagnostic::TypeBridgeExecutionDiagnostics;
-use crate::projected_batch::{
-    TypeBridgeProjectedBatch, TypeBridgeProjectedBatchBuilder, TypeBridgeProjectedBatchResult,
-};
 use crate::projected_model::{
     TypeBridgeProjectedCreate, TypeBridgeProjectedReference, TypeBridgeProjectedThing,
 };
 use crate::projected_token::TypeBridgeProjectedTokenV1;
 use crate::projected_value::TypeBridgeProjectedValue;
-use crate::query::{
-    TypeBridgeQuery, TypeBridgeQueryBinding, TypeBridgeQueryField, TypeBridgeQueryFunction,
-    TypeBridgeQueryFunctionCall, TypeBridgeQueryFunctionValue, TypeBridgeQueryOrder,
-    TypeBridgeQueryPredicate, TypeBridgeQueryRemoteClaim, TypeBridgeQueryRemoteContext,
-    TypeBridgeQueryRemotePending, TypeBridgeQueryResult, TypeBridgeQueryRole,
-    TypeBridgeQuerySelection, TypeBridgeQuerySession, TypeBridgeQueryTerminal,
-};
 use crate::runtime::{
-    TypeBridgeCancellation, TypeBridgeDatabase, TypeBridgeReadTransaction, TypeBridgeRuntime,
-    TypeBridgeWriteTransaction,
+    TypeBridgeCancellation, TypeBridgeDatabase, TypeBridgeRuntime, TypeBridgeWriteTransaction,
 };
 
 const GENERATED_PREFLIGHT_VERSION: u32 = 1;
@@ -48,8 +40,6 @@ pub const GENERATED_INPUT_SCHEMA_PACKAGE: u32 = 3;
 pub const GENERATED_INPUT_RUNTIME: u32 = 4;
 /// Database handle input kind.
 pub const GENERATED_INPUT_DATABASE: u32 = 5;
-/// Read-transaction handle input kind.
-pub const GENERATED_INPUT_READ_TRANSACTION: u32 = 6;
 /// Write-transaction handle input kind.
 pub const GENERATED_INPUT_WRITE_TRANSACTION: u32 = 7;
 /// Cancellation handle input kind.
@@ -72,44 +62,6 @@ pub const GENERATED_INPUT_DIAGNOSTICS: u32 = 15;
 pub const GENERATED_INPUT_EXECUTION_DIAGNOSTICS: u32 = 16;
 /// Complete generated nominal create-argument graph input kind.
 pub const GENERATED_INPUT_CREATE_ARGS_GRAPH: u32 = 17;
-/// Typed-query construction-session handle input kind.
-pub const GENERATED_INPUT_QUERY_SESSION: u32 = 18;
-/// Typed-query binding handle input kind.
-pub const GENERATED_INPUT_QUERY_BINDING: u32 = 19;
-/// Typed-query field handle input kind.
-pub const GENERATED_INPUT_QUERY_FIELD: u32 = 20;
-/// Typed-query role handle input kind.
-pub const GENERATED_INPUT_QUERY_ROLE: u32 = 21;
-/// Typed-query predicate handle input kind.
-pub const GENERATED_INPUT_QUERY_PREDICATE: u32 = 22;
-/// Typed-query order handle input kind.
-pub const GENERATED_INPUT_QUERY_ORDER: u32 = 23;
-/// Typed-query selection handle input kind.
-pub const GENERATED_INPUT_QUERY_SELECTION: u32 = 24;
-/// Typed-query lineage handle input kind.
-pub const GENERATED_INPUT_QUERY: u32 = 25;
-/// Typed-query terminal handle input kind.
-pub const GENERATED_INPUT_QUERY_TERMINAL: u32 = 26;
-/// Typed-query materialized-result handle input kind.
-pub const GENERATED_INPUT_QUERY_RESULT: u32 = 27;
-/// Caller-transport remote query context input kind.
-pub const GENERATED_INPUT_QUERY_REMOTE_CONTEXT: u32 = 28;
-/// Prepared remote query request input kind.
-pub const GENERATED_INPUT_QUERY_REMOTE_PENDING: u32 = 29;
-/// One-shot remote reply claim input kind.
-pub const GENERATED_INPUT_QUERY_REMOTE_CLAIM: u32 = 30;
-/// Exact generated schema-function handle input kind.
-pub const GENERATED_INPUT_QUERY_FUNCTION: u32 = 31;
-/// Session-branded schema-function scalar-value input kind.
-pub const GENERATED_INPUT_QUERY_FUNCTION_VALUE: u32 = 32;
-/// Immutable scalar schema-function call input kind.
-pub const GENERATED_INPUT_QUERY_FUNCTION_CALL: u32 = 33;
-/// Projected-batch construction builder handle input kind.
-pub const GENERATED_INPUT_PROJECTED_BATCH_BUILDER: u32 = 34;
-/// Immutable reusable projected-batch handle input kind.
-pub const GENERATED_INPUT_PROJECTED_BATCH: u32 = 35;
-/// Immutable projected-batch result handle input kind.
-pub const GENERATED_INPUT_PROJECTED_BATCH_RESULT: u32 = 36;
 /// Owned canonical-byte handle input kind.
 pub const GENERATED_INPUT_CANONICAL_BYTES: u32 = 37;
 /// Canonical archive-builder handle input kind.
@@ -122,6 +74,14 @@ pub const GENERATED_INPUT_PROJECTED_STRUCT: u32 = 40;
 pub const GENERATED_INPUT_PROJECTED_STRUCT_MEMBER: u32 = 41;
 /// Versioned canonical codec options input kind.
 pub const GENERATED_INPUT_PROJECTED_CODEC_OPTIONS: u32 = 42;
+/// Mutable generated plan recording input kind.
+pub const GENERATED_INPUT_PLAN_BUILDER: u32 = 43;
+/// Versioned generated plan options and their nested overrides.
+pub const GENERATED_INPUT_PLAN_OPTIONS: u32 = 44;
+/// Validated IID with inline retained text.
+pub const GENERATED_INPUT_IID: u32 = 45;
+/// Package-bound proxy connection.
+pub const GENERATED_INPUT_PROXY_CONNECTION: u32 = 48;
 
 /// Frozen generated create-argument graph layout version.
 pub const GENERATED_CREATE_GRAPH_VERSION: u32 = 1;
@@ -373,17 +333,7 @@ impl DirectOutputPreflight {
         &self,
         package: &SchemaPackageState,
     ) -> Result<(), TypeBridgeStatus> {
-        for bytes in [
-            package.authority_json.as_slice(),
-            package.projection_json.as_slice(),
-            package.semantic_fingerprint_json.as_slice(),
-            package.binding_fingerprint_json.as_slice(),
-            package.managed_scope.as_slice(),
-            package.semantic_profile.as_slice(),
-        ] {
-            self.check_bytes(bytes.as_ptr().cast(), bytes.len())?;
-        }
-        Ok(())
+        BorrowedRangeVisitor::check_package_borrowed_ranges(self, package)
     }
 }
 
@@ -399,7 +349,6 @@ fn object_size(kind: u32) -> Option<usize> {
         GENERATED_INPUT_SCHEMA_PACKAGE => Some(size_of::<TypeBridgeSchemaPackage>()),
         GENERATED_INPUT_RUNTIME => Some(size_of::<TypeBridgeRuntime>()),
         GENERATED_INPUT_DATABASE => Some(size_of::<TypeBridgeDatabase>()),
-        GENERATED_INPUT_READ_TRANSACTION => Some(size_of::<TypeBridgeReadTransaction>()),
         GENERATED_INPUT_WRITE_TRANSACTION => Some(size_of::<TypeBridgeWriteTransaction>()),
         GENERATED_INPUT_CANCELLATION => Some(size_of::<TypeBridgeCancellation>()),
         GENERATED_INPUT_PROJECTED_VALUE => Some(size_of::<TypeBridgeProjectedValue>()),
@@ -408,27 +357,6 @@ fn object_size(kind: u32) -> Option<usize> {
         GENERATED_INPUT_PROJECTED_THING => Some(size_of::<TypeBridgeProjectedThing>()),
         GENERATED_INPUT_DIAGNOSTICS => Some(size_of::<TypeBridgeDiagnostics>()),
         GENERATED_INPUT_EXECUTION_DIAGNOSTICS => Some(size_of::<TypeBridgeExecutionDiagnostics>()),
-        GENERATED_INPUT_QUERY_SESSION => Some(size_of::<TypeBridgeQuerySession>()),
-        GENERATED_INPUT_QUERY_BINDING => Some(size_of::<TypeBridgeQueryBinding>()),
-        GENERATED_INPUT_QUERY_FIELD => Some(size_of::<TypeBridgeQueryField>()),
-        GENERATED_INPUT_QUERY_ROLE => Some(size_of::<TypeBridgeQueryRole>()),
-        GENERATED_INPUT_QUERY_PREDICATE => Some(size_of::<TypeBridgeQueryPredicate>()),
-        GENERATED_INPUT_QUERY_ORDER => Some(size_of::<TypeBridgeQueryOrder>()),
-        GENERATED_INPUT_QUERY_SELECTION => Some(size_of::<TypeBridgeQuerySelection>()),
-        GENERATED_INPUT_QUERY => Some(size_of::<TypeBridgeQuery>()),
-        GENERATED_INPUT_QUERY_TERMINAL => Some(size_of::<TypeBridgeQueryTerminal>()),
-        GENERATED_INPUT_QUERY_RESULT => Some(size_of::<TypeBridgeQueryResult>()),
-        GENERATED_INPUT_QUERY_REMOTE_CONTEXT => Some(size_of::<TypeBridgeQueryRemoteContext>()),
-        GENERATED_INPUT_QUERY_REMOTE_PENDING => Some(size_of::<TypeBridgeQueryRemotePending>()),
-        GENERATED_INPUT_QUERY_REMOTE_CLAIM => Some(size_of::<TypeBridgeQueryRemoteClaim>()),
-        GENERATED_INPUT_QUERY_FUNCTION => Some(size_of::<TypeBridgeQueryFunction>()),
-        GENERATED_INPUT_QUERY_FUNCTION_VALUE => Some(size_of::<TypeBridgeQueryFunctionValue>()),
-        GENERATED_INPUT_QUERY_FUNCTION_CALL => Some(size_of::<TypeBridgeQueryFunctionCall>()),
-        GENERATED_INPUT_PROJECTED_BATCH_BUILDER => {
-            Some(size_of::<TypeBridgeProjectedBatchBuilder>())
-        }
-        GENERATED_INPUT_PROJECTED_BATCH => Some(size_of::<TypeBridgeProjectedBatch>()),
-        GENERATED_INPUT_PROJECTED_BATCH_RESULT => Some(size_of::<TypeBridgeProjectedBatchResult>()),
         GENERATED_INPUT_CANONICAL_BYTES => Some(size_of::<TypeBridgeCanonicalBytes>()),
         GENERATED_INPUT_CANONICAL_ARCHIVE_BUILDER => {
             Some(size_of::<TypeBridgeCanonicalArchiveBuilder>())
@@ -440,6 +368,12 @@ fn object_size(kind: u32) -> Option<usize> {
         }
         GENERATED_INPUT_PROJECTED_CODEC_OPTIONS => {
             Some(size_of::<TypeBridgeProjectedCodecOptionsV1>())
+        }
+        GENERATED_INPUT_PLAN_BUILDER => Some(size_of::<TypeBridgePlanBuilder>()),
+        GENERATED_INPUT_PLAN_OPTIONS => Some(size_of::<TypeBridgePlanOptionsV1>()),
+        GENERATED_INPUT_IID => Some(size_of::<crate::iid::TypeBridgeIid>()),
+        GENERATED_INPUT_PROXY_CONNECTION => {
+            Some(size_of::<crate::query::TypeBridgeProxyConnection>())
         }
         _ => None,
     }
@@ -574,6 +508,15 @@ unsafe fn check_deep_object_ranges(
             unsafe { &*pointer.cast::<TypeBridgeProjectedStructMember>() }
                 .check_borrowed_ranges(outputs)
         }
+        GENERATED_INPUT_PLAN_BUILDER => {
+            // SAFETY: the complete live builder was fenced before its captured buffers.
+            unsafe { &*pointer.cast::<TypeBridgePlanBuilder>() }.check_borrowed_ranges(outputs)
+        }
+        GENERATED_INPUT_PLAN_OPTIONS => {
+            // SAFETY: the complete options object was fenced before this nested walk.
+            let options = unsafe { pointer.cast::<TypeBridgePlanOptionsV1>().read_unaligned() };
+            unsafe { options.check_borrowed_ranges(outputs) }
+        }
         GENERATED_INPUT_PROJECTED_CODEC_OPTIONS => {
             // SAFETY: the complete options object was checked before dispatch.
             let options = unsafe {
@@ -589,86 +532,9 @@ unsafe fn check_deep_object_ranges(
                 )
             }
         }
-        GENERATED_INPUT_QUERY_SESSION => {
-            // SAFETY: the complete query-session handle was checked before dispatch.
-            unsafe { &*pointer.cast::<TypeBridgeQuerySession>() }.check_borrowed_ranges(outputs)
-        }
-        GENERATED_INPUT_QUERY_BINDING => {
-            // SAFETY: the complete query-binding handle was checked before dispatch.
-            unsafe { &*pointer.cast::<TypeBridgeQueryBinding>() }.check_borrowed_ranges(outputs)
-        }
-        GENERATED_INPUT_QUERY_FIELD => {
-            // SAFETY: the complete query-field handle was checked before dispatch.
-            unsafe { &*pointer.cast::<TypeBridgeQueryField>() }.check_borrowed_ranges(outputs)
-        }
-        GENERATED_INPUT_QUERY_ROLE => {
-            // SAFETY: the complete query-role handle was checked before dispatch.
-            unsafe { &*pointer.cast::<TypeBridgeQueryRole>() }.check_borrowed_ranges(outputs)
-        }
-        GENERATED_INPUT_QUERY_PREDICATE => {
-            // SAFETY: the complete query-predicate handle was checked before dispatch.
-            unsafe { &*pointer.cast::<TypeBridgeQueryPredicate>() }.check_borrowed_ranges(outputs)
-        }
-        GENERATED_INPUT_QUERY_ORDER => {
-            // SAFETY: the complete query-order handle was checked before dispatch.
-            unsafe { &*pointer.cast::<TypeBridgeQueryOrder>() }.check_borrowed_ranges(outputs)
-        }
-        GENERATED_INPUT_QUERY_SELECTION => {
-            // SAFETY: the complete query-selection handle was checked before dispatch.
-            unsafe { &*pointer.cast::<TypeBridgeQuerySelection>() }.check_borrowed_ranges(outputs)
-        }
-        GENERATED_INPUT_QUERY => {
-            // SAFETY: the complete query handle was checked before dispatch.
-            unsafe { &*pointer.cast::<TypeBridgeQuery>() }.check_borrowed_ranges(outputs)
-        }
-        GENERATED_INPUT_QUERY_TERMINAL => {
-            // SAFETY: the complete query-terminal handle was checked before dispatch.
-            unsafe { &*pointer.cast::<TypeBridgeQueryTerminal>() }.check_borrowed_ranges(outputs)
-        }
-        GENERATED_INPUT_QUERY_RESULT => {
-            // SAFETY: the complete query-result handle was checked before dispatch.
-            unsafe { &*pointer.cast::<TypeBridgeQueryResult>() }.check_borrowed_ranges(outputs)
-        }
-        GENERATED_INPUT_QUERY_REMOTE_CONTEXT => {
-            // SAFETY: the complete remote-context handle was checked before dispatch.
-            unsafe { &*pointer.cast::<TypeBridgeQueryRemoteContext>() }
-                .check_borrowed_ranges(outputs)
-        }
-        GENERATED_INPUT_QUERY_REMOTE_PENDING => {
-            // SAFETY: the complete pending-request handle was checked before dispatch.
-            unsafe { &*pointer.cast::<TypeBridgeQueryRemotePending>() }
-                .check_borrowed_ranges(outputs)
-        }
-        GENERATED_INPUT_QUERY_REMOTE_CLAIM => {
-            // SAFETY: the complete reply-claim handle was checked before dispatch.
-            unsafe { &*pointer.cast::<TypeBridgeQueryRemoteClaim>() }.check_borrowed_ranges(outputs)
-        }
-        GENERATED_INPUT_QUERY_FUNCTION => {
-            // SAFETY: the complete function handle was checked before dispatch.
-            unsafe { &*pointer.cast::<TypeBridgeQueryFunction>() }.check_borrowed_ranges(outputs)
-        }
-        GENERATED_INPUT_QUERY_FUNCTION_VALUE => {
-            // SAFETY: the complete function-value handle was checked before dispatch.
-            unsafe { &*pointer.cast::<TypeBridgeQueryFunctionValue>() }
-                .check_borrowed_ranges(outputs)
-        }
-        GENERATED_INPUT_QUERY_FUNCTION_CALL => {
-            // SAFETY: the complete function-call handle was checked before dispatch.
-            unsafe { &*pointer.cast::<TypeBridgeQueryFunctionCall>() }
-                .check_borrowed_ranges(outputs)
-        }
-        GENERATED_INPUT_PROJECTED_BATCH_BUILDER => {
-            // SAFETY: the complete projected-batch builder was checked before dispatch.
-            unsafe { &*pointer.cast::<TypeBridgeProjectedBatchBuilder>() }
-                .check_borrowed_ranges(outputs)
-        }
-        GENERATED_INPUT_PROJECTED_BATCH => {
-            // SAFETY: the complete immutable projected batch was checked before dispatch.
-            unsafe { &*pointer.cast::<TypeBridgeProjectedBatch>() }.check_borrowed_ranges(outputs)
-        }
-        GENERATED_INPUT_PROJECTED_BATCH_RESULT => {
-            // SAFETY: the complete projected-batch result was checked before dispatch.
-            unsafe { &*pointer.cast::<TypeBridgeProjectedBatchResult>() }
+        GENERATED_INPUT_PROXY_CONNECTION => {
+            // SAFETY: complete connection was fenced before this dispatch.
+            unsafe { &*pointer.cast::<crate::query::TypeBridgeProxyConnection>() }
                 .check_borrowed_ranges(outputs)
         }
         _ => Ok(()),
@@ -1276,14 +1142,18 @@ mod tests {
     }
 
     #[test]
-    fn legacy_object_sizes_remain_exact_and_batch_kinds_extend_the_closed_table() {
-        let legacy_sizes = [
+    fn step_input_object_sizes_and_numeric_ids_are_exact() {
+        let sizes = [
             None,
             Some(size_of::<TypeBridgeProjectedTokenV1>()),
             Some(size_of::<TypeBridgeSchemaPackage>()),
             Some(size_of::<TypeBridgeRuntime>()),
             Some(size_of::<TypeBridgeDatabase>()),
-            Some(size_of::<TypeBridgeReadTransaction>()),
+        ];
+        for (index, expected) in sizes.into_iter().enumerate() {
+            assert_eq!(object_size(index as u32 + 1), expected);
+        }
+        let sizes = [
             Some(size_of::<TypeBridgeWriteTransaction>()),
             Some(size_of::<TypeBridgeCancellation>()),
             Some(size_of::<TypeBridgeProjectedValue>()),
@@ -1295,42 +1165,10 @@ mod tests {
             Some(size_of::<TypeBridgeDiagnostics>()),
             Some(size_of::<TypeBridgeExecutionDiagnostics>()),
             None,
-            Some(size_of::<TypeBridgeQuerySession>()),
-            Some(size_of::<TypeBridgeQueryBinding>()),
-            Some(size_of::<TypeBridgeQueryField>()),
-            Some(size_of::<TypeBridgeQueryRole>()),
-            Some(size_of::<TypeBridgeQueryPredicate>()),
-            Some(size_of::<TypeBridgeQueryOrder>()),
-            Some(size_of::<TypeBridgeQuerySelection>()),
-            Some(size_of::<TypeBridgeQuery>()),
-            Some(size_of::<TypeBridgeQueryTerminal>()),
-            Some(size_of::<TypeBridgeQueryResult>()),
-            Some(size_of::<TypeBridgeQueryRemoteContext>()),
-            Some(size_of::<TypeBridgeQueryRemotePending>()),
-            Some(size_of::<TypeBridgeQueryRemoteClaim>()),
-            Some(size_of::<TypeBridgeQueryFunction>()),
-            Some(size_of::<TypeBridgeQueryFunctionValue>()),
-            Some(size_of::<TypeBridgeQueryFunctionCall>()),
         ];
-        for (index, expected) in legacy_sizes.into_iter().enumerate() {
-            assert_eq!(object_size(index as u32 + 1), expected);
+        for (index, expected) in sizes.into_iter().enumerate() {
+            assert_eq!(object_size(index as u32 + 7), expected);
         }
-
-        assert_eq!(GENERATED_INPUT_PROJECTED_BATCH_BUILDER, 34);
-        assert_eq!(GENERATED_INPUT_PROJECTED_BATCH, 35);
-        assert_eq!(GENERATED_INPUT_PROJECTED_BATCH_RESULT, 36);
-        assert_eq!(
-            object_size(GENERATED_INPUT_PROJECTED_BATCH_BUILDER),
-            Some(size_of::<TypeBridgeProjectedBatchBuilder>()),
-        );
-        assert_eq!(
-            object_size(GENERATED_INPUT_PROJECTED_BATCH),
-            Some(size_of::<TypeBridgeProjectedBatch>()),
-        );
-        assert_eq!(
-            object_size(GENERATED_INPUT_PROJECTED_BATCH_RESULT),
-            Some(size_of::<TypeBridgeProjectedBatchResult>()),
-        );
         assert_eq!(GENERATED_INPUT_CANONICAL_BYTES, 37);
         assert_eq!(GENERATED_INPUT_CANONICAL_ARCHIVE_BUILDER, 38);
         assert_eq!(GENERATED_INPUT_CANONICAL_ARCHIVE, 39);
@@ -1361,10 +1199,117 @@ mod tests {
             object_size(GENERATED_INPUT_PROJECTED_CODEC_OPTIONS),
             Some(size_of::<TypeBridgeProjectedCodecOptionsV1>()),
         );
-        assert_eq!(object_size(43), None);
+        assert_eq!(GENERATED_INPUT_PLAN_BUILDER, 43);
+        assert_eq!(
+            object_size(GENERATED_INPUT_PLAN_BUILDER),
+            Some(size_of::<TypeBridgePlanBuilder>())
+        );
+        assert_eq!(GENERATED_INPUT_PLAN_OPTIONS, 44);
+        assert_eq!(
+            object_size(GENERATED_INPUT_PLAN_OPTIONS),
+            Some(size_of::<TypeBridgePlanOptionsV1>())
+        );
+        assert_eq!(
+            object_size(GENERATED_INPUT_IID),
+            Some(size_of::<crate::iid::TypeBridgeIid>())
+        );
+        assert_eq!(
+            object_size(GENERATED_INPUT_PROXY_CONNECTION),
+            Some(size_of::<crate::query::TypeBridgeProxyConnection>())
+        );
+        for kind in retired_input_kinds() {
+            assert_eq!(object_size(kind), None);
+        }
+        assert_eq!(object_size(49), None);
         assert_eq!(object_size(u32::MAX), None);
     }
 
+    #[cfg(all(
+        target_os = "linux",
+        target_arch = "x86_64",
+        target_pointer_width = "64",
+        target_endian = "little"
+    ))]
+    #[test]
+    fn step_builder_output_aliases_are_fenced_across_the_whole_plan() {
+        let package = crate::test_support::package("plan_alias");
+        let mut builder = crate::test_support::open_plan(&package);
+        let inputs = [input(GENERATED_INPUT_PLAN_BUILDER, builder.cast(), 1)];
+        for offset in [0, size_of::<TypeBridgePlanBuilder>() - 1] {
+            // SAFETY: only the address of an interior byte is formed; preflight never writes it.
+            let pointer = unsafe { builder.cast::<u8>().add(offset).cast() };
+            let outputs = [output(pointer, 1)];
+            // SAFETY: the live descriptors refer to our live recording and an aliasing output range.
+            assert_eq!(
+                unsafe {
+                    type_bridge_generated_opaque_alias_preflight_v1(
+                        inputs.as_ptr(),
+                        inputs.len(),
+                        outputs.as_ptr(),
+                        outputs.len(),
+                    )
+                },
+                TypeBridgeStatus::InvalidArgument
+            );
+        }
+        let mut bytes = [0xa5u8; 32];
+        let outputs = [output(bytes.as_mut_ptr().cast(), bytes.len())];
+        // SAFETY: the live descriptors refer to separate recording/output allocations.
+        assert_eq!(
+            unsafe {
+                type_bridge_generated_opaque_alias_preflight_v1(
+                    inputs.as_ptr(),
+                    inputs.len(),
+                    outputs.as_ptr(),
+                    outputs.len(),
+                )
+            },
+            TypeBridgeStatus::Ok
+        );
+        assert_eq!(bytes, [0xa5; 32]);
+        // SAFETY: we own this builder, and preflight has not mutated it.
+        unsafe {
+            crate::plan_builder::type_bridge_plan_builder_free(&mut builder);
+        }
+        assert!(builder.is_null());
+    }
+
+    // Retired tags stay invalid, even when their descriptors point at live storage.
+    fn retired_input_kinds() -> impl Iterator<Item = u32> {
+        [6, 46, 47].into_iter().chain(18..=36)
+    }
+
+    #[test]
+    fn unknown_generated_inputs_and_multiple_tokens_are_rejected_without_writes() {
+        let token = TypeBridgeProjectedTokenV1 {
+            struct_size: size_of::<TypeBridgeProjectedTokenV1>() as u32,
+            version: 1,
+            kind: 1,
+            ordinal: 0,
+            projection_digest: [7; 32],
+            reserved: [0; 4],
+        };
+        let mut caller_output = [0xa5_u8; 16];
+
+        let range = output(caller_output.as_mut_ptr().cast(), caller_output.len());
+        for (kind, count) in [(u32::MAX, 1), (GENERATED_INPUT_PROJECTED_TOKEN, 2)]
+            .into_iter()
+            .chain(retired_input_kinds().map(|kind| (kind, 1)))
+        {
+            let invalid = input(kind, ptr::from_ref(&token).cast(), count);
+            // SAFETY: a live token and output. Bad descriptors must fail before dereference.
+            assert_eq!(
+                unsafe { type_bridge_generated_opaque_alias_preflight_v1(&invalid, 1, &range, 1) },
+                TypeBridgeStatus::InvalidArgument
+            );
+            assert_eq!(caller_output, [0xa5; 16]);
+            assert_eq!(token.projection_digest, [7; 32]);
+            assert_eq!(
+                (token.kind, token.ordinal, token.version, token.reserved),
+                (1, 0, 1, [0; 4])
+            );
+        }
+    }
     #[test]
     fn token_and_bytes_use_exact_ranges_and_never_write_outputs() {
         let token = TypeBridgeProjectedTokenV1 {
@@ -1567,5 +1512,145 @@ mod tests {
             TypeBridgeStatus::Ok
         );
         assert_eq!(caller_output, [0x5a; 16]);
+    }
+}
+
+/// The existing byte-range rules shared by a live preflight and an immutable
+/// retained-storage index. Collection performs the same pointer/length checks.
+pub(crate) trait BorrowedRangeVisitor {
+    fn check_bytes(&self, pointer: *const c_void, length: usize) -> Result<(), TypeBridgeStatus>;
+
+    fn check_package_borrowed_ranges(
+        &self,
+        package: &SchemaPackageState,
+    ) -> Result<(), TypeBridgeStatus> {
+        for bytes in [
+            package.authority_json.as_slice(),
+            package.projection_json.as_slice(),
+            package.semantic_fingerprint_json.as_slice(),
+            package.binding_fingerprint_json.as_slice(),
+            package.managed_scope.as_slice(),
+            package.semantic_profile.as_slice(),
+        ] {
+            self.check_bytes(bytes.as_ptr().cast(), bytes.len())?;
+        }
+        Ok(())
+    }
+}
+impl BorrowedRangeVisitor for DirectOutputPreflight {
+    fn check_bytes(&self, pointer: *const c_void, length: usize) -> Result<(), TypeBridgeStatus> {
+        DirectOutputPreflight::check_bytes(self, pointer, length)
+    }
+}
+
+/// Addresses of immutable allocations retained by one answer owner. Merging
+/// overlaps preserves the exact union of protected bytes, including gaps.
+pub(crate) struct RetainedRangeIndex {
+    ranges: Vec<MemoryRange>,
+}
+impl RetainedRangeIndex {
+    pub(crate) fn collect(
+        visit: impl FnOnce(&dyn BorrowedRangeVisitor) -> Result<(), TypeBridgeStatus>,
+    ) -> Result<Self, TypeBridgeStatus> {
+        struct Collector(std::cell::RefCell<Vec<MemoryRange>>);
+        impl BorrowedRangeVisitor for Collector {
+            fn check_bytes(
+                &self,
+                pointer: *const c_void,
+                length: usize,
+            ) -> Result<(), TypeBridgeStatus> {
+                if length == 0 {
+                    return Ok(());
+                }
+                let range = MemoryRange::checked(pointer, length)
+                    .ok_or(TypeBridgeStatus::InvalidArgument)?;
+                self.0.borrow_mut().push(range);
+                Ok(())
+            }
+        }
+        let collector = Collector(std::cell::RefCell::new(Vec::new()));
+        visit(&collector)?;
+        let mut ranges = collector.0.into_inner();
+        ranges.sort_unstable_by_key(|range| range.start);
+        let mut merged: Vec<MemoryRange> = Vec::with_capacity(ranges.len());
+        for range in ranges {
+            if let Some(last) = merged.last_mut()
+                && range.start <= last.start + last.length
+            {
+                last.length =
+                    (range.start + range.length).max(last.start + last.length) - last.start;
+            } else {
+                merged.push(range);
+            }
+        }
+        Ok(Self { ranges: merged })
+    }
+    pub(crate) fn check(&self, outputs: &DirectOutputPreflight) -> Result<(), TypeBridgeStatus> {
+        self.check_with(outputs, || {})
+    }
+    fn check_with(
+        &self,
+        outputs: &DirectOutputPreflight,
+        mut compared: impl FnMut(),
+    ) -> Result<(), TypeBridgeStatus> {
+        for output in &outputs.ranges[..outputs.count] {
+            let end = output.start + output.length;
+            let index = self.ranges.partition_point(|range| {
+                compared();
+                range.start < end
+            });
+            if index > 0 {
+                compared();
+                if self.ranges[index - 1].overlaps(*output) {
+                    return Err(TypeBridgeStatus::InvalidArgument);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod retained_range_tests {
+    use super::*;
+    #[test]
+    fn merged_index_preserves_exact_alias_boundaries_and_checks_logarithmically() {
+        let inputs = [(100, 8), (102, 2), (106, 6), (112, 4), (120, 4)];
+        let index = RetainedRangeIndex::collect(|collector| {
+            for (start, length) in inputs {
+                collector.check_bytes(start as *const c_void, length)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(index.ranges.len(), 2);
+        for start in 90..130 {
+            for length in 1..12 {
+                let outputs =
+                    DirectOutputPreflight::new(&[(start as *mut c_void, length)]).unwrap();
+                let expected = inputs.iter().all(|&(pointer, length)| {
+                    outputs
+                        .check_bytes(pointer as *const c_void, length)
+                        .is_ok()
+                });
+                assert_eq!(index.check(&outputs).is_ok(), expected, "{start} {length}");
+            }
+        }
+        let index = RetainedRangeIndex::collect(|collector| {
+            for n in 1..=10_000 {
+                collector.check_bytes((n * 32) as *const c_void, 8)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        for address in [31, 32, 40, 160_000, 320_008, 400_000] {
+            let outputs = DirectOutputPreflight::new(&[(address as *mut c_void, 1)]).unwrap();
+            let mut comparisons = 0;
+            let _ = index.check_with(&outputs, || comparisons += 1);
+            assert!(
+                comparisons <= 16,
+                "{comparisons} comparisons for 10k ranges"
+            );
+        }
     }
 }

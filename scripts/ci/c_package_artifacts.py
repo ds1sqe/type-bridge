@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build, validate, and consume frozen ABI 1.6 C package artifacts."""
+"""Build, validate, and consume C package artifacts."""
 
 from __future__ import annotations
 
@@ -32,13 +32,11 @@ NOTICE_PATH = CORE / "crates/c/THIRD_PARTY_NOTICES.md"
 TARGET = "x86_64-unknown-linux-gnu"
 RUNTIME_NAME = "type-bridge-c-runtime"
 RUNTIME_LIBRARY = "libtype_bridge_c.so"
-# Published C asset name. The app label below must stay `sdkv3` so the
-# generator emits the tb_sdkv3 prefix this name and the release record use.
-PACKAGE_NAME = "tb_sdkv3"
+HEADER_PATH = CORE / "crates/c/include/typebridge/type_bridge.h"
+# The generated example uses the unversioned package prefix.
+PACKAGE_NAME = "tb_sdk"
 PACKAGE_VERSION = "1.0.0"
-# Installed package metadata stays at ABI 1.6 while the runtime ABI is 1.7.
-ABI_VERSION = "1.6.0"
-PUBLICATION_DISPOSITION = "artifact-only-unpublished-unsupported"
+PUBLICATION_DISPOSITION = "signed-github-release"
 RUNTIME_FORMAT = "typebridge.c-runtime-artifact/v1"
 PACKAGE_FORMAT = "typebridge.generated-c-package-artifact/v1"
 MAX_ARCHIVE_BYTES = 192 * 1024 * 1024
@@ -64,10 +62,70 @@ PACKAGE_MEMBERS = (
     PurePosixPath(f"share/{PACKAGE_NAME}/package-manifest.json"),
     PurePosixPath("LICENSE.template"),
 )
+# Members the manifest records, in order: every member but the manifest.
+PAYLOAD_MEMBERS = (*PACKAGE_MEMBERS[:5], *PACKAGE_MEMBERS[6:])
 
 
 class ArtifactError(RuntimeError):
     """A C package artifact is incomplete, stale, or unsafe."""
+
+
+def runtime_abi(header: Path = HEADER_PATH) -> tuple[int, int]:
+    """Return the `(major, minor)` C ABI the runtime header declares."""
+    text = header.read_text(encoding="utf-8")
+    major, minor = (
+        re.search(rf"^#define TYPE_BRIDGE_C_ABI_{part} (\d+)u$", text, re.M)
+        for part in ("MAJOR", "MINOR")
+    )
+    if major is None or minor is None:
+        raise ArtifactError("the runtime header declares no C ABI version")
+    return int(major[1]), int(minor[1])
+
+
+# Runtime archive names, installed package metadata and generated-package
+# fences all follow the ABI the runtime header declares. Generated packages
+# accept that runtime up to, not including, the next major.
+ABI_MAJOR, ABI_MINOR = runtime_abi()
+ABI_LINE = f"{ABI_MAJOR}.{ABI_MINOR}"
+ABI_VERSION = f"{ABI_LINE}.0"
+ABI_CEILING = f"{ABI_MAJOR + 1}.0.0"
+RUNTIME_ARCHIVE = f"{RUNTIME_NAME}-abi-{ABI_LINE}-{TARGET}.tar.gz"
+# The generated example's projection-bound archive name, which CI and the
+# release policy consume; `build` refuses any other.
+GENERATED_ARCHIVE = (
+    "tb_sdk-c-59f83a285234e7865efcdcc3453072521f6dcdcc713b1072fa30c685dde1d144.tar.gz"
+)
+
+
+RUNTIME_CONFIG_VERSION_TEMPLATE = CORE / "crates/c/cmake/TypeBridgeConfigVersion.cmake.in"
+# A generated package accepts a newer minor of its runtime major, never another major.
+RUNTIME_VERSION_PROBES = {
+    f"{ABI_MAJOR - 1}.0.0": False,
+    f"{ABI_MAJOR}.{ABI_MINOR + 1}.0": True,
+    ABI_CEILING: False,
+}
+
+
+def runtime_config_version(template: str, version: str) -> str:
+    """Configure the runtime's version file as a runtime of ABI `version`."""
+    major = version.split(".")[0]
+    values = {
+        "TYPE_BRIDGE_C_ABI_VERSION": version,
+        "TYPE_BRIDGE_C_ABI_MAJOR": major,
+        "TYPE_BRIDGE_C_ABI_OLDEST": f"{major}.0.0",
+    }
+    return re.sub(r"@(\w+)@", lambda match: values[match[1]], template)
+
+
+def require_pinned_generated(filename: str) -> None:
+    """Refuse a generated example archive whose name moved from the pin."""
+    if filename != GENERATED_ARCHIVE:
+        raise ArtifactError(
+            f"generated archive {filename} differs from the pinned {GENERATED_ARCHIVE}; "
+            f"re-pin with: sed -i 's/{GENERATED_ARCHIVE}/{filename}/g' "
+            "scripts/ci/c_package_artifacts.py .github/workflows/ci.yml "
+            "&& uv run python scripts/ci/c_release_policy.py"
+        )
 
 
 def run(
@@ -285,7 +343,7 @@ def inspect_shared_elf(library: Path) -> dict[str, object]:
         {
             name.decode("ascii")
             for name in re.findall(
-                rb"\b(type_bridge_[a-zA-Z0-9_]+)\s*\(",
+                rb"TYPE_BRIDGE_CALL\s+(type_bridge_[a-zA-Z0-9_]+)\s*\(",
                 read_regular(CORE / "crates/c/include/typebridge/type_bridge.h"),
             )
         }
@@ -342,7 +400,7 @@ def runtime_manifest(
         "abi": ABI_VERSION,
         "artifact-id": f"sha256:{identity}",
         "dependencies": inspect_shared_elf(library_path),
-        "filename": f"type-bridge-c-runtime-abi-1.6-{TARGET}.tar.gz",
+        "filename": RUNTIME_ARCHIVE,
         "format": RUNTIME_FORMAT,
         "members": payload_members,
         "name": RUNTIME_NAME,
@@ -376,6 +434,7 @@ def build_runtime(output: Path, build_root: Path, *, commit: str, tree: str) -> 
             "-p",
             "type-bridge-c",
             "--lib",
+            "--no-default-features",
         ],
         env=environment,
     )
@@ -408,7 +467,7 @@ def build_runtime(output: Path, build_root: Path, *, commit: str, tree: str) -> 
 def generated_config() -> bytes:
     return f'''# Generated TypeBridge C schema source-package config.
 include(CMakeFindDependencyMacro)
-find_dependency(TypeBridge 1.7.0 EXACT CONFIG)
+find_dependency(TypeBridge {ABI_VERSION} EXACT CONFIG)
 get_filename_component(_tb_package_prefix "${{CMAKE_CURRENT_LIST_DIR}}/../../.." ABSOLUTE)
 if(NOT TARGET {PACKAGE_NAME}::schema)
   add_library({PACKAGE_NAME}_schema STATIC "${{_tb_package_prefix}}/src/{PACKAGE_NAME}.c")
@@ -441,7 +500,7 @@ generated_source=${{prefix}}/src/{PACKAGE_NAME}.c
 Name: {PACKAGE_NAME} schema
 Description: Generated TypeBridge C schema source package
 Version: {PACKAGE_VERSION}
-Requires: type-bridge-abi >= 1.7.0
+Requires: type-bridge-abi >= {ABI_VERSION}, type-bridge-abi < {ABI_CEILING}
 Cflags: -I${{includedir}}
 """.encode()
 
@@ -458,8 +517,8 @@ def build_generation_workspace(root: Path) -> Path:
         "format: typebridge.workspace/v1\n"
         "schema:\n  root: schema/schema.yaml\n  ownership: exclusive\n"
         "  managed-scope: models-package\n"
-        "compatibility:\n  semantic-profile: typedb-3.12.1/v1\n"
-        "migrations:\n  directory: migrations/v2\n  app-label: sdkv3\n"
+        "compatibility:\n  semantic-profile: typedb-3.13.6/v1\n"
+        "migrations:\n  directory: migrations/v2\n  app-label: sdk\n"
         "bindings:\n  c:\n    output: generated/c\n",
         encoding="utf-8",
     )
@@ -523,9 +582,7 @@ def build_generated(output: Path, build_root: Path, *, commit: str, tree: str) -
         PACKAGE_MEMBERS[4]: generated_pc(),
         PACKAGE_MEMBERS[6]: read_regular(LICENSE_PATH),
     }
-    payload_members = [
-        member_record(path, files[path]) for path in (*PACKAGE_MEMBERS[:5], PACKAGE_MEMBERS[6])
-    ]
+    payload_members = [member_record(path, files[path]) for path in PAYLOAD_MEMBERS]
     payload_digest = sha256(canonical_json(payload_members))
     identity = sha256(
         canonical_json(
@@ -538,6 +595,7 @@ def build_generated(output: Path, build_root: Path, *, commit: str, tree: str) -
         )
     )
     filename = f"{PACKAGE_NAME}-c-{projection_digest}.tar.gz"
+    require_pinned_generated(filename)
     manifest = {
         "artifact-id": f"sha256:{identity}",
         "declared-schema-source": "tests/contracts/sdk_conformance/models/schema.yaml",
@@ -549,7 +607,7 @@ def build_generated(output: Path, build_root: Path, *, commit: str, tree: str) -
         "payload-sha256": payload_digest,
         "projection-fingerprint": projection,
         "publication-disposition": PUBLICATION_DISPOSITION,
-        "required-runtime-abi": {"exact": "1.6.0"},
+        "required-runtime-abi": {"exact": ABI_VERSION},
         "semantic-fingerprint": semantic,
         "source-commit": commit,
         "source-generated": {
@@ -612,7 +670,7 @@ def validate_runtime(archive: Path) -> dict[str, Any]:
     if manifest.get("sha256") != sha256(files[PurePosixPath(f"lib/{RUNTIME_LIBRARY}")]):
         raise ArtifactError("runtime library digest drifted")
     if manifest.get("publication-disposition") != PUBLICATION_DISPOSITION:
-        raise ArtifactError("runtime publication disposition widened")
+        raise ArtifactError(f"runtime publication disposition must be {PUBLICATION_DISPOSITION}")
     return manifest
 
 
@@ -626,8 +684,7 @@ def validate_generated(archive: Path) -> dict[str, Any]:
         raise ArtifactError("generated package identity drifted")
     if manifest.get("filename") != archive.name:
         raise ArtifactError("generated package filename drifted")
-    expected_paths = (*PACKAGE_MEMBERS[:5], PACKAGE_MEMBERS[6])
-    expected = [member_record(path, files[path]) for path in expected_paths]
+    expected = [member_record(path, files[path]) for path in PAYLOAD_MEMBERS]
     if manifest.get("members") != expected:
         raise ArtifactError("generated package member manifest drifted")
     if manifest.get("payload-sha256") != sha256(canonical_json(expected)):
@@ -647,19 +704,19 @@ def validate_generated(archive: Path) -> dict[str, Any]:
         raise ArtifactError("generated license template drifted")
     config = files[PACKAGE_MEMBERS[2]].decode("utf-8")
     pc = files[PACKAGE_MEMBERS[4]].decode("utf-8")
-    if "find_dependency(TypeBridge 1.7.0 EXACT CONFIG)" not in config:
+    if f"find_dependency(TypeBridge {ABI_VERSION} EXACT CONFIG)" not in config:
         raise ArtifactError("generated CMake runtime ABI fence drifted")
-    if "type-bridge-abi >= 1.7.0" not in pc:
+    if f"type-bridge-abi >= {ABI_VERSION}, type-bridge-abi < {ABI_CEILING}" not in pc:
         raise ArtifactError("generated pkg-config runtime ABI fence drifted")
     if manifest.get("publication-disposition") != PUBLICATION_DISPOSITION:
-        raise ArtifactError("generated publication disposition widened")
+        raise ArtifactError(f"generated publication disposition must be {PUBLICATION_DISPOSITION}")
     return manifest
 
 
 def cmake_consumer_source() -> tuple[bytes, bytes, bytes]:
     cmake = f"""cmake_minimum_required(VERSION 3.20)
 project(type_bridge_artifact_consumer LANGUAGES C CXX)
-find_package(TypeBridge 1.7.0 EXACT CONFIG REQUIRED)
+find_package(TypeBridge {ABI_VERSION} EXACT CONFIG REQUIRED)
 find_package({PACKAGE_NAME} 1.0.0 EXACT CONFIG REQUIRED)
 add_executable(consumer main.c)
 add_library(cpp_header OBJECT header.cpp)
@@ -687,7 +744,7 @@ int main(void) {{
   if (type_bridge_runtime_version(&version) != TYPE_BRIDGE_STATUS_OK ||
       version.length != sizeof(expected_version) - 1u ||
       memcmp(version.data, expected_version, sizeof(expected_version) - 1u) != 0) return 10;
-  if ({PACKAGE_NAME}_schema_package_open_v2(&package, &diagnostics) != TYPE_BRIDGE_STATUS_OK ||
+  if ({PACKAGE_NAME}_schema_package_open(&package, &diagnostics) != TYPE_BRIDGE_STATUS_OK ||
       package == NULL || diagnostics != NULL) return 11;
   if ({PACKAGE_NAME}_identifier_open(package, identifier_input, &identifier, &diagnostics) !=
           TYPE_BRIDGE_STATUS_OK || identifier == NULL || diagnostics != NULL) return 12;
@@ -703,7 +760,7 @@ int main(void) {{
     cpp = f"""#include <type_traits>
 #include <{PACKAGE_NAME}/{PACKAGE_NAME}.h>
 static_assert(std::is_standard_layout_v<type_bridge_byte_view_t>);
-void type_bridge_cpp_header_probe() {{ auto open = &{PACKAGE_NAME}_schema_package_open_v2; (void)open; }}
+void type_bridge_cpp_header_probe() {{ auto open = &{PACKAGE_NAME}_schema_package_open; (void)open; }}
 """.encode()
     return cmake, main, cpp
 
@@ -769,39 +826,42 @@ def smoke(runtime_archive: Path, generated_archive: Path) -> dict[str, object]:
         run(["cmake", "--build", str(build), "--parallel", "2"], env=environment)
         run([str(build / "consumer")], env=environment)
 
-        rejection_source = root / "rejection source"
-        rejection_source.mkdir()
-        (rejection_source / "CMakeLists.txt").write_text(
+        probe_source = root / "runtime probe source"
+        probe_source.mkdir()
+        (probe_source / "CMakeLists.txt").write_text(
             "cmake_minimum_required(VERSION 3.20)\n"
-            "project(type_bridge_runtime_rejection LANGUAGES C)\n"
+            "project(type_bridge_runtime_probe LANGUAGES C)\n"
             f"find_package({PACKAGE_NAME} 1.0.0 EXACT CONFIG REQUIRED)\n",
             encoding="utf-8",
         )
-        for incompatible in ("1.5.0", "2.0.0"):
-            fake_runtime = root / f"fake runtime {incompatible}"
+        template = read_regular(RUNTIME_CONFIG_VERSION_TEMPLATE).decode("utf-8")
+        for version, accepted in RUNTIME_VERSION_PROBES.items():
+            fake_runtime = root / f"fake runtime {version}"
             fake_runtime.mkdir()
             sentinel = fake_runtime / "provider-io-sentinel"
             (fake_runtime / "TypeBridgeConfig.cmake").write_text(
-                f'file(WRITE "{sentinel}" "loaded")\n', encoding="utf-8"
-            )
-            (fake_runtime / "TypeBridgeConfigVersion.cmake").write_text(
-                f'set(PACKAGE_VERSION "{incompatible}")\nset(PACKAGE_VERSION_COMPATIBLE FALSE)\n',
+                f'file(WRITE "{sentinel}" "loaded")\n'
+                "add_library(TypeBridge::C INTERFACE IMPORTED)\n",
                 encoding="utf-8",
             )
-            require_command_failure(
-                [
-                    "cmake",
-                    "-S",
-                    str(rejection_source),
-                    "-B",
-                    str(root / f"rejection build {incompatible}"),
-                    f"-DTypeBridge_DIR={fake_runtime}",
-                    f"-D{PACKAGE_NAME}_DIR={relocated_generated / f'lib/cmake/{PACKAGE_NAME}'}",
-                ],
-                env=environment,
+            (fake_runtime / "TypeBridgeConfigVersion.cmake").write_text(
+                runtime_config_version(template, version), encoding="utf-8"
             )
-            if sentinel.exists():
-                raise ArtifactError("incompatible runtime reached package/provider loading")
+            command = [
+                "cmake",
+                "-S",
+                str(probe_source),
+                "-B",
+                str(root / f"runtime probe build {version}"),
+                f"-DTypeBridge_DIR={fake_runtime}",
+                f"-D{PACKAGE_NAME}_DIR={relocated_generated / f'lib/cmake/{PACKAGE_NAME}'}",
+            ]
+            if accepted:
+                run(command, env=environment)
+            else:
+                require_command_failure(command, env=environment)
+            if sentinel.exists() != accepted:
+                raise ArtifactError(f"runtime {version} probe loaded the runtime package wrongly")
 
         pkg_environment = {
             **environment,
@@ -842,7 +902,10 @@ def smoke(runtime_archive: Path, generated_archive: Path) -> dict[str, object]:
         "generated-artifact-id": generated_manifest_value["artifact-id"],
         "pkg-config-c17": True,
         "relocation": True,
-        "runtime-range-rejection": ["1.5.0", "2.0.0"],
+        "runtime-version-probes": {
+            version: "accepted" if accepted else "refused"
+            for version, accepted in RUNTIME_VERSION_PROBES.items()
+        },
         "runtime-artifact-id": runtime_manifest_value["artifact-id"],
         "uninstall": "clean",
     }

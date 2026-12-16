@@ -294,7 +294,14 @@ fn descriptor_field_operator_and_regex_validation_fail_closed() {
         }),
         vec![one(0)],
     );
-    assert_eq!(code(request.validate(&registry)), "literal_type_mismatch");
+    let error = request.validate(&registry).unwrap_err();
+    assert_eq!(error.code().as_str(), "literal_type_mismatch");
+    assert!(error.message().contains("same scalar value type"));
+    assert!(
+        error
+            .message()
+            .contains("generic Plan builder or raw TypeQL")
+    );
 
     let request = fetch_request(
         &registry,
@@ -417,9 +424,15 @@ fn role_player_or_scope_and_positive_connectivity_are_enforced() {
         window.limit = 1;
         *cardinality = RowCardinality::ExactlyOne;
     }
+    let error = request.clone().validate(&registry).unwrap_err();
+    assert_eq!(error.code().as_str(), "query_plan_abstract_exact_read");
+    request.plan.bindings[0].match_mode = MatchMode::Subtypes;
+    let validated = request
+        .validate(&registry)
+        .expect("abstract subtype binding reads compatible concrete descendants");
     assert_eq!(
-        code(request.validate(&registry)),
-        "incompatible_role_player"
+        validated.request().plan.bindings[0].match_mode,
+        MatchMode::Subtypes
     );
 
     let partial_or = MatchExpr::Or {
@@ -458,7 +471,8 @@ fn role_player_or_scope_and_positive_connectivity_are_enforced() {
         Some(not_only),
         vec![one(0), one(1), one(2)],
     );
-    assert_eq!(code(request.validate(&registry)), "disconnected_plan");
+    // A person and a company nothing connects: TypeDB answers every pair.
+    assert!(request.validate(&registry).is_ok());
 }
 
 #[test]
@@ -528,10 +542,9 @@ fn shape_page_order_and_stable_key_rules_are_operation_specific() {
         None,
         vec![one(0)],
     );
-    assert_eq!(
-        code(no_key.clone().validate(&registry)),
-        "missing_stable_unique_key"
-    );
+    let keyless = no_key.clone().validate(&registry).unwrap();
+    assert!(keyless.stable_order().terms().is_empty()); // Provider appends the IID.
+
     if let MatchOperation::FetchRows {
         cardinality,
         window,
@@ -603,10 +616,7 @@ fn shape_page_order_and_stable_key_rules_are_operation_specific() {
             include_total: false,
         },
     );
-    assert_eq!(
-        code(unstable_collection.validate(&registry)),
-        "missing_stable_unique_key"
-    );
+    unstable_collection.validate(&registry).unwrap();
 
     let page = MatchRequest::v1(
         MatchPlan {
@@ -724,4 +734,48 @@ fn tuple_field_grouped_reduction_requires_two_to_sixteen_distinct_fields() {
         code(request(vec![age; MAX_SELECTED_SLOTS + 1]).validate(&registry)),
         "field_group_tuple_cap_exceeded"
     );
+}
+
+#[test]
+fn a_disjunction_connects_what_each_branch_joins_transitively() {
+    let registry = registry();
+    let employee = registry
+        .role_id(&registry.descriptor_id("employment").unwrap(), "employee")
+        .unwrap();
+    let edge = |id: u16, player: u16| MatchExpr::RoleEdge {
+        id: RoleEdgeId::new(id),
+        relation: BindingId::new(2),
+        role: employee.clone(),
+        player: BindingId::new(player),
+    };
+    // One branch links both people; the other links one and compares names.
+    let request = fetch_request(
+        &registry,
+        vec![
+            binding(&registry, 0, "person"),
+            binding(&registry, 1, "person"),
+            binding(&registry, 2, "employment"),
+        ],
+        Some(MatchExpr::Or {
+            expressions: vec![
+                MatchExpr::And {
+                    expressions: vec![edge(0, 0), edge(1, 1)],
+                },
+                MatchExpr::And {
+                    expressions: vec![
+                        edge(2, 0),
+                        MatchExpr::FieldComparison {
+                            left: field(&registry, 0, "person", "name"),
+                            operator: ComparisonOp::LessThan,
+                            right: field(&registry, 1, "person", "name"),
+                        },
+                    ],
+                },
+            ],
+        }),
+        vec![one(0), one(1)],
+    );
+    request
+        .validate(&registry)
+        .expect("every branch connects all three bindings");
 }

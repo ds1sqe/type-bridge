@@ -134,9 +134,7 @@ pub fn stage_setup(
     IsolatedDatabase {
         cargo: env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo")),
         manifest,
-        target: env::var_os("ACCEPTANCE_TARGET_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| stage.join("target")),
+        target: crate::support::test_build_target("provider-setup", stage),
         environment,
         active: false,
         env_prefix,

@@ -1,19 +1,21 @@
-"""Insert generated entities in one batch."""
+"""Stage two entity inserts in one transaction."""
 
-from app_models import Age, DisplayName, Person, PersonId
+from contextlib import closing
 
-from type_bridge import Database
+from app_models import DirectConnectionPolicy, Person, connect
 
 
 def main() -> None:
-    db = Database(address="localhost:1729", database="typebridge-examples")
-    db.connect()
-    people = [
-        Person(person_id=PersonId("grace"), display_name=DisplayName("Grace Hopper"), age=Age(85)),
-        Person(person_id=PersonId("alan"), display_name=DisplayName("Alan Turing"), age=Age(41)),
-    ]
-    inserted = Person.manager(db).insert_many(people)
-    print([person.iid for person in inserted])
+    policy = DirectConnectionPolicy("localhost:1729", "typebridge-examples")
+    with closing(connect(policy)) as db:
+        with db.write() as tx:
+            grace = tx.stage(
+                Person.insert(person_id="grace", display_name="Grace Hopper", age=85).one()
+            )
+            alan = tx.stage(
+                Person.insert(person_id="alan", display_name="Alan Turing", age=41).one()
+            )
+        print([grace.result().iid, alan.result().iid])
 
 
 if __name__ == "__main__":

@@ -3,20 +3,25 @@ use std::mem::size_of;
 use std::str::FromStr;
 use std::sync::Arc;
 
+use type_bridge_contract::error_code::ErrorCode;
+use type_bridge_contract::id::TypeId;
 use type_bridge_contract::limits::MAX_CANONICAL_STRING_BYTES;
 use type_bridge_contract::sdk_diagnostic::{
-    SdkDiagnosticCode, SdkDiagnosticMessage, SdkExecutionDiagnostic,
+    SdkDiagnosticMessage, SdkDiagnosticPathSegment, SdkExecutionDiagnostic,
 };
 use type_bridge_contract::temporal::{
     CanonicalDate, CanonicalDateTime, CanonicalDateTimeTz, CanonicalDuration, CanonicalTime,
     TimeZoneDesignator,
 };
 use type_bridge_contract::value::{CanonicalDouble, CanonicalString, CanonicalValue, DecimalValue};
-use type_bridge_schema::parse_provider_datetime_tz;
+use type_bridge_schema::{
+    format_provider_datetime_tz_evidence, parse_provider_datetime_tz,
+    parse_provider_datetime_tz_evidence,
+};
 
 use crate::abi::{
-    SchemaPackageState, TypeBridgeByteView, TypeBridgeSchemaPackage, TypeBridgeStatus,
-    borrowed_view, close_box, guarded, initialize_view,
+    SchemaPackageState, TypeBridgeByteView, TypeBridgeFloatView, TypeBridgeSchemaPackage,
+    TypeBridgeStatus, borrowed_view, close_box, guarded, initialize_view,
 };
 use crate::allocation::{AllocationSite, allocation_exhausted, try_box};
 use crate::execution_diagnostic::{
@@ -51,6 +56,8 @@ pub enum TypeBridgeProjectedValueKind {
     Decimal = 8,
     /// Canonical duration text.
     Duration = 9,
+    /// A vector of 32-bit floats.
+    Vector = 10,
 }
 
 /// Opaque immutable package-branded canonical projected scalar.
@@ -86,7 +93,8 @@ impl InlineCanonicalText {
             | CanonicalValue::Decimal(_)
             | CanonicalValue::Long(_)
             | CanonicalValue::Double(_)
-            | CanonicalValue::Boolean(_) => return None,
+            | CanonicalValue::Boolean(_)
+            | CanonicalValue::Vector(_) => return None,
         }
         .expect("canonical temporal spelling fits the fixed C handle buffer");
         Some(text)
@@ -141,6 +149,13 @@ fn write_datetime(output: &mut InlineCanonicalText, value: CanonicalDateTime) ->
 }
 
 fn write_datetime_tz(output: &mut InlineCanonicalText, value: &CanonicalDateTimeTz) -> fmt::Result {
+    if let TimeZoneDesignator::Named(name) = value.zone()
+        && !names_one_instant(value, name)
+    {
+        // In a fall-back hour the local time names two instants; the offset
+        // beside the zone keeps the one this value is.
+        return output.write_str(&format_provider_datetime_tz_evidence(value));
+    }
     write_datetime(output, value.local())?;
     match value.zone() {
         TimeZoneDesignator::Utc => output.write_char('Z'),
@@ -161,6 +176,21 @@ fn write_datetime_tz(output: &mut InlineCanonicalText, value: &CanonicalDateTime
             Ok(())
         }
     }
+}
+
+fn names_one_instant(value: &CanonicalDateTimeTz, name: &str) -> bool {
+    parse_provider_datetime_tz(&format!("{}[{name}]", value.local())).is_ok()
+}
+
+/// Read a timezone-aware date-time in the spelling C prints it: the
+/// canonical `<local>[<zone>]`, `Z` or fixed offset, and `<local><offset>[<zone>]`
+/// only where the local time alone names two instants.
+pub(crate) fn parse_datetime_tz(text: &str) -> Option<CanonicalDateTimeTz> {
+    parse_provider_datetime_tz(text).ok().or_else(|| {
+        let value = parse_provider_datetime_tz_evidence(text).ok()?;
+        let printed = InlineCanonicalText::new(&CanonicalValue::DateTimeTz(value.clone()))?;
+        (printed.as_bytes() == text.as_bytes()).then_some(value)
+    })
 }
 
 fn write_duration(output: &mut InlineCanonicalText, value: CanonicalDuration) -> fmt::Result {
@@ -225,9 +255,10 @@ impl TypeBridgeProjectedValue {
                 .canonical_text
                 .as_ref()
                 .map(InlineCanonicalText::as_bytes),
-            CanonicalValue::Long(_) | CanonicalValue::Double(_) | CanonicalValue::Boolean(_) => {
-                None
-            }
+            CanonicalValue::Long(_)
+            | CanonicalValue::Double(_)
+            | CanonicalValue::Boolean(_)
+            | CanonicalValue::Vector(_) => None,
         }
     }
 
@@ -250,6 +281,7 @@ impl TypeBridgeProjectedValue {
             CanonicalValue::DateTimeTz(_) => TypeBridgeProjectedValueKind::DateTimeTz,
             CanonicalValue::Decimal(_) => TypeBridgeProjectedValueKind::Decimal,
             CanonicalValue::Duration(_) => TypeBridgeProjectedValueKind::Duration,
+            CanonicalValue::Vector(_) => TypeBridgeProjectedValueKind::Vector,
         }
     }
 }
@@ -264,29 +296,21 @@ pub(crate) fn same_package_brand(
                 == right._projection.projection_fingerprint())
 }
 
-fn code(value: &'static str) -> SdkDiagnosticCode {
-    SdkDiagnosticCode::new(value).expect("static C projected-value code is valid")
-}
-
-fn message(value: &'static str) -> SdkDiagnosticMessage {
+pub(crate) fn message(value: &'static str) -> SdkDiagnosticMessage {
     SdkDiagnosticMessage::new(value).expect("static C projected-value message is valid")
 }
 
-fn invalid_input(code_value: &'static str, message_value: &'static str) -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::invalid_input(code(code_value), message(message_value))
-}
-
-fn resource_limit() -> SdkExecutionDiagnostic {
-    SdkExecutionDiagnostic::resource_limit(
-        code("c_projected_value_text_limit_exceeded"),
+fn text_limit_exceeded() -> SdkExecutionDiagnostic {
+    SdkExecutionDiagnostic::new(
+        ErrorCode::C_PROJECTED_VALUE_TEXT_LIMIT_EXCEEDED,
         message("The projected scalar text exceeds its stable byte ceiling"),
     )
 }
 
 fn model_mismatch() -> SdkExecutionDiagnostic {
-    invalid_input(
-        "c_projected_value_model_mismatch",
-        "The projected scalar value does not match the generated attribute model token",
+    SdkExecutionDiagnostic::new(
+        ErrorCode::C_PROJECTED_VALUE_MODEL_MISMATCH,
+        message("The projected scalar value does not match the generated attribute model token"),
     )
 }
 
@@ -307,12 +331,12 @@ unsafe fn preflight_value_output(
 
 unsafe fn copied_text(input: TypeBridgeByteView) -> Result<String, SdkExecutionDiagnostic> {
     if input.length > MAX_CANONICAL_STRING_BYTES {
-        return Err(resource_limit());
+        return Err(text_limit_exceeded());
     }
     if input.length != 0 && input.data.is_null() {
-        return Err(invalid_input(
-            "c_projected_value_text_view_invalid",
-            "The projected scalar text view is invalid",
+        return Err(SdkExecutionDiagnostic::new(
+            ErrorCode::C_PROJECTED_VALUE_TEXT_VIEW_INVALID,
+            message("The projected scalar text view is invalid"),
         ));
     }
     let bytes = if input.length == 0 {
@@ -323,11 +347,21 @@ unsafe fn copied_text(input: TypeBridgeByteView) -> Result<String, SdkExecutionD
         unsafe { std::slice::from_raw_parts(input.data, input.length) }.to_vec()
     };
     String::from_utf8(bytes).map_err(|_| {
-        invalid_input(
-            "c_projected_value_text_utf8_invalid",
-            "The projected scalar text is not valid UTF-8",
+        SdkExecutionDiagnostic::new(
+            ErrorCode::C_PROJECTED_VALUE_TEXT_UTF8_INVALID,
+            message("The projected scalar text is not valid UTF-8"),
         )
     })
+}
+
+/// A double or Boolean outside its domain, refused as a step write refuses
+/// it; construction names the attribute it constructs.
+fn wrong_scalar_domain(attribute: &TypeId) -> SdkExecutionDiagnostic {
+    let error = crate::plan_builder::wrong_scalar_domain();
+    error
+        .clone()
+        .try_with_path_prefix([SdkDiagnosticPathSegment::Type(attribute.clone())])
+        .unwrap_or(error)
 }
 
 unsafe fn open_value(
@@ -336,7 +370,7 @@ unsafe fn open_value(
     text_input: Option<TypeBridgeByteView>,
     out_value: *mut *mut TypeBridgeProjectedValue,
     out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
-    build: impl FnOnce() -> Result<CanonicalValue, SdkExecutionDiagnostic>,
+    build: impl FnOnce(&TypeId) -> Result<CanonicalValue, SdkExecutionDiagnostic>,
 ) -> TypeBridgeStatus {
     let outputs = [
         (out_value.cast(), size_of::<*mut TypeBridgeProjectedValue>()),
@@ -384,7 +418,7 @@ unsafe fn open_value(
             Ok(value) => value,
             Err(diagnostic) => return return_execution_error(diagnostic, out_diagnostics),
         };
-        let canonical = match build() {
+        let canonical = match build(&attribute_id) {
             Ok(value) => value,
             Err(diagnostic) => return return_execution_error(diagnostic, out_diagnostics),
         };
@@ -408,7 +442,7 @@ unsafe fn open_value(
 }
 
 macro_rules! lexical_constructor {
-    ($function:ident, $type:ty, $variant:ident, $code:literal, $message:literal) => {
+    ($function:ident, $type:ty, $variant:ident, $code:expr, $message:literal) => {
         #[doc = $message]
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn $function(
@@ -426,11 +460,11 @@ macro_rules! lexical_constructor {
                     Some(input),
                     out_value,
                     out_diagnostics,
-                    || {
+                    |_| {
                         let text = copied_text(input)?;
                         <$type>::from_str(&text)
                             .map(CanonicalValue::$variant)
-                            .map_err(|_| invalid_input($code, $message))
+                            .map_err(|_| SdkExecutionDiagnostic::new($code, message($message)))
                     },
                 )
             }
@@ -455,11 +489,11 @@ pub unsafe extern "C" fn type_bridge_projected_value_string_open(
             Some(input),
             out_value,
             out_diagnostics,
-            || {
+            |_| {
                 let text = copied_text(input)?;
                 CanonicalString::new(text)
                     .map(CanonicalValue::String)
-                    .map_err(|_| resource_limit())
+                    .map_err(|_| text_limit_exceeded())
             },
         )
     }
@@ -467,7 +501,7 @@ pub unsafe extern "C" fn type_bridge_projected_value_string_open(
 
 /// Construct a package-branded canonical signed 64-bit scalar.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn type_bridge_projected_value_long_open(
+pub unsafe extern "C" fn type_bridge_projected_value_integer_64_open(
     package: *const TypeBridgeSchemaPackage,
     attribute_token: *const TypeBridgeProjectedTokenV1,
     input: i64,
@@ -482,14 +516,14 @@ pub unsafe extern "C" fn type_bridge_projected_value_long_open(
             None,
             out_value,
             out_diagnostics,
-            || Ok(CanonicalValue::Long(input)),
+            |_| Ok(CanonicalValue::Long(input)),
         )
     }
 }
 
 /// Construct a package-branded canonical finite binary64 scalar from exact bits.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn type_bridge_projected_value_double_open(
+pub unsafe extern "C" fn type_bridge_projected_value_double_64_open(
     package: *const TypeBridgeSchemaPackage,
     attribute_token: *const TypeBridgeProjectedTokenV1,
     input_bits: u64,
@@ -504,15 +538,10 @@ pub unsafe extern "C" fn type_bridge_projected_value_double_open(
             None,
             out_value,
             out_diagnostics,
-            || {
+            |attribute| {
                 CanonicalDouble::from_bits(input_bits)
                     .map(CanonicalValue::Double)
-                    .map_err(|_| {
-                        invalid_input(
-                            "c_projected_value_double_non_finite",
-                            "The projected double must contain finite IEEE binary64 bits",
-                        )
-                    })
+                    .map_err(|_| wrong_scalar_domain(attribute))
             },
         )
     }
@@ -535,13 +564,10 @@ pub unsafe extern "C" fn type_bridge_projected_value_boolean_open(
             None,
             out_value,
             out_diagnostics,
-            || match input {
+            |attribute| match input {
                 0 => Ok(CanonicalValue::Boolean(false)),
                 1 => Ok(CanonicalValue::Boolean(true)),
-                _ => Err(invalid_input(
-                    "c_projected_value_boolean_invalid",
-                    "The projected Boolean must be exactly zero or one",
-                )),
+                _ => Err(wrong_scalar_domain(attribute)),
             },
         )
     }
@@ -551,14 +577,14 @@ lexical_constructor!(
     type_bridge_projected_value_date_open,
     CanonicalDate,
     Date,
-    "c_projected_value_date_invalid",
+    ErrorCode::C_PROJECTED_VALUE_DATE_INVALID,
     "The projected date must use canonical lexical form"
 );
 lexical_constructor!(
     type_bridge_projected_value_datetime_open,
     CanonicalDateTime,
     DateTime,
-    "c_projected_value_datetime_invalid",
+    ErrorCode::C_PROJECTED_VALUE_DATETIME_INVALID,
     "The projected date-time must use canonical lexical form"
 );
 /// Construct a package-branded canonical timezone-aware date-time scalar.
@@ -578,15 +604,12 @@ pub unsafe extern "C" fn type_bridge_projected_value_datetime_tz_open(
             Some(input),
             out_value,
             out_diagnostics,
-            || {
+            |_| {
                 let text = copied_text(input)?;
-                parse_provider_datetime_tz(&text)
+                parse_datetime_tz(&text)
                     .map(CanonicalValue::DateTimeTz)
-                    .map_err(|_| {
-                        invalid_input(
-                            "c_projected_value_datetime_tz_invalid",
-                            "The projected timezone-aware date-time must use canonical lexical form",
-                        )
+                    .ok_or_else(|| {
+                        SdkExecutionDiagnostic::new(ErrorCode::C_PROJECTED_VALUE_DATETIME_TZ_INVALID, message("The projected timezone-aware date-time must use canonical lexical form"))
                     })
             },
         )
@@ -610,18 +633,18 @@ pub unsafe extern "C" fn type_bridge_projected_value_decimal_open(
             Some(input),
             out_value,
             out_diagnostics,
-            || {
+            |_| {
                 let text = copied_text(input)?;
                 let decimal = DecimalValue::new(&text).map_err(|_| {
-                    invalid_input(
-                        "c_projected_value_decimal_invalid",
-                        "The projected decimal must use canonical lexical form",
+                    SdkExecutionDiagnostic::new(
+                        ErrorCode::C_PROJECTED_VALUE_DECIMAL_INVALID,
+                        message("The projected decimal must use canonical lexical form"),
                     )
                 })?;
                 if decimal.as_str() != text {
-                    return Err(invalid_input(
-                        "c_projected_value_decimal_not_canonical",
-                        "The projected decimal must already be normalized",
+                    return Err(SdkExecutionDiagnostic::new(
+                        ErrorCode::C_PROJECTED_VALUE_DECIMAL_NOT_CANONICAL,
+                        message("The projected decimal must already be normalized"),
                     ));
                 }
                 Ok(CanonicalValue::Decimal(decimal))
@@ -634,9 +657,44 @@ lexical_constructor!(
     type_bridge_projected_value_duration_open,
     CanonicalDuration,
     Duration,
-    "c_projected_value_duration_invalid",
+    ErrorCode::C_PROJECTED_VALUE_DURATION_INVALID,
     "The projected duration must use canonical lexical form"
 );
+
+/// Construct a package-branded vector scalar; the floats are copied during
+/// the call. Its length must be the attribute's.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn type_bridge_projected_value_vector_open(
+    package: *const TypeBridgeSchemaPackage,
+    attribute_token: *const TypeBridgeProjectedTokenV1,
+    input: TypeBridgeFloatView,
+    out_value: *mut *mut TypeBridgeProjectedValue,
+    out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+) -> TypeBridgeStatus {
+    // SAFETY: all caller pointers are validated and snapshotted by the shared constructor.
+    unsafe {
+        open_value(
+            package,
+            attribute_token,
+            Some(input.byte_view()),
+            out_value,
+            out_diagnostics,
+            |attribute| {
+                input
+                    .snapshot()
+                    .map(CanonicalValue::Vector)
+                    .map_err(|error| {
+                        SdkExecutionDiagnostic::new(
+                            error.code(),
+                            message("The projected vector must hold 1 to 65535 finite floats"),
+                        )
+                        .try_at(SdkDiagnosticPathSegment::Type(attribute.clone()))
+                        .expect("one attribute fits the diagnostic path")
+                    })
+            },
+        )
+    }
+}
 
 /// Validate a projected scalar against its generated exact attribute-model token.
 ///
@@ -758,21 +816,22 @@ pub unsafe extern "C" fn type_bridge_projected_value_text(
 
 /// Return a canonical signed 64-bit scalar.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn type_bridge_projected_value_long(
+pub unsafe extern "C" fn type_bridge_projected_value_integer_64(
     value: *const TypeBridgeProjectedValue,
-    out_long: *mut i64,
+    out_value: *mut i64,
 ) -> TypeBridgeStatus {
     // SAFETY: this is a read-only complete-range check before caller writes.
-    if let Err(status) = unsafe { preflight_value_output(value, out_long.cast(), size_of::<i64>()) }
+    if let Err(status) =
+        unsafe { preflight_value_output(value, out_value.cast(), size_of::<i64>()) }
     {
         return status;
     }
     guarded(|| {
-        if out_long.is_null() {
+        if out_value.is_null() {
             return TypeBridgeStatus::InvalidArgument;
         }
         // SAFETY: caller supplied a writable output slot.
-        unsafe { out_long.write_unaligned(0) };
+        unsafe { out_value.write_unaligned(0) };
         if value.is_null() {
             return TypeBridgeStatus::InvalidArgument;
         }
@@ -780,7 +839,7 @@ pub unsafe extern "C" fn type_bridge_projected_value_long(
         match unsafe { (*value).value.value() } {
             CanonicalValue::Long(value) => {
                 // SAFETY: output was validated above.
-                unsafe { out_long.write_unaligned(*value) };
+                unsafe { out_value.write_unaligned(*value) };
                 TypeBridgeStatus::Ok
             }
             _ => TypeBridgeStatus::InvalidArgument,
@@ -790,7 +849,7 @@ pub unsafe extern "C" fn type_bridge_projected_value_long(
 
 /// Return exact finite IEEE binary64 bits.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn type_bridge_projected_value_double_bits(
+pub unsafe extern "C" fn type_bridge_projected_value_double_64_bits(
     value: *const TypeBridgeProjectedValue,
     out_bits: *mut u64,
 ) -> TypeBridgeStatus {
@@ -853,6 +912,39 @@ pub unsafe extern "C" fn type_bridge_projected_value_boolean(
     })
 }
 
+/// Borrow a vector scalar's floats; they live as long as the value.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn type_bridge_projected_value_vector(
+    value: *const TypeBridgeProjectedValue,
+    out_value: *mut TypeBridgeFloatView,
+) -> TypeBridgeStatus {
+    // SAFETY: this is a read-only complete-range check before caller writes.
+    if let Err(status) =
+        unsafe { preflight_value_output(value, out_value.cast(), size_of::<TypeBridgeFloatView>()) }
+    {
+        return status;
+    }
+    guarded(|| {
+        if out_value.is_null() {
+            return TypeBridgeStatus::InvalidArgument;
+        }
+        // SAFETY: caller supplied a writable output slot.
+        unsafe { out_value.write_unaligned(TypeBridgeFloatView::EMPTY) };
+        if value.is_null() {
+            return TypeBridgeStatus::InvalidArgument;
+        }
+        // SAFETY: caller retains a live immutable value during this call.
+        match unsafe { (*value).value.value() } {
+            CanonicalValue::Vector(vector) => {
+                // SAFETY: output was validated above.
+                unsafe { out_value.write_unaligned(TypeBridgeFloatView::from_bits(vector.bits())) };
+                TypeBridgeStatus::Ok
+            }
+            _ => TypeBridgeStatus::InvalidArgument,
+        }
+    })
+}
+
 /// Close one Rust-owned projected scalar and clear its slot.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn type_bridge_projected_value_close(
@@ -866,20 +958,13 @@ pub(crate) fn invalid_brand_diagnostic() -> SdkExecutionDiagnostic {
     SdkExecutionDiagnostic::generated_token_package_mismatch()
 }
 
-pub(crate) fn invalid_shape_diagnostic(
-    code_value: &'static str,
-    message_value: &'static str,
-) -> SdkExecutionDiagnostic {
-    invalid_input(code_value, message_value)
-}
-
 pub(crate) unsafe fn snapshot_handle_array<T>(
     values: *const *const T,
     length: usize,
 ) -> Result<Vec<*const T>, SdkExecutionDiagnostic> {
     if length > type_bridge_contract::limits::MAX_CANONICAL_COLLECTION_LEN {
-        return Err(SdkExecutionDiagnostic::resource_limit(
-            code("c_projected_handle_collection_limit_exceeded"),
+        return Err(SdkExecutionDiagnostic::new(
+            ErrorCode::C_PROJECTED_HANDLE_COLLECTION_LIMIT_EXCEEDED,
             message("The projected handle collection exceeds its stable item ceiling"),
         ));
     }
@@ -887,9 +972,9 @@ pub(crate) unsafe fn snapshot_handle_array<T>(
         return Ok(Vec::new());
     }
     if values.is_null() {
-        return Err(invalid_input(
-            "c_projected_handle_array_invalid",
-            "The projected handle array is invalid",
+        return Err(SdkExecutionDiagnostic::new(
+            ErrorCode::C_PROJECTED_HANDLE_ARRAY_INVALID,
+            message("The projected handle array is invalid"),
         ));
     }
     let mut output = Vec::with_capacity(length);
@@ -899,4 +984,24 @@ pub(crate) unsafe fn snapshot_handle_array<T>(
         output.push(unsafe { values.add(index).read_unaligned() });
     }
     Ok(output)
+}
+
+#[test]
+fn the_header_spells_the_projected_value_kinds_and_vector_takes_the_next_number() {
+    use TypeBridgeProjectedValueKind as Projected;
+    let header = include_str!("../include/typebridge/type_bridge.h")
+        .split_whitespace()
+        .collect::<String>();
+    assert_eq!(Projected::Duration as i32 + 1, 10);
+    for (name, number) in [
+        ("STRING", Projected::String as i32),
+        ("DURATION", Projected::Duration as i32),
+        ("VECTOR", Projected::Vector as i32),
+    ] {
+        let define = format!(
+            "#defineTYPE_BRIDGE_PROJECTED_VALUE_{name}\\((type_bridge_projected_value_kind_t){number})"
+        );
+        assert!(header.contains(&define), "{define}");
+    }
+    assert_eq!(Projected::Vector as i32, 10);
 }
