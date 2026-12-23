@@ -233,6 +233,9 @@ use `distinct()` when each person should appear once. A step's `count()`
 asks TypeDB for `reduce count`. On 3.16.0-rc1, a match with overlapping
 branches can return five rows and count four. To count the rows
 you fetched, use `len(included)`.
+TypeBridge also keeps the order you wrote the alternatives in.
+When a field has several values, reversing the alternatives can
+change how often a person appears on this server version.
 
 ### One write per drink
 

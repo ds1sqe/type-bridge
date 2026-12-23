@@ -161,7 +161,10 @@ Member names are literal wire names, and each listed member is required.
 
 Comparators are `contains`, `starts_with`, `ends_with`, `like`,
 `equal`, `not_equal`, `less`, `less_or_equal`, `greater`,
-`greater_or_equal`. Boolean branches are nonempty. Reachability bounds satisfy
+`greater_or_equal`. Boolean branches are nonempty. The builder preserves
+the order of the arms of `or`, including when it sorts the conditions
+within an arm. On TypeDB 3.16.0-rc1 that order can change how many
+rows match a multivalued field. Reachability bounds satisfy
 `0 <= min_depth <= max_depth <= 64` (the receiver's predicate-depth limit),
 with root-only reachability and expanded-hop node-budget checks. Functions use checked declarations and
 argument and return types. A `let` or scalar `function_call` can appear at the
@@ -695,17 +698,17 @@ the same program gives the same canonical bytes in every language:
   `thing_player` extend an inserted or put thing.
 - `row` appends a given row; with no rows the plan is a template.
 
-A plan without a bulk table is built in one canonical form, so a typed read
-and a recorded read of the same query give the same bytes, and the order of
-conditions does not change them. A write plan's stages keep their recorded
-order:
+A plan without a bulk table has one canonical form. A typed read
+and a recorded read of the same query give the same bytes. Reordering
+the terms of a conjunction preserves those bytes. Reordering the arms
+of `or` can change them. Write stages keep their recorded order.
 
 - A count or exists answers over the rows that reach it: the canonical form
   adds no `select` and no `distinct`. A count over a join counts every row
   of the join; to count each thing once, write `select` and `distinct`
   before it. A count keeps the `count` operation; its lowered TypeQL ends in
   `reduce $PlanCount = count;`, so the server counts.
-- Patterns are sorted by a key built from labels, comparators, values and
+- Within a conjunction, the sort key uses labels, comparators, values and
   the IDs of bindings created by `exact`/`subtypes`; `let`s and function calls
   follow the definitions they read. Created bindings and explicit input
   columns keep their IDs; every other binding takes the remaining IDs in
@@ -967,12 +970,16 @@ every read of the handle while it is live:
   Mug red), `len(Item.tag) + len(Item.tag)` as a write value runs on 5
   rows (Pen's four pairs, Mug's one) where one variable runs on 3,
   `Item.tag, Item.tag` as group keys gives the four pairs, and as sort
-  keys gives 5 rows. The Rust builder's handle is a value: one handle
-  used twice is one variable.
+  keys gives 5 rows. Naming a Python expression once also leaves
+  each field read independent. With `n = person.tag.length() + 1`,
+  `(n > 2) & (n < 3)` can match someone with tags `"a"` and `"bb"`.
+  The Rust builder's handle is a value. Using it twice names one
+  variable, so a single integer would have to satisfy both comparisons.
 
-The order the conditions are written in never changes the TypeQL. Where the
-one-variable TypeQL is one TypeDB refuses, the statement is refused by
-TypeDB, with its error mapped as other server errors are. The library
+The positions of the conditions in a conjunction do not decide the
+scope of a handle. The order of alternatives in `any` is preserved.
+TypeDB can reject a statement that uses one variable in two places.
+The library maps that error like other server errors. It
 finds these places by recording the statement again, at most four more
 times; a statement whose bindings still move after that is refused with
 `query_plan_step_handles_unsettled`, an internal error, rather than sent

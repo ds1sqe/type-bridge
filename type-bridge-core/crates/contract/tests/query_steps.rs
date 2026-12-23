@@ -3863,6 +3863,32 @@ fn a_lookup_by_any_field_answers_rows() {
 }
 
 #[test]
+fn the_order_of_alternatives_survives_recording_and_decode() {
+    use type_bridge_contract::query_plan::decode_query_plan;
+    // Reordering these arms can change multiplicity (3.16.0-rc1).
+    let plan = |a, b| {
+        let item = Thing::subtypes(entity("item"));
+        let above = |name| {
+            item.field(attribute(name))
+                .compare(ValueComparator::Greater, &long(0))
+        };
+        let step = item.and(Condition::any(vec![above(a), above(b)])).step();
+        let bytes = bytes(&step);
+        let decoded = decode_query_plan(&bytes, &schema()).unwrap();
+        let fields: Vec<_> = patterns(&decoded)
+            .into_iter()
+            .filter_map(|(_, pattern)| match pattern {
+                QueryPattern::Has { attribute_id, .. } => Some(attribute_id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(fields, [attribute(a), attribute(b)]);
+        bytes
+    };
+    assert_ne!(plan("price", "stock"), plan("stock", "price"));
+}
+
+#[test]
 fn a_computed_comparison_keeps_its_inputs_and_assignment_in_the_same_branch() {
     use type_bridge_contract::query_plan::decode_query_plan;
     let p = Thing::subtypes(entity("item"));

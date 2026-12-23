@@ -1,7 +1,7 @@
 //! The canonical form of a built read plan.
 //!
-//! A read plan's bytes depend on what it asks, not on the order its
-//! conditions were recorded in:
+//! A read plan's bytes are independent of the order of conditions
+//! in a conjunction. Disjunctions retain the caller's arm order.
 //!
 //! - Bindings the caller creates (`exact`, `subtypes`) keep their ids, so
 //!   the caller's handles stay valid. Every other binding (fields, lets,
@@ -569,11 +569,12 @@ fn canonical_pattern(
         };
     match pattern {
         QueryPattern::Or { branches } => {
-            let mut keyed: Vec<(Vec<QueryPattern>, String)> = branches
+            let keyed: Vec<(Vec<QueryPattern>, String)> = branches
                 .into_iter()
                 .map(|branch| conjunction(branch, key))
                 .collect();
-            keyed.sort_by(|left, right| left.1.cmp(&right.1));
+            // On 3.16.0-rc1, reversing two arms with different witnesses
+            // can change the number of rows. Keep the caller's order.
             let joined = keyed
                 .iter()
                 .map(|(_, key)| format!("[{key}]"))

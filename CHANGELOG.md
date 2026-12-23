@@ -33,6 +33,8 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 - Step comparisons inside a disjunction or negation can compute
   a value from a field that is bound only in that branch. A row
   missing the field can still match through another branch.
+- Queries preserve the order of `or` alternatives. Reordering them can
+  change how many matching rows TypeDB returns for a multivalued field.
 - Relation fetches preserve input rows and return a list of players for
   each requested role, including an empty list when no player is present.
   Pass role IDs or tokens directly to `fetch`. Replace `required` with

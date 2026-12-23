@@ -19,8 +19,8 @@
 //!   `_2`, `_3`, ... appended on collision. Explicit names (`input`, `let_`)
 //!   must be fresh.
 //! - A read plan (one without write stages) is built in its canonical form:
-//!   recording order of conditions cannot change its bytes, literals of
-//!   comparisons and function calls travel as parameters, and a window
+//!   conjunctions are canonicalized and alternatives keep their order.
+//!   Comparison and function literals travel as parameters. A window
 //!   without a sort is ordered by IID. A count or exists counts the rows
 //!   that reach it: the canonical form adds no stage. Bindings created by `exact` and `subtypes` and explicit
 //!   input columns keep their ids. See the `canonical` module.

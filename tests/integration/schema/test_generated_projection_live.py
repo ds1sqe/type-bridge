@@ -3310,6 +3310,12 @@ def test_computed_comparisons_remain_in_their_match_branch_live(
         (marked | (length > 2), ["absent", "both", "both", "huge", "huge", "mixed"], 4),
         (~(length > 2), ["absent", "small"], 2),
         (high | (length > 2), ["both", "huge", "huge", "mixed"], 3),
+        ((length > 2) | high, ["both", "huge", "mixed"], 3),
+        ((person.tag > "a") | (person.n > 1), ["both", "huge", "mixed"], 3),
+        ((person.n > 1) | (person.tag > "a"), ["both", "huge", "huge", "mixed"], 3),
+        # Each use of a Python expression reads the field afresh. Only
+        # "mixed" has one tag of length > 1 and another of length < 2.
+        ((person.code == "none") | ((length > 2) & (length < 3)), ["mixed"], 1),
     ]:
         query = person.where(condition)
         assert sorted(row.code.value for row in db.read(query)) == expected

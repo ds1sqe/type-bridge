@@ -395,7 +395,8 @@ impl Condition {
         Self(Arc::new(ConditionNode::All(conditions)))
     }
 
-    /// At least one condition holds. An `any` of one condition is that
+    /// At least one condition holds. Arms retain their order because it
+    /// can affect row multiplicity. An `any` of one condition is that
     /// condition, as TypeQL's one-branch `{ P; }` is `P;`.
     #[must_use]
     pub fn any(mut conditions: Vec<Condition>) -> Self {
