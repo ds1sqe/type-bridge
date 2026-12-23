@@ -1,6 +1,8 @@
 # TypeBridge Server Container
 
-The TypeBridge container product is the standalone staged query server:
+The standalone staged query server runs as a separate container. This
+guide uses the planned 3.0.0 image name. Wait for publication and the
+release digest before pulling it.
 
 ```text
 ghcr.io/ds1sqe/type-bridge-server:3.0.0

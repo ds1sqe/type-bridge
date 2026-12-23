@@ -26,18 +26,20 @@ from tests.integration.schema.test_generated_projection_live import (
 )
 from type_bridge import Database
 from type_bridge._native import core_database_for
+from type_bridge.steps import StepConnection
 
 pytestmark = pytest.mark.integration
 EXAMPLES = python_task_examples()
 QUICKSTART = ROOT / "docs/getting-started/quickstart.md"
+SHOP_SCHEMA = ROOT / "tests/contracts/sdk_conformance/writes/shop/schema"
+SHOP_MANIFEST = ROOT / "examples/shop/python/typebridge.example.yaml"
 
 
 def _schema(page: Path) -> tuple[str, Path]:
+    if page == Path("README.md"):
+        return "shop", SHOP_MANIFEST
     if page.name == "worked-examples.md":
-        return (
-            "shop",
-            ROOT / "tests/contracts/sdk_conformance/writes/shop/schema/fragments/shop.yaml",
-        )
+        return "shop", SHOP_SCHEMA / "fragments/shop.yaml"
     if page.name in ("models.md", "checkout.md", "concurrency.md"):
         return "shop", ACCEPTANCE_DIRECTORY / "schema-python-step-shop.yaml"
     if page.name == "upgrade-3.0.md":
@@ -57,29 +59,36 @@ def _schema(page: Path) -> tuple[str, Path]:
     return "app_models", QUICKSTART
 
 
+def _prepare_workspace(ws: Path, package: str, source: Path) -> None:
+    if source == SHOP_MANIFEST:
+        shutil.copytree(SHOP_SCHEMA, ws / "schema")
+        shutil.copy(source, ws / "typebridge.yaml")
+        return
+
+    fragments = ws / "schema"
+    fragments.mkdir()
+    schema = source.read_text()
+    if source.suffix == ".md":
+        schema = next(s for s in fenced_blocks(source, "yaml") if "attributes:" in s)
+        if not schema.startswith("format:"):
+            schema = "format: typebridge.schema/v2\n" + schema
+    (fragments / "application.yaml").write_text(schema)
+    if source.name == "shop.yaml":
+        shutil.copy(ROOT / "examples/walkthrough/documents.yaml", fragments)
+    (ws / "schema.yaml").write_text("format: typebridge.schema-set/v1\nsources: [schema/*.yaml]\n")
+    (ws / "typebridge.yaml").write_text(
+        "format: typebridge.workspace/v1\nschema:\n  root: schema.yaml\n  ownership: exclusive\n"
+        "  managed-scope: docs\ncompatibility:\n  semantic-profile: typedb-3.13.6/v1\n"
+        f"migrations:\n  app-label: docs\nbindings:\n  python: {{output: {package}}}\n"
+    )
+
+
 @pytest.fixture(scope="module")
 def generate(tmp_path_factory: pytest.TempPathFactory) -> Callable[[str, Path], Path]:
     @cache
     def build(package: str, source: Path) -> Path:
         ws = tmp_path_factory.mktemp("docs-package")
-        fragments = ws / "schema"
-        fragments.mkdir()
-        schema = source.read_text()
-        if source.suffix == ".md":
-            schema = next(s for s in fenced_blocks(source, "yaml") if "attributes:" in s)
-            if not schema.startswith("format:"):
-                schema = "format: typebridge.schema/v2\n" + schema
-        (fragments / "application.yaml").write_text(schema)
-        if source.name == "shop.yaml":
-            shutil.copy(ROOT / "examples/walkthrough/documents.yaml", fragments)
-        (ws / "schema.yaml").write_text(
-            "format: typebridge.schema-set/v1\nsources: [schema/*.yaml]\n"
-        )
-        (ws / "typebridge.yaml").write_text(
-            "format: typebridge.workspace/v1\nschema:\n  root: schema.yaml\n  ownership: exclusive\n"
-            "  managed-scope: docs\ncompatibility:\n  semantic-profile: typedb-3.13.6/v1\n"
-            f"migrations:\n  app-label: docs\nbindings:\n  python: {{output: {package}}}\n"
-        )
+        _prepare_workspace(ws, package, source)
         cli = [
             "cargo",
             "run",
@@ -159,6 +168,51 @@ def _run_examples(page: Path, db: Any, direct: Database) -> dict[str, Any]:
     return scope
 
 
+def _check_readme_checkout(
+    checkout: Callable[[StepConnection], int],
+    m: ModuleType,
+    client: StepConnection,
+    direct: Database,
+) -> None:
+    # Read the committed state independently, including after each rejected cart.
+    def check_state(balance: int, pens: int, books: int, *, bought: bool = False) -> None:
+        assert direct.read(m.Account.get("A1").one()).balance.value == balance
+        assert direct.read(m.Item.get("pen").one()).stock.value == pens
+        assert direct.read(m.Item.get("book").one()).stock.value == books
+        lines = direct.read(m.OrderLine.all())
+        assert sorted(
+            (
+                line.order_id.value,
+                line.buyer.account_id.value,
+                line.item.sku.value,
+                line.quantity.value,
+            )
+            for line in lines
+        ) == ([("O1", "A1", "book", 1), ("O1", "A1", "pen", 2)] if bought else [])
+
+    client.write(m.Account.insert(account_id="A1", balance=100))
+    client.write(m.Item.insert(sku="pen", price=3, stock=1))
+    client.write(m.Item.insert(sku="book", price=40, stock=1))
+    assert checkout(client) == 0
+    check_state(100, 1, 1)
+
+    client.write(m.Item.get("pen").set(stock=10))
+    client.write(m.Item.get("book").set(stock=0))
+    assert checkout(client) == 0
+    check_state(100, 10, 0)
+
+    client.write(m.Item.get("book").set(stock=1))
+    client.write(m.Account.get("A1").set(balance=45))
+    assert checkout(client) == 0
+    check_state(45, 10, 1)
+
+    client.write(m.Account.get("A1").set(balance=100))
+    assert checkout(client) == 1
+    check_state(54, 8, 0, bought=True)
+    assert checkout(client) == 0
+    check_state(54, 8, 0, bought=True)
+
+
 def _check_debugging_examples(page: Path, policy: object, endpoint: str | None) -> None:
     m = importlib.import_module("app_models")
     with closing(m.connect(policy)) as direct:
@@ -228,7 +282,9 @@ def test_python_task_examples_live(
                 monkeypatch.setenv("TYPEDB_HTTP_PORT", str(db.http_port))
                 monkeypatch.setenv("TYPEDB_VERSION", direct.detected_server_version())
             scope = _run_examples(page, client, direct)
-            if page == Path("docs/guide/upgrade-3.0.md"):
+            if page == Path("README.md"):
+                _check_readme_checkout(scope["checkout"], m, client, direct)
+            elif page == Path("docs/guide/upgrade-3.0.md"):
                 assert capsys.readouterr().out.splitlines()[-3:] == ["A 0", "B 1", "2"]
             elif page.name in ("queries.md", "typed-queries.md", "quickstart.md", "relations.md"):
                 assert len(scope["rows"]) == 1

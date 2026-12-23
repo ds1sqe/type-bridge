@@ -29,7 +29,7 @@ static type_bridge_status_t stage(racer_t *r) {
   type_bridge_status_t status;
   shop_item_handle_t item;
   shop_account_handle_t buyer;
-  tb_step_t steps[3];
+  tb_step_t steps[4];
   type_bridge_plan_builder_t *p;
 #define TRY(call) if ((status = (call)) != TYPE_BRIDGE_STATUS_OK) return status
   TRY(shop_plan_open(NULL, &r->plan, &r->diagnostics));
@@ -39,16 +39,17 @@ static type_bridge_status_t stage(racer_t *r) {
   TRY(shop_account_get(p, r->account, &buyer));
   TRY(shop_account_where(p, &buyer, tb_integer_64_ge(shop_account_plan_balance(p, buyer),
                                                      shop_item_plan_price(p, item))));
+  TRY(shop_account_rows(p, buyer, &steps[0]));
   TRY(shop_item_set(p, item, &(shop_item_set_t){
-      .stock = tb_integer_64_sub(shop_item_plan_stock(p, item), tb_integer_64(1))}, &steps[0]));
+      .stock = tb_integer_64_sub(shop_item_plan_stock(p, item), tb_integer_64(1))}, &steps[1]));
   TRY(shop_account_set(p, buyer, &(shop_account_set_t){
       .balance = tb_integer_64_sub(shop_account_plan_balance(p, buyer),
-                                   shop_item_plan_price(p, item))}, &steps[1]));
+                                   shop_item_plan_price(p, item))}, &steps[2]));
   TRY(shop_purchase_insert(p, &(shop_purchase_values_t){
-      .order_id = r->order, .has_order_id = true, .buyer = buyer, .item = item}, &steps[2], NULL));
+      .order_id = r->order, .has_order_id = true, .buyer = buyer, .item = item}, &steps[3], NULL));
   TRY(type_bridge_database_transaction(r->database, TYPE_BRIDGE_TRANSACTION_WRITE,
                                        &r->transaction, &r->diagnostics));
-  TRY(type_bridge_staged_transaction_stage_step(r->transaction, p, steps, 3,
+  TRY(type_bridge_staged_transaction_stage_step(r->transaction, p, steps, 4,
                                                 TYPE_BRIDGE_PLAN_STEP_COUNT, &r->staged,
                                                 &r->diagnostics));
 #undef TRY

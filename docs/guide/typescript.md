@@ -10,13 +10,23 @@ Older servers are unsupported and refused at connect.
 
 ## Install and generate
 
+For the 3.0 preview, [build the CLI from source](../getting-started/installation.md#install-the-source-tree).
+Build and pack the Node runtime from the same checkout. Start in the
+repository root with Node 18+ and npm.
+
 ```bash
-npm install @type-bridge/node
-type-bridge --manifest typebridge.yaml schema check
-type-bridge --manifest typebridge.yaml schema generate
+cd type-bridge-core/crates/node
+npm ci
+npm run build
+npm pack
 ```
 
-Configure the generated target in `typebridge.yaml`:
+In your application, install the resulting archive with
+`npm install /path/to/type-bridge-node-3.0.0.tgz`. Add TypeScript as a
+development dependency. After publication, the matching registry package
+will be `@type-bridge/node@3.0.0`.
+
+Configure the generated target in `typebridge.yaml` before generation.
 
 ```yaml
 bindings:
@@ -24,10 +34,23 @@ bindings:
     output: generated/typescript
 ```
 
-Compile the generated package with its emitted TypeScript configuration. Do not
-edit its sources. The package privately embeds the verified authority its plans
-run under; an ordinary Node application does not configure or read an external
-JSON authority.
+```bash
+type-bridge --manifest typebridge.yaml schema check
+type-bridge --manifest typebridge.yaml schema generate
+```
+
+Compile the generated package with its emitted TypeScript configuration.
+For example, with TypeScript installed locally, run
+`npx tsc -p generated/typescript/tsconfig.json`. From an application module
+in the workspace root, import the models and plan builder used throughout
+this guide.
+
+```ts
+import { Account, Item, OrderLine, plan } from "./generated/typescript/dist/index.js";
+```
+
+Regenerate the package after a schema change. It embeds the verified
+authority its plans run under.
 
 Import models, step functions, `connectProxy`, `Iid` and the limit classes
 from the generated package, and `Database` and the error classes from
@@ -104,8 +127,6 @@ names and runtime resources; semantic schema fingerprints remain unchanged.
 ## Read
 
 ```ts
-import { Item } from "./generated/typescript/dist/index.js";
-
 // Nothing is sent until `db.read` fires the plan.
 const page = await db.read(Item.where(Item.price.gt(0n)).sort(Item.sku).offset(20).limit(10)); // Item[]
 const found = await db.read(Item.get("pen").first()); // Item | null
@@ -167,7 +188,7 @@ a function that returns one takes the place of a template.
 ## Select, optional, collect and cross
 
 ```ts
-import { Account, OrderLine, collect, cross, optional, select } from "./generated/typescript/dist/index.js";
+import { collect, cross, optional, select } from "./generated/typescript/dist/index.js";
 
 const accounts = Account.all();
 const lines = OrderLine.where(OrderLine.buyer.eq(accounts), OrderLine.quantity.gt(1n));
@@ -295,8 +316,6 @@ the plan names `buyer` first, so its match checks the stock and the balance
 before either update:
 
 ```ts
-import { plan } from "./generated/typescript/dist/index.js";
-
 const item = Item.get("pen").where(Item.stock.gt(0n));
 const buyer = Account.get("A1").where(Account.balance.ge(item.price));
 const purchase = plan(

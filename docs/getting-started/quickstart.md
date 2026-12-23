@@ -6,6 +6,9 @@ Python models for typed reads and writes.
 TypeBridge 3.0 supports only TypeDB 3.16, starting with `3.16.0-rc0`.
 Older servers are unsupported and refused at connect.
 
+For the 3.0 preview, [build from source](installation.md#install-the-source-tree).
+Keep the virtual environment active and work in an empty directory.
+
 ## 1. Create the workspace
 
 Create `typebridge.yaml`:

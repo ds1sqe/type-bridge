@@ -4,7 +4,8 @@
  * 100). The program explains the purchase offline, writes it once (FIRST,
  * one row: order O1 with buyer balance 60 and item stock 1), stages two
  * counted purchases in one transaction (1, then 0 for lack of stock),
- * counts the purchases with a read (2), unlinks the item from both lines
+ * tries again after a restock with too little credit, checks the remaining
+ * stock, counts the purchases with a read (2), unlinks the item from both lines
  * and links it back, reads the buyer once with both lines collected,
  * refuses reading both lines through handles derived with one item,
  * reads item I1 and a missing key by key (rows, ONE, FIRST), inserts
@@ -22,9 +23,9 @@ static void TYPE_BRIDGE_CALL listen(type_bridge_byte_view_t json, void *context)
   putchar('\n');
 }
 
-/* The purchase's three steps on plan `p`, for order `order`. */
+/* Match the buyer and item before the first write, even when the buyer cannot pay. */
 static type_bridge_status_t purchase(type_bridge_plan_builder_t *p, const char *order,
-                                     tb_step_t steps[3]) {
+                                     tb_step_t steps[4]) {
   type_bridge_status_t status;
   shop_item_handle_t item;
   shop_account_handle_t buyer;
@@ -34,14 +35,15 @@ static type_bridge_status_t purchase(type_bridge_plan_builder_t *p, const char *
   TRY(shop_account_get(p, "A1", &buyer));
   TRY(shop_account_where(p, &buyer, tb_integer_64_ge(shop_account_plan_balance(p, buyer),
                                                      shop_item_plan_price(p, item))));
+  TRY(shop_account_rows(p, buyer, &steps[0]));
   TRY(shop_item_set(p, item, &(shop_item_set_t){
-      .stock = tb_integer_64_sub(shop_item_plan_stock(p, item), tb_integer_64(1))}, &steps[0]));
+      .stock = tb_integer_64_sub(shop_item_plan_stock(p, item), tb_integer_64(1))}, &steps[1]));
   TRY(shop_account_set(p, buyer, &(shop_account_set_t){
       .balance = tb_integer_64_sub(shop_account_plan_balance(p, buyer),
-                                   shop_item_plan_price(p, item))}, &steps[1]));
+                                   shop_item_plan_price(p, item))}, &steps[2]));
   TRY(shop_order_line_insert(p, &(shop_order_line_values_t){
       .order_id = order, .has_order_id = true, .quantity = 1,
-      .buyer = buyer, .item = item}, &steps[2], NULL));
+      .buyer = buyer, .item = item}, &steps[3], NULL));
 #undef TRY
   return TYPE_BRIDGE_STATUS_OK;
 }
@@ -267,7 +269,7 @@ int main(int argc, char **argv) {
   int failed = 1, direct;
   size_t count = 0, index;
   int64_t number = -1;
-  tb_step_t first[3], second[3], third[3], rows_step;
+  tb_step_t first[4], second[4], third[4], rows_step;
   shop_order_line_handle_t lines;
   const shop_order_line_plan_view_t *line = NULL;
   type_bridge_execution_diagnostics_t *diagnostics = NULL;
@@ -334,14 +336,14 @@ int main(int argc, char **argv) {
   CHECK(purchase(p, "O1", first));
 
   /* Explain needs no connection; then write the purchase once. */
-  CHECK(type_bridge_plan_step_explain(p, first, 3, TYPE_BRIDGE_PLAN_STEP_FIRST, &explanation,
+  CHECK(type_bridge_plan_step_explain(p, first, 4, TYPE_BRIDGE_PLAN_STEP_FIRST, &explanation,
                                       &diagnostics));
   CHECK(type_bridge_canonical_bytes_view(explanation, &explained));
   if (direct)
-    CHECK(type_bridge_database_write(database, p, first, 3, TYPE_BRIDGE_PLAN_STEP_FIRST, &rows,
+    CHECK(type_bridge_database_write(database, p, first, 4, TYPE_BRIDGE_PLAN_STEP_FIRST, &rows,
                                      &diagnostics));
   else
-    CHECK(type_bridge_proxy_connection_write(proxy, p, first, 3, TYPE_BRIDGE_PLAN_STEP_FIRST,
+    CHECK(type_bridge_proxy_connection_write(proxy, p, first, 4, TYPE_BRIDGE_PLAN_STEP_FIRST,
                                              &rows, &diagnostics));
   CHECK(type_bridge_rows_result_count(rows, &count, &diagnostics));
   EXPECT(count == 1);
@@ -367,15 +369,29 @@ int main(int argc, char **argv) {
   else
     CHECK(type_bridge_proxy_connection_transaction(proxy, TYPE_BRIDGE_TRANSACTION_WRITE, &tx,
                                                    &diagnostics));
-  CHECK(type_bridge_staged_transaction_stage_step(tx, p, second, 3, TYPE_BRIDGE_PLAN_STEP_COUNT,
+  CHECK(type_bridge_staged_transaction_stage_step(tx, p, second, 4, TYPE_BRIDGE_PLAN_STEP_COUNT,
                                                   &staged[0], &diagnostics));
-  CHECK(type_bridge_staged_transaction_stage_step(tx, p, third, 3, TYPE_BRIDGE_PLAN_STEP_COUNT,
+  CHECK(type_bridge_staged_transaction_stage_step(tx, p, third, 4, TYPE_BRIDGE_PLAN_STEP_COUNT,
                                                   &staged[1], &diagnostics));
   CHECK(type_bridge_staged_transaction_commit(tx, &diagnostics));
   for (index = 0; index < 2; ++index) {
     CHECK(type_bridge_staged_step_rows(staged[index], &counted[index], &diagnostics));
     CHECK(type_bridge_rows_result_integer_64(counted[index], 0, 0, &number, &diagnostics));
     EXPECT(number == (index == 0 ? 1 : 0));
+  }
+
+  /* A1 has 20 left. The price is 40. A zero answer alone would miss a
+   * stock update that ran before the balance check. */
+  {
+    shop_item_handle_t item;
+    CHECK(shop_item_get(p, "I1", &item));
+    CHECK(shop_item_set(p, item, &(shop_item_set_t){.stock = tb_integer_64(1)}, &rows_step));
+    CHECK(write_rows(database, proxy, p, &rows_step, 1, &rows, &diagnostics));
+    type_bridge_rows_result_free(&rows);
+    CHECK(write_rows(database, proxy, p, third, 4, &rows, &diagnostics));
+    CHECK(type_bridge_rows_result_count(rows, &count, &diagnostics));
+    EXPECT(count == 0);
+    type_bridge_rows_result_free(&rows);
   }
 
   /* A handle derived with one item refuses reading both lines, and one
@@ -549,6 +565,7 @@ int main(int argc, char **argv) {
       if (count == 1) {
         CHECK(shop_item_at(rows, 0, 0, &found, &diagnostics));
         EXPECT(strcmp(found->sku, "I1") == 0);
+        EXPECT(found->has_stock && found->stock == 1);
       }
       type_bridge_rows_result_free(&rows);
     }
@@ -629,9 +646,9 @@ int main(int argc, char **argv) {
     type_bridge_rows_result_free(&rows);
   }
   EXPECT(bulk_and_clear(database, proxy) == 0);
-  EXPECT((direct ? type_bridge_database_read(database, p, first, 3, TYPE_BRIDGE_PLAN_STEP_ROWS,
+  EXPECT((direct ? type_bridge_database_read(database, p, first, 4, TYPE_BRIDGE_PLAN_STEP_ROWS,
                                               &rows, &diagnostics)
-                 : type_bridge_proxy_connection_read(proxy, p, first, 3,
+                 : type_bridge_proxy_connection_read(proxy, p, first, 4,
                                                      TYPE_BRIDGE_PLAN_STEP_ROWS, &rows,
                                                      &diagnostics)) != TYPE_BRIDGE_STATUS_OK);
   EXPECT(rows == NULL && diagnostics != NULL);

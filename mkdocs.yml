@@ -1,6 +1,6 @@
 site_name: TypeBridge
 site_url: https://ds1sqe.github.io/type-bridge/
-site_description: Typed Python, TypeScript, Rust, and C application tooling for TypeDB
+site_description: Atomic TypeDB queries with typed Python, TypeScript, Rust and C models
 site_author: ds1sqe
 repo_url: https://github.com/ds1sqe/type-bridge
 repo_name: ds1sqe/type-bridge

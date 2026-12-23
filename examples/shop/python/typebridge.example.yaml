@@ -1,0 +1,21 @@
+format: typebridge.workspace/v1
+schema:
+  root: schema/schema.yaml
+  ownership: exclusive
+  managed-scope: sdk-writes-shop
+compatibility:
+  semantic-profile: typedb-3.13.6/v1
+migrations:
+  app-label: shop
+bindings:
+  python:
+    output: shop
+environments:
+  local:
+    database: typebridge-shop
+    uri: localhost:1729
+    tls: 'false'
+    migrate: 'true'
+    credential:
+      username: env:TYPEDB_USERNAME
+      password: env:TYPEDB_PASSWORD

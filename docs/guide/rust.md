@@ -1,8 +1,8 @@
 # Rust Client
 
-TypeBridge 3.0 ships a public, generated-schema Rust application surface:
-plans as typed step values, typed transactions and one-exchange remote
-execution. A plan returns the same Rust type directly and over the proxy.
+TypeBridge 3.0 generates a Rust crate for your schema. Build plans as typed
+steps and execute them in transactions. A plan returns the same Rust type
+directly and over the proxy.
 Rust 1.88 or newer is required.
 
 TypeBridge 3.0 supports only TypeDB 3.16, starting with `3.16.0-rc0`.
@@ -10,15 +10,20 @@ Older servers are unsupported and refused at connect.
 
 ## Distribution
 
-The Rust SDK is distributed from crates.io as a complete,
-version-locked package graph. Generated application crates depend only on the
-public `type-bridge` package; they do not expose the supporting engine crates.
+For the 3.0 source preview, [generate the schema crate](#generate-the-schema-crate)
+with the CLI from the same checkout. Use the dependencies below and add
+the local override to your application's workspace root. The generated
+crate requires the matching version of the public `type-bridge` package.
 
 ```toml
 [dependencies]
 models = { package = "type-bridge-generated-schema", path = "generated/rust" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 type-bridge = "3"
+
+# For a checkout next to the application. Remove after 3.0.0 is published.
+[patch.crates-io]
+type-bridge = { path = "../type-bridge/type-bridge-core/crates/rust" }
 ```
 
 Commit `Cargo.lock` after resolving the SDK and generated schema crate.

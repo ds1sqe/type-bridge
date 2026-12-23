@@ -1,4 +1,4 @@
-# Checkout: a whole cart in one query
+# Atomic checkout in one query
 
 A shop sells items from stock to accounts that pay from a balance. A
 checkout takes a whole cart. Every line must be in stock and the account
@@ -8,6 +8,8 @@ change together, or nothing changes.
 This page builds that checkout with generated model steps in Python,
 TypeScript, Rust and C. The four-SDK `shop` conformance program compares
 recorded plans, answers and stored state directly and over HTTP.
+[Run the Python example from source](https://github.com/ds1sqe/type-bridge#run-the-shop-from-source)
+to try it with a fresh shop.
 
 ## Why one query
 
@@ -27,8 +29,9 @@ only reads (see [what conflicts](concurrency.md#what-conflicts)).
 Put the check and the write in the same query instead. The query matches the
 account and every item, compares the stock and the balance, computes the new
 values, and writes them, all in one TypeQL pipeline on one snapshot.
-Concurrent buyers write the same `stock` or `balance`, so TypeDB lets only
-one of them commit; the other gets a conflict it can retry.
+Buyers who both match the last book on overlapping snapshots try to update
+the same stock. Only one can commit that purchase. A later buyer may
+already see an empty shelf.
 
 ## The cart as one plan
 
@@ -37,8 +40,10 @@ buyer's balance against that total before updating stock and balance and
 inserting one order line per item. The steps run in order, and a condition
 first mentioned after a write does not gate that write
 ([Rows](../reference/query-plan.md#stages-run-in-order)), so the plan names
-`buyer` first: its match holds every check. The Python example uses a
-two-line cart; the other tabs take a cart of any length.
+`buyer` first. Its cost expression depends on both items and brings both
+stock checks into that match. The Python example uses two lines. For a
+variable cart, require at least one item and positive quantities, and
+combine repeated SKUs before building the plan.
 
 ```python
 from shop import Account, Item, OrderLine, plan
@@ -108,7 +113,19 @@ insert
   (buyer: $buyer, item: $book) isa order-line, has order-id "O1", has quantity 1;
 ```
 
-The variable names are illustrative; the plan derives its own.
+The variable names are illustrative. The plan derives its own.
+
+### Why the first step is the buyer
+
+Suppose the shelf holds ten pens and no books. With `buyer` first, the
+initial match fails and all ten pens stay on the shelf. Remove only the
+first `buyer,` from `plan(...)` and the pen update runs **before** the
+book check. The result is still empty, but only eight pens remain. With
+both items available and a balance of 45, that version can take both
+items before discovering that the customer cannot pay 46.
+
+The database commits the writes that actually ran. A later empty match
+stops subsequent steps. It cannot undo an earlier update.
 
 ## Stage, then commit once
 
@@ -127,17 +144,17 @@ Through the proxy, the whole transaction is one request.
 ## Read the answer
 
 Every check is in the first match, so if any item is out of stock or the
-balance is short, that match is empty and the commit writes nothing. The
-Python step above returns `None`; a successful checkout returns its last
-order line. The conformance programs end the plan in `count()` instead: 1
-for a bought cart, 0 when a check failed.
+balance is short, that match is empty and this plan writes nothing. The
+Python step above uses `.first()`. It returns the last inserted order line
+on success and `None` on a failed check. The README and conformance programs
+use `.count()` to return 1 for a bought cart and 0 for a failed check.
 
 The program runs these steps, each in its own transaction:
 
 | Step | Cart | Answer | Why |
 | --- | --- | --- | --- |
 | checkout | A1: pen x2, book x1 (46 of 100) | 1 | in stock, balance covers it |
-| sold out | A2: mug x1, book x1 | 0 | the book is sold out, so the mug is not taken either |
+| sold out | A2: mug x1, book x1 (52 of 30) | 0 | the book is sold out and the balance is short, so the mug stays in stock |
 | short | A2: mug x3 (36 of 30) | 0 | the balance is short |
 | two carts | A2: mug x1 (12), then pen x6 (18) | 1, 1 | the second cart sees the first one's charge |
 | race | eight buyers, one lamp in stock | one 1, seven 0 | see [when the commit fails](#when-the-commit-fails) |
@@ -149,8 +166,6 @@ writes staged before it: in the last step, the pen cart sees a balance of 18
 after the mug cart's charge. But each plan's check is its own. A plan that
 matches nothing does not stop the others, and they still commit.
 
-So:
-
 - Put every check that must gate the purchase in the same plan as its
   writes. A cart is one plan.
 - Stage several plans in one transaction when each is complete on its own and
@@ -159,20 +174,17 @@ So:
 
 ## When the commit fails
 
-A lost race is a typed conflict at commit, and nothing from the transaction
-is stored. For this conflict, the error's `retry_safe` is true: run the whole transaction
-again on a fresh snapshot, so the retried checkout sees the stock the winner
-left. Safe to retry does not mean likely to succeed: deterministic type-inference,
-validation, and constraint rejections fail again unchanged.
+In the race, eight buyers try to buy the last lamp. One wins. Some of the
+others may see stock zero on their first attempt. Others may match the
+lamp and lose a write conflict at commit. A confirmed conflict stores
+nothing. When the conflict is marked `retry_safe`, rerun the whole
+transaction on a fresh snapshot to see the winner's change.
 
-Eight buyers check out the last lamp at the same moment, each in its own transaction.
-
-One commit wins. The other seven lose with a retry-safe conflict, run again,
-find the lamp sold out and count 0. The sum of the counts is
-exactly 1, the lamp's stock is 0, the account is charged once and there is
-one order line, in every language and through the proxy. [Commit, and retry a conflict](concurrency.md#commit-and-retry-a-conflict)
-shows the loop, and [Typed failures](concurrency.md#typed-failures) lists the
-outcomes, including the unknown outcome a proxy can report.
+The final counts are one 1 and seven 0s, with zero stock, one debit
+and one order line. See [the retry loop](concurrency.md#commit-and-retry-a-conflict).
+If a proxy reports an [unknown commit outcome](concurrency.md#typed-failures),
+check what happened before trying again. The order ID in this example
+is shared by multiple lines and does not prevent a duplicate purchase.
 
 ## Run it
 
@@ -180,10 +192,17 @@ The programs are `examples/shop/{python,ts,rust,c}`, and their schema is the
 workspace in `tests/contracts/sdk_conformance/writes/shop`. Run them on TypeDB
 3.16 starting with `3.16.0-rc0`. TypeBridge refuses older servers at connect.
 
+For the four-language check, [prepare the development toolchain](../development/setup.md)
+and start in the repository root. Set the expected version to match your
+server. Choose a new output directory **outside** the repository.
+
 ```bash
+mkdir -p "$HOME/.cache"
+reports=$(mktemp -d "$HOME/.cache/typebridge-shop-XXXXXX")
+npm ci --prefix type-bridge-core/crates/node
 uv run python scripts/ci/run_sdk_conformance.py writes \
-    --semantic-profile typedb-3.13.6/v1 --address localhost:1729 \
-    --http-port 8000 --output tmp/sdk-writes
+    --semantic-profile typedb-3.13.6/v1 --expected-server-version 3.16.0-rc1 \
+    --address localhost:1729 --http-port 8000 --output "$reports/writes"
 ```
 
 The runner generates the four packages, runs every writes program directly

@@ -1,8 +1,9 @@
 # Installation
 
-Install the TypeBridge surface used by your application. Python, Node, Rust,
-C, the CLI, and the server are separate distribution identities backed by the same Rust
-semantic engine.
+!!! note "3.0 source preview"
+    [Install the source tree](#install-the-source-tree) to try the generated
+    steps today. The 2.x packages have a different API. The registry, archive
+    and container instructions below describe the 3.0 release once published.
 
 ## TypeDB versions
 
@@ -24,20 +25,20 @@ Requirements:
 - TypeDB 3.16 (from 3.16.0-rc0)
 
 ```bash
-pip install type-bridge
+pip install "type-bridge==3.0.0"
 ```
 
 Or with [uv](https://docs.astral.sh/uv/):
 
 ```bash
-uv add type-bridge
+uv add "type-bridge==3.0.0"
 ```
 
 The wheel includes the native runtime. Install the optional direct TypeDB
 driver only if your application calls the driver API itself:
 
 ```bash
-pip install "type-bridge[typedb-driver]"
+pip install "type-bridge[typedb-driver]==3.0.0"
 ```
 
 ## TypeScript / Node
@@ -46,7 +47,7 @@ The Node 18+ package includes prebuilt native modules for Linux glibc
 (x64/arm64), macOS (x64/arm64), and Windows (x64/arm64):
 
 ```bash
-npm install @type-bridge/node
+npm install @type-bridge/node@3.0.0
 ```
 
 Linux musl and other architectures are not prebuilt. See the
@@ -82,7 +83,7 @@ changes from ABI 1.x and the unreleased ABI 2.0.
 The `type-bridge` command is installed with the Python package:
 
 ```bash
-pip install type-bridge
+pip install "type-bridge==3.0.0"
 type-bridge --help
 ```
 
@@ -106,11 +107,20 @@ verification.
 
 ## Install the source tree
 
+Use [uv](https://docs.astral.sh/uv/), Python 3.12–3.14 and Rust 1.88+
+to build the Python package, native engine and CLI. In a Bash shell, run
+
 ```bash
 git clone https://github.com/ds1sqe/type-bridge.git
 cd type-bridge
 uv sync
+source .venv/bin/activate
+type-bridge --help
 ```
+
+Continue with the [Python quick start](quickstart.md) in an empty directory
+or [run the shop](https://github.com/ds1sqe/type-bridge#run-the-shop-from-source)
+from the repository root.
 
 PyO3 0.29 supports the CPython 3.12–3.14 source matrix without a forward-
 compatibility override. Published wheels retain the abi3-py312 baseline.

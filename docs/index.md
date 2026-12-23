@@ -1,13 +1,17 @@
-<p align="center">
-  <img src="assets/typebridge-hero.svg" alt="TypeBridge connects typed Python, TypeScript, Rust, and C applications to TypeDB through one semantic engine.">
-</p>
+# Build atomic queries for TypeDB
 
-# Build typed TypeDB applications
+Can a customer buy two pens and the last book? Check both stocks and the
+full price against the customer's balance. If everything matches, reserve
+both items, debit the account and record two order lines in **one query**.
+If the book is gone, the customer keeps their money and the pens stay on
+the shelf.
 
-TypeBridge is a multi-language application toolkit for TypeDB. Define a schema
-once, project typed models for Python, TypeScript/Node, Rust, and C, then use the
-same Rust-owned query, migration, validation, and ORM semantics locally or
-through the TypeBridge server.
+[Walk through the checkout](guide/checkout.md){ .md-button .md-button--primary }
+[Run the Python example](https://github.com/ds1sqe/type-bridge#run-the-shop-from-source){ .md-button }
+
+TypeBridge 3.0 generates typed model steps for Python, TypeScript/Node,
+Rust and C from one schema. To try this version before release,
+[build from source](getting-started/installation.md#install-the-source-tree).
 
 TypeBridge 3.0 supports only [TypeDB 3.16](getting-started/installation.md#typedb-versions)
 from `3.16.0-rc0`. It refuses older servers at connect.
@@ -27,8 +31,8 @@ from `3.16.0-rc0`. It refuses older servers at connect.
 
     ---
 
-    Generated branded values, typed managers, native execution, and direct or
-    remote queries.
+    Generated model values, typed plans and native execution over direct
+    or proxy connections.
 
     [:octicons-arrow-right-24: Node SDK](guide/typescript.md)
 
@@ -73,14 +77,12 @@ from `3.16.0-rc0`. It refuses older servers at connect.
     Python     TypeScript/Node    Rust / C SDKs
        └─────────────┬──────────────┘
                      ▼
-              TypeDB 3.x / server
+              TypeDB 3.16
 ```
 
-Python and Node generated packages are typed language projections, not schema
-authorities or independent implementations. Generated Rust and C applications and
-the standalone server consume the same canonical contracts. This keeps
-cardinality, roles, inheritance, value coercion, query validation, and
-migration behavior aligned.
+The Split-YAML workspace defines the schema. The four SDKs and the
+standalone server share the Rust engine's rules for cardinality, roles,
+inheritance, value coercion, query validation and migrations.
 
 ## Choose a path
 

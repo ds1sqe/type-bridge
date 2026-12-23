@@ -14,7 +14,22 @@ The selected distribution does not cover static linking or other platforms.
 
 ## Install the runtime
 
-Use a matching ABI 3.0 runtime archive and CLI from the release assets. Verify
+For the source preview, [set up the native toolchain](../development/setup.md)
+and activate the source checkout's Python environment for the CLI.
+From the repository root, install a local development build into a
+private directory. Keep `prefix` set in this shell for the next steps.
+
+```bash
+prefix="$PWD/tmp/c-sdk"
+cargo build --locked --manifest-path type-bridge-core/Cargo.toml -p type-bridge-c --no-default-features --lib
+cmake -S type-bridge-core/crates/c -B tmp/c-runtime \
+    -DTYPE_BRIDGE_C_LIBRARY="${CARGO_TARGET_DIR:-$PWD/type-bridge-core/target}/debug/libtype_bridge_c.so" \
+    -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR=lib
+cmake --install tmp/c-runtime
+```
+
+Once 3.0 is published, use a matching ABI 3.0 runtime archive and CLI from
+the release assets. Verify
 the signed files using the [documented signing identity and provenance](../development/c-release.md#protected-promotion).
 The runtime contains `type_bridge.h`, `libtype_bridge_c.so`, CMake configuration
 and pkg-config metadata. The standalone CLI provides `bin/type-bridge`.
@@ -27,19 +42,27 @@ built for ABI 1.x (2.3.x) or the unreleased ABI 2.0 before linking against ABI
 
 ## Generate an application schema package
 
-Add a C output to your Split-YAML workspace:
+In your application's Split-YAML workspace, add a C output to
+`typebridge.yaml`. This example uses the [checkout](checkout.md) schema.
+The explicit prefix gives the package and its C functions the name `shop`.
 
 ```yaml
 bindings:
   c:
+    prefix: shop
     output: generated/c
 ```
 
-Then run:
+Generate the package and install it alongside the runtime. If you are
+using a release archive, set `prefix` to its extracted root first.
 
 ```bash
 type-bridge --manifest typebridge.yaml schema check
 type-bridge --manifest typebridge.yaml schema generate
+cmake -S generated/c -B build/shop -DCMAKE_PREFIX_PATH="$prefix" \
+    -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR=lib
+cmake --build build/shop
+cmake --install build/shop
 ```
 
 Distribute the complete generated package with your application. It contains
@@ -49,29 +72,35 @@ regenerate rather than editing emitted declarations or runtime resources.
 
 ## Link an application
 
-For a generated example, CMake discovers both the runtime and generated
-schema package:
+Include `<shop/models.h>` from `main.c`. For CMake, save the following
+as `CMakeLists.txt` alongside `main.c`.
 
 ```cmake
 cmake_minimum_required(VERSION 3.20)
 project(example LANGUAGES C CXX)
 find_package(TypeBridge 3.0.0 EXACT CONFIG REQUIRED)
-find_package(tb_sdk 1.0.0 EXACT CONFIG REQUIRED)
+find_package(shop 1.0.0 EXACT CONFIG REQUIRED)
 add_executable(example main.c)
 set_target_properties(example PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED YES)
-target_link_libraries(example PRIVATE tb_sdk::schema)
+target_link_libraries(example PRIVATE shop::schema)
 ```
 
-Set `TypeBridge_DIR` to the runtime's `lib/cmake/TypeBridge` directory and
-`tb_sdk_DIR` to the example package's `lib/cmake/tb_sdk` directory. Include
-`<tb_sdk/tb_sdk.h>` from the application. Use the package name emitted for
-your own schema when replacing the example.
+Build the application with the installed packages.
 
-For pkg-config, add both packages' `lib/pkgconfig` directories to
-`PKG_CONFIG_PATH`. Compile the source returned by
-`pkg-config --variable=generated_source tb_sdk` together with your application,
-using `pkg-config --cflags --libs tb_sdk`. Configure the dynamic loader to find
-the installed runtime's `lib` directory.
+```bash
+cmake -S . -B build/app -DCMAKE_PREFIX_PATH="$prefix"
+cmake --build build/app
+```
+
+For pkg-config, link against the installed schema library and the
+runtime. Make the shared runtime visible to the loader when you run
+the application.
+
+```bash
+export PKG_CONFIG_PATH="$prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+cc -std=c17 main.c $(pkg-config --cflags --libs shop) -o example
+export LD_LIBRARY_PATH="$prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+```
 
 ## Write statements as steps
 
@@ -86,14 +115,16 @@ narrowing.
 
 In a [statement of steps](../reference/query-plan.md#how-often-a-write-runs),
 add a mandatory condition for each nullable field used in a write value.
-The purchase checks stock and affordability, takes one item, charges the
-price and records the order line.
+The buyer's condition depends on the item's price. Start the statement
+with `shop_account_rows` to require both a stocked item and an account
+that can pay before taking any stock. A later match that finds no rows
+does not undo an earlier update. The last step records the order line.
 
 ```c
 type_bridge_plan_builder_t *p = NULL;
 shop_item_handle_t item;
 shop_account_handle_t buyer;
-tb_step_t steps[3];
+tb_step_t steps[4];
 
 OK(shop_plan_open(NULL, &p, &diagnostics));
 OK(shop_item_get(p, "I1", &item));
@@ -101,15 +132,16 @@ OK(shop_item_where(p, &item, tb_integer_64_gt(shop_item_plan_stock(p, item), tb_
 OK(shop_account_get(p, "A1", &buyer));
 OK(shop_account_where(p, &buyer, tb_integer_64_ge(shop_account_plan_balance(p, buyer),
                                                   shop_item_plan_price(p, item))));
+OK(shop_account_rows(p, buyer, &steps[0]));
 OK(shop_item_set(p, item, &(shop_item_set_t){
-    .stock = tb_integer_64_sub(shop_item_plan_stock(p, item), tb_integer_64(1))}, &steps[0]));
+    .stock = tb_integer_64_sub(shop_item_plan_stock(p, item), tb_integer_64(1))}, &steps[1]));
 OK(shop_account_set(p, buyer, &(shop_account_set_t){
     .balance = tb_integer_64_sub(shop_account_plan_balance(p, buyer),
-                                 shop_item_plan_price(p, item))}, &steps[1]));
+                                 shop_item_plan_price(p, item))}, &steps[2]));
 OK(shop_order_line_insert(p, &(shop_order_line_values_t){
     .order_id = "O1", .has_order_id = true, .quantity = 1, .has_quantity = true,
-    .buyer = buyer, .item = item}, &steps[2], NULL));
-OK(type_bridge_database_write(db, p, steps, 3, TYPE_BRIDGE_PLAN_STEP_FIRST, &rows,
+    .buyer = buyer, .item = item}, &steps[3], NULL));
+OK(type_bridge_database_write(db, p, steps, 4, TYPE_BRIDGE_PLAN_STEP_FIRST, &rows,
                               &diagnostics));
 type_bridge_plan_builder_free(&p);
 ```
@@ -285,9 +317,9 @@ count, result, &staged, &diagnostics)`, and commit:
 
 ```c
 OK(type_bridge_database_transaction(db, TYPE_BRIDGE_TRANSACTION_WRITE, &tx, &diagnostics));
-OK(type_bridge_staged_transaction_stage_step(tx, p, first, 3, TYPE_BRIDGE_PLAN_STEP_COUNT,
+OK(type_bridge_staged_transaction_stage_step(tx, p, first, 4, TYPE_BRIDGE_PLAN_STEP_COUNT,
                                              &staged[0], &diagnostics));
-OK(type_bridge_staged_transaction_stage_step(tx, p, second, 3, TYPE_BRIDGE_PLAN_STEP_COUNT,
+OK(type_bridge_staged_transaction_stage_step(tx, p, second, 4, TYPE_BRIDGE_PLAN_STEP_COUNT,
                                              &staged[1], &diagnostics));
 OK(type_bridge_staged_transaction_commit(tx, &diagnostics)); /* one provider transaction */
 OK(type_bridge_staged_step_rows(staged[0], &counted, &diagnostics));
