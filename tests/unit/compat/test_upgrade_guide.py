@@ -50,6 +50,16 @@ def test_release_date_checks_selected_version_instead_of_previous_release() -> N
     check_release_date(changelog.replace("[3.1.0] - Unreleased", "[3.1.0] - 2026-12-01"), "3.1.0")
 
 
+def test_a_dated_prerelease_does_not_release_the_stable_version() -> None:
+    changelog = (
+        f"## [3.0.0] - Unreleased\n### Breaking\n{START}\n- Change\n{END}\n"
+        "\n## [3.0.0-rc0] - 2026-12-23\nInstallable preview.\n"
+    )
+    assert check(changelog, INCLUDE, release=True, version="3.0.0-rc0") == 1
+    with pytest.raises(ValueError, match="release 3.0.0 changelog"):
+        check(changelog, INCLUDE, release=True, version="3.0.0")
+
+
 def test_release_date_is_enforced_with_python_optimization() -> None:
     result = subprocess.run(
         [

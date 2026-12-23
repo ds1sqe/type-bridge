@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -18,7 +21,9 @@ CRATE_PUBLISH_HELPER = REPO_ROOT / "scripts/ci/publish_crate_idempotently.sh"
 CRATE_RELEASE_GRAPH = REPO_ROOT / "scripts/ci/release_crates_graph.sh"
 FRESH_RUNTIME_PROBE = REPO_ROOT / "scripts/ci/validate_fresh_typedb_runtime_package.sh"
 RUST_RELEASE_ARTIFACT_VALIDATOR = REPO_ROOT / "scripts/ci/validate_rust_release_artifacts.py"
-STABLE_PUBLICATION_GUARD = "if: github.event_name == 'push' && github.ref == 'refs/tags/v3.0.0'"
+RELEASE_TAG = "v3.0.0-rc0"
+RELEASE_TAG_GUARD = f"github.ref == 'refs/tags/{RELEASE_TAG}'"
+PUBLICATION_GUARD = f"if: github.event_name == 'push' && {RELEASE_TAG_GUARD}"
 QEMU_ACTION = "docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130"
 QEMU_BINFMT_IMAGE = (
     "docker.io/tonistiigi/binfmt@"
@@ -184,15 +189,15 @@ def needs_line(block: str) -> str:
     return match.group()
 
 
-def assert_stable_only_release_mutations(workflow: str) -> None:
-    """Require every publication to use the exact stable tag."""
+def assert_tag_only_release_mutations(workflow: str) -> None:
+    """Require every publication to use the exact release tag."""
     for name in ARTIFACT_MUTATING_JOBS:
         block = job_block(workflow, name)
         assert block.count("    if: >-\n") == 1
         assert "      always() &&\n      !cancelled() &&\n" in block
         guard = yaml.load(block, Loader=yaml.BaseLoader)[name]["if"]
         assert "github.event_name == 'push'" in guard
-        assert "github.ref == 'refs/tags/v3.0.0'" in guard
+        assert RELEASE_TAG_GUARD in guard
         assert "github.event_name == 'workflow_dispatch'" not in block
         assert "needs.release-tag-preflight.result == 'success'" in block
 
@@ -200,7 +205,7 @@ def assert_stable_only_release_mutations(workflow: str) -> None:
     assert cargo.count("    if: >-\n") == 1
     assert "      always() &&\n      !cancelled() &&\n" in cargo
     assert "github.event_name == 'push'" in cargo
-    assert "github.ref == 'refs/tags/v3.0.0'" in cargo
+    assert RELEASE_TAG_GUARD in cargo
     assert "github.event_name == 'workflow_dispatch'" not in cargo
     assert "needs.release-tag-preflight.result == 'success'" in cargo
     assert "needs.publish-node-npm.result == 'success'" in cargo
@@ -587,22 +592,23 @@ def test_each_core_wheel_executes_authoring_on_its_native_target() -> None:
 def test_release_channels_have_fixed_non_attacker_controlled_identities() -> None:
     workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
     document = yaml.load(workflow, Loader=yaml.BaseLoader)
-    assert document["on"]["push"] == {"tags": ["v3.0.0"]}
+    assert document["on"]["push"] == {"tags": [RELEASE_TAG]}
     assert document["on"]["workflow_dispatch"]["inputs"] == {
         "release_channel": {
-            "description": "Validate the 3.0.0 release identity",
+            "description": "Validate the 3.0.0-rc0 release identity",
             "required": "true",
             "type": "choice",
             "default": "candidate",
-            "options": ["candidate", "stable"],
+            "options": ["candidate", "prerelease"],
         }
     }
     assert document["env"] == {
-        "RELEASE_TAG": "v3.0.0",
-        "RELEASE_VERSION": "3.0.0",
-        "PYTHON_RELEASE_VERSION": "3.0.0",
-        "SERVER_OCI_MINOR_ALIAS": "3.0",
-        "RELEASE_CHANNEL": "${{ github.event_name == 'workflow_dispatch' && inputs.release_channel || 'stable' }}",
+        "RELEASE_TAG": RELEASE_TAG,
+        "RELEASE_VERSION": "3.0.0-rc0",
+        "PYTHON_RELEASE_VERSION": "3.0.0rc0",
+        "NPM_DIST_TAG": "next",
+        "SERVER_OCI_ALIASES": "",
+        "RELEASE_CHANNEL": "${{ github.event_name == 'workflow_dispatch' && inputs.release_channel || 'prerelease' }}",
         "RELEASE_REVISION": "${{ github.sha }}",
         "RELEASE_ARTIFACT_RUN_ID": "${{ github.run_id }}",
     }
@@ -612,8 +618,14 @@ def test_release_channels_have_fixed_non_attacker_controlled_identities() -> Non
     assert "github.ref_name" not in workflow
     pack = job_block(workflow, "pack-node-package")
     publish = job_block(workflow, "publish-node-npm")
-    assert "validator_args+=(--allow-prerelease)" in pack
-    assert "--allow-prerelease" not in publish
+    # Every validation refuses a prerelease on the stable channel.
+    for block, count in ((pack, 1), (publish, 2)):
+        gated = re.findall(
+            r'if \[\[ "\$RELEASE_CHANNEL" != "stable" \]\]; then\n'
+            r" +validator_args\+=\(--allow-prerelease\)\n +fi\n",
+            block,
+        )
+        assert len(gated) == block.count("--allow-prerelease") == count
 
 
 @pytest.mark.parametrize("job", ARTIFACT_MUTATING_JOBS)
@@ -626,18 +638,18 @@ def test_candidate_guard_gate_rejects_an_unguarded_mutation_job(job: str) -> Non
     hostile_workflow = workflow.replace(block, hostile_block, 1)
 
     with pytest.raises(AssertionError):
-        assert_stable_only_release_mutations(hostile_workflow)
+        assert_tag_only_release_mutations(hostile_workflow)
 
 
-def test_cargo_publication_rejects_a_broadened_stable_tag_guard() -> None:
+def test_cargo_publication_rejects_a_broadened_tag_guard() -> None:
     workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
     block = job_block(workflow, "publish-crates")
-    guarded = "      github.ref == 'refs/tags/v3.0.0' &&\n"
+    guarded = f"      {RELEASE_TAG_GUARD} &&\n"
     assert guarded in block
     hostile_workflow = workflow.replace(block, block.replace(guarded, "", 1), 1)
 
     with pytest.raises(AssertionError):
-        assert_stable_only_release_mutations(hostile_workflow)
+        assert_tag_only_release_mutations(hostile_workflow)
 
 
 @pytest.mark.parametrize("job", MUTATING_RELEASE_JOBS)
@@ -650,7 +662,7 @@ def test_release_mutation_gate_remains_cancellable(job: str) -> None:
     hostile_workflow = workflow.replace(block, hostile_block, 1)
 
     with pytest.raises(AssertionError):
-        assert_stable_only_release_mutations(hostile_workflow)
+        assert_tag_only_release_mutations(hostile_workflow)
 
 
 def test_candidate_guard_gate_rejects_hidden_preflight_publication() -> None:
@@ -664,7 +676,7 @@ def test_candidate_guard_gate_rejects_hidden_preflight_publication() -> None:
     hostile_workflow = workflow.replace(preflight, hostile_preflight, 1)
 
     with pytest.raises(AssertionError):
-        assert_stable_only_release_mutations(hostile_workflow)
+        assert_tag_only_release_mutations(hostile_workflow)
 
 
 @pytest.mark.parametrize("marker", CARGO_PUBLICATION_MARKERS)
@@ -709,14 +721,14 @@ def test_python_npm_publication_is_serial_after_global_candidate_gates() -> None
     assert needs_line(cargo_publish) == (
         "    needs: [release-tag-preflight, publish-node-npm, validate-release-identity]"
     )
-    assert "github.ref == 'refs/tags/v3.0.0'" in cargo_publish
+    assert RELEASE_TAG_GUARD in cargo_publish
     assert "needs.publish-node-npm.result == 'success'" in cargo_publish
     assert "CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}" in cargo_publish
     assert "NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}" in preflight
     assert "NPM_TOKEN is required for an atomic cross-registry release." in preflight
-    assert f"        {STABLE_PUBLICATION_GUARD}" in preflight
+    assert f"        {PUBLICATION_GUARD}" in preflight
     assert "environment: release" in node_publish
-    assert_stable_only_release_mutations(workflow)
+    assert_tag_only_release_mutations(workflow)
     assert "publish-" not in needs_line(python_acceptance)
     assert "publish-" not in needs_line(node_acceptance)
 
@@ -779,7 +791,7 @@ def test_npm_preflight_authenticates_without_an_owner_wide_acl_probe() -> None:
     identity = preflight.index("npm whoami --registry=https://registry.npmjs.org")
 
     assert setup < pinned_cli < identity
-    assert f"        {STABLE_PUBLICATION_GUARD}" in preflight
+    assert f"        {PUBLICATION_GUARD}" in preflight
     assert 'test "$(npm --version)" = "11.18.0"' in preflight
     assert "--registry=https://registry.npmjs.org" in preflight
     assert "npm access list packages" not in workflow
@@ -803,7 +815,7 @@ def test_stable_preflight_rejects_a_missing_or_untrimmed_cargo_token_before_npm(
     cargo_shape = preflight.index("Validate Cargo publication credential shape")
     npm_auth = preflight.index("Authenticate npm publication credential")
     assert cargo_shape < npm_auth
-    assert f"        {STABLE_PUBLICATION_GUARD}" in preflight[cargo_shape:npm_auth]
+    assert f"        {PUBLICATION_GUARD}" in preflight[cargo_shape:npm_auth]
     assert (
         "CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}"
         in preflight[cargo_shape:npm_auth]
@@ -1329,8 +1341,6 @@ def test_npm_publication_uses_the_accepted_tarball() -> None:
     assert positions == sorted(positions)
     assert "--repository-package package.json" in pack
     assert '--tag "$RELEASE_TAG"' in pack
-    assert 'if [[ "$RELEASE_CHANNEL" == "candidate" ]]' in pack
-    assert "validator_args+=(--allow-prerelease)" in pack
     assert "npm run build:native" not in pack
 
     assert "needs: pack-node-package" in acceptance
@@ -1365,21 +1375,21 @@ def test_npm_publication_uses_the_accepted_tarball() -> None:
     assert publish.count("scripts/ci/validate_node_release_package.py") == 2
     assert "--repository-package type-bridge-core/crates/node/package.json" in publish
     assert publish.count('--tag "$RELEASE_TAG"') == 2
-    assert "--allow-prerelease" not in publish
     assert "environment: release" in publish
-    assert "github.ref == 'refs/tags/v3.0.0'" in publish
+    assert RELEASE_TAG_GUARD in publish
     assert "name: Install pinned npm publisher" in publish
     assert "npm install --global --ignore-scripts npm@11.18.0" in publish
     assert 'test "$(npm --version)" = "11.18.0"' in publish
     identity_position = publish.index("scripts/ci/validate_node_release_package.py")
-    publish_position = publish.index('npm publish "${packages[0]}" --access public')
+    npm_publish = 'npm publish "${packages[0]}" --access public --tag "$NPM_DIST_TAG"\n'
+    publish_position = publish.index(npm_publish)
     assert identity_position < publish_position
     assert "dist.integrity" in publish
     assert '--registry-integrity "$registry_integrity"' in publish
     assert "npm-view-error.log" in publish
     assert "grep -Eq 'E404|404 Not Found'" in publish
     assert "lookup failed without an authoritative 404" in publish
-    assert publish.count('npm publish "${packages[0]}" --access public') == 1
+    assert publish.count(npm_publish) == publish.count("npm publish ") == 1
     assert "Detect npm token" not in publish
     assert "steps.npm_token.outputs.present" not in publish
     assert "skipping the npm registry publish" not in publish
@@ -1437,13 +1447,187 @@ def test_publishers_consume_same_run_artifacts_and_recheck_the_frozen_tag() -> N
         assert 'test "$tag_object" = "$EXPECTED_RELEASE_TAG_OBJECT"' in check
 
 
-def test_stable_publication_requires_a_dated_changelog() -> None:
+def test_publication_requires_a_dated_changelog_and_release_notes() -> None:
     workflow = (REPO_ROOT / ".github/workflows/release.yml").read_text()
     gate = workflow.split("- name: Require dated publication changelog", 1)[1].split("- name:", 1)[
         0
     ]
-    assert "if: env.RELEASE_CHANNEL == 'stable'" in gate
+    assert "if: env.RELEASE_CHANNEL != 'candidate'" in gate
     assert (
         'run: python scripts/ci/check_upgrade_guide.py --release --version "$RELEASE_VERSION"'
         in gate
     )
+    notes = workflow.split("- name: Require committed release notes", 1)[1].split("- name:", 1)[0]
+    assert "if: env.RELEASE_CHANNEL != 'candidate'" in notes
+    assert 'test -s ".github/release/notes-${RELEASE_VERSION}.md"' in notes
+    release_notes = REPO_ROOT / f".github/release/notes-{RELEASE_TAG.removeprefix('v')}.md"
+    assert release_notes.read_text().strip()
+
+
+def release_step(job: str, name: str) -> str:
+    """Return the shell source of one release step."""
+    jobs = yaml.load(RELEASE_WORKFLOW.read_text(), Loader=yaml.BaseLoader)["jobs"]
+    (step,) = [step for step in jobs[job]["steps"] if step.get("name") == name]
+    return step["run"]
+
+
+def run_release_step(
+    tmp_path: Path, source: str, tools: dict[str, str], environment: dict[str, str]
+) -> list[str]:
+    """Run real step source with recording tools and return their command lines."""
+    binaries = tmp_path / "bin"
+    binaries.mkdir()
+    log = tmp_path / "calls"
+    log.touch()
+    for name, body in tools.items():
+        tool = binaries / name
+        tool.write_text(f'#!/usr/bin/env bash\necho "{name} $*" >> "$CALLS"\n{body}\n')
+        tool.chmod(0o755)
+    subprocess.run(
+        ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", source],
+        cwd=tmp_path,
+        env={
+            "PATH": f"{binaries}:{os.environ['PATH']}",
+            "CALLS": str(log),
+            "RUNNER_TEMP": str(tmp_path),
+            "GITHUB_ENV": str(tmp_path / "github-env"),
+            **environment,
+        },
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    return log.read_text().splitlines()
+
+
+def release_environment(*names: str) -> dict[str, str]:
+    environment = yaml.load(RELEASE_WORKFLOW.read_text(), Loader=yaml.BaseLoader)["env"]
+    return {name: environment[name] for name in names}
+
+
+@pytest.mark.parametrize(
+    ("overrides", "npm_tag", "flag"),
+    [
+        ({}, "next", True),
+        ({"RELEASE_CHANNEL": "stable", "NPM_DIST_TAG": "latest"}, "latest", False),
+    ],
+)
+def test_npm_step_publishes_only_to_the_selected_tag(
+    tmp_path: Path, overrides: dict[str, str], npm_tag: str, flag: bool
+) -> None:
+    (tmp_path / "dist").mkdir()
+    (tmp_path / "dist/node.tgz").touch()
+    environment = {
+        **release_environment("RELEASE_TAG", "NPM_DIST_TAG"),
+        "RELEASE_CHANNEL": "prerelease",
+        **overrides,
+    }
+    calls = run_release_step(
+        tmp_path,
+        release_step("publish-node-npm", "Revalidate accepted npm identity before publish")
+        + "\n"
+        + release_step("publish-node-npm", "Publish to npm registry"),
+        {
+            "node": "echo value",
+            "python": "exit 0",
+            "npm": 'if [[ "$1" == view ]]; then echo "npm error code E404" >&2; exit 1; fi',
+        },
+        environment,
+    )
+    assert [call for call in calls if call.startswith("npm publish")] == [
+        f"npm publish ./dist/node.tgz --access public --tag {npm_tag}"
+    ]
+    (validation,) = [call for call in calls if call.startswith("python ")]
+    assert ("--allow-prerelease" in validation) is flag
+
+
+# Skopeo stand-in: an unknown reference is a 404; `latest` exists with other bytes.
+FAKE_SKOPEO = """
+[[ "$1" == - ]] && exec "$REAL_PYTHON" "$@"
+reference="${@: -1}"; tag="${reference##*:}"
+if [[ -e "$RUNNER_TEMP/moved-$tag" ]]; then cat "$RUNNER_TEMP/index.json"
+elif [[ "$tag" == latest ]]; then echo '{"previous": true}'
+else echo 'manifest unknown' >&2; exit 1; fi
+"""
+FAKE_DOCKER = """
+while (($#)); do [[ "$1" == --tag ]] && touch "$RUNNER_TEMP/moved-${2##*:}"; shift; done
+"""
+
+
+@pytest.mark.parametrize(
+    ("version", "aliases", "tags"),
+    [
+        ("3.0.0-rc0", None, ["3.0.0-rc0"]),
+        ("3.0.0", "3.0 3 latest", ["3.0.0", "3.0", "3", "latest"]),
+    ],
+)
+def test_image_step_moves_only_the_selected_aliases(
+    tmp_path: Path, version: str, aliases: str | None, tags: list[str]
+) -> None:
+    digests = {"amd64": "sha256:" + "a" * 64, "arm64": "sha256:" + "b" * 64}
+    (tmp_path / "index.json").write_text(
+        json.dumps(
+            {
+                "manifests": [
+                    {"digest": value, "platform": {"os": "linux", "architecture": name}}
+                    for name, value in digests.items()
+                ]
+            }
+        )
+    )
+    selected = release_environment("SERVER_OCI_ALIASES", "RELEASE_TAG")
+    if aliases is not None:
+        selected["SERVER_OCI_ALIASES"] = aliases
+    environment = {
+        **selected,
+        "RELEASE_VERSION": version,
+        "RELEASE_REVISION": "c" * 40,
+        "REAL_PYTHON": sys.executable,
+        "TYPE_BRIDGE_SKOPEO_RUNNER": "skopeo-runner",
+        "SERVER_OCI_AMD64_DIGEST": digests["amd64"],
+        "SERVER_OCI_ARM64_DIGEST": digests["arm64"],
+        "SERVER_OCI_IMAGE": "ghcr.io/ds1sqe/type-bridge-server",
+        "SERVER_OCI_DIGEST": "sha256:" + "d" * 64,
+        **{
+            f"{kind}_URL": ""
+            for kind in (
+                *("PROVENANCE_AMD64", "PROVENANCE_ARM64", "PROVENANCE_INDEX"),
+                *("SBOM_AMD64", "SBOM_ARM64"),
+            )
+        },
+    }
+    calls = run_release_step(
+        tmp_path,
+        release_step("publish-server-oci", "Create exact version manifest and aliases")
+        + "\n"
+        + release_step("publish-server-oci", "Record immutable OCI release identity"),
+        {"python": FAKE_SKOPEO, "docker": FAKE_DOCKER},
+        environment,
+    )
+    moved = [
+        call.split("--tag ghcr.io/ds1sqe/type-bridge-server:")[1].split()[0]
+        for call in calls
+        if call.startswith("docker ")
+    ]
+    assert moved == tags
+    record = tmp_path / "tmp/server-oci-release"
+    assert json.loads((record / "server-oci-release.json").read_text())["aliases"] == tags[1:]
+    listed = ", ".join(f"`{tag}`" for tag in tags[1:]) or "none"
+    assert f"- aliases: {listed}\n" in (record / "server-oci-release.md").read_text()
+
+
+def test_release_body_opens_with_the_committed_notes(tmp_path: Path) -> None:
+    (tmp_path / ".github/release").mkdir(parents=True)
+    (tmp_path / ".github/release/notes-3.0.0-rc0.md").write_text("Notes\n")
+    (tmp_path / "dist").mkdir()
+    (tmp_path / "dist/server-oci-release.md").write_text("## Image\n")
+    run_release_step(
+        tmp_path,
+        release_step("github-release", "Compose the release body"),
+        {},
+        release_environment("RELEASE_VERSION"),
+    )
+    assert (tmp_path / "tmp/release-body.md").read_text() == "Notes\n\n## Image\n"
+    # `files: dist/*` attaches everything there to the release.
+    assert [path.name for path in (tmp_path / "dist").iterdir()] == ["server-oci-release.md"]

@@ -10,8 +10,8 @@ the shelf.
 [Run the Python example](https://github.com/ds1sqe/type-bridge#run-the-shop-from-source){ .md-button }
 
 TypeBridge 3.0 generates typed model steps for Python, TypeScript/Node,
-Rust and C from one schema. To try this version before release,
-[build from source](getting-started/installation.md#install-the-source-tree).
+Rust and C from one schema. To try it before release,
+[install the preview](getting-started/installation.md) `3.0.0-rc0`.
 
 TypeBridge 3.0 supports only [TypeDB 3.16](getting-started/installation.md#typedb-versions)
 from `3.16.0-rc0`. It refuses older servers at connect.

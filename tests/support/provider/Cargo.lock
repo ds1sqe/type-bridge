@@ -2222,7 +2222,7 @@ checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 
 [[package]]
 name = "type-bridge-contract"
-version = "3.0.0"
+version = "3.0.0-rc0"
 dependencies = [
  "chrono-tz",
  "serde",
@@ -2234,7 +2234,7 @@ dependencies = [
 
 [[package]]
 name = "type-bridge-core-lib"
-version = "3.0.0"
+version = "3.0.0-rc0"
 dependencies = [
  "cap-fs-ext",
  "cap-std",
@@ -2256,7 +2256,7 @@ dependencies = [
 
 [[package]]
 name = "type-bridge-orm"
-version = "3.0.0"
+version = "3.0.0-rc0"
 dependencies = [
  "ed25519-dalek",
  "getrandom 0.4.2",
@@ -2280,7 +2280,7 @@ dependencies = [
 
 [[package]]
 name = "type-bridge-query"
-version = "3.0.0"
+version = "3.0.0-rc0"
 dependencies = [
  "type-bridge-contract",
  "type-bridge-schema",
@@ -2288,7 +2288,7 @@ dependencies = [
 
 [[package]]
 name = "type-bridge-schema"
-version = "3.0.0"
+version = "3.0.0-rc0"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -2302,7 +2302,7 @@ dependencies = [
 
 [[package]]
 name = "type-bridge-schema-compat"
-version = "3.0.0"
+version = "3.0.0-rc0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2322,7 +2322,7 @@ dependencies = [
 
 [[package]]
 name = "type-bridge-typedb-runtime"
-version = "3.0.0"
+version = "3.0.0-rc0"
 dependencies = [
  "chrono",
  "futures",

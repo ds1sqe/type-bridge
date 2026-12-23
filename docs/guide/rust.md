@@ -10,18 +10,22 @@ Older servers are unsupported and refused at connect.
 
 ## Distribution
 
-For the 3.0 source preview, [generate the schema crate](#generate-the-schema-crate)
-with the CLI from the same checkout. Use the dependencies below and add
-the local override to your application's workspace root. The generated
-crate requires the matching version of the public `type-bridge` package.
+Install the 3.0 preview CLI with
+`cargo install type-bridge-cli --version 3.0.0-rc0 --locked` and
+[generate the schema crate](#generate-the-schema-crate) with it. The generated
+crate requires exactly the same version of the public `type-bridge` package.
 
 ```toml
 [dependencies]
 models = { package = "type-bridge-generated-schema", path = "generated/rust" }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
-type-bridge = "3"
+type-bridge = "=3.0.0-rc0"
+```
 
-# For a checkout next to the application. Remove after 3.0.0 is published.
+To use a checkout next to the application instead, add this override to your
+application's workspace root:
+
+```toml
 [patch.crates-io]
 type-bridge = { path = "../type-bridge/type-bridge-core/crates/rust" }
 ```

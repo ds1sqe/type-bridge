@@ -216,11 +216,11 @@ def test_generated_consumers_have_only_exact_registry_declarations(tmp_path: Pat
         features=("axum-transport",),
     )
     assert tomllib.loads(no_default.read_text())["dependencies"]["type-bridge-server"] == {
-        "version": "=3.0.0",
+        "version": f"={inventory.release_version}",
         "default-features": False,
     }
     assert tomllib.loads(transport_only.read_text())["dependencies"]["type-bridge-server"] == {
-        "version": "=3.0.0",
+        "version": f"={inventory.release_version}",
         "default-features": False,
         "features": ["axum-transport"],
     }

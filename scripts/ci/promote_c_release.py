@@ -123,7 +123,7 @@ def control(*, publishing: bool = False) -> tuple[str, str, dict[str, Any]]:
         require(os.environ.get(key) == expected, f"Wrong control {key}")
     ref = os.environ.get("GITHUB_REF", "")
     allowed = {
-        "refs/heads/master",
+        f"refs/heads/{policy.SOURCE_BRANCH}",
         "refs/heads/release/c-sdk-readiness",
         f"refs/tags/v{policy.VERSION}",
     }
@@ -133,7 +133,9 @@ def control(*, publishing: bool = False) -> tuple[str, str, dict[str, Any]]:
         "Wrong workflow identity",
     )
     if publishing:
-        require(ref == f"refs/tags/v{policy.VERSION}", "Promotion requires the selected stable tag")
+        require(
+            ref == f"refs/tags/v{policy.VERSION}", "Promotion requires the selected release tag"
+        )
     return source, tree, selected
 
 
@@ -154,10 +156,14 @@ def validate_run(
         require(run.get(key, {}).get("full_name") == REPOSITORY, "Fork or wrong repository")
         require(run[key].get("id") == 1085407082, "Wrong repository ID")
     if workflow == ".github/workflows/ci.yml":
-        require(run.get("head_branch") == "master", "CI must accept the exact master commit")
+        require(
+            run.get("head_branch") == policy.SOURCE_BRANCH,
+            f"CI must accept the exact {policy.SOURCE_BRANCH} commit",
+        )
     else:
         require(
-            run.get("head_branch") in {"master", "release/c-sdk-readiness", f"v{policy.VERSION}"},
+            run.get("head_branch")
+            in {policy.SOURCE_BRANCH, "release/c-sdk-readiness", f"v{policy.VERSION}"},
             "Unselected verification branch",
         )
 
@@ -208,8 +214,11 @@ def validate_jobs(
         require(set(required) <= set(observed), f"Missing steps: {job['name']}")
         for name, step in observed.items():
             require(step["status"] == "completed", "Unfinished step")
+            conclusion = required.get(name, "success")
             require(
-                step["conclusion"] == required.get(name, "success"),
+                step["conclusion"] in {"success", "skipped"}
+                if conclusion == policy.EITHER
+                else step["conclusion"] == conclusion,
                 f"Unaccepted step: {job['name']}/{name}",
             )
 
@@ -561,7 +570,7 @@ def publish(output: Path) -> None:
     release = releases[0]
     require(
         release["draft"] is True
-        and release["prerelease"] is False
+        and release["prerelease"] is policy.PRERELEASE
         and release["target_commitish"] == source,
         "Wrong release draft",
     )

@@ -1,6 +1,6 @@
 {
   "name": "@type-bridge/node",
-  "version": "3.0.0",
+  "version": "3.0.0-rc0",
   "description": "TypeScript and Node SDK for the TypeBridge shared Rust semantic engine",
   "license": "MIT",
   "main": "dist/public.js",

@@ -1,11 +1,10 @@
 # TypeBridge Server Container
 
 The standalone staged query server runs as a separate container. This
-guide uses the planned 3.0.0 image name. Wait for publication and the
-release digest before pulling it.
+guide uses the 3.0.0-rc0 preview image.
 
 ```text
-ghcr.io/ds1sqe/type-bridge-server:3.0.0
+ghcr.io/ds1sqe/type-bridge-server:3.0.0-rc0
 ```
 
 The image always serves `GET /health`. `[staged].enabled` adds
@@ -21,18 +20,18 @@ The generated Rust SDK ships as source code.
 
 ## Pull by immutable digest
 
-The accepted multi-platform digest for **3.0.0 is recorded at publication**.
-Copy that digest from the release notes before deploying:
+The accepted multi-platform digest is in the
+[release notes](https://github.com/ds1sqe/type-bridge/releases/tag/v3.0.0-rc0).
+Copy it before deploying:
 
 ```bash
-export TYPE_BRIDGE_SERVER_IMAGE='ghcr.io/ds1sqe/type-bridge-server@sha256:<published-3.0.0-digest>'
+export TYPE_BRIDGE_SERVER_IMAGE='ghcr.io/ds1sqe/type-bridge-server@sha256:<published-3.0.0-rc0-digest>'
 docker pull "$TYPE_BRIDGE_SERVER_IMAGE"
 ```
 
-After acceptance, `3.0`, `3`, and `latest` are aliases of the exact `3.0.0`
-stable manifest. Manual candidate workflows validate the stable bytes without
-publishing them or moving aliases. Publication requires the annotated
-`v3.0.0` tag push.
+A preview moves no alias: `latest` stays on the last stable release, and `3.0`
+and `3` start with 3.0.0. Manual workflows validate the image without
+publishing it. Publication requires the annotated `v3.0.0-rc0` tag push.
 
 Historical stable digests:
 
@@ -232,18 +231,18 @@ docker run --rm "$TYPE_BRIDGE_SERVER_IMAGE" --version
 ```
 
 The image deliberately has no shell `HEALTHCHECK`. `/health.version`,
-`--version`, the exact tag, and the OCI version label all report `3.0.0`.
+`--version`, the exact tag, and the OCI version label all report `3.0.0-rc0`.
 
 ## Verify supply-chain evidence
 
-The stable digest has keyless signatures, per-platform SPDX JSON SBOMs, and
+The published digest has keyless signatures, per-platform SPDX JSON SBOMs, and
 GitHub build-provenance attestations for the accepted release source.
 Verify the tag signature with Cosign 3:
 
 ```bash
 cosign verify \
   --certificate-identity \
-    'https://github.com/ds1sqe/type-bridge/.github/workflows/release.yml@refs/tags/v3.0.0' \
+    'https://github.com/ds1sqe/type-bridge/.github/workflows/release.yml@refs/tags/v3.0.0-rc0' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   "$TYPE_BRIDGE_SERVER_IMAGE"
 ```
@@ -261,10 +260,10 @@ commit and verify the source and signing identity:
 ```bash
 gh attestation verify "oci://$TYPE_BRIDGE_SERVER_IMAGE" \
   --repo ds1sqe/type-bridge \
-  --cert-identity 'https://github.com/ds1sqe/type-bridge/.github/workflows/release.yml@refs/tags/v3.0.0' \
+  --cert-identity 'https://github.com/ds1sqe/type-bridge/.github/workflows/release.yml@refs/tags/v3.0.0-rc0' \
   --cert-oidc-issuer https://token.actions.githubusercontent.com \
   --source-digest "$RELEASE_SOURCE_COMMIT" \
-  --source-ref refs/tags/v3.0.0 \
+  --source-ref refs/tags/v3.0.0-rc0 \
   --predicate-type 'https://slsa.dev/provenance/v1'
 ```
 

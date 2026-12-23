@@ -6,6 +6,7 @@ import importlib.util
 import json
 import re
 import shutil
+import subprocess
 import sys
 import tomllib
 from pathlib import Path
@@ -29,6 +30,19 @@ def load_module(name: str, path: Path) -> ModuleType:
 
 
 validator = load_module("validate_release_identity", VALIDATOR_PATH)
+# -I keeps the test environment out; the copied scripts import each other.
+RUN_SCRIPT = (
+    "import runpy, sys; root = sys.argv.pop(1); sys.path.insert(0, root); "
+    "runpy.run_path(root + '/validate_release_identity.py', run_name='__main__')"
+)
+VERSION = validator.TARGET_RELEASE_VERSION
+PYTHON_VERSION = validator.python_release_version(VERSION)
+TAG = f"v{VERSION}"
+CHANNEL = validator.publication_channel(VERSION)
+GENERATED_PACKAGES = (
+    "crates/schema-codegen/src/rust/package.toml",
+    "crates/schema-codegen/src/typescript/package.json",
+)
 
 # Keep a final-driver fixture for provenance mutations even when the
 # repository pins a release candidate.
@@ -62,9 +76,9 @@ def validate(**overrides: object) -> dict[str, Any]:
     """Run the gate against the stable-pin workspace and repository authorities."""
     assert STABLE_WORKSPACE_MANIFEST is not None
     arguments: dict[str, object] = {
-        "tag": "v3.0.0",
+        "tag": TAG,
         "artifact_contract": validator.ARTIFACT_CONTRACT_CARGO_INCLUSIVE,
-        "release_channel": validator.RELEASE_CHANNEL_STABLE,
+        "release_channel": CHANNEL,
         "workspace_manifest": STABLE_WORKSPACE_MANIFEST,
         "root_python_manifest": ROOT / "pyproject.toml",
         "core_python_manifest": ROOT / "type-bridge-core/pyproject.toml",
@@ -99,6 +113,10 @@ def copy_workspace_manifests(tmp_path: Path) -> Path:
         target = target_root / member
         target.mkdir(parents=True)
         shutil.copyfile(source_root / member / "Cargo.toml", target / "Cargo.toml")
+    for relative in GENERATED_PACKAGES:
+        target = target_root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source_root / relative, target)
     for relative in validator.HISTORICAL_BAND9_PACKAGES:
         target = target_root / relative
         target.mkdir(parents=True, exist_ok=True)
@@ -187,21 +205,22 @@ def replace_both_native_notices(workspace: Path, old: str, new: str) -> None:
         notice.write_text(source.replace(old, new, 1))
 
 
-def test_repository_cargo_inclusive_stable_identity_is_complete() -> None:
+def test_repository_cargo_inclusive_identity_is_complete() -> None:
     report = validate()
 
     assert report["status"] == "ok"
     assert report["artifact_contract"] == "cargo-inclusive"
     assert report["crates_io_mutation"] is True
-    assert report["release_channel"] == "stable"
-    assert report["tag"] == "v3.0.0"
-    assert report["version"] == "3.0.0"
-    assert report["python_version"] == "3.0.0"
-    assert report["python_core_requirement"] == "type-bridge-core==3.0.0"
-    assert report["python_package_version"] == "3.0.0"
-    assert report["node_package_lock_version"] == "3.0.0"
-    assert report["server_oci_stable_aliases"] == ["3.0", "3", "latest"]
-    assert report["server_oci_stable_signing_identity"].endswith("release.yml@refs/tags/v3.0.0")
+    assert report["release_channel"] == CHANNEL
+    assert report["tag"] == TAG
+    assert report["version"] == VERSION
+    assert report["python_version"] == PYTHON_VERSION
+    assert report["python_core_requirement"] == f"type-bridge-core=={PYTHON_VERSION}"
+    assert report["python_package_version"] == PYTHON_VERSION
+    assert report["node_package_lock_version"] == VERSION
+    assert report["npm_dist_tag"] == validator.npm_dist_tag(VERSION)
+    assert report["server_oci_aliases"] == validator.server_oci_aliases(VERSION)
+    assert report["server_oci_signing_identity"].endswith(f"release.yml@refs/tags/{TAG}")
     assert set(report["cargo_licenses"].values()) == {
         "MIT",
         "Apache-2.0",
@@ -325,7 +344,7 @@ def test_crate_manifest_is_first_party_and_crates_io_publishable(
     )["package"]
 
     assert manifest["name"] == package_name
-    assert manifest["version"] == "3.0.0"
+    assert manifest["version"] == VERSION
     assert manifest["publish"] == ["crates-io"]
 
 
@@ -346,7 +365,7 @@ def test_binding_crate_manifest_remains_first_party_and_unpublished(
     )["package"]
 
     assert manifest["name"] == package_name
-    assert manifest["version"] == "3.0.0"
+    assert manifest["version"] == VERSION
     assert manifest["publish"] is False
 
 
@@ -446,11 +465,7 @@ def test_release_workflow_requires_ordered_native_artifact_gates(
     ("old", "new"),
     [
         (
-            "SERVER_OCI_MINOR_ALIAS: '3.0'",
-            "SERVER_OCI_MINOR_ALIAS: '2.0'",
-        ),
-        (
-            'for alias in "$SERVER_OCI_MINOR_ALIAS" 3 latest; do',
+            "for alias in ${SERVER_OCI_ALIASES:-}; do",
             "for alias in 2.0 2 latest; do",
         ),
         (
@@ -458,7 +473,7 @@ def test_release_workflow_requires_ordered_native_artifact_gates(
             "release.yml@refs/tags/v2[.]0[.]0$'",
         ),
         (
-            '"aliases": [os.environ["SERVER_OCI_MINOR_ALIAS"], "3", "latest"],',
+            '"aliases": os.environ.get("SERVER_OCI_ALIASES", "").split(),',
             '"aliases": ["2.0", "2", "latest"],',
         ),
     ],
@@ -475,7 +490,7 @@ def test_server_oci_channel_identity_drift_hard_fails(
 
     with pytest.raises(
         validator.ValidationError,
-        match="release/OCI channel identities|OCI minor-alias selector",
+        match="release/OCI channel identities",
     ):
         validator.validate_server_oci_release_channels(workflow)
 
@@ -730,9 +745,11 @@ def test_historical_band9_dependency_must_be_absent_from_cargo_lock(tmp_path: Pa
         "v3.0.0-pre0",
         "v3.0.0-pre.0",
         "v3.0.0rc0",
+        "v3.0.0-rc99",
+        "v3.0.0" if "-" in VERSION else "v3.0.0-rc0",
     ),
 )
-def test_candidate_channel_rejects_prerelease_tags(tag: str) -> None:
+def test_candidate_channel_rejects_every_other_tag(tag: str) -> None:
     with pytest.raises(validator.ValidationError, match="not armed for this channel"):
         validator.validate_release_identity(
             tag=tag,
@@ -747,14 +764,213 @@ def test_candidate_channel_rejects_prerelease_tags(tag: str) -> None:
 
 
 def test_release_channel_identity_mapping_is_exact() -> None:
-    assert validator.release_identity_versions("v3.0.0", "candidate") == (
-        "3.0.0",
-        "3.0.0",
+    identity = (VERSION, PYTHON_VERSION)
+    assert validator.release_identity_versions(TAG, "candidate") == identity
+    assert validator.release_identity_versions(TAG, CHANNEL) == identity
+    other = "stable" if CHANNEL == "prerelease" else "prerelease"
+    with pytest.raises(validator.ValidationError, match="Unknown release channel"):
+        validator.release_identity_versions(TAG, other)
+
+
+@pytest.mark.parametrize(
+    ("version", "python", "channel", "npm_tag", "aliases"),
+    [
+        ("3.0.0-rc0", "3.0.0rc0", "prerelease", "next", []),
+        ("3.0.0-rc1", "3.0.0rc1", "prerelease", "next", []),
+        ("3.0.0", "3.0.0", "stable", "latest", ["3.0", "3", "latest"]),
+        ("3.1.2", "3.1.2", "stable", "latest", ["3.1", "3", "latest"]),
+    ],
+)
+def test_publication_destinations_follow_the_version(
+    version: str, python: str, channel: str, npm_tag: str, aliases: list[str]
+) -> None:
+    assert validator.python_release_version(version) == python
+    assert validator.publication_channel(version) == channel
+    assert validator.npm_dist_tag(version) == npm_tag
+    assert validator.server_oci_aliases(version) == aliases
+
+
+@pytest.mark.parametrize("version", ["3.0.0-pre0", "3.0.0-rc.0", "3.0.0+build", "3.0"])
+def test_version_without_an_exact_python_spelling_is_refused(version: str) -> None:
+    with pytest.raises(validator.ValidationError, match="PEP 440"):
+        validator.python_release_version(version)
+
+
+def identity_workflow(version: str) -> str:
+    """Return the repository workflow, armed for one version."""
+    source = (ROOT / ".github/workflows/release.yml").read_text()
+    python = validator.python_release_version
+    names = {
+        "NPM_DIST_TAG": validator.npm_dist_tag,
+        "SERVER_OCI_ALIASES": lambda value: " ".join(validator.server_oci_aliases(value)),
+        "PYTHON_RELEASE_VERSION": python,
+        "RELEASE_VERSION": str,
+    }
+    for name, value in names.items():
+        old = f"  {name}: '{value(VERSION)}'\n"
+        assert source.count(old) == 1
+        source = source.replace(old, f"  {name}: '{value(version)}'\n")
+    channel = validator.publication_channel(version)
+    return (
+        source.replace(f"'v{VERSION}'", f"'v{version}'")
+        .replace(f"refs/tags/v{VERSION}'", f"refs/tags/v{version}'")
+        .replace(f"          - {CHANNEL}\n", f"          - {channel}\n")
+        .replace(f"|| '{CHANNEL}' }}}}", f"|| '{channel}' }}}}")
     )
-    assert validator.release_identity_versions("v3.0.0", "stable") == (
-        "3.0.0",
-        "3.0.0",
+
+
+@pytest.mark.parametrize("version", ["3.0.0-rc0", "3.0.0-rc1", "3.0.0"])
+def test_workflow_publishes_a_prerelease_or_a_stable_version(version: str) -> None:
+    validator.validate_publication_identity(identity_workflow(version), version)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        ("NPM_DIST_TAG: 'next'", "NPM_DIST_TAG: 'latest'", "npm tag"),
+        ("SERVER_OCI_ALIASES: ''", "SERVER_OCI_ALIASES: 'latest'", "OCI aliases"),
+        ("SERVER_OCI_ALIASES: ''", "SERVER_OCI_ALIASES: '3'", "OCI aliases"),
+        ("SERVER_OCI_ALIASES: ''", "SERVER_OCI_ALIASES: '3.0'", "OCI aliases"),
+        ("      - 'v3.0.0-rc0'\n", "      - 'v3.0.0'\n", "tag trigger"),
+        ("      - 'v3.0.0-rc0'\n", "      - 'v3.0.0-rc0'\n      - 'v3.0.0'\n", "tag trigger"),
+        ("      - 'v3.0.0-rc0'\n", "      - 'v3*'\n", "tag trigger"),
+        ("          - prerelease\n", "          - stable\n", "manual channels"),
+        (
+            "          - prerelease\n",
+            "          - prerelease\n          - stable\n",
+            "manual channels",
+        ),
+        ("|| 'prerelease' }}", "|| 'stable' }}", "tag channel"),
+        ("RELEASE_VERSION: '3.0.0-rc0'", "RELEASE_VERSION: '3.0.0'", "release version"),
+        (' --tag "$NPM_DIST_TAG"', "", "npm publication tag"),
+        (' --tag "$NPM_DIST_TAG"', " --tag latest", "npm publication tag"),
+        ('--tag "${image}:${version}" \\\n', '--tag "${image}:latest" \\\n', "OCI image tags"),
+        ("prerelease: ${{ contains(env.RELEASE_VERSION, '-') }}", "prerelease: false", "GitHub"),
+        ("'false' || ''", "'true' || ''", "GitHub"),
+        ("          draft: true\n", "          draft: false\n", "GitHub"),
+        (
+            "    name: Publish Node package to npm\n",
+            "    name: Publish Node package to npm\n    env:\n      NPM_DIST_TAG: latest\n",
+            "repeated NPM_DIST_TAG",
+        ),
+        (
+            '          image="ghcr.io/ds1sqe/type-bridge-server"\n          version=',
+            "          SERVER_OCI_ALIASES=latest\n          version=",
+            "repeated SERVER_OCI_ALIASES",
+        ),
+        (
+            "          mkdir -p tmp/server-oci-release\n",
+            '          echo "RELEASE_CHANNEL=stable" >> "$GITHUB_ENV"\n',
+            "repeated RELEASE_CHANNEL",
+        ),
+    ],
+)
+def test_prerelease_source_cannot_publish_as_stable(old: str, new: str, message: str) -> None:
+    source = identity_workflow("3.0.0-rc0")
+    assert old in source
+    with pytest.raises(validator.ValidationError, match=re.escape(message)):
+        validator.validate_publication_identity(source.replace(old, new, 1), "3.0.0-rc0")
+
+
+@pytest.mark.parametrize("job", ["release-tag-preflight", *validator.MUTATING_JOBS])
+@pytest.mark.parametrize(
+    "new",
+    [
+        "",
+        "      github.ref == 'refs/tags/v3.0.0' &&\n",
+        "      (github.ref == 'refs/tags/v3.0.0-rc0' || true) &&\n",
+    ],
+)
+def test_each_publisher_requires_the_exact_prerelease_tag(job: str, new: str) -> None:
+    source = identity_workflow("3.0.0-rc0")
+    block = validator._release_workflow_job(source, job)
+    guard = "      github.ref == 'refs/tags/v3.0.0-rc0' &&\n"
+    assert block.count(guard) == 1
+    hostile = source.replace(block, block.replace(guard, new), 1)
+    with pytest.raises(validator.ValidationError, match="publication (tag )?guard"):
+        validator.validate_publication_identity(hostile, "3.0.0-rc0")
+
+
+def test_stable_workflow_is_refused_for_a_prerelease_source() -> None:
+    with pytest.raises(validator.ValidationError, match="tag trigger"):
+        validator.validate_publication_identity(identity_workflow("3.0.0"), "3.0.0-rc0")
+
+
+@pytest.mark.parametrize(
+    ("relative", "old", "new"),
+    [
+        (GENERATED_PACKAGES[0], f'"={VERSION}"', f'"{VERSION}"'),
+        (GENERATED_PACKAGES[1], '"@type-bridge/node": "', '"@type-bridge/node": ">='),
+        ("crates/orm/Cargo.toml", f'"={VERSION}"', f'"{VERSION}"'),
+    ],
+)
+def test_first_party_requirements_are_exact(
+    tmp_path: Path, relative: str, old: str, new: str
+) -> None:
+    workspace = copy_workspace_manifests(tmp_path)
+    path = workspace.parent / relative
+    assert old in path.read_text()
+    path.write_text(path.read_text().replace(old, new, 1))
+    with pytest.raises(validator.ValidationError, match="wrong runtime|must pin the release"):
+        validate(workspace_manifest=workspace)
+
+
+def test_the_stable_identity_passes_the_same_gate(tmp_path: Path) -> None:
+    """A copy of this source with 3.0.0 and the stable settings is releasable."""
+    workspace = copy_workspace_manifests(tmp_path)
+    copy_root_python_authorities(tmp_path)
+    core = workspace.parent
+    shutil.copyfile(ROOT / "type-bridge-core/pyproject.toml", core / "pyproject.toml")
+    node = core / "crates/node"
+    for name in ("package.json", "package-lock.json"):
+        shutil.copyfile(ROOT / "type-bridge-core/crates/node" / name, node / name)
+    scripts = tmp_path / "scripts/ci"
+    scripts.mkdir(parents=True)
+    for source in (
+        *(ROOT / "scripts/ci").glob("*.py"),
+        ROOT / "scripts/ci/release_crates_graph.sh",
+    ):
+        shutil.copyfile(source, scripts / source.name)
+    shutil.copyfile(
+        ROOT / "scripts/ci/cargo_release_inventory.toml", scripts / "cargo_release_inventory.toml"
     )
+    for path in (*tmp_path.rglob("*.toml"), *tmp_path.rglob("*.json"), *tmp_path.rglob("*.lock")):
+        path.write_text(path.read_text().replace(VERSION, "3.0.0").replace(PYTHON_VERSION, "3.0.0"))
+    for path in (tmp_path / "type_bridge/__init__.py",):
+        path.write_text(path.read_text().replace(PYTHON_VERSION, "3.0.0"))
+    template = core / GENERATED_PACKAGES[1]
+    template.write_text(re.sub(r'(node": ")\^?3', r"\1^3", template.read_text()))
+    workflow = tmp_path / ".github/workflows/release.yml"
+    workflow.parent.mkdir(parents=True)
+    workflow.write_text(identity_workflow("3.0.0"))
+
+    def gate(channel: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [
+                *(sys.executable, "-I", "-c", RUN_SCRIPT, str(scripts)),
+                *("--artifact-contract", "cargo-inclusive"),
+                *("--release-channel", channel),
+                *("--tag", "v3.0.0"),
+                *("--workspace", str(workspace)),
+                *("--root-python", str(tmp_path / "pyproject.toml")),
+                *("--root-python-init", str(tmp_path / "type_bridge/__init__.py")),
+                *("--core-python", str(core / "pyproject.toml")),
+                *("--node-package", str(node / "package.json")),
+                *("--node-package-lock", str(node / "package-lock.json")),
+                *("--release-workflow", str(workflow)),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+
+    accepted = gate("stable")
+    assert accepted.returncode == 0, accepted.stderr
+    report = json.loads(accepted.stdout)
+    assert report["npm_dist_tag"] == "latest"
+    assert report["server_oci_aliases"] == ["3.0", "3", "latest"]
+    assert gate("prerelease").returncode != 0
 
 
 def test_release_artifact_contract_must_be_known() -> None:
@@ -765,11 +981,11 @@ def test_release_artifact_contract_must_be_known() -> None:
 @pytest.mark.parametrize(
     "replacement",
     (
-        "type-bridge-core>=3.0.0",
+        f"type-bridge-core>={PYTHON_VERSION}",
         "type-bridge-core==2.0.2; python_version >= '3.12'",
-        "Type-Bridge-Core==3.0.0",
-        "type_bridge_core==3.0.0",
-        "type.bridge.core==3.0.0",
+        f"Type-Bridge-Core=={PYTHON_VERSION}",
+        f"type_bridge_core=={PYTHON_VERSION}",
+        f"type.bridge.core=={PYTHON_VERSION}",
     ),
 )
 def test_root_python_core_requirement_must_be_canonical_exact_and_unmarked(
@@ -778,9 +994,9 @@ def test_root_python_core_requirement_must_be_canonical_exact_and_unmarked(
 ) -> None:
     manifest, package_init = copy_root_python_authorities(tmp_path)
     source = manifest.read_text(encoding="utf-8")
-    assert "type-bridge-core==3.0.0" in source
+    assert f"type-bridge-core=={PYTHON_VERSION}" in source
     manifest.write_text(
-        source.replace("type-bridge-core==3.0.0", replacement, 1),
+        source.replace(f"type-bridge-core=={PYTHON_VERSION}", replacement, 1),
         encoding="utf-8",
     )
 
@@ -795,9 +1011,9 @@ def test_root_python_core_requirement_cannot_be_duplicated_under_an_alias(
     source = manifest.read_text(encoding="utf-8")
     manifest.write_text(
         source.replace(
-            '"type-bridge-core==3.0.0",',
-            '"type-bridge-core==3.0.0",\n'
-            "    \"TYPE_BRIDGE_CORE==3.0.0; python_version >= '3.12'\",",
+            f'"type-bridge-core=={PYTHON_VERSION}",',
+            f'"type-bridge-core=={PYTHON_VERSION}",\n'
+            f"    \"TYPE_BRIDGE_CORE=={PYTHON_VERSION}; python_version >= '3.12'\",",
             1,
         ),
         encoding="utf-8",
@@ -811,7 +1027,7 @@ def test_import_visible_python_version_must_match_manifest_and_tag(tmp_path: Pat
     manifest, package_init = copy_root_python_authorities(tmp_path)
     package_init.write_text(
         package_init.read_text(encoding="utf-8").replace(
-            '__version__ = "3.0.0"',
+            f'__version__ = "{PYTHON_VERSION}"',
             '__version__ = "2.0.2"',
             1,
         ),
@@ -869,7 +1085,7 @@ def test_first_party_cargo_version_drift_hard_fails(tmp_path: Path) -> None:
     manifest = workspace.parent / "crates/orm/Cargo.toml"
     manifest.write_text(
         manifest.read_text().replace(
-            'version = "3.0.0"',
+            f'version = "{VERSION}"',
             'version = "2.0.2"',
             1,
         )
@@ -884,7 +1100,7 @@ def test_unpublished_binding_crate_version_drift_hard_fails(tmp_path: Path) -> N
     manifest = workspace.parent / "crates/python/Cargo.toml"
     manifest.write_text(
         manifest.read_text().replace(
-            'version = "3.0.0"',
+            f'version = "{VERSION}"',
             'version = "2.0.2"',
             1,
         )
@@ -1392,13 +1608,13 @@ def test_public_crate_path_dependency_requires_a_release_version(tmp_path: Path)
     manifest = workspace.parent / "crates/orm/Cargo.toml"
     manifest.write_text(
         manifest.read_text().replace(
-            'type-bridge-contract = { path = "../contract", version = "3.0.0" }',
+            f'type-bridge-contract = {{ path = "../contract", version = "={VERSION}" }}',
             'type-bridge-contract = { path = "../contract" }',
             1,
         )
     )
 
-    with pytest.raises(validator.ValidationError, match="must declare the release version"):
+    with pytest.raises(validator.ValidationError, match="must pin the release version"):
         validate(workspace_manifest=workspace)
 
 
@@ -1413,8 +1629,8 @@ def test_public_crate_cannot_depend_on_an_unpublished_workspace_crate(
     manifest = workspace.parent / "crates/schema-migration-typedb/Cargo.toml"
     manifest.write_text(
         manifest.read_text().replace(
-            'type-bridge-contract = { path = "../contract", version = "3.0.0" }',
-            'type-bridge-contract = { package = "type-bridge-core", path = "../python", version = "3.0.0" }',
+            f'type-bridge-contract = {{ path = "../contract", version = "={VERSION}" }}',
+            f'type-bridge-contract = {{ package = "type-bridge-core", path = "../python", version = "={VERSION}" }}',
             1,
         )
     )

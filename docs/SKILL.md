@@ -119,7 +119,7 @@ ordered values, schema metadata, or unusual cardinality.
 Install Python 3.12–3.14 support:
 
 ```bash
-pip install type-bridge
+pip install "type-bridge==3.0.0rc0"
 ```
 
 Apply the reviewed migration and generate the package. With a connected
@@ -157,7 +157,7 @@ before retrying. Both packages use their embedded authority.
 ## TypeScript and Node workflow
 
 ```bash
-npm install @type-bridge/node
+npm install @type-bridge/node@3.0.0-rc0
 ```
 
 ```ts

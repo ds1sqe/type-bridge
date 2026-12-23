@@ -7,6 +7,7 @@ import json
 import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 from types import ModuleType
 
@@ -40,10 +41,25 @@ def hostile_inventory(tmp_path: Path, old: str, new: str) -> Path:
     return path
 
 
+def test_publish_order_follows_every_versioned_first_party_dependency() -> None:
+    """Cargo resolves dev-dependencies too when it packages or publishes a crate."""
+    inventory = inventory_module.load_inventory()
+    orders = {package.name: package.publish_order for package in inventory.public_packages}
+    late = []
+    for package in inventory.public_packages:
+        manifest = tomllib.loads((ROOT / "type-bridge-core" / package.manifest).read_text())
+        for kind, table in inventory_module._dependency_tables(manifest):
+            for name, specification in table.items():
+                if name in orders and "version" in specification:
+                    if orders[name] >= orders[package.name]:
+                        late.append(f"{package.name} {kind} {name}")
+    assert late == []
+
+
 def test_repository_inventory_closes_every_cargo_product_class() -> None:
     inventory = inventory_module.load_inventory()
 
-    assert inventory.release_version == "3.0.0"
+    assert inventory.release_version == "3.0.0-rc0"
     assert inventory.first_party_msrv == "1.88"
     assert len(inventory.packages) == 19
     assert len(inventory.public_packages) == 14
@@ -69,7 +85,7 @@ def test_repository_inventory_closes_every_cargo_product_class() -> None:
     assert inventory.tooling_packages[0].role == "perf-harness"
     for package in inventory.private_packages:
         assert package.version_policy == "lockstep"
-        assert package.version == "3.0.0"
+        assert package.version == inventory.release_version
         assert package.docs_target == "none"
         assert package.public is False
         assert package.publish_order is None
@@ -81,8 +97,10 @@ def test_repository_inventory_closes_every_cargo_product_class() -> None:
         if package.name == "type-bridge-server"
     )
     assert server.public is True
-    assert server.version == "3.0.0"
-    assert server.documentation == "https://docs.rs/type-bridge-server/3.0.0"
+    assert server.version == inventory.release_version
+    assert server.documentation == (
+        f"https://docs.rs/type-bridge-server/{inventory.release_version}"
+    )
 
 
 def test_public_cargo_package_index_is_inventory_closed_and_linked() -> None:

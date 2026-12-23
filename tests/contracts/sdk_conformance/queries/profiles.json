@@ -15,7 +15,7 @@
           "node": {
             "algorithm": "sha256",
             "canonicalization": "typebridge.binding-projection/v1",
-            "digest": "38f2b05cb8bc09871f2f140a762d39823eac15a5b110593a1bb79aae4420e882",
+            "digest": "3ef86ca2162ccd2143ecf7de32fd09853ea3013fa2296c4f0e1bb72f93d66a8d",
             "domain": "typebridge.binding.projection",
             "semantic_profile": "typedb-3.13.6/v1"
           },
@@ -29,7 +29,7 @@
           "rust": {
             "algorithm": "sha256",
             "canonicalization": "typebridge.binding-projection/v1",
-            "digest": "899d9232597cf0f86b5e4c4f8f0056642fc71a6f51767d1761d38ff6e11fad2e",
+            "digest": "4449000b88b6345ad7540142bb3d9ca7cd3824f235ceb517ca0735889242da97",
             "domain": "typebridge.binding.projection",
             "semantic_profile": "typedb-3.13.6/v1"
           }

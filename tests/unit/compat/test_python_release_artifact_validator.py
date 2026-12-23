@@ -10,6 +10,7 @@ import io
 import json
 import sys
 import tarfile
+import tomllib
 import zipfile
 from pathlib import Path
 from types import ModuleType
@@ -32,7 +33,7 @@ def load_module(name: str, path: Path) -> ModuleType:
 
 
 validator = load_module("validate_python_release_artifacts", VALIDATOR_PATH)
-VERSION = "3.0.0"
+VERSION = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
 SPECS = validator.load_package_specs(ROOT, VERSION)
 CORE_PLATFORMS = {
     "linux-x86_64": "manylinux_2_17_x86_64",
@@ -634,9 +635,9 @@ def test_core_wheel_rejects_elf_newer_than_manylinux_policy(tmp_path: Path) -> N
     "extra_member",
     [
         "hostile/__init__.py",
-        "type_bridge-3.0.0.data/purelib/hostile.py",
-        "type_bridge-3.0.0.data/platlib/hostile.py",
-        "type_bridge-3.0.0.data/scripts/hostile",
+        f"type_bridge-{VERSION}.data/purelib/hostile.py",
+        f"type_bridge-{VERSION}.data/platlib/hostile.py",
+        f"type_bridge-{VERSION}.data/scripts/hostile",
     ],
 )
 def test_root_wheel_rejects_unexpected_install_payload(
@@ -957,11 +958,33 @@ def test_core_sdist_rejects_non_generated_symbolic_and_nonregular_inputs(
         validator.core_sdist_source_authorities(tmp_path)
 
 
-def test_core_sdist_perf_stages_is_a_packaged_workspace_member() -> None:
+def test_core_sdist_perf_stages_is_an_exact_raw_include() -> None:
     root = "crates/perf-stages"
-    assert root in validator.CORE_SDIST_WORKSPACE_MEMBERS
-    assert f"{root}/Cargo.toml" in validator.CORE_SDIST_TRANSFORMED_FIRST_PARTY_MANIFESTS
-    assert f"{root}/LICENSE" in validator.CORE_SDIST_GENERATED_LICENSES
+    assert root in validator.CORE_SDIST_SOURCE_ROOTS
+    assert root in validator.CORE_SDIST_EXPLICIT_RAW_SOURCE_ROOTS
+    assert root not in validator.CORE_SDIST_WORKSPACE_MEMBERS
+    assert f"{root}/Cargo.toml" not in validator.CORE_SDIST_TRANSFORMED_FIRST_PARTY_MANIFESTS
+    assert f"{root}/LICENSE" not in validator.CORE_SDIST_GENERATED_LICENSES
+
+
+@pytest.mark.parametrize(
+    ("member", "content", "message"),
+    [
+        ("Cargo.toml", b'[package]\nname = "hostile"\n', "repository checkout"),
+        ("LICENSE", b"MIT\n", "source inventory disagrees"),
+    ],
+)
+def test_core_sdist_rejects_changed_perf_stages_sources(
+    tmp_path: Path, member: str, content: bytes, message: str
+) -> None:
+    sdist = write_sdist(
+        tmp_path,
+        SPECS["core"],
+        extra_members={f"crates/perf-stages/{member}": content},
+    )
+
+    with pytest.raises(validator.ValidationError, match=message):
+        validator.validate_sdist(sdist, SPECS["core"])
 
 
 @pytest.mark.parametrize("band", ("b7", "b9"))
@@ -1145,10 +1168,10 @@ def test_repository_version_must_match_release_tag() -> None:
 @pytest.mark.parametrize(
     "replacement",
     (
-        "type-bridge-core>=3.0.0",
-        "type-bridge-core==3.0.0; python_version >= '3.12'",
-        "TYPE-BRIDGE-CORE==3.0.0",
-        "type_bridge_core==3.0.0",
+        f"type-bridge-core>={VERSION}",
+        f"type-bridge-core=={VERSION}; python_version >= '3.12'",
+        f"TYPE-BRIDGE-CORE=={VERSION}",
+        f"type_bridge_core=={VERSION}",
     ),
 )
 def test_artifact_gate_rejects_noncanonical_root_core_requirements(
@@ -1158,7 +1181,7 @@ def test_artifact_gate_rejects_noncanonical_root_core_requirements(
     manifest, _ = copy_root_python_contract(tmp_path)
     manifest.write_text(
         manifest.read_text(encoding="utf-8").replace(
-            "type-bridge-core==3.0.0",
+            f"type-bridge-core=={VERSION}",
             replacement,
             1,
         ),
@@ -1175,8 +1198,8 @@ def test_artifact_gate_rejects_duplicate_normalized_root_core_requirements(
     manifest, _ = copy_root_python_contract(tmp_path)
     manifest.write_text(
         manifest.read_text(encoding="utf-8").replace(
-            '"type-bridge-core==3.0.0",',
-            '"type-bridge-core==3.0.0",\n    "type.bridge.core==3.0.0",',
+            f'"type-bridge-core=={VERSION}",',
+            f'"type-bridge-core=={VERSION}",\n    "type.bridge.core=={VERSION}",',
             1,
         ),
         encoding="utf-8",
@@ -1190,8 +1213,8 @@ def test_artifact_gate_binds_import_visible_python_version(tmp_path: Path) -> No
     _, package_init = copy_root_python_contract(tmp_path)
     package_init.write_text(
         package_init.read_text(encoding="utf-8").replace(
-            '__version__ = "3.0.0"',
-            '__version__ = "3.0.0rc1"',
+            f'__version__ = "{VERSION}"',
+            '__version__ = "9.9.9"',
             1,
         ),
         encoding="utf-8",

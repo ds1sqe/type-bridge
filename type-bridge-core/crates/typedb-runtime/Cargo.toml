@@ -1,6 +1,6 @@
 [package]
 name = "type-bridge-typedb-runtime"
-version = "3.0.0"
+version = "3.0.0-rc0"
 edition = "2024"
 description = "Shared TypeDB runtime driver layer for type-bridge"
 license.workspace = true
@@ -9,7 +9,7 @@ repository.workspace = true
 authors.workspace = true
 publish = ["crates-io"]
 readme = "README.md"
-documentation = "https://docs.rs/type-bridge-typedb-runtime/3.0.0"
+documentation = "https://docs.rs/type-bridge-typedb-runtime/3.0.0-rc0"
 rust-version = "1.88"
 
 [lib]
@@ -21,8 +21,8 @@ default = ["band10"]
 band10 = ["dep:typedb-driver", "dep:chrono"]
 
 [dependencies]
-type-bridge-contract = { path = "../contract", version = "3.0.0" }
-type-bridge-core-lib = { path = "../core", version = "3.0.0" }
+type-bridge-contract = { path = "../contract", version = "=3.0.0-rc0" }
+type-bridge-core-lib = { path = "../core", version = "=3.0.0-rc0" }
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

@@ -11,14 +11,14 @@ the application authority.
 
 ```toml
 [dependencies]
-type-bridge = "3.0.0"
+type-bridge = "=3.0.0-rc0"
 ```
 
 Run `type-bridge schema generate`, import the generated package, and open a
 connection with `SCHEMA.connect(policy)`: a `DirectConnectionPolicy` runs
 plans against TypeDB, a `ProxyConnectionPolicy` through a TypeBridge server,
 and the plans are the same for both. The
-[crate API](https://docs.rs/type-bridge/3.0.0) documents the step values
+[crate API](https://docs.rs/type-bridge/3.0.0-rc0) documents the step values
 (`type_bridge::step`), `read`, `write` and the typed transactions, limits and
 remote transport.
 Generated `all()`, `where_(..)` and keyed `get(..)` include subtypes.
@@ -46,12 +46,12 @@ generic-server authority artifact.
 | `band10` | yes | Enables TypeDB 3.16 provider support |
 | `test-harness` | no | Enables generated-package acceptance fixtures |
 
-The SDK is released in lockstep with the TypeBridge 3.0.0 crate graph and
+The SDK is released in lockstep with the TypeBridge 3.0.0-rc0 crate graph and
 requires Rust 1.88+.
 
 TypeBridge 3.0 supports only TypeDB 3.16, starting with `3.16.0-rc0`.
 Older servers are unsupported and refused at connect.
 
 [Repository](https://github.com/ds1sqe/type-bridge) ·
-[API documentation](https://docs.rs/type-bridge/3.0.0) ·
+[API documentation](https://docs.rs/type-bridge/3.0.0-rc0) ·
 [MIT license](https://github.com/ds1sqe/type-bridge/blob/master/LICENSE)

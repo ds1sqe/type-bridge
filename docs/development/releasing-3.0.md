@@ -1,9 +1,88 @@
 # Releasing 3.0
 
-This is the maintainer procedure for the 3.0.0 release. Local preparation
-leaves the changelog undated and does not publish anything. Run the outward
-steps only after release authorization. Keep the source SHA, workflow run IDs,
-artifact hashes and public-consumer reports together as release evidence.
+This is the maintainer procedure for the 3.0 release candidates and for
+3.0.0. Local preparation leaves the changelog undated and does not publish
+anything. Run the outward steps only after release authorization. Keep the
+source SHA, workflow run IDs, artifact hashes and public-consumer reports
+together as release evidence.
+
+## Publish a release candidate
+
+A release candidate is a public, installable prerelease of one commit on `v3`.
+Downstream projects test it before 3.0.0. It moves no stable name: npm uses the
+tag `next`, PyPI and Cargo need the exact version, GHCR gets no alias, and the
+GitHub release is a prerelease that is never "latest".
+
+One source has one release identity, `release-version` in
+`scripts/ci/cargo_release_inventory.toml`. `validate_release_identity.py`
+requires the tag trigger, job guards, channel, npm tag, image aliases, crate
+pins and generated package templates to agree with it. A `v3.0.0` tag on a
+candidate source therefore starts nothing.
+
+1. Date `[3.0.0-rc0]` in `CHANGELOG.md`; the date is part of the accepted
+   commit. `[3.0.0]` stays `Unreleased`. Review
+   `.github/release/notes-3.0.0-rc0.md`, which opens the GitHub release.
+2. Accept one commit. A second CI dispatch on `v3` cancels the first, so push
+   nothing until the run ends. Each run must show `RC_SHA` and attempt 1.
+
+   ```bash
+   git push origin v3
+   RC_SHA=$(git rev-parse HEAD)
+   gh workflow run ci.yml --ref v3
+   gh workflow run release.yml --ref v3 -f release_channel=prerelease
+   # After CI:
+   gh workflow run c-release.yml --ref v3 -f mode=verify -f ci_run_id="$CI_RUN_ID"
+   ```
+
+   The manual `prerelease` run makes every candidate check and the changelog
+   and notes checks, and publishes nothing. It cannot test the npm login. The
+   tag run does that before its first write.
+3. Push the tag. **Publication then runs by itself and cannot be undone.**
+
+   ```bash
+   git tag -a v3.0.0-rc0 "$RC_SHA" -m 'TypeBridge 3.0.0-rc0'
+   git push origin v3.0.0-rc0
+   ```
+
+4. Add the C archives to the draft and open the release:
+
+   ```bash
+   gh workflow run c-release.yml --ref v3.0.0-rc0 -f mode=publish -f verify_run_id="$C_VERIFY_RUN_ID"
+   gh release edit v3.0.0-rc0 --draft=false --prerelease --latest=false
+   ```
+
+5. If publication stops halfway, use "Re-run failed jobs" on the same run. It
+   reuses the accepted bytes, skips identical published versions and stops on a
+   difference. The Cargo artifact lives seven days. A new run builds other
+   bytes and cannot continue. C uses a new `publish` dispatch. If the source is
+   wrong, yank on crates.io and PyPI, deprecate on npm and prepare the next
+   candidate. Never move the tag.
+6. Check it as a downstream user, outside the checkout and with empty caches.
+   Unpinned pip and npm, the GitHub latest release and the image aliases must
+   be what they were before the tag. Install each SDK with the documented
+   commands, generate a client, apply its migration, then write and read on
+   TypeDB 3.16.0-rc1. `cargo tree` must show only candidate crates of
+   TypeBridge.
+
+Stop at rc9: SemVer sorts `rc10` before `rc2`.
+
+### From a candidate to 3.0.0
+
+1. Set `release-version` and every other rc string to `3.0.0`. Keep the exact
+   `=` pins between crates and in the generated Rust package. Return the
+   generated Node peer to `^3.0.0`.
+2. In `release.yml`, set the trigger, guards, tag and versions, the channel
+   `stable`, `NPM_DIST_TAG: 'latest'` and `SERVER_OCI_ALIASES: '3.0 3 latest'`.
+   In `c-release.yml`, set the names and tags, and `refs/heads/master` as the
+   source branch.
+3. Refresh the lockfiles, native notices, Node and Rust projection
+   fingerprints and the C distribution contract. Generate
+   `.github/release/c-3.0.0.json` with `c_release_policy.py` and remove the
+   candidate's file.
+4. Write `.github/release/notes-3.0.0.md`, date `[3.0.0]`, and update the
+   install commands in the documentation.
+
+The sections below are the procedure for that source.
 
 ## Integrate and accept the release source
 

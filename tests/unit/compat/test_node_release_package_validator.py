@@ -270,7 +270,7 @@ def test_prerelease_version_is_rejected_before_latest_publication(tmp_path: Path
         )
 
 
-def test_prerelease_version_is_accepted_only_for_nonpublishing_artifact(
+def test_prerelease_version_is_accepted_only_with_the_explicit_flag(
     tmp_path: Path,
 ) -> None:
     repository = tmp_path / "package.json"

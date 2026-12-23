@@ -137,7 +137,10 @@ fn emits_exact_deterministic_es_module_package() {
     );
     let package_json = String::from_utf8(first.get("package.json").unwrap().to_vec()).unwrap();
     assert!(package_json.contains("\"type\": \"module\""));
-    assert!(package_json.contains("\"@type-bridge/node\": \"^3.0.0\""));
+    // A caret range over a prerelease would also accept later previews and 3.0.0.
+    let version = env!("CARGO_PKG_VERSION");
+    let range = if version.contains('-') { "" } else { "^" };
+    assert!(package_json.contains(&format!("\"@type-bridge/node\": \"{range}{version}\"")));
     assert!(
         String::from_utf8(first.get("tsconfig.json").unwrap().to_vec())
             .unwrap()

@@ -306,7 +306,7 @@ def package_identity(
     if match.group(4) is not None and not allow_prerelease:
         raise ValidationError(
             f"{label} declares prerelease version {version!r}; "
-            "this workflow publishes only stable versions to npm's latest tag"
+            "npm's latest tag receives only stable versions"
         )
     return name, version
 
@@ -478,8 +478,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--allow-prerelease",
         action="store_true",
         help=(
-            "accept a SemVer prerelease identity for non-publishing candidate validation; "
-            "never use this flag in an npm publication job"
+            "accept a SemVer prerelease identity; never use this flag for a stable release, "
+            "which publishes to npm's latest tag"
         ),
     )
     return parser

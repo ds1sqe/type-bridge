@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "type-bridge"
-version = "3.0.0"
+version = "3.0.0rc0"
 description = "Atomic TypeDB queries with typed Python, TypeScript, Rust and C models"
 readme = "README.md"
 requires-python = ">=3.12,<3.15"
@@ -27,7 +27,7 @@ classifiers = [
 dependencies = [
     "pydantic>=2.14.4,<3",
     # The facade and native semantic engine are one release unit.
-    "type-bridge-core==3.0.0",
+    "type-bridge-core==3.0.0rc0",
     "typing-extensions>=4.12",
 ]
 

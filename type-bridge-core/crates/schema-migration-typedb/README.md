@@ -11,11 +11,11 @@ execution.
 
 ```toml
 [dependencies]
-type-bridge-schema-migration-typedb = "3.0.0"
+type-bridge-schema-migration-typedb = "=3.0.0-rc0"
 ```
 
 Embedders should start with the fully bound `TypeDbMigrationRunner` from the
-[crate API](https://docs.rs/type-bridge-schema-migration-typedb/3.0.0). It
+[crate API](https://docs.rs/type-bridge-schema-migration-typedb/3.0.0-rc0). It
 constructs one execution binding and reuses it for every provider/store
 component it composes.
 
@@ -63,9 +63,9 @@ the active managed fence for the full mutation; never write the control schema
 or journal ad hoc.
 
 This crate has no optional features. It is released in lockstep with TypeBridge
-3.0.0 and requires Rust 1.88+. Connected migrations run
+3.0.0-rc0 and requires Rust 1.88+. Connected migrations run
 `typedb-3.13.6/v1` on TypeDB 3.16.
 
 [Repository](https://github.com/ds1sqe/type-bridge) ·
-[API documentation](https://docs.rs/type-bridge-schema-migration-typedb/3.0.0) ·
+[API documentation](https://docs.rs/type-bridge-schema-migration-typedb/3.0.0-rc0) ·
 [MIT license](https://github.com/ds1sqe/type-bridge/blob/master/LICENSE)

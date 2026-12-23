@@ -3260,7 +3260,7 @@ checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 
 [[package]]
 name = "type-bridge"
-version = "3.0.0"
+version = "3.0.0-rc0"
 dependencies = [
  "axum 0.8.8",
  "http-body-util",
@@ -3284,7 +3284,7 @@ dependencies = [
 
 [[package]]
 name = "type-bridge-c"
-version = "3.0.0"
+version = "3.0.0-rc0"
 dependencies = [
  "ed25519-dalek",
  "serde_json",
@@ -3303,7 +3303,7 @@ dependencies = [
 
 [[package]]
 name = "type-bridge-cli"
-version = "3.0.0"
+version = "3.0.0-rc0"
 dependencies = [
  "clap",
  "serde_json",
@@ -3323,7 +3323,7 @@ dependencies = [
 
 [[package]]
 name = "type-bridge-contract"
-version = "3.0.0"
+version = "3.0.0-rc0"
 dependencies = [
  "chrono-tz",
  "ed25519-dalek",
@@ -3336,7 +3336,7 @@ dependencies = [
 
 [[package]]
 name = "type-bridge-core"
-version = "3.0.0"
+version = "3.0.0-rc0"
 dependencies = [
  "pyo3",
  "pyo3-build-config",
@@ -3360,7 +3360,7 @@ dependencies = [
 
 [[package]]
 name = "type-bridge-core-lib"
-version = "3.0.0"
+version = "3.0.0-rc0"
 dependencies = [
  "cap-fs-ext",
  "cap-std",
@@ -3387,7 +3387,7 @@ dependencies = [
 
 [[package]]
 name = "type-bridge-node"
-version = "3.0.0"
+version = "3.0.0-rc0"
 dependencies = [
  "napi",
  "napi-build",
@@ -3409,7 +3409,7 @@ dependencies = [
 
 [[package]]
 name = "type-bridge-orm"
-version = "3.0.0"
+version = "3.0.0-rc0"
 dependencies = [
  "base64",
  "criterion",
@@ -3437,7 +3437,7 @@ dependencies = [
 
 [[package]]
 name = "type-bridge-perf"
-version = "3.0.0"
+version = "3.0.0-rc0"
 dependencies = [
  "serde_json",
  "tokio",
@@ -3451,7 +3451,7 @@ dependencies = [
 
 [[package]]
 name = "type-bridge-perf-stages"
-version = "3.0.0"
+version = "3.0.0-rc0"
 dependencies = [
  "tokio",
  "tracing",
@@ -3460,7 +3460,7 @@ dependencies = [
 
 [[package]]
 name = "type-bridge-query"
-version = "3.0.0"
+version = "3.0.0-rc0"
 dependencies = [
  "type-bridge-contract",
  "type-bridge-schema",
@@ -3468,7 +3468,7 @@ dependencies = [
 
 [[package]]
 name = "type-bridge-schema"
-version = "3.0.0"
+version = "3.0.0-rc0"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -3482,7 +3482,7 @@ dependencies = [
 
 [[package]]
 name = "type-bridge-schema-codegen"
-version = "3.0.0"
+version = "3.0.0-rc0"
 dependencies = [
  "serde_json",
  "sha2 0.10.9",
@@ -3494,7 +3494,7 @@ dependencies = [
 
 [[package]]
 name = "type-bridge-schema-compat"
-version = "3.0.0"
+version = "3.0.0-rc0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3506,7 +3506,7 @@ dependencies = [
 
 [[package]]
 name = "type-bridge-schema-migration"
-version = "3.0.0"
+version = "3.0.0-rc0"
 dependencies = [
  "cap-fs-ext",
  "cap-std",
@@ -3529,7 +3529,7 @@ dependencies = [
 
 [[package]]
 name = "type-bridge-schema-migration-typedb"
-version = "3.0.0"
+version = "3.0.0-rc0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3546,7 +3546,7 @@ dependencies = [
 
 [[package]]
 name = "type-bridge-server"
-version = "3.0.0"
+version = "3.0.0-rc0"
 dependencies = [
  "axum 0.8.8",
  "axum-server",
@@ -3580,7 +3580,7 @@ dependencies = [
 
 [[package]]
 name = "type-bridge-typedb-runtime"
-version = "3.0.0"
+version = "3.0.0-rc0"
 dependencies = [
  "chrono",
  "futures",
@@ -3599,7 +3599,7 @@ dependencies = [
 
 [[package]]
 name = "type-bridge-workspace"
-version = "3.0.0"
+version = "3.0.0-rc0"
 dependencies = [
  "cap-fs-ext",
  "cap-std",

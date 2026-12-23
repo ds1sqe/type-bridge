@@ -10,21 +10,16 @@ Older servers are unsupported and refused at connect.
 
 ## Install and generate
 
-For the 3.0 preview, [build the CLI from source](../getting-started/installation.md#install-the-source-tree).
-Build and pack the Node runtime from the same checkout. Start in the
-repository root with Node 18+ and npm.
+With Node 18+ and npm, install the 3.0 preview in your application:
 
 ```bash
-cd type-bridge-core/crates/node
-npm ci
-npm run build
-npm pack
+npm install @type-bridge/node@3.0.0-rc0
+npm install --save-dev typescript
 ```
 
-In your application, install the resulting archive with
-`npm install /path/to/type-bridge-node-3.0.0.tgz`. Add TypeScript as a
-development dependency. After publication, the matching registry package
-will be `@type-bridge/node@3.0.0`.
+The generated package requires exactly this version of the runtime. Generate
+it with the [`type-bridge` CLI](../getting-started/installation.md) of the same
+version. The npm package does not contain the CLI.
 
 Configure the generated target in `typebridge.yaml` before generation.
 

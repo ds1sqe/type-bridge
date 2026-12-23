@@ -8,7 +8,7 @@ models through [`type-bridge`](https://crates.io/crates/type-bridge) instead.
 
 ```toml
 [dependencies]
-type-bridge-core-lib = "3.0.0"
+type-bridge-core-lib = "=3.0.0-rc0"
 ```
 
 ## Modules
@@ -50,13 +50,13 @@ cargo test -p type-bridge-core-lib
 
 ## Compatibility
 
-This crate is released in lockstep with TypeBridge 3.0.0 and requires Rust
+This crate is released in lockstep with TypeBridge 3.0.0-rc0 and requires Rust
 1.88+.
 
 TypeBridge 3.0 supports only TypeDB 3.16, starting with `3.16.0-rc0`.
 Older servers are unsupported and refused at connect.
 
-[API documentation](https://docs.rs/type-bridge-core-lib/3.0.0) ·
+[API documentation](https://docs.rs/type-bridge-core-lib/3.0.0-rc0) ·
 [Repository](https://github.com/ds1sqe/type-bridge)
 
 ## License

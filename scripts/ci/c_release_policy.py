@@ -11,11 +11,15 @@ from pathlib import Path
 from typing import Any
 
 import c_package_artifacts as packages
+import cargo_release_inventory
 
 ROOT = Path(__file__).resolve().parents[2]
-POLICY = ROOT / ".github/release/c-3.0.0.json"
 CI = ROOT / ".github/workflows/ci.yml"
-VERSION = "3.0.0"
+VERSION = cargo_release_inventory.load_inventory().release_version
+PRERELEASE = "-" in VERSION
+# A prerelease is accepted on its development branch, a stable release on master.
+SOURCE_BRANCH = "v3" if PRERELEASE else "master"
+POLICY = ROOT / f".github/release/c-{VERSION}.json"
 # The runtime, its archive and installed package metadata share the header's ABI.
 ABI = packages.ABI_VERSION
 TARGET = packages.TARGET
@@ -61,12 +65,15 @@ def expand(value: str, matrix: dict[str, str]) -> str:
     return re.sub(r"\$\{\{ matrix\.([\w-]+) \}\}", lambda m: matrix[m[1]], value)
 
 
-# The accepted CI run is a push to master; event and ref terms evaluate as such.
-ACCEPTED_RUN = {"github.event_name": "push", "github.ref": "refs/heads/master"}
+# Promotion accepts a CI run of either event on the source branch.
+CI_EVENTS = ("push", "workflow_dispatch")
+# The step runs in one of these events and is skipped in the other.
+EITHER = "success-or-skipped"
 
 
-def step_enabled(expression: str, matrix: dict[str, str], runner: str) -> bool:
+def step_enabled(expression: str, matrix: dict[str, str], runner: str, event: str) -> bool:
     """Evaluate only the closed comparison grammar used by this CI workflow."""
+    run = {"github.event_name": event, "github.ref": f"refs/heads/{SOURCE_BRANCH}"}
     if expression in {"always()", "success()"}:
         return True
     if expression == "failure()":
@@ -79,8 +86,8 @@ def step_enabled(expression: str, matrix: dict[str, str], runner: str) -> bool:
         )
         if match is None:
             raise ValueError(f"Unreviewed CI condition: {expression}")
-        if match[1] in ACCEPTED_RUN:
-            actual = ACCEPTED_RUN[match[1]]
+        if match[1] in run:
+            actual = run[match[1]]
         elif match[1] == "runner.os":
             actual = runner
         else:
@@ -135,8 +142,11 @@ def workflow_jobs() -> dict[str, dict[str, str]]:
                 step_name = expand(step["name"], cell)
                 if step_name in steps:
                     raise ValueError(f"Duplicate CI step: {name}/{step_name}")
-                enabled = step_enabled(step.get("if", "success()"), cell, runner)
-                steps[step_name] = "success" if enabled else "skipped"
+                condition = step.get("if", "success()")
+                enabled = {step_enabled(condition, cell, runner, event) for event in CI_EVENTS}
+                steps[step_name] = (
+                    EITHER if len(enabled) > 1 else "success" if enabled.pop() else "skipped"
+                )
             result[name] = steps
     return result
 

@@ -10,10 +10,10 @@ depend on [`type-bridge`](https://crates.io/crates/type-bridge) instead.
 
 ```toml
 [dependencies]
-type-bridge-contract = "3.0.0"
+type-bridge-contract = "=3.0.0-rc0"
 ```
 
-Start with the [crate API](https://docs.rs/type-bridge-contract/3.0.0): create
+Start with the [crate API](https://docs.rs/type-bridge-contract/3.0.0-rc0): create
 values through their validated constructors and use the canonical codec APIs
 when bytes cross a process or persistence boundary. Do not invent a parallel
 serialization for these contracts.
@@ -28,5 +28,5 @@ TypeBridge 3.0 supports only TypeDB 3.16, starting with `3.16.0-rc0`.
 Older servers are unsupported and refused at connect.
 
 [Repository](https://github.com/ds1sqe/type-bridge) ·
-[API documentation](https://docs.rs/type-bridge-contract/3.0.0) ·
+[API documentation](https://docs.rs/type-bridge-contract/3.0.0-rc0) ·
 [MIT license](https://github.com/ds1sqe/type-bridge/blob/master/LICENSE)

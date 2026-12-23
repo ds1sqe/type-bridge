@@ -1,9 +1,11 @@
 # Installation
 
-!!! note "3.0 source preview"
-    [Install the source tree](#install-the-source-tree) to try the generated
-    steps today. The 2.x packages have a different API. The registry, archive
-    and container instructions below describe the 3.0 release once published.
+!!! note "3.0 preview"
+    `3.0.0-rc0` is a preview for testing, not for production. Name the exact
+    version as below: a command without one installs 2.3.x, which has a
+    different API. The
+    [release notes](https://github.com/ds1sqe/type-bridge/releases/tag/v3.0.0-rc0)
+    list the known limits. To stay on 2.x, pin `type-bridge<3`.
 
 ## TypeDB versions
 
@@ -25,20 +27,23 @@ Requirements:
 - TypeDB 3.16 (from 3.16.0-rc0)
 
 ```bash
-pip install "type-bridge==3.0.0"
+pip install "type-bridge==3.0.0rc0"
 ```
 
 Or with [uv](https://docs.astral.sh/uv/):
 
 ```bash
-uv add "type-bridge==3.0.0"
+uv add "type-bridge==3.0.0rc0" "type-bridge-core==3.0.0rc0"
 ```
+
+Name both packages: older uv versions refuse a prerelease that only a
+dependency asks for.
 
 The wheel includes the native runtime. Install the optional direct TypeDB
 driver only if your application calls the driver API itself:
 
 ```bash
-pip install "type-bridge[typedb-driver]==3.0.0"
+pip install "type-bridge[typedb-driver]==3.0.0rc0"
 ```
 
 ## TypeScript / Node
@@ -47,7 +52,7 @@ The Node 18+ package includes prebuilt native modules for Linux glibc
 (x64/arm64), macOS (x64/arm64), and Windows (x64/arm64):
 
 ```bash
-npm install @type-bridge/node@3.0.0
+npm install @type-bridge/node@3.0.0-rc0
 ```
 
 Linux musl and other architectures are not prebuilt. See the
@@ -61,7 +66,7 @@ crates.io:
 
 ```toml
 [dependencies]
-type-bridge = "3"
+type-bridge = "=3.0.0-rc0"
 ```
 
 Follow [Rust distribution](../guide/rust.md#distribution) for generated-crate
@@ -74,6 +79,10 @@ from the same product release, then regenerate your C package. C17 and C++17
 applications use CMake or pkg-config; application execution does not require
 Python or Cargo.
 
+```bash
+gh release download v3.0.0-rc0 --repo ds1sqe/type-bridge --pattern 'type-bridge-c*'
+```
+
 Follow the [C SDK guide](../guide/c.md) for generation, linking, and the
 supported runtime matrix, and [upgrade to 3.0](../guide/upgrade-3.0.md) for
 changes from ABI 1.x and the unreleased ABI 2.0.
@@ -83,7 +92,7 @@ changes from ABI 1.x and the unreleased ABI 2.0.
 The `type-bridge` command is installed with the Python package:
 
 ```bash
-pip install "type-bridge==3.0.0"
+pip install "type-bridge==3.0.0rc0"
 type-bridge --help
 ```
 
@@ -91,13 +100,21 @@ It validates Split-YAML workspaces, creates and applies migrations, and
 generates configured Python, TypeScript, Rust, and C projections. Split-YAML
 workspace generation is the only active model-generation path. A standalone
 CLI archive for Ubuntu 24.04 x86_64 is also published with each release.
+With Rust 1.88+ you can build the CLI alone:
+
+```bash
+cargo install type-bridge-cli --version 3.0.0-rc0 --locked
+```
+
+Generate a client with the CLI of the version you install. A generated client
+works only with that version.
 
 ## Server container
 
 The standalone staged query server is published separately:
 
 ```bash
-docker pull ghcr.io/ds1sqe/type-bridge-server:3.0.0
+docker pull ghcr.io/ds1sqe/type-bridge-server:3.0.0-rc0
 ```
 
 Production deployments should use the immutable digest recorded in the release

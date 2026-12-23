@@ -28,7 +28,7 @@ cmake -S type-bridge-core/crates/c -B tmp/c-runtime \
 cmake --install tmp/c-runtime
 ```
 
-Once 3.0 is published, use a matching ABI 3.0 runtime archive and CLI from
+Instead of building, you can use the ABI 3.0 runtime archive and CLI from
 the release assets. Verify
 the signed files using the [documented signing identity and provenance](../development/c-release.md#protected-promotion).
 The runtime contains `type_bridge.h`, `libtype_bridge_c.so`, CMake configuration

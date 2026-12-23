@@ -9,7 +9,7 @@ environment.
 ## Install and start
 
 ```bash
-cargo install type-bridge-cli --version 3.0.0 --locked
+cargo install type-bridge-cli --version 3.0.0-rc0 --locked
 type-bridge --help
 type-bridge schema check
 type-bridge schema generate
@@ -57,7 +57,7 @@ applied ledger, and is safe to repeat. `migration verify` reports open plans;
 restoring their exact manifests and retrying is the normal recovery path.
 
 The crate has no optional features. It is released in lockstep with TypeBridge
-3.0.0 and requires Rust 1.88+. Offline schema checking, generation, migration
+3.0.0-rc0 and requires Rust 1.88+. Offline schema checking, generation, migration
 authoring, and planning accept the frozen TypeDB 3.13.6 semantic profile.
 Connected migration commands use `typedb-3.13.6/v1`. TypeBridge 3.0
 supports only TypeDB 3.16 from `3.16.0-rc0` and refuses older servers at
@@ -66,7 +66,7 @@ Histories recorded on the retired `typedb-3.12.1/v1` replay once 2.3.x
 `migration upgrade-profile` has bridged them; 3.0 does not author that bridge.
 
 [Repository](https://github.com/ds1sqe/type-bridge) ·
-[API documentation](https://docs.rs/type-bridge-cli/3.0.0) ·
+[API documentation](https://docs.rs/type-bridge-cli/3.0.0-rc0) ·
 [MIT license](https://github.com/ds1sqe/type-bridge/blob/master/LICENSE)
 
 `type-bridge migration regenerate-previews --check` lists derived review files

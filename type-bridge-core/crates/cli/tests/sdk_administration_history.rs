@@ -126,7 +126,11 @@ fn generated_rust_public_facade_observes_the_administration_catalog() {
     fs::write(
         &manifest,
         source.replace(
-            "type-bridge = { version = \"=3.0.0\", default-features = false }",
+            concat!(
+                "type-bridge = { version = \"=",
+                env!("CARGO_PKG_VERSION"),
+                "\", default-features = false }"
+            ),
             &format!(
                 "type-bridge = {{ path = {:?}, default-features = false }}",
                 runtime

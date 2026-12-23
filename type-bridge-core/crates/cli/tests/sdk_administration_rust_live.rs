@@ -67,7 +67,7 @@ fn generated_rust_observes_administration_administration_controls_and_lifecycle(
     fs::write(
         &generated_manifest,
         manifest.replace(
-            "type-bridge = { version = \"=3.0.0\", default-features = false }",
+            concat!("type-bridge = { version = \"=", env!("CARGO_PKG_VERSION"), "\", default-features = false }"),
             &format!(
                 "type-bridge = {{ path = {:?}, default-features = false, features = [\"typedb\"] }}",
                 runtime

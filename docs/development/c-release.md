@@ -1,6 +1,6 @@
 # C release procedure
 
-The C release path selects product version **3.0.0**, native ABI **3.0.0**,
+The C release path selects product version **3.0.0-rc0**, native ABI **3.0.0**,
 and the `x86_64-unknown-linux-gnu` shared runtime built and consumed on
 Ubuntu 24.04. C17 and C++17 applications use the installed runtime through
 CMake or pkg-config. Public C support for this matrix was established with
@@ -14,7 +14,7 @@ verification on 2026-10-20. The 2.3.0 artifacts completed promotion and
 independent public verification on 2026-10-22, the 2.3.1 and 2.3.2
 artifacts on 2026-10-23, the 2.3.3 artifacts on 2026-10-27, and the 2.3.4
 artifacts on 2026-11-24.
-The 3.0.0 artifacts await release verification.
+The 3.0.0-rc0 artifacts await release verification.
 
 The standalone CLI, native runtime and generated sdk example are
 separate archives. Application owners generate and distribute their own
@@ -28,15 +28,17 @@ at connect. The canonical schema and query semantic profile
 
 ## Source and artifact acceptance
 
-The committed policy in `.github/release/c-3.0.0.json` enumerates every CI
+The committed policy in `.github/release/c-3.0.0-rc0.json` enumerates every CI
 job and explicit step, including the permitted platform and failure-log
 skips. It also binds the CI workflow digest, exact Actions artifact names,
 public filename mapping and signing identity. After reviewing a CI change,
 regenerate its policy with `uv run python scripts/ci/c_release_policy.py`
 and review the resulting diff before committing.
 
-First require the complete CI run on the exact master commit to pass. The
-run may start from a master push or a manual `ci.yml` dispatch on master.
+First require the complete CI run on the exact release commit to pass. A
+release candidate uses a manual `ci.yml` dispatch on `v3`. A stable release
+uses a master push or a manual dispatch on master; only the cache steps of a
+push may then be skipped (`success-or-skipped` in the policy).
 If GitHub infrastructure interrupts a run, dispatch the complete workflow
 again on the same commit. Each accepted run must succeed on its first
 attempt with every required job and step; partial reruns remain rejected.
@@ -59,7 +61,7 @@ The terminal FULL-C audit must accept all 44 C capabilities and every
 predecessor and current-SDK obligation.
 
 The successful attempt-one verification run produces
-`c-verified-release-3.0.0`. It contains the three accepted archives, a complete
+`c-verified-release-3.0.0-rc0`. It contains the three accepted archives, a complete
 evidence archive and a verification receipt binding their hashes to the
 source, CI run and policy. Public filenames are assigned by copying the
 accepted archive bytes; archive members and embedded artifact provenance
@@ -68,7 +70,7 @@ audit and verification evidence retain `publication_authority: false`.
 
 ## Protected promotion
 
-Complete the ordinary 3.0.0 release preflight and immutable annotated tag
+Complete the ordinary release preflight and immutable annotated tag
 procedure. `release.yml` owns Python, npm, Cargo, OCI and the ordinary GitHub
 draft. Preserve successful publisher outputs and independently verify their
 public bytes before final publication.
@@ -78,7 +80,7 @@ The completed 2.2.1 release used an incident-specific recovery after
 stopped at a stale OCI certificate check. Its original source, tag, and bytes
 were preserved. The retained `.github/release/recovery-2.2.1.json` policy and
 read-only verifier support inspection of that historical evidence.
-The 3.0.0 workflow builds new artifacts and has no historical-publication
+The 3.0 workflow builds new artifacts and has no historical-publication
 recovery input.
 
 The 2.2.1 OCI `publication-recovery/v1` attestations distinguish its original
@@ -86,9 +88,9 @@ build from recovery control revision and run. That release's metadata retains
 the recovery and SBOM links. New ordinary releases produce build-provenance
 attestations for their own accepted source and run.
 
-On the exact `v3.0.0` tag, dispatch `c-release.yml` with `mode=publish` and
+On the exact `v3.0.0-rc0` tag, dispatch `c-release.yml` with `mode=publish` and
 the successful same-source `verify_run_id`. This job uses the `release`
-environment and rechecks the verification run, every required step, the master
+environment and rechecks the verification run, every required step, the source
 CI run, accepted artifact digests, policy and annotated tag object. Promotion
 installs no build toolchain and performs no compilation or archive rebuild.
 
@@ -97,7 +99,7 @@ verification receipt and separate promotion record. The six Sigstore bundles
 must verify with this exact certificate identity:
 
 ```text
-https://github.com/ds1sqe/type-bridge/.github/workflows/c-release.yml@refs/tags/v3.0.0
+https://github.com/ds1sqe/type-bridge/.github/workflows/c-release.yml@refs/tags/v3.0.0-rc0
 ```
 
 The issuer is `https://token.actions.githubusercontent.com`; the certificate's
@@ -106,9 +108,10 @@ record binds the tag object, source tree, original artifact set, CI and
 verification runs, public names and payload hashes. It is the separate release
 authorization record for the verified, previously unpublished artifact bytes.
 
-Promotion adds twelve C assets to the existing GitHub draft and downloads
-them again for byte and signature verification. It cannot create a release,
-change its body, make it public, or publish another distribution.
+The draft must be a prerelease exactly when the version is one. Promotion
+adds twelve C assets to the existing GitHub draft and downloads them again
+for byte and signature verification. It cannot create a release, change its
+body, make it public, or publish another distribution.
 
 ## Partial upload recovery
 

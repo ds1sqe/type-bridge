@@ -1,6 +1,6 @@
 [package]
 name = "type-bridge-schema-compat"
-version = "3.0.0"
+version = "3.0.0-rc0"
 edition = "2024"
 description = "Released-schema compatibility front-end for type-bridge"
 license.workspace = true
@@ -9,15 +9,15 @@ repository.workspace = true
 authors.workspace = true
 publish = ["crates-io"]
 readme = "README.md"
-documentation = "https://docs.rs/type-bridge-schema-compat/3.0.0"
+documentation = "https://docs.rs/type-bridge-schema-compat/3.0.0-rc0"
 rust-version = "1.88"
 
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0", features = ["raw_value"] }
-type-bridge-contract = { path = "../contract", version = "3.0.0" }
-type-bridge-core-lib = { path = "../core", version = "3.0.0" }
-type-bridge-schema = { path = "../schema", version = "3.0.0" }
+type-bridge-contract = { path = "../contract", version = "=3.0.0-rc0" }
+type-bridge-core-lib = { path = "../core", version = "=3.0.0-rc0" }
+type-bridge-schema = { path = "../schema", version = "=3.0.0-rc0" }
 typeql.workspace = true
 
 

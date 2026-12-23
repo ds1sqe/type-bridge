@@ -87,12 +87,42 @@ ARTIFACT_CONTRACTS = (
     ARTIFACT_CONTRACT_SOURCE_GIT_SERVER_OCI,
 )
 RELEASE_CHANNEL_CANDIDATE = "candidate"
+RELEASE_CHANNEL_PRERELEASE = "prerelease"
 RELEASE_CHANNEL_STABLE = "stable"
-RELEASE_CHANNEL_IDENTITIES = {
-    # Candidate acceptance verifies the exact stable bytes before the tag exists.
-    RELEASE_CHANNEL_CANDIDATE: (TARGET_RELEASE_VERSION, TARGET_RELEASE_VERSION),
-    RELEASE_CHANNEL_STABLE: (TARGET_RELEASE_VERSION, TARGET_RELEASE_VERSION),
-}
+
+
+def python_release_version(version: str) -> str:
+    """Return the PEP 440 spelling of a release version (3.0.0-rc0 is 3.0.0rc0)."""
+    match = re.fullmatch(r"(\d+\.\d+\.\d+)(?:-((?:a|b|rc)\d+))?", version)
+    if match is None:
+        raise ValidationError(f"Release version has no exact PEP 440 spelling: {version!r}")
+    return match[1] + (match[2] or "")
+
+
+def publication_channel(version: str) -> str:
+    """Return the only channel that may publish this version."""
+    return RELEASE_CHANNEL_PRERELEASE if "-" in version else RELEASE_CHANNEL_STABLE
+
+
+def server_oci_aliases(version: str) -> list[str]:
+    """Return the moving image tags of a release; a prerelease has none."""
+    if publication_channel(version) == RELEASE_CHANNEL_PRERELEASE:
+        return []
+    major, minor, _ = version.split(".")
+    return [f"{major}.{minor}", major, "latest"]
+
+
+def npm_dist_tag(version: str) -> str:
+    """Return the npm tag that a release moves."""
+    return "next" if publication_channel(version) == RELEASE_CHANNEL_PRERELEASE else "latest"
+
+
+# Candidate acceptance verifies the exact bytes before the tag exists. The other
+# publication channel is unknown to this source.
+RELEASE_CHANNEL_IDENTITIES = dict.fromkeys(
+    (RELEASE_CHANNEL_CANDIDATE, publication_channel(TARGET_RELEASE_VERSION)),
+    (TARGET_RELEASE_VERSION, python_release_version(TARGET_RELEASE_VERSION)),
+)
 UNPUBLISHED_BINDING_CRATES = tuple(
     package.name for package in CARGO_RELEASE_INVENTORY.private_packages
 )
@@ -914,6 +944,16 @@ def validate_source_git_server_oci_workflow(workflow: Path) -> None:
         )
 
 
+MUTATING_JOBS = (
+    "publish-crates",
+    "publish-server-oci",
+    "publish-node-npm",
+    "publish-core-pypi",
+    "publish-python-pypi",
+    "github-release",
+)
+
+
 def _release_workflow_job(source: str, name: str) -> str:
     """Return one active top-level release job from workflow source."""
     jobs_marker = "\njobs:\n"
@@ -939,21 +979,101 @@ def _release_workflow_step(job: str, name: str) -> str:
     return job[start:end]
 
 
+def validate_publication_identity(source: str, version: str) -> None:
+    """Allow a source to publish only its own version, on its own channel."""
+    channel = publication_channel(version)
+    preamble, _, jobs = source.partition("\njobs:\n")
+    exact = {
+        f"on:\n  push:\n    tags:\n      - 'v{version}'\n  workflow_dispatch:\n": "tag trigger",
+        f"        options:\n          - candidate\n          - {channel}\n\n": "manual channels",
+        f"  RELEASE_TAG: 'v{version}'\n": "release tag",
+        f"  RELEASE_VERSION: '{version}'\n": "release version",
+        f"  PYTHON_RELEASE_VERSION: '{python_release_version(version)}'\n": "Python version",
+        f"  NPM_DIST_TAG: '{npm_dist_tag(version)}'\n": "npm tag",
+        f"  SERVER_OCI_ALIASES: '{' '.join(server_oci_aliases(version))}'\n": "OCI aliases",
+        "  RELEASE_CHANNEL: ${{ github.event_name == 'workflow_dispatch' && "
+        f"inputs.release_channel || '{channel}' }}}}\n": "tag channel",
+    }
+    malformed = [label for marker, label in exact.items() if preamble.count(marker) != 1]
+    for name in (
+        "RELEASE_TAG",
+        "RELEASE_VERSION",
+        "PYTHON_RELEASE_VERSION",
+        "NPM_DIST_TAG",
+        "SERVER_OCI_ALIASES",
+        "RELEASE_CHANNEL",
+    ):
+        # A job, step, shell or GITHUB_ENV value would shadow the checked one.
+        if len(re.findall(rf"^\s*{name}\s*:", source, re.MULTILINE)) != 1 or re.search(
+            rf"\b{name}=(?!\$\{{{name}\}})", jobs
+        ):
+            malformed.append(f"repeated {name}")
+    if set(re.findall(r"refs/tags/(v[^'\s]*)", jobs)) != {f"v{version}"}:
+        malformed.append("publication tag guards")
+    for name in ("release-tag-preflight", *MUTATING_JOBS):
+        condition = _release_workflow_job(source, name).split("    needs: ", maxsplit=1)[0]
+        for guard in (
+            "      github.event_name == 'push' &&\n",
+            f"      github.ref == 'refs/tags/v{version}' &&\n",
+        ):
+            if condition.count(guard) != 1 or "||" in condition:
+                malformed.append(f"{name} publication guard")
+
+    npm = _release_workflow_job(source, "publish-node-npm")
+    publish = 'npm publish "${packages[0]}" --access public --tag "$NPM_DIST_TAG"\n'
+    if npm.count(publish) != 1 or jobs.count("npm publish ") != 1 or "dist-tag" in jobs:
+        malformed.append("npm publication tag")
+    server = _release_workflow_job(source, "publish-server-oci")
+    if set(re.findall(r'--tag "?([^"\s]+)', server)) != {
+        "${image}:${version}",
+        "${image}:${alias}",
+    }:
+        malformed.append("OCI image tags")
+    draft = _release_workflow_step(
+        _release_workflow_job(source, "github-release"), "Create draft release"
+    )
+    for marker in (
+        "          draft: true\n",
+        "          prerelease: ${{ contains(env.RELEASE_VERSION, '-') }}\n",
+        "          make_latest: ${{ contains(env.RELEASE_VERSION, '-') && 'false' || '' }}\n",
+    ):
+        if draft.count(marker) != 1:
+            malformed.append("GitHub prerelease flags")
+    if malformed:
+        raise ValidationError(
+            f"Release workflow disagrees with the publication identity {version}: "
+            f"{sorted(set(malformed))!r}"
+        )
+
+
+def validate_generated_package_templates(workspace_manifest: Path, version: str) -> None:
+    """Require generated clients to select the runtime they were generated for."""
+    sources = workspace_manifest.resolve().parent / "crates/schema-codegen/src"
+    rust = read_toml(sources / "rust/package.toml", label="generated Rust manifest")
+    node = read_json(sources / "typescript/package.json", label="generated Node manifest")
+    # npm's ^3.0.0 rejects 3.0.0-rc0, and ^3.0.0-rc0 accepts every later 3.x.
+    peer = version if publication_channel(version) == RELEASE_CHANNEL_PRERELEASE else f"^{version}"
+    for label, actual, expected in (
+        ("Rust", rust["dependencies"]["type-bridge"]["version"], f"={version}"),
+        ("Node", node["peerDependencies"]["@type-bridge/node"], peer),
+    ):
+        if actual != expected:
+            raise ValidationError(
+                f"Generated {label} package selects the wrong runtime: "
+                f"actual={actual!r}, expected={expected!r}"
+            )
+
+
 def validate_server_oci_release_channels(workflow: Path) -> None:
     """Bind tag preflight, publishers, OCI aliases, and signatures to exact channels."""
     if not workflow.is_file() or workflow.is_symlink():
         raise ValidationError(f"Release workflow is missing or non-regular: {workflow}")
     source = workflow.read_text(encoding="utf-8")
-    preamble = source.split("\njobs:\n", maxsplit=1)[0]
-    alias_selector = "  SERVER_OCI_MINOR_ALIAS: '3.0'"
-    if preamble.count(alias_selector) != 1:
-        raise ValidationError("Release workflow has no exact OCI minor-alias selector")
-
     tag_preflight = _release_workflow_job(source, "release-tag-preflight")
     freeze_tag = _release_workflow_step(tag_preflight, "Freeze exact annotated tag object")
     tag_requirements = {
-        "needs: [channel-preflight]": "stable channel preflight",
-        "needs.channel-preflight.result == 'success'": "stable channel acceptance",
+        "needs: [channel-preflight]": "channel preflight",
+        "needs.channel-preflight.result == 'success'": "channel acceptance",
         "outputs:\n      tag_object: ${{ steps.freeze-tag.outputs.tag_object }}": (
             "frozen tag-object job output"
         ),
@@ -973,15 +1093,7 @@ def validate_server_oci_release_channels(workflow: Path) -> None:
         label for marker, label in freeze_requirements.items() if freeze_tag.count(marker) != 1
     )
 
-    mutating_jobs = (
-        "publish-crates",
-        "publish-server-oci",
-        "publish-node-npm",
-        "publish-core-pypi",
-        "publish-python-pypi",
-        "github-release",
-    )
-    for name in mutating_jobs:
+    for name in MUTATING_JOBS:
         job = _release_workflow_job(source, name)
         needs_match = re.search(r"^    needs: .+$", job, re.MULTILINE)
         needs = needs_match.group(0) if needs_match is not None else ""
@@ -1015,16 +1127,16 @@ def validate_server_oci_release_channels(workflow: Path) -> None:
         malformed.append("npm-first Cargo publication guard")
 
     server = _release_workflow_job(source, "publish-server-oci")
-    alias_step = _release_workflow_step(server, "Create exact stable manifest and aliases")
+    alias_step = _release_workflow_step(server, "Create exact version manifest and aliases")
     metadata_step = _release_workflow_step(server, "Record immutable OCI release identity")
     signature_step = _release_workflow_step(
         server, "Sign exact platform and multi-platform digests"
     )
     scoped_requirements = (
-        (alias_step, 'for alias in "$SERVER_OCI_MINOR_ALIAS" 3 latest; do', "alias loop"),
+        (alias_step, "for alias in ${SERVER_OCI_ALIASES:-}; do", "alias loop"),
         (
             metadata_step,
-            '"aliases": [os.environ["SERVER_OCI_MINOR_ALIAS"], "3", "latest"],',
+            '"aliases": os.environ.get("SERVER_OCI_ALIASES", "").split(),',
             "release metadata aliases",
         ),
         (metadata_step, 'alias_markdown = ", ".join(', "release-note aliases"),
@@ -1588,6 +1700,10 @@ def validate_release_identity(
         )
     validate_native_notice_workflow(release_workflow.resolve())
     validate_server_oci_release_channels(release_workflow.resolve())
+    validate_publication_identity(
+        read_text(release_workflow.resolve(), label="release workflow"), version
+    )
+    validate_generated_package_templates(workspace_manifest, version)
     if artifact_contract == ARTIFACT_CONTRACT_CARGO_INCLUSIVE:
         actual_publish_sequence = workflow_publish_sequence(release_workflow.resolve())
         if actual_publish_sequence != EXPECTED_NEW_CRATES:
@@ -1644,11 +1760,12 @@ def validate_release_identity(
                     f"declared={dependency.name!r}, actual={actual!r}, "
                     f"manifest={dependency.manifest}"
                 )
-            if dependency.requirement not in (target.version, f"={target.version}"):
+            # A caret requirement on a prerelease also accepts the later stable release.
+            if dependency.requirement != f"={target.version}":
                 raise ValidationError(
-                    f"Published crate {package.name} must declare the release version for "
+                    f"Published crate {package.name} must pin the release version of "
                     f"workspace dependency {target.name}: actual={dependency.requirement!r}, "
-                    f"expected={target.version!r}"
+                    f"expected={f'={target.version}'!r}"
                 )
             if not target.publishable or target.name not in publish_position:
                 if target.name not in UNPUBLISHED_CORE_CRATES:
@@ -1742,12 +1859,9 @@ def validate_release_identity(
         },
         "python_version": python_version,
         "release_channel": release_channel,
-        "server_oci_stable_aliases": [
-            ".".join(version.split(".")[:2]),
-            version.split(".")[0],
-            "latest",
-        ],
-        "server_oci_stable_signing_identity": (
+        "npm_dist_tag": npm_dist_tag(version),
+        "server_oci_aliases": server_oci_aliases(version),
+        "server_oci_signing_identity": (
             f"https://github.com/ds1sqe/type-bridge/.github/workflows/release.yml@refs/tags/v{version}"
         ),
         "version": version,

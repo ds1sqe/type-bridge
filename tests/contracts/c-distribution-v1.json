@@ -434,7 +434,7 @@
   "source_authorities": [
     {
       "path": "type-bridge-core/crates/c/Cargo.toml",
-      "sha256": "6ec742e0da6c995c2ce5c59ecd5a72f8428f3645c9683f1949459b9a0640a224"
+      "sha256": "c00ad48fc33365b56fa594d4a8492dac6efaa233d3db883f42a8c3fb1b9e16ff"
     },
     {
       "path": "type-bridge-core/crates/c/CMakeLists.txt",

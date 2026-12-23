@@ -3,27 +3,31 @@ name: Release
 on:
   push:
     tags:
-      - 'v3.0.0'
+      - 'v3.0.0-rc0'
   workflow_dispatch:
     inputs:
       release_channel:
-        description: Validate the 3.0.0 release identity
+        description: Validate the 3.0.0-rc0 release identity
         required: true
         type: choice
         default: candidate
         options:
           - candidate
-          - stable
+          - prerelease
 
 # The event allowlist above is the sole release-identity selector. A manual run
 # validates one fixed current identity without mutation.
 env:
-  # Candidate acceptance verifies the exact stable bytes before the stable tag exists.
-  RELEASE_TAG: 'v3.0.0'
-  RELEASE_VERSION: '3.0.0'
-  PYTHON_RELEASE_VERSION: '3.0.0'
-  SERVER_OCI_MINOR_ALIAS: '3.0'
-  RELEASE_CHANNEL: ${{ github.event_name == 'workflow_dispatch' && inputs.release_channel || 'stable' }}
+  # Candidate acceptance verifies the exact bytes before the tag exists.
+  # validate_release_identity.py requires these values to agree with the version:
+  # a prerelease goes to npm `next` and moves no image alias; a stable release
+  # uses `latest`, `3.0 3 latest` and the `stable` channel.
+  RELEASE_TAG: 'v3.0.0-rc0'
+  RELEASE_VERSION: '3.0.0-rc0'
+  PYTHON_RELEASE_VERSION: '3.0.0rc0'
+  NPM_DIST_TAG: 'next'
+  SERVER_OCI_ALIASES: ''
+  RELEASE_CHANNEL: ${{ github.event_name == 'workflow_dispatch' && inputs.release_channel || 'prerelease' }}
   RELEASE_REVISION: ${{ github.sha }}
   RELEASE_ARTIFACT_RUN_ID: ${{ github.run_id }}
 
@@ -178,8 +182,13 @@ jobs:
           --expected-manifest-sha256 "${{ steps.cargo-candidate.outputs.manifest_sha256 }}"
 
       - name: Require dated publication changelog
-        if: env.RELEASE_CHANNEL == 'stable'
+        if: env.RELEASE_CHANNEL != 'candidate'
         run: python scripts/ci/check_upgrade_guide.py --release --version "$RELEASE_VERSION"
+
+      # The notes open the GitHub release, which is created after every registry.
+      - name: Require committed release notes
+        if: env.RELEASE_CHANNEL != 'candidate'
+        run: test -s ".github/release/notes-${RELEASE_VERSION}.md"
 
       # Bind Python, npm, Cargo, and OCI artifacts to one release identity.
       - name: Validate identity and retained TypeDB package provenance
@@ -213,7 +222,7 @@ jobs:
           retention-days: 7
 
   # One non-mutating channel gate must pass after every public candidate has
-  # been accepted. Credential checks apply only to the stable tag path.
+  # been accepted. Credential checks apply only to the release tag path.
   channel-preflight:
     name: Preflight selected release channel
     needs: [validate-release-identity, accept-python-artifacts, accept-node-package, accept-live-artifact-parity, accept-server-oci]
@@ -232,7 +241,7 @@ jobs:
       # may publish every candidate crate. Fail closed on the credential's
       # local shape before npm performs the first irreversible registry write.
       - name: Validate Cargo publication credential shape
-        if: github.event_name == 'push' && github.ref == 'refs/tags/v3.0.0'
+        if: github.event_name == 'push' && github.ref == 'refs/tags/v3.0.0-rc0'
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
         run: |
@@ -253,7 +262,7 @@ jobs:
       # granular token can publish. Authenticate here, then make npm's exact
       # package PUT the first registry mutation so it is authoritative.
       - name: Authenticate npm publication credential
-        if: github.event_name == 'push' && github.ref == 'refs/tags/v3.0.0'
+        if: github.event_name == 'push' && github.ref == 'refs/tags/v3.0.0-rc0'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
@@ -278,7 +287,7 @@ jobs:
       always() &&
       !cancelled() &&
       github.event_name == 'push' &&
-      github.ref == 'refs/tags/v3.0.0' &&
+      github.ref == 'refs/tags/v3.0.0-rc0' &&
       needs.channel-preflight.result == 'success'
     needs: [channel-preflight]
     runs-on: ubuntu-24.04
@@ -305,7 +314,7 @@ jobs:
           test "$(jq -r '.object.sha' <<<"$tag_json")" = "$RELEASE_REVISION"
           printf 'tag_object=%s\n' "$tag_object" >> "$GITHUB_OUTPUT"
 
-  # Publish the complete Rust graph only from the accepted stable tag. The
+  # Publish the complete Rust graph only from the accepted release tag. The
   # helper proves both registry authorities expose the exact local checksum
   # before an existing immutable version can be treated as success.
   publish-crates:
@@ -314,7 +323,7 @@ jobs:
       always() &&
       !cancelled() &&
       github.event_name == 'push' &&
-      github.ref == 'refs/tags/v3.0.0' &&
+      github.ref == 'refs/tags/v3.0.0-rc0' &&
       needs.release-tag-preflight.result == 'success' &&
       needs.validate-release-identity.result == 'success' &&
       needs.publish-node-npm.result == 'success'
@@ -962,7 +971,7 @@ jobs:
             --repository-package package.json
             --tag "$RELEASE_TAG"
           )
-          if [[ "$RELEASE_CHANNEL" == "candidate" ]]; then
+          if [[ "$RELEASE_CHANNEL" != "stable" ]]; then
             validator_args+=(--allow-prerelease)
           fi
           python "$GITHUB_WORKSPACE/scripts/ci/validate_node_release_package.py" \
@@ -1664,7 +1673,7 @@ jobs:
       always() &&
       !cancelled() &&
       github.event_name == 'push' &&
-      github.ref == 'refs/tags/v3.0.0' &&
+      github.ref == 'refs/tags/v3.0.0-rc0' &&
       needs.channel-preflight.result == 'success' &&
       needs.release-tag-preflight.result == 'success' &&
       needs.accept-server-oci.result == 'success' &&
@@ -1805,7 +1814,7 @@ jobs:
               "${architecture^^}" "$actual" >> "$GITHUB_ENV"
           done
 
-      - name: Create exact stable manifest and aliases
+      - name: Create exact version manifest and aliases
         run: |
           set -euo pipefail
           image="ghcr.io/ds1sqe/type-bridge-server"
@@ -1860,7 +1869,8 @@ jobs:
               )
           PY
           digest="sha256:$(sha256sum "$stable_raw" | cut -d' ' -f1)"
-          for alias in "$SERVER_OCI_MINOR_ALIAS" 3 latest; do
+          # A prerelease has no aliases, so the list may be empty.
+          for alias in ${SERVER_OCI_ALIASES:-}; do
             alias_raw="$RUNNER_TEMP/alias-${alias}.json"
             alias_error="$RUNNER_TEMP/alias-${alias}.err"
             if python "$TYPE_BRIDGE_SKOPEO_RUNNER" --registry-auth -- \
@@ -1985,7 +1995,7 @@ jobs:
               },
               "revision": os.environ["RELEASE_REVISION"],
               "tag": os.environ["RELEASE_TAG"],
-              "aliases": [os.environ["SERVER_OCI_MINOR_ALIAS"], "3", "latest"],
+              "aliases": os.environ.get("SERVER_OCI_ALIASES", "").split(),
               "attestations": {
                   name: url for name, url in attestation_urls.items() if url
               },
@@ -1993,7 +2003,7 @@ jobs:
           output = Path("tmp/server-oci-release/server-oci-release.json")
           output.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
           markdown = Path("tmp/server-oci-release/server-oci-release.md")
-          alias_markdown = ", ".join(f"`{alias}`" for alias in payload["aliases"])
+          alias_markdown = ", ".join(f"`{alias}`" for alias in payload["aliases"]) or "none"
           markdown.write_text(
               "## TypeBridge server OCI\n\n"
               f"`{payload['image']}@{payload['digest']}`\n\n"
@@ -2018,7 +2028,7 @@ jobs:
       always() &&
       !cancelled() &&
       github.event_name == 'push' &&
-      github.ref == 'refs/tags/v3.0.0' &&
+      github.ref == 'refs/tags/v3.0.0-rc0' &&
       needs.channel-preflight.result == 'success' &&
       needs.release-tag-preflight.result == 'success'
     needs: [channel-preflight, release-tag-preflight]
@@ -2068,10 +2078,15 @@ jobs:
               "${#packages[@]}" >&2
             exit 1
           fi
-          python scripts/ci/validate_node_release_package.py \
-            --artifact "${packages[0]}" \
-            --repository-package type-bridge-core/crates/node/package.json \
+          validator_args=(
+            --artifact "${packages[0]}"
+            --repository-package type-bridge-core/crates/node/package.json
             --tag "$RELEASE_TAG"
+          )
+          if [[ "$RELEASE_CHANNEL" != "stable" ]]; then
+            validator_args+=(--allow-prerelease)
+          fi
+          python scripts/ci/validate_node_release_package.py "${validator_args[@]}"
 
       - name: Revalidate immutable release tag
         env:
@@ -2110,14 +2125,19 @@ jobs:
             npm view "${package_name}@${package_version}" dist.integrity \
               2> "$view_error"
           )"; then
-            python scripts/ci/validate_node_release_package.py \
-              --artifact "${packages[0]}" \
-              --repository-package type-bridge-core/crates/node/package.json \
-              --tag "$RELEASE_TAG" \
+            validator_args=(
+              --artifact "${packages[0]}"
+              --repository-package type-bridge-core/crates/node/package.json
+              --tag "$RELEASE_TAG"
               --registry-integrity "$registry_integrity"
+            )
+            if [[ "$RELEASE_CHANNEL" != "stable" ]]; then
+              validator_args+=(--allow-prerelease)
+            fi
+            python scripts/ci/validate_node_release_package.py "${validator_args[@]}"
             echo "${package_name}@${package_version} already published with identical bytes; skipping."
           elif grep -Eq 'E404|404 Not Found' "$view_error"; then
-            npm publish "${packages[0]}" --access public
+            npm publish "${packages[0]}" --access public --tag "$NPM_DIST_TAG"
           else
             cat "$view_error" >&2
             echo "npm registry lookup failed without an authoritative 404." >&2
@@ -2131,7 +2151,7 @@ jobs:
       always() &&
       !cancelled() &&
       github.event_name == 'push' &&
-      github.ref == 'refs/tags/v3.0.0' &&
+      github.ref == 'refs/tags/v3.0.0-rc0' &&
       needs.release-tag-preflight.result == 'success' &&
       needs.build-core-wheels.result == 'success' &&
       needs.build-core-sdist.result == 'success' &&
@@ -2232,7 +2252,7 @@ jobs:
       always() &&
       !cancelled() &&
       github.event_name == 'push' &&
-      github.ref == 'refs/tags/v3.0.0' &&
+      github.ref == 'refs/tags/v3.0.0-rc0' &&
       needs.release-tag-preflight.result == 'success' &&
       needs.build-python.result == 'success' &&
       needs.publish-core-pypi.result == 'success'
@@ -2317,7 +2337,7 @@ jobs:
       always() &&
       !cancelled() &&
       github.event_name == 'push' &&
-      github.ref == 'refs/tags/v3.0.0' &&
+      github.ref == 'refs/tags/v3.0.0-rc0' &&
       needs.release-tag-preflight.result == 'success' &&
       needs.publish-server-oci.result == 'success' &&
       needs.publish-node-npm.result == 'success' &&
@@ -2393,6 +2413,12 @@ jobs:
           test "$(jq -r '.object.type' <<<"$tag_json")" = commit
           test "$(jq -r '.object.sha' <<<"$tag_json")" = "$RELEASE_REVISION"
 
+      - name: Compose the release body
+        run: |
+          mkdir -p tmp
+          cat ".github/release/notes-${RELEASE_VERSION}.md" - \
+            dist/server-oci-release.md <<<'' > tmp/release-body.md
+
       - name: Create draft release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
@@ -2400,6 +2426,8 @@ jobs:
           target_commitish: ${{ env.RELEASE_REVISION }}
           name: TypeBridge ${{ env.RELEASE_VERSION }}
           draft: true
+          prerelease: ${{ contains(env.RELEASE_VERSION, '-') }}
+          make_latest: ${{ contains(env.RELEASE_VERSION, '-') && 'false' || '' }}
           generate_release_notes: true
-          body_path: dist/server-oci-release.md
+          body_path: tmp/release-body.md
           files: dist/*

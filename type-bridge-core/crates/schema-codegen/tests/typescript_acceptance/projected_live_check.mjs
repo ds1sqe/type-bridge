@@ -43,7 +43,7 @@ export const SEMANTIC_SCHEMA_FINGERPRINT = Object.freeze({
 export const PROJECTION_FINGERPRINT = Object.freeze({
   algorithm: "sha256",
   canonicalization: "typebridge.binding-projection/v1",
-  digest: "86f4163113bb2a2a1b55d794debf1ef2bb5a07ee79d08f6c0e6dd9efffb14544",
+  digest: "34a27410e3d591f07cfffa30a9dcd03d3734256037c720b99c65d2ee9dd94924",
   domain: "typebridge.binding.projection",
   semantic_profile: SEMANTIC_PROFILE,
 });

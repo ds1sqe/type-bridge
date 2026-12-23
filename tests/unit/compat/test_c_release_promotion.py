@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import copy
+import dataclasses
 import hashlib
 import importlib
+import importlib.util
 import io
 import json
 import re
@@ -22,8 +24,21 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 promotion = importlib.import_module("promote_c_release")
 policy = importlib.import_module("c_release_policy")
+TAG = f"v{policy.VERSION}"
 SOURCE = "a" * 40
 TREE = "b" * 40
+
+
+def policy_for(version: str, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Load the policy as the source of another release version sees it."""
+    inventory = importlib.import_module("cargo_release_inventory")
+    selected = dataclasses.replace(inventory.load_inventory(), release_version=version)
+    monkeypatch.setattr(inventory, "load_inventory", lambda: selected)
+    spec = importlib.util.spec_from_file_location("other_release_policy", policy.__file__)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def test_saved_consumer_locks_use_current_first_party_versions() -> None:
@@ -50,7 +65,7 @@ def run_snapshot() -> dict[str, Any]:
         "head_sha": SOURCE,
         "path": ".github/workflows/ci.yml",
         "event": "push",
-        "head_branch": "master",
+        "head_branch": policy.SOURCE_BRANCH,
         "run_attempt": 1,
         "status": "completed",
         "conclusion": "success",
@@ -90,8 +105,6 @@ def test_selected_policy_matches_every_current_ci_step_and_workflow() -> None:
     ):
         assert step in staged
     assert selected["ci_jobs"]["Rust MSRV 1.88"]["Check C foundation on MSRV 1.88"] == "success"
-    # The accepted run is a master push, so master-only cache saves run.
-    assert selected["ci_jobs"]["Rust windows-2022"]["Save cargo build cache"] == "success"
     # The Windows C evidence runs in its own job, beside the Windows Rust tests.
     windows_c = selected["ci_jobs"]["C evidence windows-2022"]
     assert windows_c["Build C ABI and check strict headers and consumer on Windows"] == "success"
@@ -126,12 +139,13 @@ def test_selected_policy_matches_every_current_ci_step_and_workflow() -> None:
 @pytest.mark.parametrize(
     ("key", "value"),
     [
+        ("head_branch", "master" if policy.PRERELEASE else "v3"),
         ("id", 124),
         ("id", True),
         ("head_sha", "c" * 40),
         ("head_branch", "develop"),
         ("head_branch", "release/c-sdk-readiness"),
-        ("head_branch", "v3.0.0"),
+        ("head_branch", TAG),
         ("path", ".github/workflows/release.yml"),
         ("event", "pull_request"),
         ("event", "schedule"),
@@ -153,6 +167,155 @@ def test_source_run_rejects_identity_and_acceptance_changes(
     run[key] = value
     with pytest.raises(promotion.PromotionError):
         promotion.validate_ci_run(run, run_id=123, source=SOURCE)
+
+
+# Only the cache steps of a master push depend on the event of the CI run.
+EVENT_STEPS = {
+    ("C artifact-only live journey (Linux x86_64 GNU)", "Save cargo build cache"),
+    *(
+        (job, step)
+        for job in (
+            "C runtime and generated package artifacts (Linux x86_64 GNU)",
+            "Rust macos-latest",
+            "Rust ubuntu-24.04",
+            "Rust windows-2022",
+            "Standalone CLI artifact (Linux x86_64 GNU)",
+        )
+        for step in ("Prune cargo target", "Save cargo build cache")
+    ),
+}
+
+
+def test_only_cache_steps_depend_on_the_ci_event(monkeypatch: pytest.MonkeyPatch) -> None:
+    prerelease = policy_for("3.0.0-rc0", monkeypatch).workflow_jobs()
+    stable = policy_for("3.0.0", monkeypatch).workflow_jobs()
+    either = {
+        (job, step)
+        for job, steps in stable.items()
+        for step, conclusion in steps.items()
+        if conclusion == policy.EITHER
+    }
+    assert either == EVENT_STEPS
+    # No accepted run of a prerelease is a master push, so its policy is exact.
+    for job, steps in stable.items():
+        for step, conclusion in steps.items():
+            expected = "skipped" if (job, step) in EVENT_STEPS else conclusion
+            assert prerelease[job][step] == expected
+
+
+def ci_snapshot(jobs: dict[str, dict[str, str]], cache: str) -> dict[str, Any]:
+    """Return a complete successful CI run whose cache steps ended as given."""
+    common = {"run_id": 123, "run_attempt": 1, "head_sha": SOURCE, "status": "completed"}
+    return {
+        "total_count": len(jobs),
+        "jobs": [
+            {
+                **common,
+                "id": index,
+                "name": job,
+                "conclusion": "success",
+                "steps": [
+                    {
+                        "name": step,
+                        "status": "completed",
+                        "conclusion": cache if (job, step) in EVENT_STEPS else conclusion,
+                    }
+                    for step, conclusion in steps.items()
+                ],
+            }
+            for index, (job, steps) in enumerate(jobs.items())
+        ],
+    }
+
+
+@pytest.mark.parametrize(
+    ("version", "event", "branch", "cache", "accepted"),
+    [
+        ("3.0.0-rc0", "workflow_dispatch", "v3", "skipped", True),
+        ("3.0.0-rc0", "workflow_dispatch", "v3", "success", False),
+        ("3.0.0-rc0", "workflow_dispatch", "master", "skipped", False),
+        ("3.0.0-rc0", "push", "master", "success", False),
+        ("3.0.0", "push", "master", "success", True),
+        ("3.0.0", "workflow_dispatch", "master", "skipped", True),
+        ("3.0.0", "workflow_dispatch", "v3", "skipped", False),
+    ],
+)
+def test_capture_accepts_ci_only_from_the_source_branch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    version: str,
+    event: str,
+    branch: str,
+    cache: str,
+    accepted: bool,
+) -> None:
+    selected = policy_for(version, monkeypatch)
+    jobs = selected.workflow_jobs()
+    monkeypatch.setattr(promotion, "policy", selected)
+    # The policy file of the other version does not exist in this source.
+    monkeypatch.setattr(selected, "POLICY", policy.POLICY)
+    monkeypatch.setattr(promotion, "control", lambda **_: (SOURCE, TREE, {"ci_jobs": jobs}))
+    monkeypatch.setattr(promotion, "capture_artifacts", lambda *_: {})
+    run = {**run_snapshot(), "event": event, "head_branch": branch}
+    snapshot = ci_snapshot(jobs, cache)
+    monkeypatch.setattr(promotion, "api", lambda path, _: snapshot if "jobs" in path else run)
+    if not accepted:
+        with pytest.raises(promotion.PromotionError):
+            promotion.capture(123, tmp_path / "output")
+        return
+    promotion.capture(123, tmp_path / "output")
+    assert (tmp_path / "output/capture.json").is_file()
+
+
+def test_a_skipped_test_step_is_refused() -> None:
+    jobs = policy.workflow_jobs()
+    snapshot = ci_snapshot(jobs, "skipped")
+    promotion.validate_jobs(snapshot, run_id=123, source=SOURCE, expected=jobs)
+    job = next(job for job in snapshot["jobs"] if job["name"].startswith("Staged plans live"))
+    step = next(step for step in job["steps"] if step["name"].startswith("Run C ABI"))
+    step["conclusion"] = "skipped"
+    with pytest.raises(promotion.PromotionError, match="Unaccepted step"):
+        promotion.validate_jobs(snapshot, run_id=123, source=SOURCE, expected=jobs)
+
+
+@pytest.mark.parametrize("version", ["3.0.0-rc0", "3.0.0"])
+def test_control_runs_only_from_the_source_branch_or_the_exact_tag(
+    monkeypatch: pytest.MonkeyPatch, version: str
+) -> None:
+    selected = policy_for(version, monkeypatch)
+    monkeypatch.setattr(selected, "POLICY", policy.POLICY)
+    monkeypatch.setattr(promotion, "policy", selected)
+    current = policy.selected_policy()
+    monkeypatch.setattr(
+        promotion,
+        "load",
+        lambda _: {**current, "version": version, "public_files": selected.PUBLIC_FILES},
+    )
+    answers = {"HEAD": SOURCE, "HEAD^{tree}": TREE}
+    monkeypatch.setattr(promotion, "command", lambda arguments: answers.get(arguments[-1], ""))
+    for key, value in {
+        "GITHUB_REPOSITORY": promotion.REPOSITORY,
+        "GITHUB_SHA": SOURCE,
+        "GITHUB_WORKFLOW_SHA": SOURCE,
+        "GITHUB_EVENT_NAME": "workflow_dispatch",
+        "GITHUB_RUN_ATTEMPT": "1",
+    }.items():
+        monkeypatch.setenv(key, value)
+
+    def control(ref: str, *, publishing: bool = False) -> None:
+        monkeypatch.setenv("GITHUB_REF", ref)
+        monkeypatch.setenv(
+            "GITHUB_WORKFLOW_REF", f"{promotion.REPOSITORY}/{selected.WORKFLOW}@{ref}"
+        )
+        promotion.control(publishing=publishing)
+
+    branch, other = ("v3", "master") if "-" in version else ("master", "v3")
+    control(f"refs/heads/{branch}")
+    control(f"refs/tags/v{version}", publishing=True)
+    with pytest.raises(promotion.PromotionError, match="Unselected verification ref"):
+        control(f"refs/heads/{other}")
+    with pytest.raises(promotion.PromotionError, match="selected release tag"):
+        control(f"refs/heads/{branch}", publishing=True)
 
 
 def jobs_snapshot() -> dict[str, Any]:
@@ -332,10 +495,10 @@ def test_verified_bundle_rejects_substitution(tmp_path: Path, change: str) -> No
 
 
 def test_tag_requires_an_annotated_direct_same_source_target() -> None:
-    reference = {"ref": "refs/tags/v3.0.0", "object": {"type": "tag", "sha": "c" * 40}}
+    reference = {"ref": f"refs/tags/{TAG}", "object": {"type": "tag", "sha": "c" * 40}}
     tag = {
         "sha": "c" * 40,
-        "tag": "v3.0.0",
+        "tag": TAG,
         "object": {
             "type": "commit",
             "sha": SOURCE,
@@ -362,7 +525,18 @@ def test_workflow_keeps_publish_protected_and_without_builders() -> None:
     assert workflow["permissions"] == {"contents": "read", "actions": "read"}
     publish = workflow["jobs"]["publish"]
     assert publish["environment"] == "release"
-    assert publish["if"] == "inputs.mode == 'publish' && github.ref == 'refs/tags/v3.0.0'"
+    assert publish["if"] == f"inputs.mode == 'publish' && github.ref == 'refs/tags/{TAG}'"
+    verify = workflow["jobs"]["verify"]
+    assert set(re.findall(r"github\.ref == '([^']+)'", verify["if"])) == {
+        f"refs/heads/{policy.SOURCE_BRANCH}",
+        "refs/heads/release/c-sdk-readiness",
+        f"refs/tags/{TAG}",
+    }
+    assert workflow["concurrency"]["group"] == (
+        f"c-release-{policy.VERSION}-${{{{ inputs.mode }}}}"
+    )
+    assert verification_steps[-1]["with"]["name"] == policy.VERIFY_ARTIFACT
+    assert publish["steps"][-1]["with"]["name"] == f"c-release-promotion-{policy.VERSION}"
     assert publish["permissions"] == {"contents": "write", "actions": "read", "id-token": "write"}
     assert all(job["runs-on"] == "ubuntu-24.04" for job in workflow["jobs"].values())
     source = json.dumps(publish)
@@ -446,8 +620,19 @@ def test_sealing_preserves_all_accepted_archive_bytes(
     promotion.validate_receipt(output, source=SOURCE, tree=TREE, verify_run=123)
 
 
-def test_conflicting_draft_bytes_stop_before_signing_or_upload(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("prerelease", "message", "requests"),
+    [
+        (policy.PRERELEASE, "bytes conflict", 2),
+        (not policy.PRERELEASE, "Wrong release draft", 1),
+    ],
+)
+def test_conflicting_draft_stops_before_signing_or_upload(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    prerelease: bool,
+    message: str,
+    requests: int,
 ) -> None:
     monkeypatch.setattr(promotion, "control", lambda **_: (SOURCE, TREE, policy.selected_policy()))
     payloads = tmp_path / policy.VERIFY_ARTIFACT
@@ -464,10 +649,10 @@ def test_conflicting_draft_bytes_stop_before_signing_or_upload(
             "files": [promotion.record(payloads / name) for name in files],
         },
     )
-    reference = {"ref": "refs/tags/v3.0.0", "object": {"type": "tag", "sha": "c" * 40}}
+    reference = {"ref": f"refs/tags/{TAG}", "object": {"type": "tag", "sha": "c" * 40}}
     tag = {
         "sha": "c" * 40,
-        "tag": "v3.0.0",
+        "tag": TAG,
         "object": {
             "type": "commit",
             "sha": SOURCE,
@@ -481,8 +666,8 @@ def test_conflicting_draft_bytes_stop_before_signing_or_upload(
     release = {
         "id": 999,
         "draft": True,
-        "prerelease": False,
-        "tag_name": "v3.0.0",
+        "prerelease": prerelease,
+        "tag_name": TAG,
         "target_commitish": SOURCE,
         "body": "Ordinary release",
         "assets": [
@@ -506,9 +691,9 @@ def test_conflicting_draft_bytes_stop_before_signing_or_upload(
         return ""
 
     monkeypatch.setattr(promotion, "command", command)
-    with pytest.raises(promotion.PromotionError, match="bytes conflict"):
+    with pytest.raises(promotion.PromotionError, match=message):
         promotion.publish(tmp_path)
-    assert len(calls) == 2
+    assert len(calls) == requests
 
 
 @pytest.mark.parametrize("field", ["header_sha256", "exports", "version"])

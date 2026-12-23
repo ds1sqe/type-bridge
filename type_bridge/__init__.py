@@ -19,7 +19,7 @@ from type_bridge import debug
 from type_bridge._explanation import ExecutionProgramExplanation
 from type_bridge.session import Database
 
-__version__ = "3.0.0"
+__version__ = "3.0.0rc0"
 
 
 __all__ = [

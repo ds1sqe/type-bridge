@@ -82,9 +82,18 @@ CORE_SDIST_WORKSPACE_MEMBERS = (
     "crates/python",
     "crates/typedb-runtime",
     "crates/orm",
-    "crates/perf-stages",
 )
-CORE_SDIST_SOURCE_ROOTS = CORE_SDIST_WORKSPACE_MEMBERS + ("python/type_bridge_core",)
+# Maturin 1.14.1 finds an optional path dependency only when its feature is on,
+# and the published sdist is built without `perf-stages`. pyproject.toml
+# therefore includes this source root, and Maturin copies it byte for byte: the
+# manifest keeps workspace inheritance, and Cargo resolves license-file to the
+# archive's root LICENSE.
+CORE_SDIST_EXPLICIT_RAW_SOURCE_ROOTS = ("crates/perf-stages",)
+CORE_SDIST_SOURCE_ROOTS = (
+    CORE_SDIST_WORKSPACE_MEMBERS
+    + CORE_SDIST_EXPLICIT_RAW_SOURCE_ROOTS
+    + ("python/type_bridge_core",)
+)
 # Cargo and Maturin omit nested packages from the enclosing crate archive.
 # This unpublished workspace exists only to exercise the released rule wire
 # against an isolated serde_json feature set; it is not a core sdist input.

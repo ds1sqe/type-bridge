@@ -66,18 +66,18 @@ MAX_ARCHIVE_MEMBER_BYTES = 64 * 1024 * 1024
 MAX_ARCHIVE_EXPANDED_BYTES = 256 * 1024 * 1024
 
 
-def stable_version(value: object, *, label: str) -> str:
-    """Return one stable semantic version."""
+def accepted_version(value: object, *, label: str) -> str:
+    """Return one stable semantic version, or the prerelease this source declares."""
     if not isinstance(value, str) or SEMVER_PATTERN.fullmatch(value) is None:
         raise ValidationError(f"{label} is not a semantic version: {value!r}")
-    if "-" in value.partition("+")[0]:
-        raise ValidationError(f"{label} is a prerelease version: {value!r}")
+    if "-" in value.partition("+")[0] and value != CARGO_RELEASE_INVENTORY.release_version:
+        raise ValidationError(f"{label} is an undeclared prerelease version: {value!r}")
     return value
 
 
 def expected_packages(release_version: str) -> dict[str, tuple[str, str]]:
     """Return the closed identity, version, and license map for new archives."""
-    version = stable_version(release_version, label="expected Rust release version")
+    version = accepted_version(release_version, label="expected Rust release version")
     packages = {name: (version, MIT_LICENSE) for name in FIRST_PARTY_PACKAGES}
     packages.update(VENDORED_PACKAGES)
     return packages

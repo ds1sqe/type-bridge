@@ -197,7 +197,7 @@ the same proxy prove integrity, not authenticity: pin the fingerprint out of
 band or fetch both over authenticated TLS.
 
 `GET /health` returns
-`{"status":"ok","version":"3.0.0","typedb_connected":true}` for an open
+`{"status":"ok","version":"3.0.0-rc0","typedb_connected":true}` for an open
 connection; `version` is the server package version.
 
 The removed `/query`, `/query/raw`, `/query/validate`, `/schema`, and `/v2/*`

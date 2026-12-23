@@ -60,10 +60,27 @@ doesn't roll back other statements in a transaction. The
 [checkout guide](https://ds1sqe.github.io/type-bridge/guide/checkout/)
 shows the query, all four SDKs and how to handle competing buyers.
 
+## Install the 3.0 preview
+
+`3.0.0-rc0` is a preview for testing. Name the exact version: a command without
+one installs 2.3.x, which has a different API.
+
+```bash
+pip install "type-bridge==3.0.0rc0"
+uv add "type-bridge==3.0.0rc0" "type-bridge-core==3.0.0rc0"
+npm install @type-bridge/node@3.0.0-rc0
+cargo add type-bridge@=3.0.0-rc0
+cargo install type-bridge-cli --version 3.0.0-rc0 --locked
+```
+
+It needs TypeDB 3.16, for example `typedb/typedb:3.16.0-rc1`. The
+[release notes](https://github.com/ds1sqe/type-bridge/releases/tag/v3.0.0-rc0)
+list the known limits, the server image and the C archives. To stay on 2.x,
+pin `type-bridge<3`.
+
 ## Run the shop from source
 
-This is the **3.0 source preview**. The registry badges above track published
-releases. The 2.x packages use a different API. Use a checkout of this tree,
+Use a checkout of this tree,
 [uv](https://docs.astral.sh/uv/), Python 3.12–3.14, Rust 1.88+ and a local
 **TypeDB 3.16** server (starting with `3.16.0-rc0`). Older servers are
 refused at connect. Read the [upgrade guide](https://ds1sqe.github.io/type-bridge/guide/upgrade-3.0/)
