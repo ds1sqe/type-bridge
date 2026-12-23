@@ -400,6 +400,9 @@ fn ordered_package_emits_admission_and_runtime_metadata() {
 
     assert!(header.contains("#include <typebridge/type_bridge.h>"));
     assert!(header.contains("ACME_NOMINAL_MIGRATION_HISTORY_RESOURCE"));
+    // The JSON helper represents every field. Never silently drop an ordered tag.
+    assert!(!header.contains("acme_nominal_keyed_values_from_json("));
+    assert!(!header.contains("acme_nominal_unkeyed_values_from_json("));
     assert!(header.contains("acme_nominal_migration_catalog_open("));
     assert!(
         source.contains(&c_descriptor_abi()),
@@ -496,6 +499,9 @@ fn ordered_c_package_compiles_strictly_and_refuses_another_models_handle() {
     let header = header_text(&steps, "acme_nominal");
     assert!(header.contains("acme_nominal_migration_catalog_open("));
     assert!(header.contains("ACME_NOMINAL_MIGRATION_HISTORY_RESOURCE"));
+    // The JSON helper represents every field. Never silently drop an ordered tag.
+    assert!(!header.contains("acme_nominal_keyed_values_from_json("));
+    assert!(!header.contains("acme_nominal_unkeyed_values_from_json("));
     for name in emitted_function_names(&header_text(&package, "acme_nominal")) {
         if name.contains("_canonical_") {
             assert!(header.contains(&format!("{name}(")), "{name}");
@@ -594,6 +600,8 @@ fn a_steps_package_has_the_same_tokens_and_projection_without_the_external_model
     );
     assert!(header.contains("acme_person_record_all("));
     assert!(header.contains("acme_person_values_from_json("));
+    assert!(header.contains("acme_person_record_values_from_json("));
+    assert!(header.contains("type_bridge_record_json_text_sequence("));
     let source = std::str::from_utf8(steps.get("src/models.c").unwrap()).unwrap();
     assert_eq!(
         embedded_array(source, "acme_runtime_projection_json"),
@@ -2909,6 +2917,13 @@ int main() {
   type_bridge_schema_package_t *opened_package = nullptr;
   type_bridge_execution_diagnostics_t *package_diagnostics = nullptr;
   type_bridge_execution_diagnostics_t *diagnostics = nullptr;
+  acme_person_record_values_t values{};
+  type_bridge_record_json_t *record = nullptr;
+  (void)acme_person_record_values_from_json(
+      package, type_bridge_byte_view_t{}, &values, &record, &diagnostics);
+  const char *const *borrowed = values.aliases;
+  if (values.aliases_count != 0 && borrowed == nullptr) return 1;
+  (void)type_bridge_record_json_close(&record);
   acme_person_record *person = nullptr;
   acme_person_record_create *create = nullptr;
   acme_person_record_ref *reference = nullptr;

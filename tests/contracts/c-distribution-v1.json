@@ -15,7 +15,7 @@
     "package_metadata_version": "3.0.0",
     "package_metadata_description": "CMake and pkg-config require ABI 3.0.0; regenerate all earlier schema packages.",
     "contract_path": "tests/contracts/c-abi.json",
-    "contract_sha256": "ba247d4d0420467dc6d5937f7e18b33d45fea2c14b69b515b2f823e5ed6ee253",
+    "contract_sha256": "a657b68732d271a2bc8d66f40d27bc225c3457ffdd149c231ce4c01c311427df",
     "static_linkage": "unsupported",
     "shared_linkage": "artifact",
     "accepted_descriptor_minors": [
@@ -211,12 +211,17 @@
       "type_bridge_raw_transaction_execute_query",
       "type_bridge_raw_transaction_rollback",
       "type_bridge_record_json_bool",
+      "type_bridge_record_json_bool_sequence",
       "type_bridge_record_json_close",
       "type_bridge_record_json_double_64",
+      "type_bridge_record_json_double_64_sequence",
       "type_bridge_record_json_integer_64",
+      "type_bridge_record_json_integer_64_sequence",
       "type_bridge_record_json_load_v1",
       "type_bridge_record_json_text",
+      "type_bridge_record_json_text_sequence",
       "type_bridge_record_json_vector",
+      "type_bridge_record_json_vector_sequence",
       "type_bridge_rows_result_absent",
       "type_bridge_rows_result_bool",
       "type_bridge_rows_result_collect_count",
@@ -449,7 +454,7 @@
     },
     {
       "path": "type-bridge-core/crates/c/include/typebridge/type_bridge.h",
-      "sha256": "8550caadb30b306f66da6e6c2108aa7000b77d6f0dc3e197fcd1d76f81bcc551"
+      "sha256": "f959d7c45e7a8f8538cac09470745bde78b42ebdf62b7bc6d1a1f5493ffc0c14"
     },
     {
       "path": "type-bridge-core/crates/schema-codegen/src/c/CMakeLists.txt.in",

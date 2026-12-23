@@ -265,7 +265,7 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   `all` or `any` are refused as argument errors. The 2.x C surface is
   removed: managers, exact CRUD, projected batches, eager read and
   write transactions, the query session, the recording plan builder,
-  and pending, document and row answers. The runtime ABI is 414
+  and pending, document and row answers. The runtime ABI is 419
   exported functions. `type_bridge.h` no longer has
   `type_bridge_matched_plan_t`, `type_bridge_count_plan_t`,
   `type_bridge_exists_plan_t`, `type_bridge_rows_plan_t`,
@@ -1980,6 +1980,9 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Added
 
+- C entity records load unordered many-valued fields from JSON. The
+  generated values struct borrows each array from the loaded record.
+  The C runtime adds five typed sequence readers.
 - Large C packages can set `bindings.c.projected-models` to `false`
   to omit the external projected-model helpers. Step operations, JSON
   records, views, tokens and ordered package codecs remain available.

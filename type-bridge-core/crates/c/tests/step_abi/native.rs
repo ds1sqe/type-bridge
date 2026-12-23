@@ -1375,7 +1375,7 @@ fn compile_step_program(
 /// `<local>[<zone>]` text.
 #[test]
 fn a_fall_back_hour_keeps_its_instant_from_json_to_the_put() {
-    let fixture = purchase_package::package_from_source(&json_shop_without_tag().0, "shop");
+    let fixture = purchase_package::package_from_source(JSON_SHOP, "shop");
     let package = OpenPackage::new(&fixture);
     let item = item_model_token(&fixture);
     let sold_at = item_field_token(&fixture, "sold-at");
@@ -1454,41 +1454,7 @@ fn a_fall_back_hour_keeps_its_instant_from_json_to_the_put() {
 #[test]
 #[ignore = "requires live TypeDB and the C shared library"]
 fn the_cokes_feed_json_is_stored_and_printed_back() {
-    let library = native_library().expect("set TYPE_BRIDGE_C_REQUIRE_SHARED_CONSUMER=1");
-    let address = std::env::var("TYPEDB_ADDRESS").expect("TYPEDB_ADDRESS");
-    let http_port: u32 = std::env::var("TYPEDB_HTTP_PORT")
-        .expect("TYPEDB_HTTP_PORT")
-        .parse()
-        .unwrap();
-    let prefix =
-        std::env::var("TB_STAGED_DATABASE_PREFIX").unwrap_or_else(|_| "type_bridge_".to_owned());
-    let sanitize = sanitize_requested();
-    let (source, define) = json_shop_without_tag();
-    let fixture = purchase_package::package_from_source(&source, "shop");
-    let stage = TempDirectory::new("json_shop");
-    let executable = compile_step_program(&library, stage.path(), &fixture, "json_shop", sanitize);
-    let name = format!("{prefix}c_json_shop_{}", std::process::id());
-    let setup = tokio::runtime::Runtime::new().unwrap();
-    let admin = setup.block_on(live_database(
-        &address,
-        http_port,
-        &name,
-        &define,
-        "match $x isa item; limit 0;",
-    ));
-    let run = Command::new(&executable)
-        .args([address.as_str(), &http_port.to_string(), &name])
-        .env("ASAN_OPTIONS", "detect_leaks=1:halt_on_error=1")
-        .env("UBSAN_OPTIONS", "halt_on_error=1:print_stacktrace=1")
-        .output()
-        .expect("the C JSON story runs");
-    setup.block_on(finish_database(admin, "item"));
-    assert!(
-        run.status.success(),
-        "the C JSON story failed with {}:\n{}",
-        run.status,
-        String::from_utf8_lossy(&run.stderr)
-    );
+    compiled_c_steps_live(Some("json_shop"));
 }
 
 /// Whether `TYPE_BRIDGE_C_SANITIZE=1` asks for ASan and UBSan; any other
@@ -1515,6 +1481,7 @@ fn compiled_c_steps_live(case: Option<&str>) {
     let shop = SHOP_SOURCE.replace("quantity: { card: { min: 0", "quantity: { card: { min: 1");
     let (source, package, program) = match case {
         None => (shop.as_str(), "shop", "step_purchase"),
+        Some("json_shop") => (JSON_SHOP, "shop", "json_shop"),
         Some("embedding") => (
             include_str!("../../../schema-codegen/tests/acceptance/schema-shop-embedding.yaml"),
             "shop",
@@ -1563,7 +1530,15 @@ fn compiled_c_steps_live(case: Option<&str>) {
             case.unwrap_or("step"),
             std::process::id()
         );
-        let admin = if case == Some("embedding") {
+        let admin = if case == Some("json_shop") {
+            setup.block_on(live_database(
+                &address,
+                http_port,
+                &name,
+                JSON_SHOP_SCHEMA,
+                "",
+            ))
+        } else if case == Some("embedding") {
             setup.block_on(live_database(
                 &address,
                 http_port,
@@ -1646,7 +1621,12 @@ fn compiled_c_steps_live(case: Option<&str>) {
             let _ = child.kill();
             let _ = child.wait();
         }
-        let purchases = if case.is_some() {
+        let matches = if case == Some("json_shop") {
+            Some(setup.block_on(finish_database(
+                admin,
+                "item, has tag \"cold\", has tag \"fizzy\"",
+            )))
+        } else if case.is_some() {
             setup.block_on(admin.delete_database()).unwrap();
             None
         } else {
@@ -1659,6 +1639,9 @@ fn compiled_c_steps_live(case: Option<&str>) {
                 String::from_utf8_lossy(&run.stderr)
             ));
             continue;
+        }
+        if case == Some("json_shop") {
+            assert_eq!(matches, Some(1), "{target}");
         }
         if case.is_some() {
             continue;
@@ -1678,7 +1661,7 @@ fn compiled_c_steps_live(case: Option<&str>) {
         // O1 and O2, two matched rows for B1 and B2, O3 from the views
         // (put again by key), and B3 from the JSON list. Neither missing
         // player produces a line.
-        assert_eq!(purchases, Some(6), "{target}");
+        assert_eq!(matches, Some(6), "{target}");
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

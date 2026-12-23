@@ -367,12 +367,17 @@
       "type_bridge_raw_transaction_execute_query",
       "type_bridge_raw_transaction_rollback",
       "type_bridge_record_json_bool",
+      "type_bridge_record_json_bool_sequence",
       "type_bridge_record_json_close",
       "type_bridge_record_json_double_64",
+      "type_bridge_record_json_double_64_sequence",
       "type_bridge_record_json_integer_64",
+      "type_bridge_record_json_integer_64_sequence",
       "type_bridge_record_json_load_v1",
       "type_bridge_record_json_text",
+      "type_bridge_record_json_text_sequence",
       "type_bridge_record_json_vector",
+      "type_bridge_record_json_vector_sequence",
       "type_bridge_rows_result_absent",
       "type_bridge_rows_result_bool",
       "type_bridge_rows_result_collect_count",
@@ -418,7 +423,7 @@
       "type_bridge_staged_transaction_stage_step"
     ],
     "header": "type-bridge-core/crates/c/include/typebridge/type_bridge.h",
-    "header_sha256": "8550caadb30b306f66da6e6c2108aa7000b77d6f0dc3e197fcd1d76f81bcc551"
+    "header_sha256": "f959d7c45e7a8f8538cac09470745bde78b42ebdf62b7bc6d1a1f5493ffc0c14"
   },
   "artifact_disposition": "unchanged; promotion is a separate signed record",
   "certificate_identity": "https://github.com/ds1sqe/type-bridge/.github/workflows/c-release.yml@refs/tags/v3.0.0",

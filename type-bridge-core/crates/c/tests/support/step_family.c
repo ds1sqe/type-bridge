@@ -511,6 +511,44 @@ static int write_through_parents(type_bridge_database_t *database,
   EXPECT(seen == 7);
   type_bridge_rows_result_free(&rows);
 
+  /* One relation can take an array of handles, independently of field arrays. */
+  const tree_team_plan_member_player_t members[] = {{.person = person}, {.asset = asset}};
+  const tree_team_values_t pair = {.code = "Pair", .member = members, .member_count = 2};
+  CHECK(tree_team_insert(p, &pair, &step, NULL));
+  CHECK(WRITE(&step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS));
+  CHECK(tree_team_at(rows, 0, 0, &team_view, &diagnostics));
+  EXPECT(team_view->member_count == 2);
+  EXPECT(team_view->member[0].kind != team_view->member[1].kind);
+  type_bridge_rows_result_free(&rows);
+
+  /* Each row of a JSON list can supply a different number of keyed players. */
+  CHECK(tree_team_insert_many_json(
+      p, view("[{\"code\":\"Crew\",\"member\":[{\"$type\":\"person\",\"code\":\"P\"},"
+              "{\"$type\":\"staff\",\"code\":\"S\"}]},"
+              "{\"code\":\"Shift\",\"member\":[{\"$type\":\"lead\",\"code\":\"L\"}]}]"),
+      &step));
+  CHECK(WRITE(&step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS));
+  size_t count;
+  CHECK(type_bridge_rows_result_count(rows, &count, &diagnostics));
+  EXPECT(count == 2);
+  type_bridge_rows_result_free(&rows);
+  for (size_t i = 0; i < 2; ++i) {
+    CHECK(tree_team_get(p, i == 0 ? "Crew" : "Shift", &team));
+    CHECK(tree_team_rows(p, team, &step));
+    CHECK(READ(TYPE_BRIDGE_PLAN_STEP_ONE));
+    CHECK(tree_team_at(rows, 0, 0, &team_view, &diagnostics));
+    EXPECT(team_view->member_count == 2 - i);
+    if (i == 0) {
+      const uint32_t first = team_view->member[0].kind;
+      const uint32_t second = team_view->member[1].kind;
+      EXPECT((first == tree_person_model.ordinal && second == tree_staff_model.ordinal) ||
+             (second == tree_person_model.ordinal && first == tree_staff_model.ordinal));
+    } else {
+      EXPECT(team_view->member[0].kind == tree_lead_model.ordinal);
+    }
+    type_bridge_rows_result_free(&rows);
+  }
+
   /* The recording decides presence even for a nonzero ordinal or binding. */
   tree_visit_values_t visit = {.host.person = person, .guest.person = person};
   visit.guest.person.recording = NULL;

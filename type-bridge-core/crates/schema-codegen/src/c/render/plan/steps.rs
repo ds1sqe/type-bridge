@@ -16,6 +16,18 @@ use type_bridge_contract::projection::FunctionProjection;
 fn has_step_insert(model: &ModelProjection) -> bool {
     !model.declaration().is_abstract() && model.create().enabled()
 }
+// JSON can fill every member of an unordered entity, including its
+// sequences. This is independent of the scalar bulk-write layout.
+fn has_json_fields(model: &ModelProjection) -> bool {
+    model.id().kind() == TypeKind::Entity
+        && has_step_insert(model)
+        && model
+            .create()
+            .fields()
+            .iter()
+            .all(|field| field.multiplicity().collection_mode().is_unordered())
+}
+
 /// The create roles a values struct carries: every unordered one.
 fn create_roles(model: &ModelProjection) -> Vec<(usize, &RoleTokenProjection)> {
     roles::roles(model)
@@ -115,7 +127,7 @@ pub(super) fn symbols(
             }
         }
         symbols.push(name(model, "view_to_json")?);
-        if has_values(model) {
+        if has_json_fields(model) {
             symbols.push(name(model, "values_from_json")?);
         }
         if has_step_insert(model) {
@@ -463,7 +475,7 @@ static inline type_bridge_status_t {at}(const type_bridge_rows_result_t *rows, s
  * (type_bridge_rows_result_collect_count gives how many). */
 static inline type_bridge_status_t {collect_at}(const type_bridge_rows_result_t *rows, size_t row, size_t column, size_t index, const {view} **out, type_bridge_execution_diagnostics_t **diagnostics) {{ return type_bridge_rows_result_collect_view(rows, row, column, index, &{token}, (const void **)out, diagnostics); }}", collect_at = name(model, "collect_at")?);
         render_view_to_json(output, projection, model)?;
-        if has_values(model) {
+        if has_json_fields(model) {
             render_values_from_json(output, projection, model, prefix)?;
         }
         if has_step_insert(model) {
@@ -520,8 +532,8 @@ fn render_values_from_json(
     let _ = writeln!(output, "/* Fill `out` from `json`, the JSON TypeDB's fetch {{ $x.* }} prints for one
  * {label}, through the core loader: a document that breaks a schema rule is
  * refused here with the core's code, before anything is sent. `json` is
- * borrowed for the call. On success *out_record owns the strings `out`
- * points to: close it with type_bridge_record_json_close after the last use
+ * borrowed for the call. On success *out_record owns the arrays, strings
+ * and vectors in `out`. Close it with type_bridge_record_json_close after the last use
  * of `out` (put and insert copy what they read). */
 static inline type_bridge_status_t {function}(const type_bridge_schema_package_t *package, type_bridge_byte_view_t json, {values} *out, type_bridge_record_json_t **out_record, type_bridge_execution_diagnostics_t **diagnostics) {{
 type_bridge_generated_opaque_input_v1_t inputs[2]; size_t count = 0u; type_bridge_status_t status; bool present = false;
@@ -529,6 +541,7 @@ type_bridge_generated_opaque_input_v1_t inputs[2]; size_t count = 0u; type_bridg
 {add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_BYTES, json.data, json.length);
 if (out == NULL) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
 status = {preflight}(inputs, count, out, sizeof(*out), out_record, out_record == NULL ? 0u : sizeof(*out_record)); if (status != TYPE_BRIDGE_STATUS_OK) return status;
+status = {preflight}(inputs, count, out, sizeof(*out), diagnostics, diagnostics == NULL ? 0u : sizeof(*diagnostics)); if (status != TYPE_BRIDGE_STATUS_OK) return status;
 memset(out, 0, sizeof(*out));
 status = type_bridge_record_json_load_v1(package, &{token}, json, out_record, diagnostics);
 if (status != TYPE_BRIDGE_STATUS_OK) return status;");
@@ -546,6 +559,13 @@ if (status != TYPE_BRIDGE_STATUS_OK) return status;");
             _ => "text",
         };
         let field_token = field_token_symbol(projection, model.id(), create.token())?;
+        if create.multiplicity().container() == ProjectedContainer::Sequence {
+            let _ = writeln!(
+                output,
+                "status = type_bridge_record_json_{reader}_sequence(*out_record, &{field_token}, &out->{member}_count, &out->{member}, diagnostics); if (status != TYPE_BRIDGE_STATUS_OK) goto failed;"
+            );
+            continue;
+        }
         let _ = writeln!(
             output,
             "status = type_bridge_record_json_{reader}(*out_record, &{field_token}, &present, &out->{member}, diagnostics); if (status != TYPE_BRIDGE_STATUS_OK) goto failed;"

@@ -1060,8 +1060,12 @@ on a database, a proxy connection or a staged transaction; see the
 managers and manager filters, exact CRUD, projected batches, eager read and
 write transactions, the query session (including the caller-owned remote
 exchange), the plan recording, built plans and their answer cursors, and
-per-transaction options. `type_bridge.h` declares 414 functions and the
-runtime exports exactly those.
+per-transaction options. `type_bridge.h` declares 419 functions and the
+runtime exports exactly those. Regenerate C packages to load unordered
+many-valued fields through `<model>_values_from_json`. The returned arrays,
+strings and vector contents borrow from the record until it is closed.
+The five `type_bridge_record_json_*_sequence` readers require the matching
+runtime.
 Call `type_bridge_plan_step_distinct` on a selection to write once
 per distinct combination of its columns. In Python and TypeScript,
 use `select(drink).distinct()`. Rust accepts a single model in

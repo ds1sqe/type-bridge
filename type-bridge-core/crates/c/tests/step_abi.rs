@@ -67,6 +67,41 @@ unsafe extern "C" {
         out_value: *mut i64,
         out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
     ) -> TypeBridgeStatus;
+    fn type_bridge_record_json_integer_64_sequence(
+        record: *const Record,
+        field: *const type_bridge_c::TypeBridgeProjectedTokenV1,
+        out_count: *mut usize,
+        out_values: *mut *const i64,
+        out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_record_json_double_64_sequence(
+        record: *const Record,
+        field: *const type_bridge_c::TypeBridgeProjectedTokenV1,
+        out_count: *mut usize,
+        out_values: *mut *const f64,
+        out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_record_json_bool_sequence(
+        record: *const Record,
+        field: *const type_bridge_c::TypeBridgeProjectedTokenV1,
+        out_count: *mut usize,
+        out_values: *mut *const bool,
+        out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_record_json_text_sequence(
+        record: *const Record,
+        field: *const type_bridge_c::TypeBridgeProjectedTokenV1,
+        out_count: *mut usize,
+        out_values: *mut *const *const std::ffi::c_char,
+        out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+    ) -> TypeBridgeStatus;
+    fn type_bridge_record_json_vector_sequence(
+        record: *const Record,
+        field: *const type_bridge_c::TypeBridgeProjectedTokenV1,
+        out_count: *mut usize,
+        out_values: *mut *const type_bridge_c::TypeBridgeFloatView,
+        out_diagnostics: *mut *mut TypeBridgeExecutionDiagnostics,
+    ) -> TypeBridgeStatus;
     fn type_bridge_record_json_close(record: *mut *mut Record) -> TypeBridgeStatus;
 }
 
@@ -217,34 +252,8 @@ fn token(
     }
 }
 
-/// The shop of the other SDKs' JSON stories (`node/tests/fixtures/json-shop`)
-/// less its many-valued tag: C's values struct holds single values only, so
-/// `<m>_values_from_json` exists for this item. Returns the schema source
-/// and the TypeQL define.
-fn json_shop_without_tag() -> (String, String) {
-    let without = |text: &str, cuts: &[&str]| {
-        cuts.iter().fold(text.to_owned(), |text, cut| {
-            assert!(
-                text.contains(cut),
-                "the shared shop fixture still has {cut:?}"
-            );
-            text.replace(cut, "")
-        })
-    };
-    (
-        without(
-            include_str!("../../node/tests/fixtures/json-shop/schema.yaml"),
-            &[
-                "  tag: { value: string }\n",
-                "      tag: { card: { min: 0, max: 2 } }\n",
-            ],
-        ),
-        without(
-            include_str!("../../node/tests/fixtures/json-shop/provider.tql"),
-            &[" attribute tag, value string;", ", owns tag @card(0..2)"],
-        ),
-    )
-}
+const JSON_SHOP: &str = include_str!("../../node/tests/fixtures/json-shop/schema.yaml");
+const JSON_SHOP_SCHEMA: &str = include_str!("../../node/tests/fixtures/json-shop/provider.tql");
 
 /// A loaded Coke answers only the reader of each field's own kind and only
 /// tokens of its own package. Reading its name as an integer is refused with
@@ -253,7 +262,7 @@ fn json_shop_without_tag() -> (String, String) {
 /// missing record or output slot is an invalid argument.
 #[test]
 fn a_loaded_record_answers_only_its_own_readers_and_tokens() {
-    let fixture = purchase_package::package_from_source(&json_shop_without_tag().0, "shop");
+    let fixture = purchase_package::package_from_source(JSON_SHOP, "shop");
     let package = OpenPackage::new(&fixture);
     let item = item_model_token(&fixture);
     let name = item_field_token(&fixture, "name");
@@ -325,6 +334,139 @@ fn a_loaded_record_answers_only_its_own_readers_and_tokens() {
         );
         assert!(diagnostics.is_null());
         type_bridge_record_json_close(&mut record);
+    }
+}
+
+#[test]
+fn json_sequence_readers_lend_typed_arrays_and_protect_their_contents() {
+    use std::ffi::CStr;
+    let source = r#"
+format: typebridge.schema/v2
+attributes:
+  name: { value: string }
+  quantity: { value: integer }
+  enabled: { value: boolean }
+  weight: { value: double }
+  price: { value: decimal }
+  best-before: { value: date }
+  embedding: { value: { type: 'vector(4, "float32")', index: hnsw:cosine } }
+  tag: { value: string }
+entities:
+  item:
+    owns:
+      name: { key: true }
+      quantity: { card: { min: 0, max: 2 } }
+      enabled: { card: { min: 0, max: 2 } }
+      weight: { card: { min: 0, max: 2 } }
+      price: { card: { min: 0, max: 2 } }
+      best-before: { card: { min: 0, max: 2 } }
+      embedding: { card: { min: 0, max: 2 } }
+      tag: { card: { min: 0, max: 2 } }
+"#;
+    let fixture = purchase_package::package_from_source(source, "shop");
+    let package = OpenPackage::new(&fixture);
+    let item = item_model_token(&fixture);
+    let tag = item_field_token(&fixture, "tag");
+    let feed = br#"{"name":"Coke","quantity":[2,7],"enabled":[true,false],
+        "weight":[1.5],"price":["1.25dec"],"best-before":["2026-12-09"],
+        "tag":["a cold drink","a fizzy drink"],"embedding":[[0.5,0.25,0,0],[1,0,0,0]]}"#;
+    let (mut record, mut diagnostics) = (ptr::null_mut(), ptr::null_mut());
+    macro_rules! read {
+        ($reader:ident, $attribute:literal) => {{
+            let field = item_field_token(&fixture, $attribute);
+            let (mut count, mut data) = (0, ptr::null());
+            assert_eq!(
+                $reader(record, &field, &mut count, &mut data, &mut diagnostics),
+                TypeBridgeStatus::Ok
+            );
+            assert!(!data.is_null() && count != 0 && diagnostics.is_null());
+            std::slice::from_raw_parts(data, count)
+        }};
+    }
+    // SAFETY: live immutable handles and tokens, writable outputs, and slices
+    // borrowed until close. Overlapping slots must be refused before any store.
+    unsafe {
+        assert_eq!(
+            type_bridge_record_json_load_v1(
+                package.handle,
+                &item,
+                view(feed),
+                &mut record,
+                &mut diagnostics
+            ),
+            TypeBridgeStatus::Ok
+        );
+        let quantities = read!(type_bridge_record_json_integer_64_sequence, "quantity");
+        assert_eq!(quantities, [2, 7]);
+        assert_eq!(
+            read!(type_bridge_record_json_double_64_sequence, "weight"),
+            [1.5]
+        );
+        assert_eq!(
+            read!(type_bridge_record_json_bool_sequence, "enabled"),
+            [true, false]
+        );
+        for (member, expected) in [
+            (
+                read!(type_bridge_record_json_text_sequence, "price"),
+                "1.25",
+            ),
+            (
+                read!(type_bridge_record_json_text_sequence, "best-before"),
+                "2026-12-09",
+            ),
+        ] {
+            assert_eq!(member.len(), 1);
+            assert_eq!(CStr::from_ptr(member[0]).to_bytes(), expected.as_bytes());
+        }
+        let tags = read!(type_bridge_record_json_text_sequence, "tag");
+        assert_eq!(tags.len(), 2);
+        let vectors = read!(type_bridge_record_json_vector_sequence, "embedding");
+        assert_eq!(vectors.len(), 2);
+        let mut text = ptr::null();
+        for location in [
+            tags.as_ptr().cast_mut().cast::<usize>(),
+            tags[0].cast_mut().cast(),
+            quantities.as_ptr().cast_mut().cast(),
+            vectors.as_ptr().cast_mut().cast(),
+            vectors[1].data.cast_mut().cast(),
+        ] {
+            let result = type_bridge_record_json_text_sequence(
+                record,
+                &tag,
+                location,
+                &mut text,
+                &mut diagnostics,
+            );
+            assert_eq!(result, TypeBridgeStatus::InvalidArgument);
+            assert!(diagnostics.is_null());
+        }
+        assert_eq!(CStr::from_ptr(tags[0]).to_bytes(), b"a cold drink");
+        assert_eq!(CStr::from_ptr(tags[1]).to_bytes(), b"a fizzy drink");
+        assert_eq!(quantities, [2, 7]);
+        let floats = |i: usize| std::slice::from_raw_parts(vectors[i].data, vectors[i].length);
+        assert_eq!(floats(0), [0.5, 0.25, 0.0, 0.0]);
+        assert_eq!(floats(1), [1.0, 0.0, 0.0, 0.0]);
+
+        let mut count = 7;
+        assert_ne!(
+            type_bridge_record_json_text_sequence(
+                record,
+                &item_field_token(&fixture, "quantity"),
+                &mut count,
+                &mut text,
+                &mut diagnostics
+            ),
+            TypeBridgeStatus::Ok
+        );
+        assert_eq!(take_code(diagnostics), "plan_cell_kind_mismatch");
+        assert_eq!(count, 0);
+        assert!(text.is_null());
+        assert_eq!(
+            type_bridge_record_json_close(&mut record),
+            TypeBridgeStatus::Ok
+        );
+        assert!(record.is_null());
     }
 }
 

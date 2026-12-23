@@ -2281,6 +2281,35 @@ type_bridge_record_json_text(
     const type_bridge_record_json_t *record,
     const type_bridge_projected_token_v1_t *field, bool *out_present,
     const char **out_value, type_bridge_execution_diagnostics_t **out_diagnostics);
+/* Sequence readers return a contiguous array borrowed until the record
+ * closes, including the elements of strings and vectors. Omitted and empty
+ * fields yield zero and NULL. All outputs must be disjoint from the record,
+ * its borrowed memory and one another. */
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_record_json_integer_64_sequence(
+    const type_bridge_record_json_t *record,
+    const type_bridge_projected_token_v1_t *field, size_t *out_count,
+    int64_t const **out_values, type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_record_json_double_64_sequence(
+    const type_bridge_record_json_t *record,
+    const type_bridge_projected_token_v1_t *field, size_t *out_count,
+    double const **out_values, type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_record_json_bool_sequence(
+    const type_bridge_record_json_t *record,
+    const type_bridge_projected_token_v1_t *field, size_t *out_count,
+    bool const **out_values, type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_record_json_vector_sequence(
+    const type_bridge_record_json_t *record,
+    const type_bridge_projected_token_v1_t *field, size_t *out_count,
+    type_bridge_float_view_t const **out_values, type_bridge_execution_diagnostics_t **out_diagnostics);
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_record_json_text_sequence(
+    const type_bridge_record_json_t *record,
+    const type_bridge_projected_token_v1_t *field, size_t *out_count,
+    const char * const **out_values, type_bridge_execution_diagnostics_t **out_diagnostics);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_record_json_close(type_bridge_record_json_t **record);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL

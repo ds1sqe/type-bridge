@@ -184,7 +184,7 @@ available.
 | `<m>_set(p, h, &set, &step)` | write the non-zero members of `<m>_set_t`, once per matched row |
 | `<m>_delete(p, h, &step)` | delete the matched things |
 | `<m>_insert` / `<m>_put(p, &values, &step, &created)` | insert one thing from `<m>_values_t` (put: unless an equal one exists); `created`, when given, names it for later steps |
-| `<m>_insert_many` / `<m>_put_many(p, rows, n, &step)` | insert or put an array of `<m>_values_t` as a standalone write, for constructible entities whose declared and inherited ownerships are all scalar, and for relations, whose rows name their players with handles as `<m>_insert` does |
+| `<m>_insert_many` / `<m>_put_many(p, rows, n, &step)` | insert or put an array of `<m>_values_t` as a standalone write when the fields and roles in each input row are all scalar |
 | `<rel>_link_<role>` / `<rel>_unlink_<role>(p, h, player, &step)` | add or remove one player in one role, once per matched row |
 | `<rel>_links_<role>(p, h, player)` | the condition that `h` holds `player` in the role |
 | `<m>_rows(p, h, &step)` | `h` as a statement: rows of its model |
@@ -193,8 +193,10 @@ available.
 Start with `<m>_all` and refine with `<m>_where` to read, update or delete
 matching subtypes as well. An abstract model has no `<m>_exact`.
 The generator emits `<m>_get` when the model declares or inherits exactly
-one eligible `@key`. The lookup includes subtypes. A `datetime-tz` key is
-ineligible, and keys declared only on descendants belong to those descendants.
+one `@key` and its type is eligible. The lookup includes subtypes.
+A `datetime-tz` key is ineligible. If the model has two keys, use
+`<m>_where` with the field you intend to match, even if just one of the
+keys is eligible. Keys declared on descendants belong to those descendants.
 
 For concrete types with an eligible key, `<m>_get_exact` looks up only
 that type. A plain `<m>_put` or `<m>_put_many` can return a subtype.
@@ -211,7 +213,10 @@ takes 0 for insert, 1 for put or 2 for an exact put.
 optional one has a `has_` flag, a role takes the player's handle. For a
 role with several player types, initialize the union member for that model,
 for example `.guest = {.asset = asset}`. The handle carries its model
-ordinal. A NULL recording omits the role.
+ordinal. A NULL recording omits a single player. For an unordered
+role with several players, supply an array of handles or player unions
+and its length, for example `.member = players, .member_count = 2`.
+A many-valued field likewise takes an array and a count.
 
 An abstract model's handle plays a role as TypeDB has it. A write
 (`<m>_insert`, `<rel>_link_<role>`, `<rel>_unlink_<role>`) takes it when
@@ -444,11 +449,13 @@ keyed by the schema's labels (`in-stock`, not `in_stock`). The core reads
 and prints it, with the same rules and codes in every SDK.
 
 - `<m>_values_from_json(package, json, &values, &record, &diagnostics)`
-  fills `<m>_values_t` from JSON text. It exists where `<m>_values_t` does:
-  for entities whose fields all hold one value. A document that breaks a
+  fills `<m>_values_t` for an entity with unordered fields. A
+  many-valued field such as `tag` takes a JSON array. The values
+  are in `values.tag` with `values.tag_count` elements. An omitted or
+  empty list gives zero and a null pointer. A document that breaks a
   schema rule is refused here with the core's code
   (`regex_constraint_violation`, `record_json_unknown_key`, ...), before
-  anything is sent. The text is borrowed for the call. The strings and
+  anything is sent. The text is borrowed for the call. The arrays, strings and
   vector views in `values` borrow from `record`. Close it with `type_bridge_record_json_close`
   after the last use of `values`. `put` and `insert` copy what they read.
   A datetime-tz with a named zone reads as `<local>[<zone>]`, as in every
@@ -462,9 +469,11 @@ and prints it, with the same rules and codes in every SDK.
 - `<rel>_insert_json(p, json, &step, &created)` and
   `<rel>_put_json(p, json, &step, &created)` take a relation record with
   [player keys](models.md#player-keys-in-a-relation-write). Pass `NULL` for
-  `created` if the plan doesn't need the new binding. Where the model
-  supports lists, `<rel>_insert_many_json(p, json, &step)` takes a JSON
-  array. The plan copies the values it needs during the call.
+  `created` if the plan doesn't need the new binding. With scalar fields,
+  `<rel>_insert_many_json(p, json, &step)` takes an array of relation
+  records. Each record can have a different number of players in an
+  unordered many-valued role. The plan copies the values it needs during
+  the call.
 - `<m>_view_to_json(rows, view, &json, &diagnostics)` prints a model view
   that `<m>_at` or `<m>_collect_at` returned from `rows` as that JSON; a
   view nested in another view, such as a relation's role player, is
@@ -477,8 +486,9 @@ and prints it, with the same rules and codes in every SDK.
   reads back. The caller owns `bytes`, as for the JSON.
 
 A read view goes back to values through its JSON, so it is written again
-without naming its fields. This stores a supplier's feed for Coke, reads it
-back, and puts the printed view again:
+without naming its fields. Here, the supplier's feed for Coke contains
+`"tag":["cold","fizzy"]`. Read both values and store the whole item.
+After printing the stored view, load it again for a second put.
 
 ```c
 type_bridge_record_json_t *record = NULL;
@@ -488,6 +498,7 @@ shop_item_values_t coke;
 const shop_item_plan_view_t *stored;
 
 OK(shop_item_values_from_json(package, feed, &coke, &record, &diagnostics));
+for (size_t i = 0; i < coke.tag_count; ++i) puts(coke.tag[i]);
 OK(shop_item_put(p, &coke, &step, NULL));
 type_bridge_record_json_close(&record);
 /* write the step, then read `Coke` back into `rows` */
