@@ -115,6 +115,19 @@
       ],
       "kind": "native"
     },
+    "single_type_filter": {
+      "calls": [
+        "single_type_filter.eq",
+        "single_type_filter.first",
+        "single_type_filter.ge",
+        "single_type_filter.gt",
+        "single_type_filter.le",
+        "single_type_filter.lt",
+        "single_type_filter.ne",
+        "single_type_filter.staged"
+      ],
+      "kind": "native"
+    },
     "terminals": {
       "calls": [
         "terminals.count",

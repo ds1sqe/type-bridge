@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import operator
 import re
 import sys
 from dataclasses import dataclass
@@ -164,6 +165,8 @@ EXPECTED_SELECTED_PROOFS = (
         "remote_runtime",
         "selection_shapes",
     ),
+    ("sdk.query.single-type-filter", "direct_runtime", "single_type_filter"),
+    ("sdk.query.single-type-filter", "remote_runtime", "single_type_filter"),
     ("sdk.query.terminals", "direct_runtime", "terminals"),
     ("sdk.query.terminals", "remote_runtime", "terminals"),
     ("sdk.query.topology", "direct_runtime", "topology"),
@@ -203,6 +206,7 @@ EXPECTED_MANIFEST_TRANSITION_CASES = (
     "sdk.model.values-and-references",
     "sdk.crud.entity-single",
     "sdk.crud.relation-single",
+    "sdk.query.single-type-filter",
     "sdk.query.owner-iid-set",
     "sdk.query.exact-subtypes",
     "sdk.query.scalar-boolean-predicates",
@@ -304,6 +308,11 @@ def _validate_journey(
         if type(identifier) is not dict or identifier.get("kind") != "string":
             raise ContractError("invalid_journey_identity", f"person {index} lacks a string key")
         identifiers.append(identifier.get("value"))
+        if person["fields"].get("foo__bar") != {
+            "kind": "long",
+            "value": ("138", "145")[index],
+        } or person["fields"].get("score__gte") != {"kind": "long", "value": "40"}:
+            raise ContractError("invalid_journey_records", f"person {index} filter fields changed")
     if identifiers != ["query-ada", "query-dana"]:
         raise ContractError("invalid_journey_identity", "person keys are not frozen")
     if records["employee"].get("model") != "employee":
@@ -800,6 +809,39 @@ def _validate_report(report: LoadedJson, contracts: Contracts) -> dict[str, Any]
     }
 
 
+def _filter_proofs(people: list[dict[str, Any]]) -> tuple[dict[str, Any], ...]:
+    """Evaluate C11 directly on the fixture, without the report or authored answers."""
+    rows = sorted(
+        (
+            person["fields"]["identifier"]["value"],
+            int(person["fields"]["foo__bar"]["value"]),
+            int(person["fields"]["score__gte"]["value"]),
+        )
+        for person in people
+    )
+    comparisons = {
+        op.__name__: [key for key, field, _ in rows if op(field, 138)]
+        for op in (operator.eq, operator.ne, operator.lt, operator.le, operator.gt, operator.ge)
+    }
+    both = [key for key, field, score_gte in rows if field == 138 and score_gte == 40]
+    observation = {
+        **comparisons,
+        "first": both[0],
+        "count": len(both),
+        "exists_conflict": any(field == 145 and score_gte == 45 for _, field, score_gte in rows),
+    }
+    return tuple(
+        {
+            "capability_id": "query.single-type-filter",
+            "case_id": "sdk.query.single-type-filter",
+            "observation": observation,
+            "outcome": "passed",
+            "proof_kind": kind,
+        }
+        for kind in ("direct_runtime", "remote_runtime")
+    )
+
+
 def _derive_summary(reports: dict[str, dict[str, Any]], contracts: Contracts) -> dict[str, Any]:
     observation_refs = {
         (case_id, proof_kind): observation_ref
@@ -810,7 +852,12 @@ def _derive_summary(reports: dict[str, dict[str, Any]], contracts: Contracts) ->
         observation_ref = observation_refs[(row["case_id"], row["proof_kind"])]
         return row | {"observation": _less_gaps(contracts, observation_ref, row["observation"])}
 
-    compare_oracle_answers("queries", reports, adjust=oracle_row)
+    compare_oracle_answers(
+        "queries",
+        reports,
+        adjust=oracle_row,
+        additional_rows=_filter_proofs(contracts.journey.value["records"]["people"]),
+    )
     first = reports[REPORT_BINDINGS[0]]
     passed_proofs = [
         {

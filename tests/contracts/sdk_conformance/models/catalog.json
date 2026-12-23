@@ -246,8 +246,8 @@
       "disposition": "shared_smoke"
     },
     {
-      "id": "sdk.manager.filter",
-      "capability_id": "manager.single-type-filter",
+      "id": "sdk.query.single-type-filter",
+      "capability_id": "query.single-type-filter",
       "disposition": "retained_evidence"
     },
     {

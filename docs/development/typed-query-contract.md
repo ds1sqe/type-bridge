@@ -811,8 +811,9 @@ The retained boundary is narrow:
 
 - Python package-root raw-TypeQL `Query`/`QueryBuilder` imports are removed
   in 3.0; generated typed queries and `Database.execute_query` replace them;
-- private compatibility Python managers retain concise single-type filters, terminals,
-  updates, deletes, and hydration;
+- single-type filters, terminals, updates, deletes and hydration are typed
+  step statements in all four SDKs; the queries suite measures single-type
+  filters as C11;
 - TypeScript generated queries replace the removed package-root
   `TypedQuery<T, Row>` facade;
 - native staged plans replace the removed low-level Python and Node query

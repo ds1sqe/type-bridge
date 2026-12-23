@@ -502,7 +502,7 @@ fn sdk_queries_results(
     let selected = catalog["selected_proofs"]
         .as_array()
         .expect("queries selected proofs must be an array");
-    assert_eq!(selected.len(), 33, "queries report requires 33 proofs");
+    assert_eq!(selected.len(), 35, "queries report requires 35 proofs");
     let mut required = BTreeMap::new();
     let mut rows = selected
         .iter()
@@ -600,6 +600,7 @@ fn sdk_queries_person_insert(
         .aliases(sdk_aliases(fields))
         .identifier(sdk_field_string(fields, "identifier", "string"))
         .score(sdk_field_long(fields, "score"))
+        .foo__bar(sdk_field_long(fields, "foo__bar"))
         .score__gte(sdk_field_long(fields, "score__gte"))
         .val_bool(
             sdk_typed_field(fields, "val_bool", "boolean")["value"]
@@ -649,7 +650,10 @@ fn sdk_queries_assert_person(person: &Person, record: &Value) {
             .get("nickname")
             .map(|value| { sdk_string(&value["value"], "queries nickname value") })
     );
-    assert_eq!(person.foo__bar(), None);
+    assert_eq!(
+        person.foo__bar().map(FooBar::value),
+        Some(&sdk_field_long(fields, "foo__bar"))
+    );
     assert_eq!(person.score().value(), &sdk_field_long(fields, "score"));
     assert_eq!(
         person.score__gte().map(ScoreGte::value),
@@ -1036,6 +1040,46 @@ async fn sdk_queries_observe(
                 }))
                 .collect::<Vec<_>>(),
             "subtypes": subtypes.iter().map(sdk_queries_family_identity).collect::<Vec<_>>(),
+        }),
+    );
+
+    let filtered = people.clone().where_(Person::FOO__BAR.eq(138).and(Person::SCORE__GTE.eq(40)));
+    if requests.is_none() {
+        model_plan_mark("single_type_filter.staged");
+    }
+    let mut read = db.read_transaction().await.expect("open the filter read");
+    let number = read.stage(filtered.clone().count()).expect("stage the conjunction");
+    let conflict = read.stage(people.clone().where_(Person::FOO__BAR.eq(145).and(Person::SCORE__GTE.eq(45))).exists())
+        .expect("stage a second filter");
+    read.commit().await.expect("both filters in one read");
+    if requests.is_none() {
+        model_plan_mark("");
+    }
+    observed.insert(
+        "single_type_filter".to_owned(),
+        json!({
+            "eq": sdk_queries_keys(&sdk_queries_read(
+                db, Some("single_type_filter.eq"), sorted(people.clone().where_(Person::FOO__BAR.eq(138))),
+            ).await),
+            "ne": sdk_queries_keys(&sdk_queries_read(
+                db, Some("single_type_filter.ne"), sorted(people.clone().where_(Person::FOO__BAR.ne(138))),
+            ).await),
+            "lt": sdk_queries_keys(&sdk_queries_read(
+                db, Some("single_type_filter.lt"), sorted(people.clone().where_(Person::FOO__BAR.lt(138))),
+            ).await),
+            "le": sdk_queries_keys(&sdk_queries_read(
+                db, Some("single_type_filter.le"), sorted(people.clone().where_(Person::FOO__BAR.le(138))),
+            ).await),
+            "gt": sdk_queries_keys(&sdk_queries_read(
+                db, Some("single_type_filter.gt"), sorted(people.clone().where_(Person::FOO__BAR.gt(138))),
+            ).await),
+            "ge": sdk_queries_keys(&sdk_queries_read(
+                db, Some("single_type_filter.ge"), sorted(people.clone().where_(Person::FOO__BAR.ge(138))),
+            ).await),
+            "first": sdk_queries_read(db, Some("single_type_filter.first"), sorted(filtered).first())
+                .await.expect("only Ada matches").identifier().value(),
+            "count": number.result().expect("matching people"),
+            "exists_conflict": conflict.result().expect("Dana has score 45 but score__gte 40"),
         }),
     );
 
@@ -1835,7 +1879,7 @@ async fn run_sdk_queries_journey_inner(db: &Database<AppSchema>) {
         let key = sdk_queries_observation_key(observation_ref, proof_kind);
         actual.insert(key.clone(), proof_observations[&key].clone());
     }
-    assert_eq!(actual.len(), 33, "queries producer requires 33 rows");
+    assert_eq!(actual.len(), 35, "queries producer requires 35 rows");
     for ((observation_ref, proof_kind), observation) in &actual {
         assert_eq!(
             observation,

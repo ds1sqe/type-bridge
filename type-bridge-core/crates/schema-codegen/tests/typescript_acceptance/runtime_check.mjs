@@ -111,6 +111,19 @@ import {
   assert.equal(Employee.create({ ...eve, rank: 1n }).rank.value, 1n);
 }
 
+// Plain JavaScript can bypass the generated filter types.
+Person.where(Person.fooBar.eq(138n)).explain();
+const foreignFilter = captureNativeDiagnostic(() => Person.where(Foreign.Person.score.eq(38n)));
+assert.deepEqual([foreignFilter.category, foreignFilter.code], ["integrity", "generated_token_package_mismatch"]);
+assert.throws(() => Person.where(Employee.rank.gt(1n)), {
+  name: "TypeError",
+  message: "employee.rank cannot be used on a person binding. Bind employee instead.",
+});
+assert.throws(
+  () => Person.where(Person.valDuration.lt("P2D")).explain(),
+  (error) => error instanceof TypeBridgeError && error.code === "query_plan_duration_range",
+);
+
 // A datetime and a datetime-tz are both a Date in TypeScript, so typing
 // admits comparing them; the statement refuses it when it is built.
 assert.throws(
@@ -905,7 +918,7 @@ function emitSdkModelsPackageProofFragment() {
     rejections: {
       construction: { category: "integrity", code: "generated_token_package_mismatch", rejected_before_provider_io: true },
       batch: { category: "integrity", code: "generated_token_package_mismatch", rejected_before_provider_io: true },
-      filter: { category: "integrity", code: "generated_token_package_mismatch", rejected_before_provider_io: true },
+      filter: { category: foreignFilter.category, code: foreignFilter.code, rejected_before_provider_io: true },
       hydration: { category: "invalid_input", code: "projected_record_schema_mismatch", public_result_published: false },
     },
     rejected_token_states: ["foreign", "forged", "reordered", "stale"],

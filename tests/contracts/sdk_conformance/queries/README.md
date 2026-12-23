@@ -1,11 +1,11 @@
 # SDK queries
 
 This suite compares real Python, Node, Rust, and C typed-query producers
-against one canonical set of 33 selected observations on each supported
+against one canonical set of 35 selected observations on each supported
 TypeDB profile. It includes the former three-binding smoke rows in the
 four-binding query journey.
 
-Its exact17 transition cases are accepted live across all four bindings.
+Its 18 transition cases are accepted live across all four bindings.
 The G05, G06, G08, and G13 rows are evidence-only within this suite; their
 broader cross-slice acceptance belongs to the artifacts suite.
 
@@ -21,7 +21,7 @@ The contract consists of:
   bindings omit the field and every other binding reports it in full;
   each report is checked against that, and the four reports and the oracle
   answers are then compared on what all four report;
-- `report-schema.json`: the closed four-binding, 33-result report shape; and
+- `report-schema.json`: the closed four-binding, 35-result report shape; and
 - `proof-fragment-schema.json`: the closed same-run artifact used only when
   a selected fact requires a deterministic recording backend or authenticated
   hostile reply that a real TypeDB journey cannot produce; and
@@ -29,6 +29,31 @@ The contract consists of:
   test IDs, and three deterministic observation lanes accepted from each
   binding; and
 - `scripts/ci/sdk_queries_compare.py`: the fail-closed comparator.
+
+C11 compares a single model field to an integer in six ways. It treats
+`foo__bar` and `score__gte` as literal schema labels. Only Ada matches
+both equalities. Interpreting the latter as `score >= 40` would lose Ada.
+A second conjunction asks whether the person with `foo__bar` equal to 145
+also has `score__gte` equal to 45. Dana's `score` is 45, her `score__gte`
+is 40. This catches omitting the second field.
+Each SDK lists the matching people, reads the first match in identifier
+order and stages a count and a separate existence check in one read
+transaction. The comparator evaluates both new route answers against the
+authored records. The 33 earlier answers still come from the original
+capture. The old manager's identity requirement for `first` no longer
+applies. A borrowed read reused for a second filter is replaced by two
+statements staged in one read.
+
+The refusals are test gates in the generated callers, not selected
+evidence in this suite. Python refuses a foreign package, a field of
+another model, a string operand, a field of another value type and a
+duration ordering at runtime. TypeScript refuses the foreign package, the
+other model's field and the duration ordering at runtime. Rust refuses
+another model's field, an unordered comparison, a wrong value and another
+package's value at compile time. C refuses a field accessor given another
+model's handle and a mismatched scalar at compile time, on the
+plan-idioms fixture. At runtime it refuses a field from another plan
+builder and a duration ordering. No C caller checks a foreign package.
 
 Each live runner owns its output path through
 `TYPE_BRIDGE_SDK_QUERIES_REPORT`. The parent directory must already exist, the
@@ -73,10 +98,10 @@ Fragments carry whole normalized observations, not JSON patches. A live check
 may additionally gate the same semantics, but it cannot fill an expected field
 that the fragment's named test did not observe. The report remains the only
 published conformance artifact; fragments are task-owned intermediate evidence
-and do not change the 33-row wire contract.
+and do not change the 35-row wire contract.
 
-Queries is also the completed exact17 manifest transition gate. The accepted-live
-subset is C02, C04, C06, C13-C23, C28, C31, and G02, assigned through one
+The suite checks 18 manifest transitions. The accepted-live
+subset is C02, C04, C06, C11, C13-C23, C28, C31, and G02, assigned through one
 dedicated four-live binding profile. In particular, C31 accepts remote reducers
 and grouping and G02 accepts generated schema-function invocation from immutable
 typed queries. The accepted checkpoint requires all four reports against the
@@ -87,10 +112,9 @@ cancellation, limits, structured diagnostics, and a remote reply that answers
 its own request only. They
 do not transition the broader runtime capabilities, which remain manifest gaps
 until their connection, transaction, non-query, and native-resource lifecycle
-scope is complete. No unselected or evidence-only case can use the exact17
-transition path, and shared profiles are not widened as a shortcut. Exact17
-acceptance does not imply that C is a supported or distributed SDK; C remains
-an internal, unsupported foundation.
+scope is complete. No unselected or evidence-only case can use the query
+transition path. C package and distribution checks are separate gates
+described in the [C guide](../../../../docs/guide/c.md).
 
 The comparator is evidence selection, not evidence inference. Compiler
 positive/negative matrices, hostile ABI cases, package/install probes, and the

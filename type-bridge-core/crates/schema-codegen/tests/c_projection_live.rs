@@ -54,7 +54,7 @@ const SDK_QUERIES_CATALOG_PATH: &str = "tests/contracts/sdk_conformance/queries/
 const SDK_SCHEMA_PATH: &str = "type-bridge-core/crates/schema-codegen/tests/acceptance/schema.yaml";
 const SDK_PROVIDER_SCHEMA_PATH: &str =
     "type-bridge-core/crates/schema-codegen/tests/acceptance/provider.tql";
-const SDK_QUERIES_SELECTED_PROOFS: [(&str, &str, &str); 33] = [
+const SDK_QUERIES_SELECTED_PROOFS: [(&str, &str, &str); 35] = [
     (
         "sdk.crud.entity-single",
         "direct_runtime",
@@ -154,6 +154,16 @@ const SDK_QUERIES_SELECTED_PROOFS: [(&str, &str, &str); 33] = [
         "remote_runtime",
         "selection_shapes",
     ),
+    (
+        "sdk.query.single-type-filter",
+        "direct_runtime",
+        "single_type_filter",
+    ),
+    (
+        "sdk.query.single-type-filter",
+        "remote_runtime",
+        "single_type_filter",
+    ),
     ("sdk.query.terminals", "direct_runtime", "terminals"),
     ("sdk.query.terminals", "remote_runtime", "terminals"),
     ("sdk.query.topology", "direct_runtime", "topology"),
@@ -189,7 +199,7 @@ const SDK_QUERIES_SELECTED_PROOFS: [(&str, &str, &str); 33] = [
         "scalar_domain",
     ),
 ];
-const SDK_QUERIES_LIVE_LANES: [(&str, &str); 30] = [
+const SDK_QUERIES_LIVE_LANES: [(&str, &str); 32] = [
     ("entity_lifecycle", "direct_runtime"),
     ("relation_lifecycle", "direct_runtime"),
     ("structured_query_diagnostic", "diagnostic"),
@@ -212,6 +222,8 @@ const SDK_QUERIES_LIVE_LANES: [(&str, &str); 30] = [
     ("schema_function", "remote_runtime"),
     ("selection_shapes", "direct_runtime"),
     ("selection_shapes", "remote_runtime"),
+    ("single_type_filter", "direct_runtime"),
+    ("single_type_filter", "remote_runtime"),
     ("terminals", "direct_runtime"),
     ("terminals", "remote_runtime"),
     ("topology", "direct_runtime"),
@@ -221,10 +233,11 @@ const SDK_QUERIES_LIVE_LANES: [(&str, &str); 30] = [
     ("scalar_domain", "direct_runtime"),
     ("scalar_domain", "remote_runtime"),
 ];
-const SDK_QUERIES_MANIFEST_TRANSITION_CASES: [&str; 17] = [
+const SDK_QUERIES_MANIFEST_TRANSITION_CASES: [&str; 18] = [
     "sdk.model.values-and-references",
     "sdk.crud.entity-single",
     "sdk.crud.relation-single",
+    "sdk.query.single-type-filter",
     "sdk.query.owner-iid-set",
     "sdk.query.exact-subtypes",
     "sdk.query.scalar-boolean-predicates",
@@ -996,7 +1009,7 @@ fn sdk_queries_report_results(
     let selected = catalog["selected_proofs"]
         .as_array()
         .expect("queries selected proofs must be an array");
-    assert_eq!(selected.len(), 33, "queries report requires 33 proofs");
+    assert_eq!(selected.len(), SDK_QUERIES_SELECTED_PROOFS.len());
     let selected_contract = selected
         .iter()
         .map(|proof| {
@@ -1387,14 +1400,14 @@ fn sdk_queries_c_catalog_report_builder_preflight_is_exact_and_nonpublishing() {
         .expect("fact line formats");
     }
     let mut observations = parse_sdk_queries_live_facts(&root, &stdout);
-    assert_eq!(observations.len(), 30);
+    assert_eq!(observations.len(), SDK_QUERIES_LIVE_LANES.len());
     for (lane, observation) in fragment_observations {
         assert!(
             observations.insert(lane.clone(), observation).is_none(),
             "validated proof lane collides with a live lane: {lane:?}"
         );
     }
-    assert_eq!(observations.len(), 33);
+    assert_eq!(observations.len(), SDK_QUERIES_SELECTED_PROOFS.len());
     assert_sdk_queries_observations_match_journey(&root, &observations);
 
     let profile = sdk_profile_matrix::requested("queries");
@@ -1427,7 +1440,7 @@ fn sdk_queries_c_catalog_report_builder_preflight_is_exact_and_nonpublishing() {
             .as_array()
             .expect("C queries report results are an array")
             .len(),
-        33
+        SDK_QUERIES_SELECTED_PROOFS.len()
     );
     to_canonical_json(&report).expect("provider-free C queries report canonicalizes");
     assert!(
@@ -1905,7 +1918,7 @@ fn live_c17_generated_person_and_membership_crud_round_trips_on_profile_server()
         if sdk_serialization_evidence.is_some() {
             1
         } else {
-            33
+            34
         },
         "live C marker inventory drifted"
     );
@@ -1937,8 +1950,8 @@ fn live_c17_generated_person_and_membership_crud_round_trips_on_profile_server()
         }
         assert_eq!(
             sdk_queries_observations.len(),
-            33,
-            "C queries producer requires exactly 33 observation lanes"
+            SDK_QUERIES_SELECTED_PROOFS.len(),
+            "C queries producer must cover each observation lane"
         );
         assert_sdk_queries_observations_match_journey(&repository_root, &sdk_queries_observations);
     } else {

@@ -772,6 +772,32 @@ def _sdk_queries_observe(
         ],
     }
 
+    # Both labels contain two underscores. The name after them is part of the field.
+    filtered = people.where((person.foo__bar == 138) & (person.score__gte == 40))
+    if requests is None:
+        _model_plan_mark("single_type_filter.staged")
+    try:
+        with db.read() as tx:
+            number = tx.stage(filtered.count())
+            conflict = tx.stage(
+                people.where((person.foo__bar == 145) & (person.score__gte == 45)).exists()
+            )
+    finally:
+        if requests is None:
+            _model_plan_mark()
+    observed["single_type_filter"] = {
+        "eq": keys("single_type_filter.eq", people.where(person.foo__bar == 138)),
+        "ne": keys("single_type_filter.ne", people.where(person.foo__bar != 138)),
+        "lt": keys("single_type_filter.lt", people.where(person.foo__bar < 138)),
+        "le": keys("single_type_filter.le", people.where(person.foo__bar <= 138)),
+        "gt": keys("single_type_filter.gt", people.where(person.foo__bar > 138)),
+        "ge": keys("single_type_filter.ge", people.where(person.foo__bar >= 138)),
+        "first": _sdk_queries_key(
+            read("single_type_filter.first", filtered.sort(person.identifier).first())
+        ),
+        "count": number.result(),
+        "exists_conflict": conflict.result(),
+    }
     observed["scalar_boolean"] = {
         "and_keys": keys(
             "scalar_boolean.and",
@@ -1143,7 +1169,7 @@ def test_sdk_queries_journey_live(
     }
     for (ref, _), value in observed.items():
         assert value == expected[ref], ref
-    assert len(observed) == 30, "queries measures 30 live lanes"
+    assert len(observed) == 32, "queries measures 32 live lanes"
 
     report_path = os.environ.get("TYPE_BRIDGE_SDK_QUERIES_REPORT")
     if report_path is None:

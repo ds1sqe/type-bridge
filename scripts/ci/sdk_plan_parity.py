@@ -404,11 +404,14 @@ def compare_oracle_answers(
     *,
     root: Path = ROOT,
     adjust: Callable[[dict[str, Any]], dict[str, Any]] = lambda row: row,
+    additional_rows: tuple[dict[str, Any], ...] = (),
 ) -> None:
     """Keep the frozen pre-rewire observations as an independent oracle.
 
     ``adjust`` maps an oracle row to the part the reports are compared on,
     such as the row less the fields some binding records as gaps.
+    For new cases, supply independently derived answers in `additional_rows`.
+    Every captured row must still be present in each report.
     """
     capture = _load_json(
         root / f"tests/contracts/sdk_conformance/parity/oracle-answers/{suite}.json",
@@ -417,9 +420,10 @@ def compare_oracle_answers(
     for binding in BINDINGS:
         order = itemgetter("case_id", "proof_kind")
         actual = sorted(reports[binding]["results"], key=order)
-        expected = sorted((adjust(row) for row in capture["bindings"][binding]), key=order)
+        rows = (*capture["bindings"][binding], *additional_rows)
+        expected = sorted((adjust(row) for row in rows), key=order)
         if canonical_json_bytes(actual) != canonical_json_bytes(expected):
             _fail(
                 "oracle_answer_drift",
-                f"{suite}/{binding} observations differ from the frozen oracle answers",
+                f"{suite}/{binding} observations differ from the independent oracle answers",
             )

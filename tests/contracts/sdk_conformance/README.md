@@ -10,7 +10,7 @@ inventory is supporting evidence; it does not define FULL acceptance.
 
 | Suite | Concern | Main comparer |
 | --- | --- | --- |
-| `queries` | Typed queries, exact17 transitions, direct/remote observations and same-run proof fragments | `sdk_queries_compare.py` |
+| `queries` | Typed queries, 18 case transitions, direct/remote observations and same-run proof fragments | `sdk_queries_compare.py` |
 | `models` | Data operations, generated models, runtime and package integrity | `sdk_models_compare.py` |
 | `administration` | Database administration, migration history, rollback and backfill | `sdk_administration_compare.py` |
 | `serialization` | Canonical generated records, archives and lifecycle evidence | `sdk_serialization_compare.py` |

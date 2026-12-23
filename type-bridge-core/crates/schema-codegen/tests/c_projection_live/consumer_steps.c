@@ -1085,6 +1085,144 @@ static int lane_exact_subtypes(step_live_t *live) {
   return 1;
 }
 
+/* The caller's model and scalar types are checked by the C compiler.
+ * These two invalid predicates still type-check, but cannot produce plans. */
+static int filter_refusal(type_bridge_plan_builder_t *other, int cross_plan) {
+  type_bridge_plan_builder_t *p = NULL;
+  type_bridge_execution_diagnostics_t *diagnostics = NULL;
+  type_bridge_execution_diagnostic_view_v1_t item;
+  type_bridge_canonical_bytes_t *text = NULL;
+  fixture_person_handle_t person;
+  tb_step_t step;
+  tb_cond_t predicate;
+  int ok = 0;
+  const char *expected = cross_plan ? "c_plan_builder_id_unknown" : "query_plan_duration_range";
+  if (fixture_plan_open(NULL, &p, &diagnostics) != TYPE_BRIDGE_STATUS_OK ||
+      fixture_person_all(p, &person) != TYPE_BRIDGE_STATUS_OK) goto done;
+  if (cross_plan) {
+    fixture_person_handle_t stranger;
+    if (fixture_person_all(other, &stranger) != TYPE_BRIDGE_STATUS_OK) goto done;
+    predicate = tb_integer_64_eq(fixture_person_plan_foo_zubar(other, stranger), tb_integer_64(138));
+  } else {
+    predicate = tb_duration_lt(fixture_person_plan_val_duration(p, person),
+                               tb_duration(step_view_of("P2D")));
+  }
+  ok = fixture_person_where(p, &person, predicate) == TYPE_BRIDGE_STATUS_OK &&
+       fixture_person_rows(p, person, &step) == TYPE_BRIDGE_STATUS_OK &&
+       type_bridge_plan_step_explain(p, &step, 1u, TYPE_BRIDGE_PLAN_STEP_ROWS, &text,
+                                     &diagnostics) == TYPE_BRIDGE_STATUS_INVALID_ARGUMENT &&
+       text == NULL &&
+       type_bridge_execution_diagnostics_get_v1(diagnostics, 0u, &item) == TYPE_BRIDGE_STATUS_OK &&
+       item.code.length == strlen(expected) && memcmp(item.code.data, expected, item.code.length) == 0;
+done:
+  if (!ok) step_report(diagnostics);
+  type_bridge_canonical_bytes_close(&text);
+  type_bridge_execution_diagnostics_close(&diagnostics);
+  type_bridge_plan_builder_free(&p);
+  return ok;
+}
+
+/* Count a conjunction and check a second filter in one read. */
+static int staged_filters(step_live_t *live, tb_step_t count_step, tb_step_t exists_step,
+                          int64_t *count, bool *exists) {
+  type_bridge_staged_transaction_t *tx = NULL;
+  type_bridge_staged_step_t *staged[2] = {NULL, NULL};
+  type_bridge_rows_result_t *results[2] = {NULL, NULL};
+  type_bridge_execution_diagnostics_t **diagnostics = &live->diagnostics;
+  type_bridge_execution_diagnostics_close(diagnostics);
+  if (!live->proxy) plan_mark("single_type_filter.staged");
+  type_bridge_status_t opened =
+      live->proxy ? type_bridge_proxy_connection_transaction(
+                        live->proxy, TYPE_BRIDGE_TRANSACTION_READ, &tx, diagnostics)
+                  : type_bridge_database_transaction(
+                        live->database, TYPE_BRIDGE_TRANSACTION_READ, &tx, diagnostics);
+  int ok = opened == TYPE_BRIDGE_STATUS_OK &&
+           type_bridge_staged_transaction_stage_step(tx, live->plan, &count_step, 1u,
+               TYPE_BRIDGE_PLAN_STEP_COUNT, &staged[0], diagnostics) == TYPE_BRIDGE_STATUS_OK &&
+           type_bridge_staged_transaction_stage_step(tx, live->plan, &exists_step, 1u,
+               TYPE_BRIDGE_PLAN_STEP_EXISTS, &staged[1], diagnostics) == TYPE_BRIDGE_STATUS_OK &&
+           type_bridge_staged_transaction_commit(tx, diagnostics) == TYPE_BRIDGE_STATUS_OK &&
+           type_bridge_staged_step_rows(staged[0], &results[0], diagnostics) == TYPE_BRIDGE_STATUS_OK &&
+           type_bridge_staged_step_rows(staged[1], &results[1], diagnostics) == TYPE_BRIDGE_STATUS_OK &&
+           type_bridge_rows_result_integer_64(results[0], 0u, 0u, count, diagnostics) ==
+               TYPE_BRIDGE_STATUS_OK &&
+           type_bridge_rows_result_bool(results[1], 0u, 0u, exists, diagnostics) ==
+               TYPE_BRIDGE_STATUS_OK;
+  if (!live->proxy) plan_mark("");
+  for (size_t i = 0; i < 2u; ++i) {
+    type_bridge_rows_result_free(&results[i]);
+    type_bridge_staged_step_free(&staged[i]);
+  }
+  type_bridge_staged_transaction_close(&tx);
+  return ok;
+}
+
+static int lane_single_type_filter(step_live_t *live) {
+  /* Sorted by name: the fact is canonical JSON with sorted keys. */
+  static const struct {
+    const char *name;
+    const char *label;
+    tb_cond_t (*compare)(tb_integer_64_t, tb_integer_64_t);
+  } comparisons[] = {
+      {"ge", "single_type_filter.ge", tb_integer_64_ge},
+      {"gt", "single_type_filter.gt", tb_integer_64_gt},
+      {"le", "single_type_filter.le", tb_integer_64_le},
+      {"lt", "single_type_filter.lt", tb_integer_64_lt},
+      {"ne", "single_type_filter.ne", tb_integer_64_ne},
+  };
+  step_json_t json = {{0}, 0u, true};
+  fixture_person_handle_t person, filtered, conflict;
+  tb_cond_t terms[2];
+  tb_step_t step, other;
+  step_keys_t keys, first;
+  int64_t count = -1;
+  bool exists = true;
+  type_bridge_plan_builder_t *p = live->plan;
+  REQUIRE(filter_refusal(p, 0) && filter_refusal(p, 1));
+  REQUIRE(people(live, &filtered) && people(live, &conflict));
+  terms[0] = tb_integer_64_eq(fixture_person_plan_foo_zubar(p, filtered), tb_integer_64(138));
+  terms[1] = tb_integer_64_eq(fixture_person_plan_score_zugte(p, filtered), tb_integer_64(40));
+  REQUIRE(fixture_person_where(p, &filtered, type_bridge_plan_step_all(p, terms, 2u)) ==
+          TYPE_BRIDGE_STATUS_OK);
+  terms[0] = tb_integer_64_eq(fixture_person_plan_foo_zubar(p, conflict), tb_integer_64(145));
+  terms[1] = tb_integer_64_eq(fixture_person_plan_score_zugte(p, conflict), tb_integer_64(45));
+  REQUIRE(fixture_person_where(p, &conflict, type_bridge_plan_step_all(p, terms, 2u)) ==
+          TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(fixture_person_rows(p, filtered, &step) == TYPE_BRIDGE_STATUS_OK &&
+          fixture_person_rows(p, conflict, &other) == TYPE_BRIDGE_STATUS_OK &&
+          staged_filters(live, step, other, &count, &exists));
+  live->label = "single_type_filter.first";
+  REQUIRE(by_identifier(live, filtered, &step) &&
+          read_keys(live, step, TYPE_BRIDGE_PLAN_STEP_FIRST, &first) && first.count == 1u);
+  REQUIRE(people(live, &person));
+  REQUIRE(fixture_person_where(
+              p, &person,
+              tb_integer_64_eq(fixture_person_plan_foo_zubar(p, person), tb_integer_64(138))) ==
+          TYPE_BRIDGE_STATUS_OK);
+  live->label = "single_type_filter.eq";
+  REQUIRE(by_identifier(live, person, &step) &&
+          read_keys(live, step, TYPE_BRIDGE_PLAN_STEP_ROWS, &keys));
+  json_put(&json, "{\"count\":%" PRId64 ",\"eq\":", count);
+  json_keys(&json, &keys);
+  json_put(&json, ",\"exists_conflict\":%s,\"first\":\"%s\"", exists ? "true" : "false",
+           first.key[0]);
+  for (size_t i = 0u; i < sizeof(comparisons) / sizeof(comparisons[0]); ++i) {
+    REQUIRE(people(live, &person));
+    tb_integer_64_t field = fixture_person_plan_foo_zubar(p, person);
+    REQUIRE(fixture_person_where(p, &person, comparisons[i].compare(field, tb_integer_64(138))) ==
+            TYPE_BRIDGE_STATUS_OK);
+    live->label = comparisons[i].label;
+    REQUIRE(by_identifier(live, person, &step) &&
+            read_keys(live, step, TYPE_BRIDGE_PLAN_STEP_ROWS, &keys));
+    json_put(&json, ",\"%s\":", comparisons[i].name);
+    json_keys(&json, &keys);
+  }
+  json_put(&json, "}");
+  REQUIRE(emit_json(live, "single_type_filter", &json));
+  puts("C11 single-type filters on steps: passed");
+  return 1;
+}
+
 static int lane_scalar_boolean(step_live_t *live) {
   step_keys_t both, either, negated, compared;
   step_json_t json = {{0}, 0u, true};
@@ -1861,7 +1999,8 @@ static int staff_type_matches(step_live_t *live) {
 static int queries_on(step_live_t *live) {
   REQUIRE(staff_type_matches(live));
   return lane_model_values(live) && lane_owner_iid_set(live) && lane_exact_subtypes(live) &&
-         lane_scalar_boolean(live) && lane_roles(live) && lane_topology(live) &&
+         lane_single_type_filter(live) && lane_scalar_boolean(live) && lane_roles(live) &&
+         lane_topology(live) &&
          lane_selection_shapes(live) && lane_terminals(live) && lane_grouped_reducer(live) &&
          lane_scalar_domain(live) && lane_schema_function(live) && lane_resource_limits(live);
 }

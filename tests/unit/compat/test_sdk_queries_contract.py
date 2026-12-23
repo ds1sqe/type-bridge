@@ -16,7 +16,7 @@ def _load(name: str) -> dict[str, Any]:
     return value
 
 
-def test_sdk_queries_report_schema_freezes_four_bindings_and_33_rows() -> None:
+def test_sdk_queries_report_schema_freezes_four_bindings_and_35_rows() -> None:
     schema = _load("report-schema.json")
 
     assert schema["$schema"] == "https://json-schema.org/draft/2020-12/schema"
@@ -31,8 +31,8 @@ def test_sdk_queries_report_schema_freezes_four_bindings_and_33_rows() -> None:
     ]
     assert schema["properties"]["format"] == {"const": "typebridge.sdk-queries-report/v1"}
     assert schema["properties"]["binding"] == {"enum": ["python", "node", "rust", "c"]}
-    assert schema["properties"]["results"]["minItems"] == 33
-    assert schema["properties"]["results"]["maxItems"] == 33
+    assert schema["properties"]["results"]["minItems"] == 35
+    assert schema["properties"]["results"]["maxItems"] == 35
     fixture = schema["$defs"]["fixture"]
     assert fixture["additionalProperties"] is False
     assert fixture["properties"]["id"] == {"const": "queries"}
@@ -233,6 +233,8 @@ def test_sdk_queries_authored_dataset_is_deterministic_and_cleanup_reversed() ->
     ]
     assert people[0]["fields"]["nickname"] == {"kind": "string", "value": "Ada"}
     assert "nickname" not in people[1]["fields"]
+    assert people[0]["fields"]["foo__bar"] == {"kind": "long", "value": "138"}
+    assert people[1]["fields"]["foo__bar"] == {"kind": "long", "value": "145"}
     assert people[0]["fields"]["score"] == {"kind": "long", "value": "38"}
     assert people[1]["fields"]["score"] == {"kind": "long", "value": "45"}
     assert journey["records"]["membership"]["roles"] == {
@@ -249,7 +251,7 @@ def test_sdk_queries_authored_dataset_is_deterministic_and_cleanup_reversed() ->
     assert journey["cleanup_order"] == list(reversed(journey["create_order"]))
 
 
-def test_sdk_queries_freezes_20_normalized_observations_without_runtime_identity() -> None:
+def test_sdk_queries_freezes_21_normalized_observations_without_runtime_identity() -> None:
     journey = _load("journey.json")
     observations = journey["expected_observations"]
 
@@ -268,6 +270,7 @@ def test_sdk_queries_freezes_20_normalized_observations_without_runtime_identity
         "resource_limits",
         "roles",
         "scalar_boolean",
+        "single_type_filter",
         "scalar_domain",
         "schema_function",
         "selection_shapes",

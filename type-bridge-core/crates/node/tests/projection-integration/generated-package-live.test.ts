@@ -736,6 +736,22 @@ async function sdkQueriesObserve(
       .map(sdkQueriesModelKey),
   };
 
+  // foo__bar and score__gte become fooBar and scoreGte in this package.
+  const filtered = people.where(Person.fooBar.eq(138n).and(Person.scoreGte.eq(40n)));
+  const [number, conflict] = await read("single_type_filter.staged", (tx: Tx<"read">) => [
+    tx.stage(filtered.count()), tx.stage(people.where(Person.fooBar.eq(145n).and(Person.scoreGte.eq(45n))).exists()),
+  ]);
+  observed.single_type_filter = {
+    eq: await keys("single_type_filter.eq", people.where(Person.fooBar.eq(138n))),
+    ne: await keys("single_type_filter.ne", people.where(Person.fooBar.ne(138n))),
+    lt: await keys("single_type_filter.lt", people.where(Person.fooBar.lt(138n))),
+    le: await keys("single_type_filter.le", people.where(Person.fooBar.le(138n))),
+    gt: await keys("single_type_filter.gt", people.where(Person.fooBar.gt(138n))),
+    ge: await keys("single_type_filter.ge", people.where(Person.fooBar.ge(138n))),
+    first: sdkQueriesKey(await read("single_type_filter.first", filtered.sort(Person.identifier).first())),
+    count: Number(number),
+    exists_conflict: conflict,
+  };
   observed.scalar_boolean = {
     and_keys: await keys("scalar_boolean.and", people.where(Person.score.ge(40n).and(Person.valBool.eq(true)))),
     or_keys: await keys("scalar_boolean.or", people),
@@ -2727,14 +2743,14 @@ test("the queries journey reads its records with step statements, directly and o
       for (const [key, observation] of observed) {
         assert.deepEqual(observation, expected[key.split("\u0000")[0]], key);
       }
-      assert.equal(observed.size, 30, "queries measures 30 live lanes");
+      assert.equal(observed.size, 32, "queries measures 32 live lanes");
 
       if (reportPath !== undefined) {
         for (const [key, observation] of loadSdkQueriesProofObservations()) {
           assert.equal(observed.has(key), false, `proof fragment duplicated live lane ${key}`);
           observed.set(key, observation);
         }
-        assert.equal(observed.size, 33, "queries reports 30 live and 3 proof lanes");
+        assert.equal(observed.size, 35, "queries reports 32 live and 3 proof lanes");
         report = await sdkQueriesReport(
           identity, catalogRaw, catalog, journeyRaw, semanticFingerprint, projectionFingerprint,
           sdkResults(catalog, expected, observed),

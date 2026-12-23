@@ -78,6 +78,34 @@ def refused(operation: Callable[[], object], code: str) -> TypeBridgeError:
     raise AssertionError(f"accepted what {code} refuses")
 
 
+# Filters resolve the owner and registry before any provider I/O. A field's
+# scalar domain is checked again when the native plan is built.
+Person.where(Person.foo__bar == 138).explain()
+foreign_filter = refused(
+    lambda: Person.where(generated_variant.Person.score == 38),
+    "generated_token_package_mismatch",
+)
+assert foreign_filter.category == "integrity"
+refused(
+    lambda: Person.where(generated_package.Employee.rank > 1),
+    "step_class_field_owner_mismatch",
+)
+refused(lambda: Person.where(Person.foo__bar == "138"), "query_builder_scalar_host_type")
+refused(
+    lambda: Person.where(Person.foo__bar != Person.identifier).explain(),
+    "query_plan_value_type_mismatch",
+)
+# A duration has no total order, so the generated field defines no `<`.
+try:
+    Person.where(Person.val_duration < timedelta(days=2))
+except TypeError as error:
+    assert str(error) == (
+        "'<' not supported between instances of 'ValDuration' and 'datetime.timedelta'"
+    ), error
+else:
+    raise AssertionError("a duration has no total order")
+
+
 # Host values and the generated wrappers build the same create record; a
 # Python int is an exact Double only while it stays exact.
 wrapped = make_person(
@@ -871,8 +899,8 @@ def _emit_sdk_models_package_proof_fragment() -> None:
                 "rejected_before_provider_io": True,
             },
             "filter": {
-                "category": "integrity",
-                "code": "generated_token_package_mismatch",
+                "category": foreign_filter.category,
+                "code": foreign_filter.code,
                 "rejected_before_provider_io": True,
             },
             "hydration": {

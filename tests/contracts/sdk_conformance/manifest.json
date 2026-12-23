@@ -182,9 +182,9 @@
       "path": "type-bridge-core/crates/orm/src/session/context.rs",
       "symbol": "pub struct TransactionContext"
     },
-    "dynamic_expression": {
-      "path": "type-bridge-core/crates/orm/src/dynamic.rs",
-      "symbol": "pub enum DynamicExpr"
+    "step_condition": {
+      "path": "type-bridge-core/crates/contract/src/query_steps.rs",
+      "symbol": "pub struct Condition"
     },
     "model_predicate": {
       "path": "type-bridge-core/crates/contract/src/query_model.rs",
@@ -306,7 +306,7 @@
     {"code": "C08", "id": "crud.entity.batch-update-delete-atomic", "classification": "canonical", "origin": "seed_inventory", "owner": "entity_manager", "proof_profile": "direct_data", "binding_profile": "current_and_c_live_future_planned", "case_ids": ["sdk.crud.entity-batch-update-delete"], "seed_operations": ["entity_relation_batch_update_delete_and_atomicity"]},
     {"code": "C09", "id": "crud.relation.batch-update-delete-atomic", "classification": "canonical", "origin": "seed_inventory", "owner": "relation_manager", "proof_profile": "direct_data", "binding_profile": "current_and_c_live_future_planned", "case_ids": ["sdk.crud.relation-batch-update-delete"], "seed_operations": ["entity_relation_batch_update_delete_and_atomicity"]},
     {"code": "C10", "id": "transaction.borrowed-read-write-lifecycle", "classification": "canonical", "origin": "seed_inventory", "owner": "transaction_context", "proof_profile": "direct_data", "binding_profile": "current_and_c_live_future_planned", "case_ids": ["sdk.transaction.borrowed"], "seed_operations": ["borrowed_write_commit_rollback_and_reusable_read"]},
-    {"code": "C11", "id": "manager.single-type-filter", "classification": "canonical", "origin": "seed_inventory", "owner": "dynamic_expression", "proof_profile": "direct_data", "binding_profile": "current_and_c_live_future_planned", "case_ids": ["sdk.manager.filter"], "seed_operations": ["concise_single_type_filters_and_dunder_field_names"]},
+    {"code": "C11", "id": "query.single-type-filter", "classification": "canonical", "origin": "seed_inventory", "owner": "step_condition", "proof_profile": "direct_remote_query", "binding_profile": "current_and_c_live_future_planned", "case_ids": ["sdk.query.single-type-filter"], "seed_operations": ["concise_single_type_filters_and_dunder_field_names"]},
     {"code": "C12", "id": "projection.field-name-identity", "classification": "canonical", "origin": "seed_inventory", "owner": "schema_projection", "proof_profile": "generated_package", "binding_profile": "current_and_c_live_future_planned", "case_ids": ["sdk.projection.field-name-identity"], "seed_operations": ["concise_single_type_filters_and_dunder_field_names"]},
     {"code": "C13", "id": "query.owner-iid-set-predicates", "classification": "canonical", "origin": "seed_inventory", "owner": "model_predicate", "proof_profile": "direct_remote_query", "binding_profile": "current_and_c_live_future_planned", "case_ids": ["sdk.query.owner-iid-set"], "seed_operations": ["optional_ownership_and_iid_set_predicates"]},
     {"code": "C14", "id": "query.exact-subtype-hydration", "classification": "canonical", "origin": "seed_inventory", "owner": "hydration_projection", "proof_profile": "direct_remote_query", "binding_profile": "current_and_c_live_future_planned", "case_ids": ["sdk.query.exact-subtypes"], "seed_operations": ["exact_subtype_binding_and_concrete_hydration"]},
@@ -356,7 +356,7 @@
     {"id": "python_cross_type_attribute_owner_lookup", "classification": "non_normative", "capabilities": [], "reason": "this Python convenience is expressible with the canonical owner-aware typed query"},
     {"id": "python_key_fallback_update_delete_without_iid", "classification": "non_normative", "capabilities": [], "reason": "detached Python key fallback is a language-specific mutation convenience"},
     {"id": "borrowed_write_commit_rollback_and_reusable_read", "classification": "canonical", "capabilities": ["transaction.borrowed-read-write-lifecycle"]},
-    {"id": "concise_single_type_filters_and_dunder_field_names", "classification": "canonical", "capabilities": ["manager.single-type-filter", "projection.field-name-identity"]},
+    {"id": "concise_single_type_filters_and_dunder_field_names", "classification": "canonical", "capabilities": ["query.single-type-filter", "projection.field-name-identity"]},
     {"id": "optional_ownership_and_iid_set_predicates", "classification": "canonical", "capabilities": ["query.owner-iid-set-predicates"]},
     {"id": "exact_subtype_binding_and_concrete_hydration", "classification": "canonical", "capabilities": ["query.exact-subtype-hydration"]},
     {"id": "comparison_string_boolean_and_field_predicates", "classification": "canonical", "capabilities": ["query.scalar-boolean-predicates"]},

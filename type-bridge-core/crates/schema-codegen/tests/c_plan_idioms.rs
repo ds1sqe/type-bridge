@@ -433,6 +433,8 @@ fn cross_binding_comparisons_check_the_scalar_type() {
     fs::write(&positive, format!("{header}tb_cond_t ok(type_bridge_plan_builder_t *p, acme_item_handle_t item, acme_account_handle_t buyer) {{ (void)acme_item_plan_item_id(p, item); return tb_integer_64_le(acme_item_plan_price(p, item), acme_account_plan_balance(p, buyer)); }}\n")).unwrap();
     let negative = stage.path().join("wrong-scalar.c");
     fs::write(&negative, format!("{header}tb_cond_t wrong(type_bridge_plan_builder_t *p, acme_item_handle_t item, acme_account_handle_t buyer) {{ return tb_integer_64_le(acme_item_plan_item_id(p, item), acme_account_plan_balance(p, buyer)); }}\n")).unwrap();
+    let wrong_owner = stage.path().join("wrong-owner.c");
+    fs::write(&wrong_owner, format!("{header}tb_cond_t wrong(type_bridge_plan_builder_t *p, acme_account_handle_t buyer) {{ return tb_integer_64_eq(acme_item_plan_price(p, buyer), tb_integer_64(1)); }}\n")).unwrap();
     for (compiler, language, standard) in [("cc", "c", "c17"), ("c++", "c++", "c++17")] {
         let check = |source: &Path| {
             Command::new(compiler)
@@ -458,6 +460,16 @@ fn cross_binding_comparisons_check_the_scalar_type() {
             accepted.status.success(),
             "{compiler}: {}",
             String::from_utf8_lossy(&accepted.stderr)
+        );
+        let refused_owner = check(&wrong_owner);
+        assert!(
+            !refused_owner.status.success(),
+            "{compiler} accepted a price on the wrong owner"
+        );
+        assert!(
+            String::from_utf8_lossy(&refused_owner.stderr).contains("acme_item_plan_price"),
+            "{compiler}: {}",
+            String::from_utf8_lossy(&refused_owner.stderr)
         );
         let refused = check(&negative);
         assert!(

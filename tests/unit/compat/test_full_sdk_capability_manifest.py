@@ -42,7 +42,7 @@ EXPECTED_CAPABILITIES = {
     "C08": "crud.entity.batch-update-delete-atomic",
     "C09": "crud.relation.batch-update-delete-atomic",
     "C10": "transaction.borrowed-read-write-lifecycle",
-    "C11": "manager.single-type-filter",
+    "C11": "query.single-type-filter",
     "C12": "projection.field-name-identity",
     "C13": "query.owner-iid-set-predicates",
     "C14": "query.exact-subtype-hydration",

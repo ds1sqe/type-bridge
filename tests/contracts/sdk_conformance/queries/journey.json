@@ -12,6 +12,7 @@
           "nickname": {"kind": "string", "value": "Ada"},
           "aliases": [{"kind": "string", "value": "analyst"}],
           "score": {"kind": "long", "value": "38"},
+          "foo__bar": {"kind": "long", "value": "138"},
           "score__gte": {"kind": "long", "value": "40"},
           "val_double": {"kind": "double", "bits": "4043000000000000"},
           "val_decimal": {"kind": "decimal", "value": "38.5"},
@@ -29,6 +30,7 @@
           "identifier": {"kind": "string", "value": "query-dana"},
           "aliases": [{"kind": "string", "value": "engineer"}],
           "score": {"kind": "long", "value": "45"},
+          "foo__bar": {"kind": "long", "value": "145"},
           "score__gte": {"kind": "long", "value": "40"},
           "val_double": {"kind": "double", "bits": "4046800000000000"},
           "val_decimal": {"kind": "decimal", "value": "45.5"},
@@ -143,6 +145,17 @@
         {"model": "employee", "key": "query-employee"},
         {"model": "manager", "key": "query-manager"}
       ]
+    },
+    "single_type_filter": {
+      "eq": ["query-ada"],
+      "ne": ["query-dana"],
+      "lt": [],
+      "le": ["query-ada"],
+      "gt": ["query-dana"],
+      "ge": ["query-ada", "query-dana"],
+      "first": "query-ada",
+      "count": 1,
+      "exists_conflict": false
     },
     "scalar_boolean": {
       "and_keys": ["query-dana"],

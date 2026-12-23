@@ -64,6 +64,7 @@
     "sdk.model.values-and-references",
     "sdk.crud.entity-single",
     "sdk.crud.relation-single",
+    "sdk.query.single-type-filter",
     "sdk.query.owner-iid-set",
     "sdk.query.exact-subtypes",
     "sdk.query.scalar-boolean-predicates",
@@ -196,6 +197,16 @@
       "observation_ref": "selection_shapes"
     },
     {
+      "case_id": "sdk.query.single-type-filter",
+      "proof_kind": "direct_runtime",
+      "observation_ref": "single_type_filter"
+    },
+    {
+      "case_id": "sdk.query.single-type-filter",
+      "proof_kind": "remote_runtime",
+      "observation_ref": "single_type_filter"
+    },
+    {
       "case_id": "sdk.query.terminals",
       "proof_kind": "direct_runtime",
       "observation_ref": "terminals"
@@ -298,9 +309,9 @@
       "disposition": "retained_evidence"
     },
     {
-      "id": "sdk.manager.filter",
-      "capability_id": "manager.single-type-filter",
-      "disposition": "retained_evidence"
+      "id": "sdk.query.single-type-filter",
+      "capability_id": "query.single-type-filter",
+      "disposition": "shared_smoke"
     },
     {
       "id": "sdk.projection.field-name-identity",

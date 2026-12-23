@@ -917,7 +917,7 @@ tokio = {{ version = "1", features = ["macros", "rt-multi-thread"] }}
                 .as_array()
                 .expect("generated Rust queries report results are an array")
                 .len(),
-            33
+            35
         );
         fn assert_no_v2_runtime_identity(value: &serde_json::Value) {
             match value {

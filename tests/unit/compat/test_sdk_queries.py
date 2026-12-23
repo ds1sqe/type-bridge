@@ -40,6 +40,7 @@ PREPROMOTION_BINDING_PROFILES = {
     "sdk.model.values-and-references": "current_live_future_planned",
     "sdk.crud.entity-single": "current_live_future_planned",
     "sdk.crud.relation-single": "current_live_future_planned",
+    "sdk.query.single-type-filter": "current_live_future_planned",
     "sdk.query.owner-iid-set": "current_live_future_planned",
     "sdk.query.exact-subtypes": "current_live_future_planned",
     "sdk.query.scalar-boolean-predicates": "current_live_future_planned",
@@ -293,7 +294,7 @@ def test_artifact_reports_pass_only_as_explicit_pending_manifest_promotions(
 
     summary = comparator.compare_reports(_write_reports(tmp_path, contracts))
 
-    assert len(summary["passed_proofs"]) == 33
+    assert len(summary["passed_proofs"]) == 35
     assert [promotion["case_id"] for promotion in summary["pending_manifest_promotions"]] == list(
         comparator.EXPECTED_MANIFEST_TRANSITION_CASES
     )
@@ -502,6 +503,68 @@ def test_artifact_reports_fail_closed_on_hostile_mutations(
     with pytest.raises(comparator.ContractError) as rejected:
         comparator.compare_reports(_write_report_values(tmp_path, reports))
     assert rejected.value.code == expected_code
+
+
+@pytest.mark.parametrize(
+    ("field", "wrong"),
+    [
+        ("eq", ["query-dana"]),
+        ("ne", []),
+        ("lt", ["query-ada"]),
+        ("le", ["query-dana"]),
+        ("gt", ["query-ada"]),
+        ("ge", ["query-dana"]),
+        ("first", "query-dana"),
+        ("count", 2),
+        ("exists_conflict", True),
+    ],
+)
+def test_filter_answers_remain_independent_of_a_changed_journey_and_four_reports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, field: str, wrong: object
+) -> None:
+    _write_authority(tmp_path, promoted=True)
+    monkeypatch.setattr(comparator, "ROOT", tmp_path)
+    path = tmp_path / comparator.JOURNEY_RELATIVE
+    journey = json.loads(path.read_text(encoding="utf-8"))
+    journey["expected_observations"]["single_type_filter"][field] = wrong
+    _write_json(path, journey)
+    contracts = comparator.load_contracts()
+    with pytest.raises(comparator.ContractError) as rejected:
+        comparator.compare_reports(_write_reports(tmp_path, contracts))
+    assert rejected.value.code == "oracle_answer_drift"
+
+
+@pytest.mark.parametrize("field", ["foo__bar", "score__gte"])
+def test_filter_fields_are_literal_authored_identities(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, field: str
+) -> None:
+    _write_authority(tmp_path, promoted=True)
+    monkeypatch.setattr(comparator, "ROOT", tmp_path)
+    path = tmp_path / comparator.JOURNEY_RELATIVE
+    journey = json.loads(path.read_text(encoding="utf-8"))
+    del journey["records"]["people"][0]["fields"][field]
+    _write_json(path, journey)
+    with pytest.raises(comparator.ContractError) as rejected:
+        comparator.load_contracts()
+    assert rejected.value.code == "invalid_journey_records"
+
+
+@pytest.mark.parametrize("route", ["direct_runtime", "remote_runtime"])
+def test_filter_requires_both_routes_for_every_binding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, route: str
+) -> None:
+    _write_authority(tmp_path, promoted=True)
+    monkeypatch.setattr(comparator, "ROOT", tmp_path)
+    contracts = comparator.load_contracts()
+    reports = {binding: _valid_report(binding, contracts) for binding in comparator.REPORT_BINDINGS}
+    reports["c"]["results"] = [
+        row
+        for row in reports["c"]["results"]
+        if (row["case_id"], row["proof_kind"]) != ("sdk.query.single-type-filter", route)
+    ]
+    with pytest.raises(comparator.ContractError) as rejected:
+        comparator.compare_reports(_write_report_values(tmp_path, reports))
+    assert rejected.value.code == "result_coverage_mismatch"
 
 
 def test_artifact_requires_all_four_distinct_binding_reports(
