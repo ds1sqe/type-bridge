@@ -391,6 +391,19 @@ pub(crate) fn redact_address_error(error: &impl ProviderError) -> String {
     format!("{INVALID_ADDRESS_OPERATION}: [{code}] {INVALID_ADDRESS_DESCRIPTION}")
 }
 
+/// TypeDB's structural code in a runtime-owned redacted server refusal, such
+/// as `DBD2` in `Database delete failed: [DBD2] TypeDB operation failed`.
+/// Transport failures, local refusals and any other text carry none.
+#[must_use]
+pub fn provider_refusal_code(message: &str) -> Option<Code> {
+    let (_, rest) = message.split_once(": [")?;
+    let (code, description) = rest.split_once("] ")?;
+    if description != "TypeDB operation failed" || !is_redacted_provider_message(message) {
+        return None;
+    }
+    Code::new(code)
+}
+
 pub(crate) fn is_redacted_provider_message(message: &str) -> bool {
     let Some((operation, rest)) = message.split_once(": [") else {
         return false;
@@ -634,6 +647,46 @@ mod tests {
         ] {
             assert!(!is_redacted_provider_message(message));
         }
+    }
+
+    #[test]
+    fn only_a_redacted_server_refusal_carries_its_code() {
+        let code =
+            |message: &str| provider_refusal_code(message).map(|code| code.as_str().to_owned());
+        assert_eq!(
+            code("Database delete failed: [DBD2] TypeDB operation failed").as_deref(),
+            Some("DBD2")
+        );
+        for message in [
+            "Database delete failed: [UNKNOWN] TypeDB operation failed",
+            "Database delete failed: [CXN39] TypeDB transport failed: timeout",
+            "Invalid TypeDB address: [CXN01] expected a TypeDB server address such as host:port",
+            "Database delete failed: [DBD2] TypeDB operation failed SECRET_SENTINEL",
+            "SECRET_SENTINEL: [DBD2] TypeDB operation failed",
+            "Database delete failed: [DBD2] Cannot delete database since it is in use.",
+            "[DBD2] TypeDB operation failed",
+        ] {
+            assert_eq!(code(message), None, "{message}");
+        }
+    }
+
+    #[cfg(feature = "band10")]
+    #[test]
+    fn a_refused_delete_keeps_the_server_code_and_drops_its_text() {
+        use tonic_types::{ErrorDetails, StatusExt};
+        let mut details = ErrorDetails::new();
+        details.set_error_info("DBD2", "SECRET_SENTINEL", std::collections::HashMap::new());
+        let error = crate::driver_b10::Error::from(tonic::Status::with_error_details(
+            tonic::Code::Internal,
+            "SECRET_SENTINEL Cannot delete database since it is in use.",
+            details,
+        ));
+        let message = redact_provider_error(&error, "Database delete failed");
+        assert!(!message.contains("SECRET_SENTINEL"), "{message}");
+        assert_eq!(
+            provider_refusal_code(&message).as_ref().map(Code::as_str),
+            Some("DBD2")
+        );
     }
 
     #[test]

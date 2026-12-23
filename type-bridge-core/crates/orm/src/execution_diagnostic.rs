@@ -73,7 +73,11 @@ fn lower_orm_error_base(
             ),
         },
         OrmError::Connection(_) | OrmError::QueryExecution(_) => {
-            SdkExecutionDiagnostic::provider_failure(provider_operation)
+            let diagnostic = SdkExecutionDiagnostic::provider_failure(provider_operation);
+            match error.provider_code() {
+                Some(code) => diagnostic.with_provider_code(&code),
+                None => diagnostic,
+            }
         }
         // The runtime retains the operation and structural server code in this redacted carrier.
         OrmError::Transaction(message)
@@ -552,6 +556,48 @@ mod tests {
                 SdkProviderOperation::Read,
             );
             assert_eq!(diagnostic.code(), code);
+        }
+    }
+
+    #[cfg(feature = "typedb")]
+    #[test]
+    fn a_server_refused_connection_operation_keeps_only_the_server_code() {
+        let lower = |error| lower_execution_error(error, SdkProviderOperation::Write);
+        let refused = lower(OrmError::Connection(
+            "Database delete failed: [DBD2] TypeDB operation failed".into(),
+        ));
+        assert_eq!(refused.code().as_str(), "provider_operation_failed");
+        assert!(refused.failure().is_none());
+        let detail = |diagnostic: &SdkExecutionDiagnostic| {
+            diagnostic
+                .details()
+                .iter()
+                .find(|(key, _)| key.as_str() == "provider_code")
+                .map(|(_, value)| value.clone())
+        };
+        assert_eq!(
+            detail(&refused),
+            Some(SdkDiagnosticDetailValue::ProviderCode(
+                type_bridge_contract::failure::Code::new("DBD2").unwrap()
+            ))
+        );
+        assert_eq!(refused.details().len(), 2);
+        for error in [
+            OrmError::Connection(
+                "Database delete failed: [CXN39] TypeDB transport failed: timeout".into(),
+            ),
+            OrmError::Connection(
+                "Database delete failed: [DBD2] TypeDB operation failed SECRET_SENTINEL".into(),
+            ),
+            OrmError::Connection("SECRET_SENTINEL [DBD2] TypeDB operation failed".into()),
+            OrmError::QueryExecution(
+                "Database delete failed: [DBD2] TypeDB operation failed".into(),
+            ),
+        ] {
+            let diagnostic = lower(error);
+            assert_eq!(diagnostic.code().as_str(), "provider_operation_failed");
+            assert_eq!(detail(&diagnostic), None, "{diagnostic:?}");
+            assert!(!format!("{diagnostic:?} {diagnostic}").contains("SECRET_SENTINEL"));
         }
     }
 

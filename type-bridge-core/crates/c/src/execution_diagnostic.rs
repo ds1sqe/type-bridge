@@ -679,6 +679,10 @@ impl OwnedDetail {
                 output.kind = TypeBridgeExecutionDiagnosticDetailKind::Text;
                 output.text[0] = bytes(value.as_str());
             }
+            SdkDiagnosticDetailValue::ProviderCode(value) => {
+                output.kind = TypeBridgeExecutionDiagnosticDetailKind::Text;
+                output.text[0] = bytes(value.as_str());
+            }
             SdkDiagnosticDetailValue::QueryIdentityList(values) => {
                 output.kind = TypeBridgeExecutionDiagnosticDetailKind::TextList;
                 output.list = values.iter().map(|value| bytes(value.as_str())).collect();
@@ -2192,6 +2196,27 @@ mod typed_failure_status_tests {
             ),
             (0, vec!["operation".to_owned()])
         );
+        // A refusal outside a transaction outcome keeps TypeDB's code as
+        // text detail `provider_code`, as raw failures name it: there is no
+        // typed failure to read it from.
+        assert_eq!(
+            c_shape(
+                SdkExecutionDiagnostic::provider_failure(SdkProviderOperation::Write)
+                    .with_provider_code(&Code::new("DBD2").unwrap())
+            ),
+            (0, vec!["operation".to_owned(), "provider_code".to_owned()])
+        );
+        let owned = OwnedDiagnostic::from(
+            SdkExecutionDiagnostic::provider_failure(SdkProviderOperation::Write)
+                .with_provider_code(&Code::new("DBD2").unwrap()),
+        );
+        let detail = owned
+            .details
+            .iter()
+            .find(|detail| detail.key == b"provider_code")
+            .unwrap();
+        assert_eq!(detail.kind, TypeBridgeExecutionDiagnosticDetailKind::Text);
+        assert_eq!(detail.text[0], b"DBD2");
     }
 }
 

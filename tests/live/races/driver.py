@@ -311,12 +311,17 @@ def drop_database(target: Target) -> None:
             db.delete_database()
             return
         except TypeBridgeError as error:
-            # Database deletion exposes DBD2 only as a provider operation failure.
-            if error.code != "provider_operation_failed" or time.monotonic() >= deadline:
+            if not _in_use(error) or time.monotonic() >= deadline:
                 raise
         finally:
             db.close()
         time.sleep(1.0)
+
+
+def _in_use(error: TypeBridgeError) -> bool:
+    """TypeDB refused the delete because a transaction holds the database."""
+    code = error.details.get("provider_code", {}).get("value")
+    return error.code == "provider_operation_failed" and code == "DBD2"
 
 
 def read_counts(

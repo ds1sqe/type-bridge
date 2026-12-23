@@ -706,6 +706,9 @@ fn flatten_sdk_detail(value: &SdkDiagnosticDetailValue) -> ErrorDetail {
         }
         SdkDiagnosticDetailValue::Signed(value) => ErrorDetail::Long(*value),
         SdkDiagnosticDetailValue::Code(value) => ErrorDetail::Text(value.as_str().to_owned()),
+        SdkDiagnosticDetailValue::ProviderCode(value) => {
+            ErrorDetail::Text(value.as_str().to_owned())
+        }
         SdkDiagnosticDetailValue::QueryIdentity(value) => {
             ErrorDetail::QueryIdentity(value.as_str().to_owned())
         }
@@ -800,6 +803,19 @@ mod tests {
             assert!(!error.details().contains_key("commit_outcome"));
             assert!(!format!("{error} {error:?}").contains("SECRET_SENTINEL"));
         }
+    }
+
+    #[test]
+    fn a_refused_database_operation_keeps_the_server_code() {
+        let error = Error::from_orm(type_bridge_orm::OrmError::Connection(
+            "Database delete failed: [DBD2] TypeDB operation failed".into(),
+        ));
+        assert_eq!(error.code(), "provider_operation_failed");
+        assert_eq!(
+            error.details().get("provider_code"),
+            Some(&ErrorDetail::Text("DBD2".into()))
+        );
+        assert!(error.failure().is_none());
     }
 
     #[test]

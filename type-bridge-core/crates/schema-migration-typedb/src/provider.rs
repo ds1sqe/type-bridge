@@ -960,7 +960,7 @@ fn map_assertion_error(error: MigrationAssertionExecutionError) -> Diagnostic {
         return diagnostic.clone();
     }
     if let MigrationAssertionExecutionError::Provider(error) = error {
-        return typed_orm_diagnostic(error).unwrap_or_else(|| {
+        return map_orm_error_or(error, || {
             Diagnostic::new(
                 ErrorCode::MIGRATION_TYPEDB_ASSERTION_FAILED,
                 "migration assertion execution failed against live provider data",
@@ -1005,7 +1005,18 @@ pub(crate) fn untyped_provider_error() -> Diagnostic {
 }
 
 pub(crate) fn map_orm_error(error: OrmError) -> Diagnostic {
-    typed_orm_diagnostic(error).unwrap_or_else(untyped_provider_error)
+    map_orm_error_or(error, untyped_provider_error)
+}
+
+/// A server refusal outside a transaction, such as a delete of a database in
+/// use, keeps the `fallback` code and only TypeDB's validated code.
+fn map_orm_error_or(error: OrmError, fallback: impl FnOnce() -> Diagnostic) -> Diagnostic {
+    let provider_code = error.provider_code();
+    let diagnostic = typed_orm_diagnostic(error).unwrap_or_else(fallback);
+    match provider_code {
+        Some(code) => diagnostic.with_detail("provider_code", code.as_str().to_owned()),
+        None => diagnostic,
+    }
 }
 
 pub(crate) fn map_commit_error(error: ClassifiedCommitError) -> Diagnostic {
@@ -1123,6 +1134,37 @@ mod tests {
 
     fn version(major: u32, minor: u32, patch: u32) -> Option<Version> {
         Some(Version::new(major, minor, patch))
+    }
+
+    #[test]
+    fn a_refused_provider_operation_keeps_the_fallback_code_and_the_server_code() {
+        let refused = map_orm_error(OrmError::Connection(
+            "Database delete failed: [DBD2] TypeDB operation failed".into(),
+        ));
+        assert_eq!(refused.code(), ErrorCode::MIGRATION_TYPEDB_PROVIDER_ERROR);
+        assert_eq!(
+            refused.details().get("provider_code"),
+            Some(&"DBD2".to_owned().into())
+        );
+        for message in [
+            "Database delete failed: [CXN39] TypeDB transport failed: timeout",
+            "Database delete failed: [DBD2] TypeDB operation failed SECRET_SENTINEL",
+        ] {
+            let other = map_orm_error(OrmError::Connection(message.into()));
+            assert_eq!(other.code(), ErrorCode::MIGRATION_TYPEDB_PROVIDER_ERROR);
+            assert!(other.details().is_empty(), "{message}");
+        }
+        let assertion = map_assertion_error(MigrationAssertionExecutionError::Provider(
+            OrmError::Connection("Database lookup failed: [DBD2] TypeDB operation failed".into()),
+        ));
+        assert_eq!(
+            assertion.code(),
+            ErrorCode::MIGRATION_TYPEDB_ASSERTION_FAILED
+        );
+        assert_eq!(
+            assertion.details().get("provider_code"),
+            Some(&"DBD2".to_owned().into())
+        );
     }
 
     #[test]

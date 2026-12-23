@@ -419,6 +419,9 @@ pub enum SdkDiagnosticDetailValue {
     QueryIdentityList(Vec<SdkQueryDiagnosticIdentity>),
     /// An error code, such as the input rule a stored value broke.
     Code(ErrorCode),
+    /// TypeDB's own validated code for a provider refusal, as detail
+    /// `provider_code` names it on raw failures too.
+    ProviderCode(crate::failure::Code),
 }
 
 /// Raw presence of one binding-supplied projection-evidence slot.
@@ -611,6 +614,18 @@ impl SdkExecutionDiagnostic {
         .with_static_detail(
             static_name("operation"),
             SdkDiagnosticDetailValue::ProviderOperation(operation),
+        )
+    }
+
+    /// Add TypeDB's structural code for a refusal that is not a transaction
+    /// outcome, such as `DBD2` for a database delete refused while the
+    /// database is in use, as detail `provider_code`, the name raw failures
+    /// use. No failure, retry safety or commit outcome is implied.
+    #[must_use]
+    pub fn with_provider_code(self, code: &crate::failure::Code) -> Self {
+        self.with_static_detail(
+            static_name("provider_code"),
+            SdkDiagnosticDetailValue::ProviderCode(code.clone()),
         )
     }
 
@@ -1316,6 +1331,9 @@ impl Serialize for DetailJson<'_> {
                     .collect::<Vec<_>>(),
             ),
             SdkDiagnosticDetailValue::Code(value) => tagged(serializer, "code", value.as_str()),
+            SdkDiagnosticDetailValue::ProviderCode(value) => {
+                tagged(serializer, "text", value.as_str())
+            }
             SdkDiagnosticDetailValue::Capability(value) => {
                 tagged(serializer, "text", value.as_str())
             }
@@ -1519,6 +1537,33 @@ mod tests {
         )
         .expect("host json");
         assert_eq!(SdkExecutionDiagnostic::failure_from_host_json(&plain), None);
+    }
+
+    #[test]
+    fn a_provider_code_is_a_released_detail_without_a_failure() {
+        let code = crate::failure::Code::new("DBD2").expect("valid code");
+        let diagnostic = SdkExecutionDiagnostic::provider_failure(SdkProviderOperation::Write)
+            .with_provider_code(&code);
+        assert_eq!(diagnostic.code().as_str(), "provider_operation_failed");
+        assert!(diagnostic.failure().is_none());
+        assert_eq!(
+            diagnostic
+                .released_details()
+                .map(|(key, _)| key.as_str())
+                .collect::<Vec<_>>(),
+            ["operation", "provider_code"]
+        );
+        let host = serde_json::to_value(diagnostic.host_json()).expect("host json");
+        assert_eq!(
+            host["details"]["provider_code"],
+            serde_json::json!({"kind": "text", "value": "DBD2"})
+        );
+        assert_eq!(
+            serde_json::to_value(diagnostic.error_json()).expect("error json")["details"]["provider_code"],
+            serde_json::json!({"kind": "text", "value": "DBD2"})
+        );
+        assert!(host["details"].get("retry_safe").is_none());
+        assert_eq!(SdkExecutionDiagnostic::failure_from_host_json(&host), None);
     }
 
     #[test]

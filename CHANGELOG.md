@@ -3182,6 +3182,13 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Fixed
 
+- A database operation TypeDB refuses, such as a delete while another
+  connection holds a transaction on the database (`DBD2`), keeps
+  TypeDB's code in detail `provider_code`, as raw failures do. A bare
+  connection raises `provider_operation_failed`; a generated package's
+  managed delete keeps `migration_typedb_provider_error`. Before, the
+  code was lost. TypeDB's text is not kept.
+
 - An empty vector, a vector with a non-finite element and a vector
   with an element outside float32 are refused before sending with
   `invalid_canonical_scalar` at the field (at the attribute when built

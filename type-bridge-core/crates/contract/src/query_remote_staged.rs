@@ -1265,6 +1265,10 @@ impl SdkDiagnosticProjection {
                         .map(identity)
                         .collect::<Result<_, _>>()?,
                 ),
+                "text" if name == "provider_code" => SdkDiagnosticDetailValue::ProviderCode(
+                    crate::failure::Code::new(value.as_str().ok_or_else(bad_diagnostic)?)
+                        .ok_or_else(bad_diagnostic)?,
+                ),
                 "text" if name == "operation" && value.is_string() => {
                     SdkDiagnosticDetailValue::ProviderOperation(
                         serde_json::from_value(value.clone()).map_err(|_| bad_diagnostic())?,
@@ -1342,6 +1346,17 @@ impl SdkDiagnosticProjection {
         }
         for (key, value) in &self.details {
             SdkDiagnosticName::new(key.clone()).map_err(|_| bad_diagnostic())?;
+            // TypeDB's code is admitted under its own name only, as decoded.
+            if key == "provider_code" {
+                match tagged(value)? {
+                    ("text", Some(code))
+                        if code
+                            .as_str()
+                            .is_some_and(|code| crate::failure::Code::new(code).is_some()) => {}
+                    _ => return Err(bad_diagnostic()),
+                }
+                continue;
+            }
             validate_sdk_detail(value)?;
             if tagged(value)?.0 == "execution_timeline" && key != "execution_timeline" {
                 return Err(bad_diagnostic());
@@ -2383,6 +2398,38 @@ mod stored_value_tests {
                 ErrorCode::REGEX_CONSTRAINT_VIOLATION
             ))
         );
+    }
+
+    #[test]
+    fn a_provider_code_survives_the_remote_projection_and_refuses_free_text() {
+        let refused = SdkExecutionDiagnostic::provider_failure(
+            crate::sdk_diagnostic::SdkProviderOperation::Write,
+        )
+        .with_provider_code(&crate::failure::Code::new("DBD2").unwrap());
+        let projection = SdkDiagnosticProjection::from_diagnostic(&refused).unwrap();
+        let decoded = projection.to_query_diagnostic().unwrap();
+        assert_eq!(
+            decoded
+                .details()
+                .get(&SdkDiagnosticName::new("provider_code").unwrap()),
+            Some(&SdkDiagnosticDetailValue::ProviderCode(
+                crate::failure::Code::new("DBD2").unwrap()
+            ))
+        );
+        // The projection itself refuses free text under the name and a
+        // code under any other name, as the decoder does.
+        let host = serde_json::to_value(refused.host_json()).unwrap();
+        let mut forged = host.clone();
+        forged["details"]["provider_code"]["value"] = "SECRET_SENTINEL in use".into();
+        assert!(serde_json::from_value::<SdkDiagnosticProjection>(forged).is_err());
+        let mut renamed = host;
+        let code = renamed["details"]
+            .as_object_mut()
+            .unwrap()
+            .remove("provider_code")
+            .unwrap();
+        renamed["details"]["remote_code"] = code;
+        assert!(serde_json::from_value::<SdkDiagnosticProjection>(renamed).is_err());
     }
 
     #[test]

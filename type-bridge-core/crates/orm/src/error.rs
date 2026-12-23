@@ -186,6 +186,19 @@ impl OrmError {
             None
         }
     }
+
+    /// TypeDB's code for a server refusal outside a transaction outcome,
+    /// such as a database administration refusal, from the runtime's own
+    /// redacted connection message. SDK diagnostics report it as detail
+    /// `provider_code`.
+    #[must_use]
+    pub fn provider_code(&self) -> Option<type_bridge_contract::failure::Code> {
+        #[cfg(feature = "typedb")]
+        if let Self::Connection(message) = self {
+            return type_bridge_typedb_runtime::failure::provider_refusal_code(message);
+        }
+        None
+    }
 }
 
 /// Failure executing one lowered invocation.

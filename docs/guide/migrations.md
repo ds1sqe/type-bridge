@@ -149,6 +149,11 @@ before deleting either member if `<database>__tb_journal` exists, and names the
 journal and the generated-package path to verify ownership. A standalone
 database with no journal retains ordinary idempotent deletion. C exposes the
 explicit pair deletion plan; execute that plan to remove the owned pair.
+TypeDB refuses to delete a database while another connection holds a
+transaction on it, with code `DBD2` in detail `provider_code`. A bare
+connection raises `provider_operation_failed`; the generated package's delete
+raises `migration_typedb_provider_error`. Close the transaction and delete
+again.
 
 The committed history, the applied ledger in the journal, and the workspace's
 declared schema form the state triad; `migration verify` checks all three

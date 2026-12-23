@@ -172,6 +172,33 @@ class TestDatabaseOperations:
         finally:
             db.close()
 
+    def test_delete_refused_while_a_transaction_holds_the_database(self):
+        """A delete TypeDB refuses as in use keeps its code (DBD2) and no text."""
+        from tests.integration.conftest import TEST_DB_ADDRESS, TEST_DB_HTTP_PORT, TEST_DB_NAME
+
+        db_name = f"{TEST_DB_NAME}_in_use"
+        holder = Database(address=TEST_DB_ADDRESS, database=db_name, http_port=TEST_DB_HTTP_PORT)
+        other = Database(address=TEST_DB_ADDRESS, database=db_name, http_port=TEST_DB_HTTP_PORT)
+        holder.connect()
+        other.connect()
+        try:
+            holder.create_database()
+            with holder.raw_transaction("read"):
+                with pytest.raises(TypeBridgeError) as caught:
+                    other.delete_database()
+                error = caught.value
+                assert error.code == "provider_operation_failed"
+                assert error.details["provider_code"] == {"kind": "text", "value": "DBD2"}
+                assert error.failure is None
+                assert db_name not in str(error) and "in use" not in str(error)
+            other.delete_database()
+            assert other.database_exists() is False
+        finally:
+            if other.database_exists():
+                other.delete_database()
+            holder.close()
+            other.close()
+
 
 @pytest.mark.integration
 @pytest.mark.order(402)
