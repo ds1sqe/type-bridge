@@ -628,6 +628,13 @@ fn result_json(result: &StepResult) -> serde_json::Value {
     }
 }
 
+/// The transaction a statement is built for.
+#[derive(FromPyObject)]
+enum StepTransaction<'py> {
+    Staged(PyRef<'py, crate::staged_transaction_runtime::PyStagedTransaction>),
+    Borrowed(PyRef<'py, crate::orm_runtime::PyTransactionContext>),
+}
+
 /// A statement built for one schema: its plans and the statements that
 /// fetch its models.
 #[pyclass(name = "_StepProgram", module = "type_bridge_core", frozen)]
@@ -639,10 +646,28 @@ pub(crate) struct PyStepProgram {
 #[pymethods]
 impl PyStepProgram {
     /// Build `step` under a `PlanAuthority` (a statement answering no
-    /// models) or the model registry of either generated family.
+    /// models) or the model registry of either generated family, within the
+    /// query limits `transaction`'s connection was given.
     #[new]
-    fn new(step: PyRef<'_, PyStep>, schema: &Bound<'_, PyAny>) -> PyResult<Self> {
-        let recorded = step.0.record().map_err(|error| contract_error(&error))?;
+    #[pyo3(signature = (step, schema, transaction = None))]
+    fn new(
+        step: PyRef<'_, PyStep>,
+        schema: &Bound<'_, PyAny>,
+        transaction: Option<StepTransaction<'_>>,
+    ) -> PyResult<Self> {
+        let limits = match transaction {
+            Some(StepTransaction::Staged(transaction)) => {
+                transaction.with(|transaction| Ok(transaction.given_query_limits()))?
+            }
+            Some(StepTransaction::Borrowed(transaction)) => {
+                transaction.handles().0.given_query_limits()
+            }
+            None => None,
+        };
+        let recorded = step
+            .0
+            .record_with_limits(limits.unwrap_or_default())
+            .map_err(|error| contract_error(&error))?;
         let (program, projection) =
             if let Ok(authority) = schema.cast::<crate::plan_runtime::PyPlanAuthority>() {
                 (

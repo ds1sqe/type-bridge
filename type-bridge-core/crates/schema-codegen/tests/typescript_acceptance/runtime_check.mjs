@@ -119,6 +119,14 @@ assert.throws(() => Person.where(Employee.rank.gt(1n)), {
   name: "TypeError",
   message: "employee.rank cannot be used on a person binding. Bind employee instead.",
 });
+// `set` changes no many-valued field, to a value or to null.
+for (const values of [{ aliases: null }, { nickname: null, aliases: null }, { aliases: "x" }]) {
+  assert.throws(
+    () => Person.get("P1").set(values).explain(),
+    (error) => error instanceof TypeBridgeError && error.code === "query_plan_update_cardinality",
+  );
+}
+Person.get("P1").set({ nickname: null }).explain();
 assert.throws(
   () => Person.where(Person.valDuration.lt("P2D")).explain(),
   (error) => error instanceof TypeBridgeError && error.code === "query_plan_duration_range",

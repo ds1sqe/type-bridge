@@ -336,7 +336,7 @@ export class ProxyConnection {
   /** Stage read plans in one read transaction; resolves to the results the block returns. */
   read<const S extends readonly StepStaged<unknown>[]>(block: (tx: StepTx<"read">) => S): Promise<StepResults<S>>;
   read(target: unknown): Promise<unknown> {
-    return fireSteps((kind) => proxyTransaction(this, kind), "read", target, connectionPackages.get(this));
+    return fireSteps((kind) => proxyTransaction(this, kind), "read", target, connectionPackages.get(this), this.#native.givenQueryLimits);
   }
 
   /** Fire a plan in its own write transaction and commit it. */
@@ -344,7 +344,7 @@ export class ProxyConnection {
   /** Stage plans in one write transaction and commit; resolves to the results the block returns. */
   write<const S extends readonly StepStaged<unknown>[]>(block: (tx: StepTx<StepKind>) => S): Promise<StepResults<S>>;
   write(target: unknown): Promise<unknown> {
-    return fireSteps((kind) => proxyTransaction(this, kind), "write", target, connectionPackages.get(this));
+    return fireSteps((kind) => proxyTransaction(this, kind), "write", target, connectionPackages.get(this), this.#native.givenQueryLimits);
   }
 
 

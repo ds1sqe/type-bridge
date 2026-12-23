@@ -258,7 +258,8 @@ detach = OrderLine.all().unlink(item=item)
 remove = item.delete()
 ```
 
-Use `set` for scalar non-key fields. A multi-valued source gives one row per
+Use `set` for scalar non-key fields; a many-valued field, `None` included, is
+refused with `query_plan_update_cardinality`. A multi-valued source gives one row per
 value, as TypeQL's `has` binds it, and the write runs once per row.
 Pass `None` to clear an optional field, as in `employee.set(name=None)`.
 You can set and clear fields in one call. Omitted fields keep their values.

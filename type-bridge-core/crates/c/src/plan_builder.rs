@@ -33,6 +33,8 @@ use crate::staged::{contract_error, invalid, prepare_handle_outputs};
 pub struct TypeBridgePlanBuilder {
     core: PlanBuilder,
     package: Option<Arc<crate::abi::SchemaPackageState>>,
+    /// The query limits the plan was opened with.
+    limits: crate::query::NamedQueryLimits,
     view_layouts: Option<Arc<type_bridge_contract::projection::c_view::CViewLayouts>>,
     models: Vec<Option<context::ModelRegistration>>,
     types: Vec<Option<TypeId>>,
@@ -117,6 +119,7 @@ impl TypeBridgePlanBuilder {
         Self {
             core: PlanBuilder::new(),
             package: None,
+            limits: Default::default(),
             view_layouts: None,
             models: Vec::new(),
             types: Vec::new(),

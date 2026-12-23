@@ -3,6 +3,7 @@
 use std::marker::PhantomData;
 use std::sync::Arc;
 
+use type_bridge_contract::limits::QueryLimits;
 use type_bridge_orm::step_program::{StagedStep, StepError, StepOutcome, StepProgram};
 use type_bridge_orm::{
     AnswerCancellation, InstalledRuntimeProjection, MatchExecutionLimits, ProjectedQueryOrigin,
@@ -20,13 +21,21 @@ use type_bridge_orm::{ValidatedMatchRequest, ValidatedMatchResult};
 
 /// Build `plan` under its package.
 pub(super) fn program<P: IntoPlan + ?Sized>(plan: &P) -> Result<StepProgram> {
-    let (step, fault) = plan.__statement();
-    fault.check()?;
-    crate::__steps::program::<P::Schema>(&step)
+    program_within(plan, None)
 }
 
-fn checked_program<P: IntoPlan>(plan: &P) -> Result<StepProgram> {
-    let program = program(plan)?;
+/// [`program`] within the query limits a connection was given.
+fn program_within<P: IntoPlan + ?Sized>(
+    plan: &P,
+    limits: Option<QueryLimits>,
+) -> Result<StepProgram> {
+    let (step, fault) = plan.__statement();
+    fault.check()?;
+    crate::__steps::program_within::<P::Schema>(&step, limits)
+}
+
+fn checked_program<P: IntoPlan>(plan: &P, limits: Option<QueryLimits>) -> Result<StepProgram> {
+    let program = program_within(plan, limits)?;
     if !P::Out::__accepts(program.result()) {
         return Err(result_shape());
     }
@@ -92,7 +101,8 @@ impl<S: PlanSchema, K> Transaction<S, K> {
         P::Kind: AllowedIn<K>,
         P::Schema: OfSchema<S>,
     {
-        let (staged, answer) = self.stage_program(checked_program(&plan)?)?;
+        let limits = self.inner.inner_mut().given_query_limits();
+        let (staged, answer) = self.stage_program(checked_program(&plan, limits)?)?;
         Ok(Staged {
             staged,
             answer,
@@ -263,7 +273,7 @@ pub(crate) async fn execute_borrowed<P: IntoPlan>(
     // Count plan construction against the deadline and preserve its diagnostics.
     let budget = tx.step_execution_budget();
     let origin = ProjectedQueryOrigin::for_transaction(tx).map_err(Error::from_sdk)?;
-    let program = checked_program(&plan)?;
+    let program = checked_program(&plan, tx.given_query_limits())?;
     let (limits, signal, deadline) = budget.map_err(Error::from_orm)?;
     let answer = StepAnswer::new::<P::Schema>(program, origin, limits)?;
     let outcome = answer

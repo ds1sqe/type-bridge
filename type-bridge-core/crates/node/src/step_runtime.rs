@@ -479,11 +479,23 @@ impl NodeStep {
         })
     }
 
-    /// Remove the fields from `thing` once per row.
+    /// Remove the fields from `thing` once per row: the typed surface's
+    /// `set` of null, which changes single-valued fields only.
     #[napi]
-    pub fn unset(&self, thing: &NodeStepThing, owns: Vec<String>) -> napi::Result<Self> {
+    pub fn unset(
+        &self,
+        projection: &NodeRuntimeProjection,
+        thing: &NodeStepThing,
+        owns: Vec<String>,
+    ) -> napi::Result<Self> {
+        let owns = owns_ids(&owns)?;
+        if projection.has_many_values(thing.inner.type_id(), &owns) {
+            return Err(crate::plan_runtime::table_error(
+                ErrorCode::QUERY_PLAN_UPDATE_CARDINALITY,
+            ));
+        }
         Ok(Self {
-            inner: self.inner.unset(&thing.inner, owns_ids(&owns)?),
+            inner: self.inner.unset(&thing.inner, owns),
         })
     }
 
@@ -834,13 +846,16 @@ impl NodeStepProgram {
     }
 
     /// Build `step` under a generated package's `projection`, whose model
-    /// registry fetches the models it answers.
+    /// registry fetches the models it answers, within the query limits a
+    /// connection was given.
     #[napi(js_name = "withProjection")]
     pub fn with_projection(
         projection: &NodeRuntimeProjection,
         step: &NodeStep,
+        limits: Option<&crate::match_runtime::NodeQueryLimits>,
     ) -> napi::Result<Self> {
-        let recorded = check(step.inner.record())?;
+        let limits = limits.map(|limits| limits.inner()).unwrap_or_default();
+        let recorded = check(step.inner.record_with_limits(limits))?;
         let (installed, registry) = projection.models()?;
         Ok(Self {
             inner: Arc::new(check(StepProgram::new(Arc::clone(&registry), recorded))?),

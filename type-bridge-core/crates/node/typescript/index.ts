@@ -62,6 +62,7 @@ export interface NativeDatabase {
   transaction(transactionType?: TransactionType): NativeTransactionContext;
   stagedTransaction(kind?: string, timeoutMilliseconds?: bigint, collectPhaseTimestamps?: boolean, cancellation?: NativeQueryCancellation): NativeStagedTransaction;
   withAnswerLimits(limits: NativeQueryExecutionResources): NativeDatabase;
+  readonly givenQueryLimits: NativeQueryLimits | null;
 }
 
 export interface NativeManagedDatabaseDeletionPlan {
@@ -224,6 +225,7 @@ export interface MigrationBackfillObservation {
 }
 
 export interface NativeTransactionContext {
+  readonly givenQueryLimits: NativeQueryLimits | null;
   executeQuery(query: string): Promise<RawValue>;
   commit(): void;
   rollback(): void;
@@ -797,7 +799,7 @@ export class Database {
   /** Stage read plans in one read transaction; resolves to the results the block returns. */
   read<const S extends readonly StepStaged<unknown>[]>(block: (tx: StepTx<"read">) => S): Promise<StepResults<S>>;
   read(target: unknown): Promise<unknown> {
-    return fireSteps((kind) => stagedTransaction(this, kind), "read", target, connectionPackages.get(this));
+    return fireSteps((kind) => stagedTransaction(this, kind), "read", target, connectionPackages.get(this), this.#native.givenQueryLimits);
   }
 
   /** Fire a plan in its own write transaction and commit it. */
@@ -805,7 +807,7 @@ export class Database {
   /** Stage plans in one write transaction and commit; resolves to the results the block returns. */
   write<const S extends readonly StepStaged<unknown>[]>(block: (tx: StepTx<StepKind>) => S): Promise<StepResults<S>>;
   write(target: unknown): Promise<unknown> {
-    return fireSteps((kind) => stagedTransaction(this, kind), "write", target, connectionPackages.get(this));
+    return fireSteps((kind) => stagedTransaction(this, kind), "write", target, connectionPackages.get(this), this.#native.givenQueryLimits);
   }
 
 }
@@ -863,14 +865,14 @@ export class MigrationTransaction {
   read<T>(plan: StepPlan<T, "read">): Promise<T>;
   read<const S extends readonly StepStaged<unknown>[]>(block: (tx: StepTx<"read">) => S): Promise<StepResults<S>>;
   read(target: unknown): Promise<unknown> {
-    return fireSteps(this.#native, "read", target, connectionPackages.get(this));
+    return fireSteps(this.#native, "read", target, connectionPackages.get(this), this.#native.givenQueryLimits);
   }
 
   /** Run a plan or mixed read/write block in this callback's transaction. */
   write<T>(plan: StepPlan<T, StepKind>): Promise<T>;
   write<const S extends readonly StepStaged<unknown>[]>(block: (tx: StepTx<StepKind>) => S): Promise<StepResults<S>>;
   write(target: unknown): Promise<unknown> {
-    return fireSteps(this.#native, "write", target, connectionPackages.get(this));
+    return fireSteps(this.#native, "write", target, connectionPackages.get(this), this.#native.givenQueryLimits);
   }
 
   executeQuery(query: string): Promise<RawValue> {

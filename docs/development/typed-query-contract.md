@@ -498,8 +498,8 @@ refusals name the configured `canonical_string_bytes` limit.
 | `canonical_bytes` | 16 MiB | none | One plan or invocation artifact; also one predicate literal and the lowered TypeQL |
 | `canonical_depth` | 64 | 126 | Nesting of the canonical encoding |
 | `canonical_collection_len` | 65,536 | none | Members of one encoded array or object |
-| `canonical_string_bytes` | 1 MiB | none | One encoded string or key |
-| `selected_slots` | 16 | 16 | Output slots, reducers, and grouping fields |
+| `canonical_string_bytes` | 1 MiB | none | One encoded string or key. Python, TypeScript and Rust refuse a string value over 1 MiB when it is built, whatever this limit; a C plan checks its literals against its own |
+| `selected_slots` | 16 | `bindings` | Output columns or document fields of a plan. At most 16 of them are models (`plan_returning_models_slot_limit`), also when raised |
 | `bindings` | 256 | 65,536 | Plan bindings and input columns |
 | `predicate_nodes` | 4,096 | none | Total predicate nodes |
 | `predicate_depth` | 64 | 126 | Predicate nesting |
@@ -517,9 +517,9 @@ refusals name the configured `canonical_string_bytes` limit.
 Every structural limit in the table must be at least one. The supported maxima are properties of
 the implementation, not policy: the JSON parser decodes at most 127 nesting
 levels and a request frames the plan in one, binding identities are 16 bits
-wide, and generated tuple typing in every binding is sealed at sixteen
-positions. The remote codec accepts envelopes of at most 32 MiB.
-`selected_slots` can therefore be lowered but not raised.
+wide, and a plan cannot output more columns than it has bindings. The remote
+codec accepts envelopes of at most 32 MiB. The slots of a released
+`MatchRequest` keep their limit of 16.
 
 The operand source determines how the builder represents a value. Its size does not affect this choice.
 
@@ -570,6 +570,10 @@ Rules that hold in every binding:
 - A session's limits apply to every query it authors. Validation, native plan
   lowering, canonical encoding, and execution all read the limits the
   request was validated under.
+- A step plan has no connection until it fires: it is built then, under the
+  connection's limits when the connection was given any, else the defaults.
+  `explain()` and `plan_bytes()` use the defaults. A C plan opened with its
+  own limits keeps them, tightened by its connection's.
 - Repeated `where` clauses and chained `and`/`or` build one flat conjunction
   or disjunction. Nesting depth reflects only nesting the caller wrote.
 - Default `predicate_depth` and default `canonical_depth` are both 64, and

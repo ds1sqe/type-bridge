@@ -1580,6 +1580,10 @@ fn compiled_c_steps_live(case: Option<&str>) {
                 .env("SMOKE_DATABASE", &name)
                 .env("SMOKE_AUTHORITY_FILE", &authority)
                 .env("SMOKE_PORT", port.to_string())
+                .env(
+                    "SMOKE_QUERY_LIMITS",
+                    r#"{"boolean_terms":384,"selected_slots":256}"#,
+                )
                 .stdout(std::process::Stdio::from(log.try_clone().unwrap()))
                 .stderr(std::process::Stdio::from(log))
                 .spawn()

@@ -3199,6 +3199,23 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Fixed
 
+- A connection's `QueryLimits` bound the step plans it fires, in every
+  SDK, directly and through a proxy: `boolean_terms` raised to 1,024
+  admits an insert of one relation with 90 players. Before, plans were
+  held to the defaults: a raised limit had no effect, and a direct
+  connection ignored a lowered one. Without configured limits the same
+  plans are refused as before, and a server still enforces its own. In C
+  a plan and its connection may each name limits: the stricter value
+  holds where both name one, the named value where one does.
+- `query_plan_write_term_limit` carries the `limit`, `maximum` and
+  `source` details of the other limit refusals; it had none.
+- Node refuses `set({ field: null })` on a many-valued field with
+  `query_plan_update_cardinality`, as Python does. It removed every
+  value of the field.
+- Python refuses a date, datetime, datetime-tz or duration text with an
+  unpaired surrogate as it refuses such a string, `wrong_scalar_domain`
+  naming the field; it raised a bare `UnicodeEncodeError`.
+
 - A database operation TypeDB refuses, such as a delete while another
   connection holds a transaction on the database (`DBD2`), keeps
   TypeDB's code in detail `provider_code`, as raw failures do. A bare

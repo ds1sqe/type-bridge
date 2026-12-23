@@ -622,7 +622,9 @@ retain their limit of 16. Hidden matched things add identity/type columns only;
 complete attributes arrive through the separately bounded hydration plans.
 
 JSON depth may reject a tree before its semantic depth ceiling. Callers can raise `QueryLimits.canonical_string_bytes` through the existing
-query-limit options (Rust: `codec.max_string_bytes`). The default is 1 MiB;
+query-limit options (Rust: `codec.max_string_bytes`). The default is 1 MiB,
+and an SDK refuses a longer string value when the value is built, whatever
+the connection's limit;
 the complete artifact ceiling still applies (16 MiB by default). staged plans or
 invocation rows containing a larger string require `query.input.wide-strings`.
 The receiver applies its own configured ceiling, and refusals name
@@ -880,9 +882,9 @@ A match gives a thing one row per binding of the other handles:
 - A thing related to several others: Jack is the buyer of two orders, so
   the accounts with an order are four rows over three accounts
   (`holdings`, below).
-- A field with several values: each value bound is a row. Clearing a
-  person's two tags binds both old values, so the clear answers two rows
-  for that person ([below](#what-a-write-does-with-repeated-rows)).
+- A field with several values: each value bound is a row. An `unset` of a
+  person's two tags binds both old values, so it answers two rows for that
+  person ([below](#what-a-write-does-with-repeated-rows)).
 
 A holding inserted per row of the accounts with an order stores four
 holdings, one for Danial, two for Jack and one for Mina:
@@ -1192,8 +1194,8 @@ select $item;
 `first()` is `limit 1` and answers the first row, in TypeDB's order
 unless a sort fixes it. `one()` is `limit 2`
 and fails with `query_model_exactly_one` when two rows arrive, also when
-one thing fills both: clearing a person's two tags and then `one()` fails
-and rolls the clear back, while `first()` answers the person once. Write
+one thing fills both: an `unset` of a person's two tags and then `one()` fails
+and rolls it back, while `first()` answers the person once. Write
 `select([x]).distinct()` before `one()` to answer each thing once.
 
 ### What a write does with repeated rows
@@ -1288,9 +1290,12 @@ reduce $PlanCount = count;
 
 Clearing a field binds each old value in a `try`, so a field with several
 values gives one row per old value: a person with tags x and y is two
-rows after clearing the tags, and a write after the clear runs twice.
+rows after `unset` of the tags, and a write after it runs twice.
 Clearing two such fields multiplies: two tags and two nicknames are four
-rows. `link` and unlink run per row too: linking a note to every person
+rows. This holds for the plan's `unset`; the SDKs clear only a single-valued
+field, and `set` refuses a many-valued one with
+`query_plan_update_cardinality`. Remove such values with raw TypeQL, or delete
+their owner. `link` and unlink run per row too: linking a note to every person
 as a peer is one row per person, and a relation that loses two peers is
 two rows.
 
@@ -2323,6 +2328,15 @@ and `connect_proxy(..., query_limits=limits)`. TypeScript uses `queryLimits` in
 Proxy connections intersect every dimension with the staged advertisement;
 TypeScript `connection.queryLimits` reports that effective policy after the
 advertisement is pinned or fetched. Before then it reports the requested policy.
+
+A connection's `QueryLimits`, raised or lowered, bound every plan it fires:
+its reads, writes and transactions, and the `tx` of a migration callback. For
+example, one relation of 90 players needs a `boolean_terms` ceiling above the
+default 256; past it the plan is refused with `query_plan_write_term_limit`
+before anything is sent. A connection without them uses the defaults, with
+`selected_slots` 16. A server refuses what exceeds its own ceiling whatever
+the client asks. `explain()` and `plan_bytes()` have no connection and use
+the defaults, so a plan only raised limits admit fires but is not explained.
 In Python use `db.with_limits(QueryExecutionResourceLimits(...))` to tighten
 step execution limits on an existing handle.
 

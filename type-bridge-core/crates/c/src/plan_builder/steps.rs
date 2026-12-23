@@ -22,7 +22,7 @@ use super::idioms::TypeBridgePlanCondition;
 use super::*;
 use crate::plan_results::ModelSource;
 use crate::plan_results::rows::{RowsResultState, TypeBridgeRowsResult};
-use crate::query::TypeBridgeProxyConnection;
+use crate::query::{NamedQueryLimits, TypeBridgeProxyConnection};
 use crate::runtime::TypeBridgeDatabase;
 use crate::staged::TypeBridgeStagedTransaction;
 use std::sync::OnceLock;
@@ -307,12 +307,14 @@ impl TypeBridgePlanBuilder {
     }
 
     /// Build the statement under `package`: its plan and, when it answers
-    /// models, the statements that fetch them.
+    /// models, the statements that fetch them. `connection` are the query
+    /// limits its connection named.
     fn build_statement(
         &self,
         steps: &[u32],
         result: u32,
         package: &Arc<crate::abi::SchemaPackageState>,
+        connection: &NamedQueryLimits,
     ) -> Result<BuiltStep, SdkExecutionDiagnostic> {
         let statement = self.statement(steps, result)?;
         // The plan's tokens name the package it captured.
@@ -323,9 +325,8 @@ impl TypeBridgePlanBuilder {
         {
             return Err(SdkExecutionDiagnostic::generated_token_package_mismatch());
         }
-        // The query limits the plan captured when it was opened.
         let recorded = statement
-            .record_with_limits(self.core.limits())
+            .record_with_limits(self.limits.resolved_with(connection))
             .map_err(|error| contract_error(&error, "the statement cannot be recorded"))?;
         // A literal of another value type than its field (a vector of
         // another length) is refused at the field, as a host value is.
@@ -1469,7 +1470,12 @@ unsafe fn fire(
         // SAFETY: as above.
         let recorder = unsafe { &*builder };
         let rows = recorder
-            .build_statement(&steps, result, transaction.package_state())
+            .build_statement(
+                &steps,
+                result,
+                transaction.package_state(),
+                transaction.query_limits(),
+            )
             .map_err(|error| (crate::execution_diagnostic::status_for(&error), error))
             .and_then(|built| {
                 let staged = transaction
@@ -1592,7 +1598,12 @@ unsafe fn fire_in_migration(
             let context = transaction
                 .context()
                 .ok_or_else(type_bridge_orm::query_resource_closed_diagnostic)?;
-            let built = recorder.build_statement(&steps, result, transaction.package_state())?;
+            let built = recorder.build_statement(
+                &steps,
+                result,
+                transaction.package_state(),
+                transaction.query_limits(),
+            )?;
             let operation = if built.program.writes() {
                 if read_only {
                     return Err(invalid(
@@ -1752,7 +1763,7 @@ pub unsafe extern "C" fn type_bridge_plan_step_explain(
         // SAFETY: the caller lends a live, fenced plan.
         let recorder = unsafe { &*builder };
         let text = match &recorder.package {
-            Some(package) => recorder.build_statement(&steps, result, package),
+            Some(package) => recorder.build_statement(&steps, result, package, &Default::default()),
             None => Err(invalid(
                 ErrorCode::PLAN_CONTEXT_MISSING,
                 "Explaining a statement requires a plan opened under a package",
@@ -1795,7 +1806,7 @@ pub unsafe extern "C" fn type_bridge_plan_step_plan_bytes(
         // SAFETY: the caller lends a live, fenced plan.
         let recorder = unsafe { &*builder };
         let lines = match &recorder.package {
-            Some(package) => recorder.build_statement(&steps, result, package),
+            Some(package) => recorder.build_statement(&steps, result, package, &Default::default()),
             None => Err(invalid(
                 ErrorCode::PLAN_CONTEXT_MISSING,
                 "Encoding a statement's plans requires a plan opened under a package",
@@ -1865,7 +1876,12 @@ pub unsafe extern "C" fn type_bridge_staged_transaction_stage_step(
         // SAFETY: live handles, not shared across threads, by contract.
         let (transaction, recorder) = unsafe { (&mut *transaction, &*builder) };
         let staged = recorder
-            .build_statement(&steps, result, transaction.package_state())
+            .build_statement(
+                &steps,
+                result,
+                transaction.package_state(),
+                transaction.query_limits(),
+            )
             .and_then(|built| {
                 let staged = transaction.stage_step(&built.program)?;
                 Ok(TypeBridgeStagedStep {
@@ -1993,6 +2009,7 @@ pub(crate) mod tests {
                 &[step.id],
                 TYPE_BRIDGE_PLAN_STEP_ROWS,
                 builder.package.as_ref().unwrap(),
+                &Default::default(),
             )
             .unwrap()
             .program

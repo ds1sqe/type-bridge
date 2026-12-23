@@ -35,7 +35,8 @@ class MigrationTransaction:
 
         if not isinstance(statement, Plan):  # pyright: ignore[reportUnnecessaryIsInstance]
             raise TypeError("a plan argument must be a step")
-        value = statement._program(self._registry).execute(self._native_tx, statement._layout)
+        program = statement._program(self._registry, self._native_tx)
+        value = program.execute(self._native_tx, statement._layout)
         return cast(T, value)
 
     def execute_query(self, query: str) -> dict[str, JsonValue]:

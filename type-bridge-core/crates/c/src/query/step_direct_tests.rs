@@ -739,6 +739,56 @@ mod layout {
         builder(&p, None, Status::InvalidArgument);
     }
 
+    /// A limit one side leaves unset does not count as its default.
+    #[test]
+    fn plan_and_connection_limits_merge_limit_by_limit() {
+        let named = |limits: &[(&'static str, u64)]| {
+            let entries: Vec<_> = limits
+                .iter()
+                .map(|(name, value)| limit(name, *value))
+                .collect();
+            // SAFETY: the entries and their static names outlive the call.
+            unsafe { crate::query::query_limits_from_overrides(entries.as_ptr(), entries.len()) }
+                .unwrap()
+        };
+        let expected = |limits: &[(&str, u64)]| {
+            type_bridge_contract::limits::QueryLimits::from_overrides(limits.iter().copied())
+                .unwrap()
+        };
+        for (plan, connection, merged) in [
+            (&[][..], &[][..], &[][..]),
+            (
+                &[("selected_slots", 65)],
+                &[("boolean_terms", 512)],
+                &[("selected_slots", 65), ("boolean_terms", 512)],
+            ),
+            (
+                &[("boolean_terms", 512)],
+                &[("selected_slots", 64)],
+                &[("selected_slots", 64), ("boolean_terms", 512)],
+            ),
+            (
+                &[("boolean_terms", 512)],
+                &[("boolean_terms", 256)],
+                &[("boolean_terms", 256)],
+            ),
+            (
+                &[("boolean_terms", 512)],
+                &[("boolean_terms", 1024)],
+                &[("boolean_terms", 512)],
+            ),
+            (
+                &[("boolean_terms", 8)],
+                &[("selected_slots", 64)],
+                &[("boolean_terms", 8), ("selected_slots", 64)],
+            ),
+        ] {
+            let (plan, connection) = (named(plan), named(connection));
+            assert_eq!(plan.resolved_with(&connection), expected(merged));
+            assert_eq!(connection.resolved_with(&plan), expected(merged));
+        }
+    }
+
     #[test]
     fn lowered_step_boolean_limit_refuses_what_the_default_accepts() {
         let p = package("booleanlimits");

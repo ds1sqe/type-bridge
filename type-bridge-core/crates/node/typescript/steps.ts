@@ -11,6 +11,7 @@ import { tableError } from "./errors.js";
 import { Iid, type NativeTransactionContext } from "./index.js";
 import { loadNative } from "./internal/native.js";
 import type {
+  NativeQueryLimits,
   NativeStep,
   NativeStepCondition,
   NativeStepModule,
@@ -573,17 +574,17 @@ class StepPlan {
     readonly expected: string,
   ) {}
 
-  /** @internal */
-  program(): NativeStepProgram {
-    let program = programs.get(this);
+  /** @internal Built within the query limits a connection was given; the default build is kept. */
+  program(limits: NativeQueryLimits | null = null): NativeStepProgram {
+    let program = limits === null ? programs.get(this) : undefined;
     if (program === undefined) {
       const step = this.build();
-      program = call(() => native().NodeStepProgram.withProjection(this.pkg.projection(), step));
+      program = call(() => native().NodeStepProgram.withProjection(this.pkg.projection(), step, limits));
       const result = JSON.parse(program.resultJson()) as { kind: string };
       if (result.kind !== this.expected) {
         throw tableError("internal_failure", `the plan answers ${result.kind}, typed as ${this.expected}`);
       }
-      programs.set(this, program);
+      if (limits === null) programs.set(this, program);
     }
     return program;
   }
@@ -826,7 +827,7 @@ class StepBinding extends StepRows {
       const fields = lowered.map((lower) => lower(this));
       // An empty set is still a write stage.
       const updated = fields.length || !clears.length ? call(() => step.set(this.thing, owns, fields)) : step;
-      return clears.length ? call(() => updated.unset(this.thing, clears)) : updated;
+      return clears.length ? call(() => updated.unset(this.pkg.projection(), this.thing, clears)) : updated;
     });
   }
 
@@ -1191,7 +1192,8 @@ export async function fireSteps(
   connection: ((kind: Kind) => StagedTransaction | Promise<StagedTransaction>) | NativeTransactionContext,
   kind: Kind,
   target: unknown,
-  pkg?: StepPackage,
+  pkg: StepPackage | undefined,
+  limits: NativeQueryLimits | null,
 ): Promise<unknown> {
   const block = typeof target === "function";
   // Every staged plan fires, in staging order; a block returns the ones
@@ -1229,7 +1231,7 @@ export async function fireSteps(
     staged.push(new StagedPlan(stageOf(target)));
     returned = staged;
   }
-  const programs = staged.map((entry) => inPackage(entry.plan, pkg).program());
+  const programs = staged.map((entry) => inPackage(entry.plan, pkg).program(limits));
   function results(outcomeAt: (index: number) => string): unknown {
     const values = returned.map((entry) => {
       const outcome = JSON.parse(outcomeAt(staged.indexOf(entry))) as Outcome;

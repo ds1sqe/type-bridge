@@ -6,7 +6,6 @@ use crate::projected_token::{
 };
 use crate::query::TypeBridgeQueryLimitOverrideV1;
 use type_bridge_contract::error_code::ErrorCode;
-use type_bridge_contract::limits::QueryLimits;
 use type_bridge_contract::sdk_diagnostic::{SdkDiagnosticName, SdkDiagnosticPathSegment};
 
 pub(super) struct ModelRegistration {
@@ -54,7 +53,8 @@ impl TypeBridgePlanOptionsV1 {
 }
 
 /// Open a generated recording retaining its package and selected limits once.
-/// NULL options select canonical limits; malformed options open nothing.
+/// Without query limits in `options` a statement has its connection's, else the
+/// canonical ones; malformed options open nothing.
 ///
 /// # Safety
 /// Package/options are live and immutable during the call. The owner output is
@@ -99,7 +99,7 @@ unsafe fn new_with_package(
             return TypeBridgeStatus::InvalidArgument;
         }
         let limits = if options.is_null() {
-            QueryLimits::CANONICAL
+            Default::default()
         } else {
             // SAFETY: options are caller-readable and were fenced above.
             let options = unsafe { options.read_unaligned() };
@@ -121,7 +121,8 @@ unsafe fn new_with_package(
             limits
         };
         let mut builder = TypeBridgePlanBuilder::new();
-        builder.core = PlanBuilder::with_limits(limits);
+        builder.core = PlanBuilder::with_limits(limits.resolved());
+        builder.limits = limits;
         // SAFETY: package is live, and only its immutable Arc is retained.
         builder.package = Some(Arc::clone(unsafe { &*package }.state()));
         // SAFETY: the output was fenced and initialized above.

@@ -1890,6 +1890,18 @@ impl Transaction {
             .unwrap_or(&type_bridge_contract::query_plan::lint::DEFAULT_LINT_LEVELS)
     }
 
+    /// The query limits this transaction's connection was given, which
+    /// bound the step statements staged here; `None` leaves them the
+    /// released defaults. A proxy's own ceiling is checked at commit.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn given_query_limits(&self) -> Option<type_bridge_contract::limits::QueryLimits> {
+        match &self.backend {
+            Backend::Local(database) => database.given_query_limits(),
+            Backend::Proxy(proxy) => proxy.given_query_limits(),
+        }
+    }
+
     pub(crate) fn stages_hydration(&self) -> bool {
         match &self.backend {
             Backend::Proxy(proxy) => proxy.supports_hydration(),

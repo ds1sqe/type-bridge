@@ -8518,7 +8518,9 @@ fn canonical_projected_value_from_py_at(
 ) -> PyResult<CanonicalValue> {
     let wrong = || py_sdk_diagnostic(wrong_scalar_diagnostic(operation_path));
     if is_temporal_domain(value_type) && value.is_exact_instance_of::<PyString>() {
-        return parse_temporal_text(value_type, value.extract()?).map_err(|_| wrong());
+        // Text Python cannot encode (an unpaired surrogate) is refused as a string's is.
+        let text = value.extract().map_err(|_| wrong())?;
+        return parse_temporal_text(value_type, text).map_err(|_| wrong());
     }
     match value_type {
         ValueType::String => {
@@ -8911,7 +8913,10 @@ fn canonical_attribute_value_from_py_at(
         return Ok(AttributeValue::String(retained));
     }
     if is_temporal_domain(value_type) && value.is_exact_instance_of::<PyString>() {
-        let text = value.extract::<String>()?;
+        // Text Python cannot encode (an unpaired surrogate) is refused as a string's is.
+        let text = value
+            .extract()
+            .map_err(|_| py_sdk_diagnostic(wrong_scalar_diagnostic(operation_path)))?;
         let canonical = parse_temporal_text(value_type, text)?;
         return Ok(match canonical {
             CanonicalValue::Date(value) => AttributeValue::Date(value.to_string()),

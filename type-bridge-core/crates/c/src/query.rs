@@ -4,6 +4,7 @@
 
 use crate::runtime::TypeBridgeCancellation;
 
+use std::collections::BTreeMap;
 use std::mem::size_of;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
@@ -148,21 +149,67 @@ pub struct TypeBridgeQueryLimitOverrideV1 {
     pub value: u64,
 }
 
+/// The query limits a plan or a connection names. A limit it does not name
+/// stays unset, so it cannot tighten the other's.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct NamedQueryLimits(BTreeMap<&'static str, u64>);
+
+impl NamedQueryLimits {
+    /// The named limits over the released defaults.
+    pub(crate) fn resolved(&self) -> QueryLimits {
+        QueryLimits::from_overrides(self.0.iter().map(|(name, value)| (*name, *value)))
+            .expect("named limits were admitted")
+    }
+
+    /// Limit by limit: the stricter value where both name it, the named one
+    /// where one does, else the default.
+    pub(crate) fn resolved_with(&self, other: &Self) -> QueryLimits {
+        let mut named = self.clone();
+        for (name, value) in &other.0 {
+            named
+                .0
+                .entry(name)
+                .and_modify(|own| *own = (*own).min(*value))
+                .or_insert(*value);
+        }
+        named.resolved()
+    }
+
+    /// What a proxy request may carry before the server's own limits: each
+    /// statement is already built under the plan's and the connection's, so
+    /// a limit the connection does not name leaves only the server's.
+    fn request_ceiling(&self) -> QueryLimits {
+        let mut limits = self.resolved();
+        for name in QueryLimits::FIELDS {
+            if !self.0.contains_key(name) {
+                let maximum = QueryLimits::supported_maximum(name).expect("listed limit exists");
+                limits.set(name, maximum);
+            }
+        }
+        // An output column takes a binding.
+        limits.structural.selected_slots = limits
+            .structural
+            .selected_slots
+            .min(limits.structural.bindings);
+        limits
+    }
+}
+
 /// # Safety
 /// `overrides` must be NULL with a zero count, or point to `count` readable
 /// entries whose `name` ranges are readable for `name_length` bytes.
 pub(crate) unsafe fn query_limits_from_overrides(
     overrides: *const TypeBridgeQueryLimitOverrideV1,
     count: usize,
-) -> Option<QueryLimits> {
+) -> Option<NamedQueryLimits> {
     if count == 0 {
-        return Some(QueryLimits::CANONICAL);
+        return Some(NamedQueryLimits::default());
     }
     // More entries than limits can only repeat or invent a name.
     if overrides.is_null() || count > QueryLimits::FIELDS.len() {
         return None;
     }
-    let mut named = Vec::with_capacity(count);
+    let mut named = BTreeMap::new();
     for index in 0..count {
         // SAFETY: the caller guarantees the array range; descriptors may be unaligned.
         let entry = unsafe { overrides.add(index).read_unaligned() };
@@ -172,12 +219,13 @@ pub(crate) unsafe fn query_limits_from_overrides(
         // SAFETY: the caller guarantees `name_length` readable bytes.
         let name = unsafe { std::slice::from_raw_parts(entry.name, entry.name_length) };
         let name = std::str::from_utf8(name).ok()?;
-        if named.iter().any(|(seen, _)| *seen == name) {
+        let name = *QueryLimits::FIELDS.iter().find(|listed| **listed == name)?;
+        if named.insert(name, entry.value).is_some() {
             return None;
         }
-        named.push((name, entry.value));
     }
-    QueryLimits::from_overrides(named).ok()
+    QueryLimits::from_overrides(named.iter().map(|(name, value)| (*name, *value))).ok()?;
+    Some(NamedQueryLimits(named))
 }
 
 /// Fence named limit overrides before any caller output is initialized.
@@ -219,14 +267,10 @@ pub(crate) unsafe fn check_query_limit_override_ranges(
 pub(crate) unsafe fn connection_query_limits(
     overrides: *const TypeBridgeQueryLimitOverrideV1,
     count: usize,
-) -> Result<Option<QueryLimits>, SdkExecutionDiagnostic> {
-    if count == 0 {
-        return Ok(None);
-    }
+) -> Result<NamedQueryLimits, SdkExecutionDiagnostic> {
     // SAFETY: the caller fenced every borrowed input range.
     unsafe { query_limits_from_overrides(overrides, count) }
-        .and_then(|limits| limits.validate_plan().ok())
-        .map(Some)
+        .filter(|limits| limits.resolved().validate_plan().is_ok())
         .ok_or_else(|| {
             SdkExecutionDiagnostic::new(
                 ErrorCode::C_QUERY_LIMITS_INVALID,

@@ -83,7 +83,7 @@ class StagedTransaction[K: _Kind]:
         if self._kind == "read" and not isinstance(statement, ReadPlan):
             raise _error("staged_read_only")
         return Staged(
-            statement._program(self._registry).stage(self._tx),
+            statement._program(self._registry, self._tx).stage(self._tx),
             statement._layout,
         )
 

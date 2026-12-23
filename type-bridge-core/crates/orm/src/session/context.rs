@@ -469,10 +469,19 @@ impl TransactionContext {
             .unwrap_or(type_bridge_contract::limits::QueryLimits::PLAN)
     }
 
+    /// [`super::Database::given_query_limits`] of the connection.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn given_query_limits(&self) -> Option<type_bridge_contract::limits::QueryLimits> {
+        self.query_limits.as_deref().copied()
+    }
+
     pub(crate) fn shared_query_limits(
         &self,
     ) -> Option<&Arc<type_bridge_contract::limits::QueryLimits>> {
-        self.query_limits.as_ref()
+        self.query_limits
+            .as_ref()
+            .filter(|limits| ***limits != type_bridge_contract::limits::QueryLimits::PLAN)
     }
 
     pub(crate) const fn execution_identity(&self) -> &DatabaseExecutionIdentity {

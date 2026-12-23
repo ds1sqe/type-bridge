@@ -529,7 +529,7 @@ export interface NativeStep {
   offset(rows: number): NativeStep;
   limit(rows: number): NativeStep;
   set(thing: NativeStepThing, owns: string[], values: NativeStepValue[]): NativeStep;
-  unset(thing: NativeStepThing, owns: string[]): NativeStep;
+  unset(projection: NativeProjectionHandle, thing: NativeStepThing, owns: string[]): NativeStep;
   delete(thing: NativeStepThing): NativeStep;
   link(relation: NativeStepThing, role: string, player: NativeStepThing, unlink: boolean): NativeStep;
   first(): NativeStep;
@@ -572,7 +572,7 @@ export interface NativeStepModule {
     ): NativeStepCondition;
   };
   NodeStepProgram: {
-    withProjection(projection: NativeProjectionHandle, step: NativeStep): NativeStepProgram;
+    withProjection(projection: NativeProjectionHandle, step: NativeStep, limits?: NativeQueryLimits | null): NativeStepProgram;
   };
   stepInsert: NativeStepCreate;
   stepPut: NativeStepCreate;
@@ -590,6 +590,7 @@ export interface NativeProxyConnection {
   executeQuery(query: string, kind: import("../index.js").TransactionType): Promise<RawValue>;
   readonly admissionWindowMilliseconds: bigint;
   readonly queryLimits: NativeQueryLimits;
+  readonly givenQueryLimits: NativeQueryLimits | null;
   readonly answerLimits: NativeQueryExecutionResources;
   transaction(
     kind?: string,

@@ -2445,13 +2445,21 @@ fn nonempty(count: usize, limits: QueryLimits, nodes: &mut usize) -> Result<(), 
         ));
     }
     *nodes = nodes.saturating_add(count);
-    if count > limits.structural.boolean_terms || *nodes > limits.structural.predicate_nodes {
-        return Err(Diagnostic::new(
-            crate::error_code::ErrorCode::QUERY_PLAN_WRITE_TERM_LIMIT,
+    // One code for two limits, so the refusal is annotated here.
+    let exceeded = if count > limits.structural.boolean_terms {
+        "boolean_terms"
+    } else if *nodes > limits.structural.predicate_nodes {
+        "predicate_nodes"
+    } else {
+        return Ok(());
+    };
+    Err(limits.annotate_limit(
+        Diagnostic::new(
+            ErrorCode::QUERY_PLAN_WRITE_TERM_LIMIT,
             "write terms exceed the structural ceiling",
-        ));
-    }
-    Ok(())
+        ),
+        exceeded,
+    ))
 }
 
 fn bound(binding: BindingId, visible: &BTreeSet<BindingId>) -> Result<(), Diagnostic> {

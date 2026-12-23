@@ -34,7 +34,7 @@ use crate::policy::{
     DATABASE_CONFIG_VERSION, DATABASE_CUSTOM_ROOT_CA_BYTES_MAX, TLS_CUSTOM_ROOT_CA, TLS_DISABLED,
     TLS_NATIVE_ROOTS, TypeBridgeDatabaseConfig, parse_common_limits, parse_database_limits,
 };
-use crate::query::TypeBridgeQueryExecutionLimitsV1;
+use crate::query::{NamedQueryLimits, TypeBridgeQueryExecutionLimitsV1};
 
 const RUNTIME_CONFIG_VERSION: u32 = 1;
 const MIN_RUNTIME_WORKER_THREADS: u32 = 1;
@@ -109,6 +109,7 @@ pub(crate) struct DatabaseState {
     runtime: Arc<RuntimeState>,
     _package: Arc<SchemaPackageState>,
     database: Arc<Database>,
+    query_limits: Arc<NamedQueryLimits>,
     server_version: Vec<u8>,
     transaction_children: AtomicUsize,
     /// Open handles over this connection, shared with the handles derived
@@ -174,6 +175,7 @@ impl DatabaseState {
                 runtime: Arc::clone(&self.runtime),
                 _package: Arc::clone(&self._package),
                 database: Arc::new(database),
+                query_limits: Arc::clone(&self.query_limits),
                 server_version: self.server_version.clone(),
                 transaction_children: AtomicUsize::new(0),
                 connection_handles: Arc::clone(&self.connection_handles),
@@ -280,6 +282,9 @@ impl StagedDatabaseGuard {
     pub(crate) fn package_state(&self) -> &Arc<SchemaPackageState> {
         &self.database._package
     }
+    pub(crate) fn query_limits(&self) -> &NamedQueryLimits {
+        &self.database.query_limits
+    }
     pub(crate) fn projected_origin(&self) -> type_bridge_orm::ProjectedQueryOrigin {
         type_bridge_orm::ProjectedQueryOrigin::for_database(&self.database.database)
     }
@@ -366,6 +371,7 @@ impl TypeBridgeDatabase {
                 runtime,
                 _package: package,
                 database: Arc::new(database),
+                query_limits: Arc::default(),
                 server_version: b"3.16.0".to_vec(),
                 transaction_children: AtomicUsize::new(0),
                 connection_handles: Arc::new(AtomicUsize::new(1)),
@@ -412,6 +418,11 @@ impl TypeBridgeWriteTransaction {
 
     pub(crate) fn package_state(&self) -> &Arc<SchemaPackageState> {
         &self.state.database._package
+    }
+
+    /// The query limits its connection named.
+    pub(crate) fn query_limits(&self) -> &NamedQueryLimits {
+        &self.state.database.query_limits
     }
 
     pub(crate) fn context(&self) -> Option<&TransactionContext> {
@@ -1366,15 +1377,6 @@ unsafe fn database_open_with_query_limits(
                     return return_execution_error(diagnostic, out_diagnostics);
                 }
             };
-        let database = match query_limits {
-            Some(limits) => match database.with_query_limits(limits) {
-                Ok(database) => database,
-                Err(_) => {
-                    unreachable!("connection query limits were validated before provider I/O")
-                }
-            },
-            None => database,
-        };
         let Some(server_version) = database
             .server_version()
             .map(|version| version.to_string().into_bytes())
@@ -1408,6 +1410,7 @@ unsafe fn database_open_with_query_limits(
             runtime: Arc::clone(&runtime.state),
             _package: Arc::clone(package.state()),
             database: Arc::new(database),
+            query_limits: Arc::new(query_limits),
             server_version,
             transaction_children: AtomicUsize::new(0),
             connection_handles: Arc::new(AtomicUsize::new(1)),
@@ -2743,7 +2746,7 @@ entities:
         ])
         .unwrap();
         assert_eq!(
-            unsafe { &*database }.state.database.query_limits(),
+            unsafe { &*database }.state.query_limits.resolved(),
             expected
         );
         assert_eq!(

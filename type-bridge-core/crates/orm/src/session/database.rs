@@ -255,7 +255,7 @@ impl Database {
         limits: QueryLimits,
     ) -> std::result::Result<Self, QueryLimitsError> {
         let limits = limits.validate_plan()?;
-        self.query_limits = (limits != QueryLimits::PLAN).then(|| Arc::new(limits));
+        self.query_limits = Some(Arc::new(limits));
         Ok(self)
     }
 
@@ -268,8 +268,18 @@ impl Database {
             .unwrap_or(QueryLimits::PLAN)
     }
 
+    /// The query limits this connection was given, which bound the step
+    /// statements it runs; `None` leaves them the released defaults.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn given_query_limits(&self) -> Option<QueryLimits> {
+        self.query_limits.as_deref().copied()
+    }
+
     pub(crate) fn shared_query_limits(&self) -> Option<&Arc<QueryLimits>> {
-        self.query_limits.as_ref()
+        self.query_limits
+            .as_ref()
+            .filter(|limits| ***limits != QueryLimits::PLAN)
     }
 
     /// Connect one verified generated package through the canonical bounded

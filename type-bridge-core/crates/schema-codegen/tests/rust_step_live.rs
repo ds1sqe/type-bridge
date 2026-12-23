@@ -135,12 +135,24 @@ fn options() -> type_bridge::ConnectionOptions {
 }
 
 async fn proxy(db: &type_bridge::Database<AppSchema>) -> type_bridge::Result<type_bridge::Connection<AppSchema>> {
+    limited_proxy(db, None, None).await
+}
+
+async fn limited_proxy(
+    db: &type_bridge::Database<AppSchema>,
+    server: Option<type_bridge::QueryLimits>,
+    client: Option<type_bridge::QueryLimits>,
+) -> type_bridge::Result<type_bridge::Connection<AppSchema>> {
     let declared = type_bridge_contract::schema::decode_declared_schema(include_bytes!("declared.json")).unwrap();
-    let policy = staged_live::LivePolicy { vouch: true, ..Default::default() };
+    let policy = staged_live::LivePolicy { vouch: true, query_limits: server, ..Default::default() };
     let proxy = staged_live::proxy_with(db.database_name(), policy, false, declared, "rust-step-live").await;
-    let remote = type_bridge::ProxyDatabase::connect(type_bridge::ProxyConnectionPolicy::with_exchange(
+    let mut policy = type_bridge::ProxyConnectionPolicy::with_exchange(
         router_exchange::RouterExchange(proxy.router),
-    )).await?.with_schema(SCHEMA)?;
+    );
+    if let Some(limits) = client {
+        policy = policy.query_limits(limits)?;
+    }
+    let remote = type_bridge::ProxyDatabase::connect(policy).await?.with_schema(SCHEMA)?;
     Ok(type_bridge::Connection::Proxy(remote))
 }
 "##;
@@ -574,6 +586,46 @@ async fn value_columns(db: type_bridge::Connection<AppSchema>) -> type_bridge::R
     Ok(())
 }
 
+async fn query_limits(db: type_bridge::Database<AppSchema>) -> type_bridge::Result<()> {
+    use type_bridge::{Connection, DirectConnectionPolicy, QueryLimits};
+    let limits = |terms| {
+        let mut limits = QueryLimits::default();
+        limits.structural.boolean_terms = terms;
+        limits
+    };
+    // 130 conditions pass the default 256 Boolean terms, 10 pass eight.
+    async fn codes(db: &Connection<AppSchema>) -> [Option<String>; 2] {
+        let mut codes = [None, None];
+        for (count, code) in [10, 130].into_iter().zip(&mut codes) {
+            let people = (0..count).fold(Person::all(), |person, n| person.where_(Person::PERSON_ID.ne(n.to_string())));
+            *code = db.read(people.count()).await.err().map(|error| error.code().to_string());
+        }
+        codes
+    }
+    let refused = || Some("query_plan_write_term_limit".to_owned());
+    let name = db.database_name().to_owned();
+    let address = std::env::var("TYPEDB_ADDRESS").unwrap_or_else(|_| "localhost:1729".into());
+    let port: u16 = std::env::var("TYPEDB_HTTP_PORT").unwrap_or_else(|_| "8000".into()).parse().unwrap();
+    for (given, expected) in [
+        (None, [None, refused()]),
+        (Some(limits(512)), [None, None]),
+        (Some(limits(8)), [refused(), refused()]),
+    ] {
+        let mut policy = DirectConnectionPolicy::new(address.clone(), name.clone(), "admin", "password").http_port(port);
+        if let Some(limits) = given {
+            policy = policy.query_limits(limits).unwrap();
+        }
+        let direct: Connection<AppSchema> = SCHEMA.connect(policy).await?;
+        assert_eq!(codes(&direct).await, expected, "direct {given:?}");
+        let proxy = limited_proxy(&db, Some(limits(512)), given).await?;
+        assert_eq!(codes(&proxy).await, expected, "proxy {given:?}");
+    }
+    // The server keeps its own ceiling whatever the client asks.
+    let proxy = limited_proxy(&db, None, Some(limits(512))).await?;
+    assert_eq!(codes(&proxy).await, [None, refused()]);
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> type_bridge::Result<()> {
     let unbound = type_bridge::Database::connect(options()).await?;
@@ -583,6 +635,7 @@ async fn main() -> type_bridge::Result<()> {
     let case = std::env::args().nth(1);
     let outcome = tokio::spawn(async move {
         match case.as_deref() {
+            Some("query-limits") => query_limits(db).await?,
             Some("functions-direct") => schema_functions(type_bridge::Connection::Direct(db)).await?,
             Some("functions-proxy") => schema_functions(proxy(&db).await?).await?,
             Some("iid-direct") => iid_lookup(type_bridge::Connection::Direct(db)).await?,
@@ -889,6 +942,14 @@ fn generated_step_plans_answer_live() {
 fn iid_lookup_matches_and_pins_on_both_routes() {
     run_consumer(&["iid-direct"]);
     run_consumer(&["iid-proxy"]);
+}
+
+/// A connection's query limits bound its plans, raised and lowered; without
+/// them a plan has the default ceilings, and a server keeps its own.
+#[test]
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+fn connection_query_limits_bound_plans_on_both_routes() {
+    run_consumer(&["query-limits"]);
 }
 
 #[test]

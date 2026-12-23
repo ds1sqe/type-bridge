@@ -432,8 +432,12 @@ fn proxy_count(
             .build()
             .unwrap(),
     );
-    let connection =
-        TypeBridgeProxyConnection::new(Arc::clone(package.state()), connection, runtime);
+    let connection = TypeBridgeProxyConnection::new(
+        Arc::clone(package.state()),
+        connection,
+        Default::default(),
+        runtime,
+    );
     let (mut derived, mut diagnostics) = (ptr::null_mut(), ptr::null_mut());
     // SAFETY: live handles and writable slots; the derived handle is closed here.
     unsafe {
@@ -684,8 +688,12 @@ fn observe_remote_structured_diagnostic() -> serde_json::Value {
             .build()
             .unwrap(),
     );
-    let connection =
-        TypeBridgeProxyConnection::new(Arc::clone(package.state()), connection, runtime);
+    let connection = TypeBridgeProxyConnection::new(
+        Arc::clone(package.state()),
+        connection,
+        Default::default(),
+        runtime,
+    );
     let (mut builder, rows) = people(&package);
     let (mut out, mut diagnostics) = (ptr::null_mut(), ptr::null_mut());
     // SAFETY: live handles and writable slots; each output is closed here.

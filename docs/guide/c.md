@@ -586,10 +586,16 @@ The constructor captures the values before provider I/O; override storage may
 be released after it returns. Proxy limits intersect the staged server ceiling.
 
 `shop_plan_open(options, &p, &diagnostics)` captures the verified package and
-its query limits once, and every statement on the plan is built under them
-(`NULL` options select the canonical limits): with `selected_slots = 4`, a
-select of five columns answers `query_plan_output_limit`. A
-generated call on a plan of another package refuses with
+its query limits once, and every statement on the plan is built under them:
+with `selected_slots = 4`, a select of five columns answers
+`query_plan_output_limit`. Without limits in `options`, or with `NULL`
+options, a statement is built under its connection's query limits, else the
+defaults. When both are given, each limit is decided alone: the stricter value
+where both name it, the named value where only one does, else the default. A
+connection with `boolean_terms = 512` and a plan with `selected_slots = 65`
+give a statement both. A proxy server still enforces its own limits. A string
+literal is checked when it is recorded, before the plan meets a connection, so
+raise `canonical_string_bytes` on the plan. A generated call on a plan of another package refuses with
 `generated_token_package_mismatch`. C schema packages always require
 canonical schema authority at admission.
 

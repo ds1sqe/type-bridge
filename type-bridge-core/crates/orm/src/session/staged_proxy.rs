@@ -173,6 +173,7 @@ pub(crate) struct ProxyStaging {
     limits: QueryExecutionResourceLimits,
     admission_window_milliseconds: u64,
     query_limits: QueryLimits,
+    given_query_limits: Option<QueryLimits>,
 }
 
 impl ProxyStaging {
@@ -209,6 +210,7 @@ impl ProxyStaging {
             admission_window_milliseconds:
                 type_bridge_contract::query_remote::DEFAULT_ADMISSION_WINDOW_MILLISECONDS,
             query_limits: QueryLimits::PLAN,
+            given_query_limits: None,
         })
     }
 
@@ -222,7 +224,12 @@ impl ProxyStaging {
 
     pub(crate) fn with_query_limits(mut self, limits: QueryLimits) -> Self {
         self.query_limits = limits.min(self.advertisement.query_limits());
+        self.given_query_limits = Some(limits);
         self
+    }
+
+    pub(crate) fn given_query_limits(&self) -> Option<QueryLimits> {
+        self.given_query_limits
     }
 
     pub(crate) fn supports_hydration(&self) -> bool {

@@ -843,18 +843,30 @@ defines the wire format.
 ## Query limits
 
 A query is held to limits on its size and shape: encoded bytes, nesting depth,
-bindings, predicate nodes, and so on. They default to fixed ceilings. A
-session can lower them for an untrusted workload or raise them for a query the
-defaults refuse, such as a predicate with a literal over 16 MiB:
+bindings, Boolean terms, and so on. They default to fixed ceilings. A
+connection can lower them for an untrusted workload or raise them for a query
+the defaults refuse. An insert of one relation with 90 players, for example,
+is over the default 256 `boolean_terms`:
 
-In Python derive a connection with `db.with_limits(QueryExecutionResourceLimits(items=100))`.
+```python
+from type_bridge import Database
+from type_bridge_core import QueryLimits
+
+# Python sets query limits on the connection.
+limited_db = Database(
+    address="localhost:1729",
+    database="app",
+    query_limits=QueryLimits(boolean_terms=1024),
+)
+```
+
 ```ts
 import { Database } from "@type-bridge/node";
 import { QueryLimits } from "app-models";
 
 // TypeScript sets query limits on the connection.
 const limitedDb = Database.connect("localhost:1729", "app", {
-  queryLimits: new QueryLimits({ canonical_bytes: 64n * 1024n * 1024n }),
+  queryLimits: new QueryLimits({ boolean_terms: 1024n }),
 });
 ```
 
@@ -863,7 +875,7 @@ use type_bridge::{DirectConnectionPolicy, QueryLimits};
 
 // Rust sets query limits on the connection policy.
 let policy = DirectConnectionPolicy::new("localhost:1729", "app", "admin", "password")
-    .query_limits(QueryLimits::from_overrides([("canonical_bytes", 64 << 20)])?)?;
+    .query_limits(QueryLimits::from_overrides([("boolean_terms", 1024)])?)?;
 ```
 
 Proxy sessions take the same option, since a proxy connection is passed to
@@ -874,6 +886,12 @@ a database or proxy connection. See
 
 Limits are named identically in every language. The engine validates them, so
 an unknown name or an unsupported value fails when the limits are built.
+
+They bound every plan the connection fires, alone, in a transaction or in a
+migration callback. `explain()` has no connection and uses the defaults.
+`with_limits` (`withLimits`) sets something else, the
+[answer limits](../development/typed-query-contract.md#answer-limits): how
+much a plan may read.
 
 Raising a limit locally is not enough for a remote query: the executor
 advertises the limits it enforces and a request is held to the stricter of the

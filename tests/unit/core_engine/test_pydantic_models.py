@@ -380,6 +380,50 @@ def test_a_refused_host_value_names_its_field(generated: ModuleType) -> None:
         )
 
 
+@pytest.mark.parametrize("attribute", ["code", "day", "stamp", "zoned", "span"])
+def test_text_that_is_no_unicode_is_refused_with_its_field(
+    generated: ModuleType, attribute: str
+) -> None:
+    # A lone surrogate has no UTF-8 form. The text of a date, datetime,
+    # datetime-tz or duration is refused as a string's is, never with
+    # Python's own UnicodeEncodeError.
+    text = "\ud800"
+    values = dict(
+        flag=True,
+        amount=Decimal("1.5"),
+        reading=1.5,
+        day="2024-01-02",
+        stamp="2024-01-02T03:04:05",
+        zoned="2024-01-02T03:04:05Z",
+        span="P1D",
+    )
+    model, kind = (
+        (generated.Purchase, "relation") if attribute == "code" else (generated.Sample, "entity")
+    )
+    if attribute == "code":
+        values = {"product": generated.Item(sku="a", stock=1)}
+    owner = {"kind": kind, "label": model.__name__.lower()}
+    field = [
+        {"kind": "type", "value": owner},
+        {"kind": "field", "value": {"attribute": attribute, "owner": owner}},
+    ]
+    alone = [{"kind": "type", "value": {"kind": "attribute", "label": attribute}}]
+    given = {**values, attribute: text}
+    for expected, refuse in (
+        (("wrong_scalar_domain", field), lambda: model(**given)),
+        (("wrong_scalar_domain", field), lambda: model.insert(**given)),
+        (("wrong_scalar_domain", field), lambda: model.all().set(**{attribute: text})),
+        (("wrong_scalar_domain", alone), lambda: getattr(generated, attribute.capitalize())(text)),
+        (
+            ("query_builder_scalar_unicode", field),
+            lambda: model.where(getattr(model, attribute) == text),
+        ),
+    ):
+        with pytest.raises(TypeBridgeError) as refused:
+            refuse()
+        assert (refused.value.code, refused.value.path) == expected
+
+
 def test_a_refused_comparison_literal_names_its_field(generated: ModuleType) -> None:
     # A filter checks its literal as a value, not as the field's: a length-3
     # vector is well formed and the plan refuses the comparison; an empty,
@@ -612,6 +656,8 @@ def test_generated_writes_compile(generated: ModuleType) -> None:
             operation()
     for operation, code in [
         (lambda: i.set(tags=["other"]), "query_plan_update_cardinality"),
+        (lambda: i.set(tags=None), "query_plan_update_cardinality"),
+        (lambda: i.set(get_=None, tags=None), "query_plan_update_cardinality"),
         (lambda: i.set(), "query_plan_write_empty"),
         (lambda: i.set(stock=None).explain(), "query_plan_required_field_delete"),
         (lambda: i.set(stock=m.Reading(1.0)), "field_value_attribute_mismatch"),

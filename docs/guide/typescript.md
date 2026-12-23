@@ -286,7 +286,8 @@ one instance of the named model on a miss. This also applies to lists. `set` wri
 returns the updated models. Use `null` to clear an optional field. A mixed
 `set` writes the new values first, then clears the fields marked `null`.
 A clear must be the last write in the statement. The type checker refuses
-changes to keys and many-valued fields. `delete`
+changes to keys and many-valued fields; at run time a change to a many-valued
+field, `null` included, is refused with `query_plan_update_cardinality`. `delete`
 answers the deleted models, marked `deleted`; `count()` after a write answers
 the number without reading models back. `link({ buyer })` and
 `unlink({ buyer })` add and remove players of matched relations. The players
@@ -419,7 +420,9 @@ tighten: a dimension looser than the handle's own (the connection's policy, or
 the defaults) is clamped to it, so a derived handle never widens. A
 `Database` handle closes on its own, before or after its parent: the
 connection stays open until the last of its handles closes.
-`ProxyConnection.withLimits` works the same way.
+`ProxyConnection.withLimits` works the same way. The size and shape of a plan
+have [limits of their own](typed-queries.md#query-limits), set with the
+connection's `queryLimits` option.
 
 ```ts
 import { QueryCancellation } from "./generated/typescript/dist/index.js";

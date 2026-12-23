@@ -56,6 +56,98 @@ static type_bridge_status_t write_rows(type_bridge_database_t *db, type_bridge_p
             : type_bridge_proxy_connection_write(proxy, p, steps, n, TYPE_BRIDGE_PLAN_STEP_ROWS, rows, diag);
 }
 
+/* A connection and a plan each name query limits. Where both name one, the
+ * stricter value holds; where one does, its value; else the default. A
+ * request over a proxy is also held to the server's own limits: this test's
+ * server allows 384 Boolean terms. Returns 0 when all hold. */
+static int query_limits(type_bridge_runtime_t *runtime, type_bridge_schema_package_t *package,
+                        const type_bridge_database_config_t *config,
+                        const type_bridge_proxy_connection_options_v1_t *options) {
+  /* 130 conditions need more than the default 256 Boolean terms, 10 more
+   * than eight, 200 more than the 384 of the proxy server. The last two
+   * fields are the selected slots each side names; zero names nothing. */
+  const int direct = config != NULL;
+  const struct { uint64_t connection, plan; int few, many, most; uint64_t slots, plan_slots; } cases[] = {
+      {0, 0, 1, 0, 0, 0, 0},          {512, 0, 1, 1, direct, 0, 0},
+      {8, 0, 0, 0, 0, 0, 0},          {0, 512, 1, 1, direct, 0, 0},
+      {8, 512, 0, 0, 0, 0, 0},        {512, 8, 0, 0, 0, 0, 0},
+      {512, 512, 1, 1, direct, 0, 0}, {512, 256, 1, 0, 0, 0, 0},
+      {256, 512, 1, 0, 0, 0, 0},      {512, 0, 1, 1, direct, 0, 65},
+      {0, 512, 1, 1, direct, 64, 0},  {8, 0, 0, 0, 0, 0, 65},
+      {0, 8, 0, 0, 0, 64, 0},         {0, 0, 1, 0, 0, 64, 65},
+  };
+  int failed = 1;
+  size_t index, count, n;
+  type_bridge_execution_diagnostics_t *diagnostics = NULL;
+  type_bridge_database_t *database = NULL;
+  type_bridge_proxy_connection_t *proxy = NULL;
+  type_bridge_plan_builder_t *p = NULL;
+  type_bridge_rows_result_t *rows = NULL;
+  for (index = 0; index < sizeof(cases) / sizeof(cases[0]); ++index) {
+    type_bridge_query_limit_override_v1_t limits[2], own[2];
+    size_t limit_count = 0, own_count = 0;
+    type_bridge_plan_options_t plan_options = TYPE_BRIDGE_PLAN_OPTIONS_VERSION_INIT;
+#define NAMED(array, used, name, amount) \
+  if ((amount) != 0)                     \
+  array[used++] = (type_bridge_query_limit_override_v1_t){(const uint8_t *)name, sizeof(name) - 1, amount}
+    NAMED(limits, limit_count, "boolean_terms", cases[index].connection);
+    NAMED(limits, limit_count, "selected_slots", cases[index].slots);
+    NAMED(own, own_count, "boolean_terms", cases[index].plan);
+    NAMED(own, own_count, "selected_slots", cases[index].plan_slots);
+#undef NAMED
+    plan_options.query_limits = own;
+    plan_options.query_limit_count = own_count;
+    if (config != NULL)
+      CHECK(type_bridge_database_open_with_query_limits(runtime, package, config, limits,
+                                                        limit_count, NULL,
+                                                        &database, &diagnostics));
+    else
+      CHECK(type_bridge_proxy_connection_open_with_query_limits_v1(
+          package, options, limits, limit_count, NULL, &proxy, &diagnostics));
+    CHECK(shop_plan_open(own_count != 0 ? &plan_options : NULL, &p, &diagnostics));
+    for (size_t size = 0; size < 3; ++size) {
+      const int runs = size == 0 ? cases[index].few : size == 1 ? cases[index].many : cases[index].most;
+      type_bridge_status_t status;
+      shop_item_handle_t item;
+      tb_step_t step;
+      char sku[8];
+      count = size == 0 ? 10 : size == 1 ? 130 : 200;
+      CHECK(shop_item_all(p, &item));
+      for (n = 0; n < count; ++n) {
+        snprintf(sku, sizeof(sku), "S%u", (unsigned)n);
+        CHECK(shop_item_where(p, &item, tb_string_ne(shop_item_plan_sku(p, item), tb_string(view(sku)))));
+      }
+      CHECK(shop_item_rows(p, item, &step));
+      status = database != NULL
+                   ? type_bridge_database_read(database, p, &step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS,
+                                               &rows, &diagnostics)
+                   : type_bridge_proxy_connection_read(proxy, p, &step, 1,
+                                                       TYPE_BRIDGE_PLAN_STEP_ROWS, &rows,
+                                                       &diagnostics);
+      if (runs) {
+        CHECK(status);
+        type_bridge_rows_result_free(&rows);
+      } else {
+        EXPECT(status != TYPE_BRIDGE_STATUS_OK &&
+               has_code(diagnostics, "query_plan_write_term_limit"));
+        type_bridge_execution_diagnostics_close(&diagnostics);
+      }
+    }
+    type_bridge_plan_builder_free(&p);
+    if (database != NULL) CHECK(type_bridge_database_close(&database, &diagnostics));
+    if (proxy != NULL) CHECK(type_bridge_proxy_connection_close(&proxy));
+  }
+  failed = 0;
+cleanup:
+  if (failed) fprintf(stderr, "query limits case %u\n", (unsigned)index);
+  type_bridge_rows_result_free(&rows);
+  type_bridge_plan_builder_free(&p);
+  type_bridge_execution_diagnostics_close(&diagnostics);
+  if (database != NULL) (void)type_bridge_database_close(&database, &diagnostics);
+  if (proxy != NULL) (void)type_bridge_proxy_connection_close(&proxy);
+  return failed;
+}
+
 static int bulk_and_clear(type_bridge_database_t *db, type_bridge_proxy_connection_t *proxy) {
   int failed = 1;
   type_bridge_execution_diagnostics_t *diagnostics = NULL;
@@ -725,6 +817,7 @@ int main(int argc, char **argv) {
     EXPECT(number == (int64_t)index);
     type_bridge_rows_result_free(&rows);
   }
+  EXPECT(query_limits(runtime, package, direct ? &config : NULL, &options) == 0);
   EXPECT(bulk_and_clear(database, proxy) == 0);
   EXPECT((direct ? type_bridge_database_read(database, p, first, 4, TYPE_BRIDGE_PLAN_STEP_ROWS,
                                               &rows, &diagnostics)

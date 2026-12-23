@@ -159,7 +159,7 @@ impl ProxyConnectionPolicy {
     /// Returns unsupported limits before any connection I/O.
     pub fn query_limits(mut self, limits: QueryLimits) -> Result<Self> {
         let limits = limits.validate_plan().map_err(query_limits_error)?;
-        self.query_limits = (limits != QueryLimits::PLAN).then(|| Arc::new(limits));
+        self.query_limits = Some(Arc::new(limits));
         Ok(self)
     }
 
@@ -972,7 +972,10 @@ mod tests {
         let policy = policy.query_limits(limits).unwrap();
         assert_eq!(policy.query_limits.as_deref(), Some(&limits));
         let policy = policy.query_limits(crate::QueryLimits::PLAN).unwrap();
-        assert!(policy.query_limits.is_none());
+        assert_eq!(
+            policy.query_limits.as_deref(),
+            Some(&crate::QueryLimits::PLAN)
+        );
         limits.structural.bindings = 0;
         assert_eq!(
             policy.query_limits(limits).unwrap_err().code(),

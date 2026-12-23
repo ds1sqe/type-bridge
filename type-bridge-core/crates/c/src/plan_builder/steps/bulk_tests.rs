@@ -212,7 +212,12 @@ fn later_insert_rows_chunk_refusal_leaves_no_staged_write() {
     let (mut builder, step) = insert_people(&package, false);
     assert_eq!(
         builder
-            .build_statement(&[step.id], TYPE_BRIDGE_PLAN_STEP_COUNT, package.state())
+            .build_statement(
+                &[step.id],
+                TYPE_BRIDGE_PLAN_STEP_COUNT,
+                package.state(),
+                &Default::default()
+            )
             .unwrap()
             .program
             .plans()

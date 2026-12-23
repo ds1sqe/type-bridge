@@ -33,6 +33,7 @@ test("migration registration wraps the same native transaction without lifecycle
     commit() { throw new Error("engine owned"); },
     rollback() { throw new Error("engine owned"); },
     close() { throw new Error("engine owned"); },
+    givenQueryLimits: null,
     transactionType() { return "write" as const; },
     async executeQuery(text: string) {
       assert.equal(text, "match exact;");

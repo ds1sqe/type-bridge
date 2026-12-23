@@ -26,6 +26,7 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import make_dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from functools import partial
 from importlib.resources import files
 from pathlib import Path
 from types import ModuleType
@@ -37,6 +38,7 @@ from type_bridge_core import (
     JsonValue,
     QueryCancellation,
     QueryExecutionResourceLimits,
+    QueryLimits,
     TypeBridgeError,
     _StepProgram,
 )
@@ -3949,6 +3951,71 @@ def test_step_bulk_limit_rolls_back_live(
     assert outcome == ("processed_item_limit", 0), outcome
 
 
+def _conditions(m: ModuleType, count: int) -> Any:
+    """A read of `count` conditions: 130 pass the default Boolean-term ceiling."""
+    return m.Person.where(*[m.Person.code != str(n) for n in range(count)])
+
+
+def _query_limit_code(db: StepConnection, statement: Any) -> str | None:
+    try:
+        assert db.read(statement) == []
+    except TypeBridgeError as error:
+        return error.code
+    return None
+
+
+def test_step_connection_query_limits_live(
+    clean_db: Database, inheritance_models: ModuleType, tmp_path: Path
+) -> None:
+    """A connection's `query_limits` bound its steps, raised and lowered. Without
+    them a step has the default ceilings, and a server keeps its own."""
+    m = inheritance_models
+    clean_db.execute_query(
+        (ACCEPTANCE_DIRECTORY / "schema-python-step-inheritance.tql").read_text(),
+        transaction_type="schema",
+    )
+    few, many, refused = _conditions(m, 10), _conditions(m, 130), "query_plan_write_term_limit"
+    # 256 selected slots are the policy's own default, not a step's: kept when given.
+    wide = m.select(*[m.Person.all().code] * 17)
+    raised, slots = QueryLimits(boolean_terms=512), QueryLimits(selected_slots=256)
+    lowered = QueryLimits(boolean_terms=8)
+    with (
+        _generated_proxy_server(clean_db, m, tmp_path, tmp_path / "default.jsonl") as default,
+        _generated_proxy_server(
+            clean_db,
+            m,
+            tmp_path,
+            tmp_path / "raised.jsonl",
+            {"boolean_terms": 512, "selected_slots": 256},
+        ) as server,
+        ExitStack() as opened,
+    ):
+
+        def direct(limits: QueryLimits | None) -> StepConnection:
+            db = m.connect(
+                _direct_policy(m, clean_db, **({"query_limits": limits} if limits else {}))
+            )
+            opened.callback(db.close)
+            return db
+
+        def proxy(endpoint: str, limits: QueryLimits | None) -> StepConnection:
+            return m.connect_proxy(endpoint, **({"query_limits": limits} if limits else {}))
+
+        def codes(db: StepConnection) -> tuple[str | None, str | None]:
+            return _query_limit_code(db, few), _query_limit_code(db, many)
+
+        for connection in (direct, partial(proxy, server)):
+            assert codes(connection(None)) == (None, refused)
+            assert codes(connection(raised)) == (None, None)
+            assert codes(connection(lowered)) == (refused, refused)
+            assert _query_limit_code(connection(None), wide) == "query_plan_output_limit"
+            assert _query_limit_code(connection(slots), wide) is None
+        assert codes(proxy(default, raised)) == (None, refused)
+    # A plan inspected alone has no connection.
+    with pytest.raises(TypeBridgeError, match=refused):
+        many.explain()
+
+
 @pytest.mark.parametrize(
     "model,subtype,fields",
     [
@@ -4117,7 +4184,7 @@ def callback_connection(
 def apply_callback(
     callback_models: ModuleType,
     callback_connection: tuple[Database, StepConnection],
-) -> Callable[[Callable[[MigrationTransaction], None]], None]:
+) -> Callable[..., None]:
     m = callback_models
     direct, client = callback_connection
     catalog = m.open_migration_catalog()
@@ -4131,12 +4198,14 @@ def apply_callback(
     for ssn in ("A", "B"):
         client.write(m.Person.insert(ssn=ssn))
 
-    def apply(callback: Callable[[MigrationTransaction], None]) -> None:
+    def apply(
+        callback: Callable[[MigrationTransaction], None], database: Database = direct
+    ) -> None:
         catalog.register("derive-gender", callback, lambda tx: None)
         preview = catalog.preview_apply([initial], [data])
         approvals = preview.approval_builder()
         approvals.approve(0)
-        preview.authorize(approvals.finish()).execute(native, "callback")
+        preview.authorize(approvals.finish()).execute(core_database_for(database), "callback")
 
     return apply
 
@@ -4144,7 +4213,7 @@ def apply_callback(
 def test_step_callback_reports_the_first_cause_live(
     callback_models: ModuleType,
     callback_connection: tuple[Database, StepConnection],
-    apply_callback: Callable[[Callable[[MigrationTransaction], None]], None],
+    apply_callback: Callable[..., None],
 ) -> None:
     """A callback that swallows a failed step leaves its transaction
     rollback-only: a later write in it and the migration itself report the
@@ -4176,7 +4245,7 @@ def test_step_callback_reports_the_first_cause_live(
 def test_step_callback_reports_failed_raw_transaction_live(
     callback_models: ModuleType,
     callback_connection: tuple[Database, StepConnection],
-    apply_callback: Callable[[Callable[[MigrationTransaction], None]], None],
+    apply_callback: Callable[..., None],
 ) -> None:
     direct, client = callback_connection
     invalid = "insert $p isa no-such-type;"
@@ -4205,11 +4274,42 @@ def test_step_callback_reports_failed_raw_transaction_live(
     assert observed == refused.value.code, f"step after raw failure reported {observed}"
 
 
+@pytest.mark.parametrize(
+    "options,expected",
+    [({}, "query_plan_write_term_limit"), ({"query_limits": QueryLimits(boolean_terms=512)}, 2)],
+    ids=["default", "raised"],
+)
+def test_step_callback_query_limits_live(
+    callback_models: ModuleType,
+    callback_connection: tuple[Database, StepConnection],
+    apply_callback: Callable[..., None],
+    options: dict[str, object],
+    expected: object,
+) -> None:
+    """A migration callback's steps have the migrating connection's `query_limits`."""
+    m = callback_models
+    many = m.Person.where(*[m.Person.ssn != str(n) for n in range(130)]).count()
+    observed: list[object] = []
+
+    def callback(tx: MigrationTransaction) -> None:
+        try:
+            observed.append(tx.execute(many))
+        except TypeBridgeError as error:
+            observed.append(error.code)
+
+    migrating = m.connect(_direct_policy(m, callback_connection[0], **options))
+    try:
+        apply_callback(callback, migrating)
+    finally:
+        migrating.close()
+    assert observed == [expected]
+
+
 @pytest.mark.parametrize("operation", ["read", "write"])
 def test_step_callback_reports_foreign_package_live(
     inheritance_models: ModuleType,
     callback_connection: tuple[Database, StepConnection],
-    apply_callback: Callable[[Callable[[MigrationTransaction], None]], None],
+    apply_callback: Callable[..., None],
     operation: str,
 ) -> None:
     foreign = inheritance_models.Product
@@ -4914,7 +5014,11 @@ def test_generated_delete_answers_stored_values_and_players_live(
 
 @contextmanager
 def _generated_proxy_server(
-    clean_db: Database, generated: ModuleType, tmp_path: Path, trace: Path
+    clean_db: Database,
+    generated: ModuleType,
+    tmp_path: Path,
+    trace: Path,
+    query_limits: Mapping[str, int] | None = None,
 ) -> Iterator[str]:
     package = generated.__name__.partition(".")[0]
     authority = files(package).joinpath("typebridge", "authority.json").read_bytes()
@@ -4948,6 +5052,7 @@ def _generated_proxy_server(
                 "SMOKE_PORT": str(port),
                 "SMOKE_ALLOW_STAGED_WRITES": "true",
                 "SMOKE_TRACE_FILE": str(trace),
+                **({"SMOKE_QUERY_LIMITS": json.dumps(query_limits)} if query_limits else {}),
             },
             stdout=server_log,
             stderr=server_log,

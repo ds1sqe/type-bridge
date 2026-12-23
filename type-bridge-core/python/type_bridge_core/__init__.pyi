@@ -1447,7 +1447,10 @@ class _StepProgram:
     """A statement of steps built for one schema."""
 
     def __new__(
-        cls, step: _Step, schema: PlanAuthority | PyRuntimeProjection | _ModelRegistry
+        cls,
+        step: _Step,
+        schema: PlanAuthority | PyRuntimeProjection | _ModelRegistry,
+        transaction: Transaction | PyTransactionContext | None = None,
     ) -> Self: ...
     def result_json(self) -> str: ...
     def writes(self) -> bool: ...

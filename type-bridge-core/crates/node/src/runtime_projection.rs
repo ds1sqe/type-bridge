@@ -2045,6 +2045,19 @@ impl AuthoredPlanProjection {
     }
 }
 impl NodeRuntimeProjection {
+    /// Whether `model` holds many values of one of `fields`.
+    pub(crate) fn has_many_values(&self, model: &TypeId, fields: &[OwnsFactId]) -> bool {
+        let models = self.package.projection.projection().models();
+        models.get(model).is_some_and(|model| {
+            model.query_tokens().fields().iter().any(|(id, token)| {
+                token.multiplicity().container() != ProjectedContainer::Scalar
+                    && fields
+                        .iter()
+                        .any(|field| field.attribute() == id.attribute())
+            })
+        })
+    }
+
     /// The installed projection and its shared model registry.
     pub(crate) fn models(
         &self,

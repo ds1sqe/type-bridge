@@ -62,6 +62,7 @@ pub struct TypeBridgeProxyConnection {
     package: Arc<SchemaPackageState>,
     // Shared with the handles derived by `type_bridge_proxy_connection_with_limits`.
     connection: Arc<ProxyQueryConnection>,
+    query_limits: Arc<NamedQueryLimits>,
     // Shared with the staged transactions opened on this connection, which
     // may outlive it.
     runtime: Arc<tokio::runtime::Runtime>,
@@ -75,11 +76,16 @@ pub struct TypeBridgeProxyConnection {
 /// What a staged transaction opened on a proxy connection keeps: the I/O
 /// runtime its commit runs on and the package whose bytes it retains.
 pub(crate) struct StagedProxyGuard {
+    query_limits: Arc<NamedQueryLimits>,
     runtime: Arc<tokio::runtime::Runtime>,
     package: Arc<SchemaPackageState>,
 }
 
 impl StagedProxyGuard {
+    pub(crate) fn query_limits(&self) -> &NamedQueryLimits {
+        &self.query_limits
+    }
+
     pub(crate) fn package_state(&self) -> &Arc<SchemaPackageState> {
         &self.package
     }
@@ -99,11 +105,13 @@ impl TypeBridgeProxyConnection {
     pub(super) fn new(
         package: Arc<SchemaPackageState>,
         connection: ProxyQueryConnection,
+        query_limits: NamedQueryLimits,
         runtime: Arc<tokio::runtime::Runtime>,
     ) -> Self {
         Self {
             package,
             connection: Arc::new(connection),
+            query_limits: Arc::new(query_limits),
             runtime,
             limits: None,
             cancellation: None,
@@ -142,6 +150,7 @@ impl TypeBridgeProxyConnection {
         Ok((
             self.connection.raw_transaction(kind)?,
             StagedProxyGuard {
+                query_limits: Arc::clone(&self.query_limits),
                 runtime: Arc::clone(&self.runtime),
                 package: Arc::clone(&self.package),
             },
@@ -179,6 +188,7 @@ impl TypeBridgeProxyConnection {
         Ok((
             transaction,
             StagedProxyGuard {
+                query_limits: Arc::clone(&self.query_limits),
                 runtime: Arc::clone(&self.runtime),
                 package: Arc::clone(&self.package),
             },
@@ -557,18 +567,13 @@ unsafe fn proxy_connection_open_with_query_limits(
             Ok(Err(error)) => return return_execution_error(error, out_diagnostics),
             Err(_) => return TypeBridgeStatus::Panic,
         };
-        let connection = match query_limits {
-            Some(limits) => match connection.with_query_limits(limits) {
-                Ok(connection) => connection,
-                Err(_) => {
-                    unreachable!("connection query limits were validated before provider I/O")
-                }
-            },
-            None => connection,
-        };
+        let connection = connection
+            .with_query_limits(query_limits.request_ceiling())
+            .expect("connection query limits were validated before provider I/O");
         let handle = reservation.initialize(TypeBridgeProxyConnection::new(
             Arc::clone(package),
             connection,
+            query_limits,
             Arc::new(runtime),
         ));
         // SAFETY: the output slot was preflighted and initialized.
@@ -624,6 +629,7 @@ pub unsafe extern "C" fn type_bridge_proxy_connection_with_limits(
         let derived = TypeBridgeProxyConnection {
             package: Arc::clone(&proxy.package),
             connection: Arc::clone(&proxy.connection),
+            query_limits: Arc::clone(&proxy.query_limits),
             runtime: Arc::clone(&proxy.runtime),
             limits: Some(limits.constrained_by(proxy.answer_limits())),
             cancellation: proxy.cancellation.clone(),
@@ -680,6 +686,7 @@ pub unsafe extern "C" fn type_bridge_proxy_connection_with_cancellation(
         let derived = TypeBridgeProxyConnection {
             package: Arc::clone(&proxy.package),
             connection: Arc::clone(&proxy.connection),
+            query_limits: Arc::clone(&proxy.query_limits),
             runtime: Arc::clone(&proxy.runtime),
             limits: proxy.limits,
             cancellation: Some(match &proxy.cancellation {
@@ -877,7 +884,8 @@ mod query_policy_tests {
         assert_eq!(limits.structural.bindings, 768);
         assert_eq!(limits.structural.boolean_terms, 300);
         assert_eq!(limits.structural.input_rows, 13);
-        assert_eq!(limits.structural.selected_slots, 16);
+        // Unset here: the server's own limit holds the request.
+        assert_eq!(limits.structural.selected_slots, 256);
         assert_eq!(
             unsafe { type_bridge_proxy_connection_close(&mut connection) },
             TypeBridgeStatus::Ok
@@ -1009,8 +1017,12 @@ mod cancellation_tests {
                 .build()
                 .unwrap(),
         );
-        let proxy =
-            TypeBridgeProxyConnection::new(Arc::clone(package.state()), connection, runtime);
+        let proxy = TypeBridgeProxyConnection::new(
+            Arc::clone(package.state()),
+            connection,
+            Default::default(),
+            runtime,
+        );
         let (mut builder, rows) = people(&package);
         let (mut cancellation, mut cancelled, mut out, mut diagnostics) = (
             ptr::null_mut(),

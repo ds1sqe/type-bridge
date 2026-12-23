@@ -537,6 +537,15 @@ impl NodeDatabase {
 
 #[napi]
 impl NodeDatabase {
+    /// The query limits this connection was given, which bound its step
+    /// statements; null leaves them the released defaults.
+    #[napi(getter)]
+    pub fn given_query_limits(&self) -> Option<NodeQueryLimits> {
+        self.db
+            .given_query_limits()
+            .map(NodeQueryLimits::from_inner)
+    }
+
     /// Create a deferred staged transaction; nothing opens until commit.
     /// An omitted kind is inferred from the staged writes. Timeout defaults to
     /// 60000 ms; zero disables it and negatives reject. Phase collection defaults off.
@@ -648,6 +657,15 @@ fn connection_credentials(
 
 #[napi]
 impl NodeRustTransactionContext {
+    /// The query limits this connection was given, which bound its step
+    /// statements; null leaves them the released defaults.
+    #[napi(getter)]
+    pub fn given_query_limits(&self) -> Option<NodeQueryLimits> {
+        self.context
+            .given_query_limits()
+            .map(NodeQueryLimits::from_inner)
+    }
+
     #[napi(js_name = "executeQuery", ts_return_type = "Promise<unknown>")]
     pub fn execute_query(
         &self,

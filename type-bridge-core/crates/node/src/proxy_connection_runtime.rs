@@ -279,6 +279,15 @@ impl NodeProxyConnection {
         NodeQueryLimits::from_inner(self.connection.query_limits())
     }
 
+    /// The query limits this connection was given, which bound its step
+    /// statements; null leaves them the released defaults.
+    #[napi(getter)]
+    pub fn given_query_limits(&self) -> Option<NodeQueryLimits> {
+        self.connection
+            .given_query_limits()
+            .map(NodeQueryLimits::from_inner)
+    }
+
     /// Run a selected-row or exactly-one query.
     #[napi(ts_return_type = "Promise<NodeValidatedMatchResultHandle>")]
     pub fn rows(

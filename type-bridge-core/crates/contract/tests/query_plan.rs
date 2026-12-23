@@ -450,24 +450,30 @@ fn deletion_ends_lifetime_for_projection_and_read_tail() {
 
 #[test]
 fn write_and_read_stages_share_caller_selected_limits() {
+    use type_bridge_contract::diagnostic::DiagnosticDetailValue;
     use type_bridge_contract::limits::QueryLimits;
-    let mut limits = QueryLimits::CANONICAL;
-    limits.structural.predicate_nodes = 1;
-    let error = QueryPlan::new_with_limits(
-        spec(
-            vec![Stage::Insert {
-                things: vec![thing(0)],
-            }],
-            vec![0],
-        ),
-        &schema(),
-        limits,
-    )
-    .unwrap_err();
-    assert_eq!(
-        error.category(),
-        type_bridge_contract::error_code::ErrorCategory::ResourceLimit
-    );
+    // One code for two limits: the details name the one that was exceeded.
+    for name in ["predicate_nodes", "boolean_terms"] {
+        let error = QueryPlan::new_with_limits(
+            spec(
+                vec![Stage::Insert {
+                    things: vec![thing(0)],
+                }],
+                vec![0],
+            ),
+            &schema(),
+            QueryLimits::from_overrides([(name, 1)]).unwrap(),
+        )
+        .unwrap_err();
+        assert_eq!(error.code().as_str(), "query_plan_write_term_limit");
+        for (detail, value) in [
+            ("limit", DiagnosticDetailValue::Text(name.into())),
+            ("maximum", DiagnosticDetailValue::Long(1)),
+            ("source", DiagnosticDetailValue::Text("configured".into())),
+        ] {
+            assert_eq!(error.details().get(detail), Some(&value));
+        }
+    }
 }
 
 #[test]

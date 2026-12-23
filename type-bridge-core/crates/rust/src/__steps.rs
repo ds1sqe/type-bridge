@@ -11,6 +11,8 @@ pub use type_bridge_orm::step_program::{StagedStep, StepError, StepOutcome, Step
 
 pub use crate::staged::TransactionOptions;
 
+use type_bridge_contract::limits::QueryLimits;
+
 use crate::error::{Error, Result};
 use crate::schema::{PlanSchema, Schema};
 use crate::staged::{PendingError, Transaction};
@@ -43,7 +45,17 @@ pub fn get_exact(
 /// Returns package verification failures, a statement the step list
 /// cannot record, or plan validation failures.
 pub fn program<S: PlanSchema>(step: &Step) -> Result<StepProgram> {
-    let recorded = step.record().map_err(Error::from_contract_diagnostic)?;
+    program_within::<S>(step, None)
+}
+
+/// [`program`] within the query limits a connection was given.
+pub(crate) fn program_within<S: PlanSchema>(
+    step: &Step,
+    limits: Option<QueryLimits>,
+) -> Result<StepProgram> {
+    let recorded = step
+        .record_with_limits(limits.unwrap_or_default())
+        .map_err(Error::from_contract_diagnostic)?;
     let installed = S::package().verify_and_install()?;
     // A literal of another value type than its field (a vector of another
     // length) is refused at the field, as a host value is.

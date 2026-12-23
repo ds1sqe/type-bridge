@@ -454,11 +454,19 @@ impl ProxyQueryConnection {
     /// Returns an unsupported limit before any provider I/O.
     pub fn with_query_limits(mut self, limits: QueryLimits) -> Result<Self, QueryLimitsError> {
         let limits = limits.validate_plan()?;
-        self.requested_query_limits = (limits != QueryLimits::PLAN).then(|| Arc::new(limits));
+        self.requested_query_limits = Some(Arc::new(limits));
         if let Some(staged) = self.staged_cache().as_mut() {
             staged.apply_policy(self.requested_query_limits.as_ref());
         }
         Ok(self)
+    }
+
+    /// The query limits this connection was given, before the server's own
+    /// ceiling; `None` leaves step statements the released defaults.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn given_query_limits(&self) -> Option<QueryLimits> {
+        self.requested_query_limits.as_deref().copied()
     }
 
     /// Query policy intersected with the pinned staged server ceiling.

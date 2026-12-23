@@ -547,6 +547,9 @@ dimension is tightened by the staged server advertisement; requesting a higher
 ceiling retains the server's value. Unconfigured proxy transactions keep the
 default policy path.
 
+These limits bound every plan the connection fires. `explain()` has no
+connection and uses the defaults.
+
 A proxy connection fetches the server's `/v3/capabilities`
 advertisement when it connects, or uses the exact bytes pinned with
 `.advertisement(bytes)`. Fetch it only over TLS you trust, or pin it: the

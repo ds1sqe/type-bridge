@@ -31,6 +31,7 @@ export interface NativeDatabase {
     transaction(transactionType?: TransactionType): NativeTransactionContext;
     stagedTransaction(kind?: string, timeoutMilliseconds?: bigint, collectPhaseTimestamps?: boolean, cancellation?: NativeQueryCancellation): NativeStagedTransaction;
     withAnswerLimits(limits: NativeQueryExecutionResources): NativeDatabase;
+    readonly givenQueryLimits: NativeQueryLimits | null;
 }
 export interface NativeManagedDatabaseDeletionPlan {
     inspectedState(): ManagedDatabasePairState;
@@ -139,6 +140,7 @@ export interface MigrationBackfillObservation {
     readonly transactionGroups: number;
 }
 export interface NativeTransactionContext {
+    readonly givenQueryLimits: NativeQueryLimits | null;
     executeQuery(query: string): Promise<RawValue>;
     commit(): void;
     rollback(): void;

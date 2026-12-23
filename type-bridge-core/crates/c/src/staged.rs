@@ -58,6 +58,13 @@ impl StagedOwner {
         }
     }
 
+    fn query_limits(&self) -> &crate::query::NamedQueryLimits {
+        match self {
+            Self::Database(guard) => guard.query_limits(),
+            Self::Proxy(guard) => guard.query_limits(),
+        }
+    }
+
     fn projected_origin(&self) -> type_bridge_orm::ProjectedQueryOrigin {
         match self {
             Self::Database(guard) => guard.projected_origin(),
@@ -131,6 +138,11 @@ impl TypeBridgeStagedTransaction {
     /// The limits its statements' answers are held to.
     pub(crate) fn answer_limits(&self) -> type_bridge_orm::QueryExecutionResourceLimits {
         self.limits
+    }
+
+    /// The query limits the owner's connection named.
+    pub(crate) fn query_limits(&self) -> &crate::query::NamedQueryLimits {
+        self.owner.query_limits()
     }
 
     /// Commit every staged statement. A commit that panics leaves the

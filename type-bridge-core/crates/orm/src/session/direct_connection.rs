@@ -64,7 +64,8 @@ impl DirectConnectionPolicy {
         }
     }
 
-    /// Select independently configured query dimensions for generated manager plans.
+    /// Select independently configured query dimensions for step statements
+    /// and generated manager plans.
     /// Defaults remain unchanged. A wide full-match Put may need both bindings
     /// and Boolean terms raised; neither dimension raises the other.
     /// # Errors
@@ -74,8 +75,7 @@ impl DirectConnectionPolicy {
         limits: type_bridge_contract::limits::QueryLimits,
     ) -> Result<Self, type_bridge_contract::limits::QueryLimitsError> {
         let limits = limits.validate_plan()?;
-        self.query_limits = (limits != type_bridge_contract::limits::QueryLimits::PLAN)
-            .then(|| std::sync::Arc::new(limits));
+        self.query_limits = Some(std::sync::Arc::new(limits));
         Ok(self)
     }
 
@@ -362,7 +362,8 @@ mod tests {
             QueryLimits::PLAN.structural.boolean_terms
         );
         let policy = policy.query_limits(QueryLimits::PLAN).unwrap();
-        assert!(policy.query_limits.is_none());
+        // A given value is kept even when it is the default: it is the user's.
+        assert_eq!(policy.query_limits.as_deref(), Some(&QueryLimits::PLAN));
         limits.structural.bindings = type_bridge_contract::limits::MAX_SUPPORTED_BINDINGS + 1;
         assert!(policy.query_limits(limits).is_err());
     }

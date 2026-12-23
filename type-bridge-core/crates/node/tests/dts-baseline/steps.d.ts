@@ -1,4 +1,5 @@
 import { Iid, type NativeTransactionContext } from "./index.js";
+import type { NativeQueryLimits } from "./internal/native.js";
 import type { ExecutionProgramExplanation } from "./explanation.js";
 import type { NativeProjectionHandle } from "./internal/projection.js";
 import type { StagedTransaction } from "./internal/staged-transaction.js";
@@ -463,5 +464,5 @@ export declare function cross<A, B>(left: Thing<A> & ReadRows<A>, right: Thing<B
 /**
  * @internal Fire a plan or synchronous block on an owned or borrowed transaction.
  */
-export declare function fireSteps(connection: ((kind: Kind) => StagedTransaction | Promise<StagedTransaction>) | NativeTransactionContext, kind: Kind, target: unknown, pkg?: StepPackage): Promise<unknown>;
+export declare function fireSteps(connection: ((kind: Kind) => StagedTransaction | Promise<StagedTransaction>) | NativeTransactionContext, kind: Kind, target: unknown, pkg: StepPackage | undefined, limits: NativeQueryLimits | null): Promise<unknown>;
 export {};

@@ -1459,7 +1459,7 @@ test("generated profile server gate follows the package profile", () => {
 });
 
 /** The staged smoke server over `INTG_DATABASE`; `stop` kills it. With `trace`, it logs each request there as a JSON line. */
-async function smokeServer(authority: string, trace?: string, allowRaw = false): Promise<{ port: number; stop(): Promise<void>; stderr(): string }> {
+async function smokeServer(authority: string, trace?: string, allowRaw = false, queryLimits?: string): Promise<{ port: number; stop(): Promise<void>; stderr(): string }> {
   const port = await freePort();
   const suppliedServer = process.env.TYPE_BRIDGE_SMOKE_SERVER;
   let stderr = "";
@@ -1476,6 +1476,7 @@ async function smokeServer(authority: string, trace?: string, allowRaw = false):
         SMOKE_TYPEDB_TLS: "true", SMOKE_TYPEDB_TLS_ROOT_CA: process.env.TYPEDB_TLS_ROOT_CA,
       }),
       SMOKE_TLS_CERT: undefined, SMOKE_TLS_KEY: undefined, SMOKE_TRACE_FILE: trace,
+      SMOKE_QUERY_LIMITS: queryLimits,
     },
     stdio: ["ignore", "ignore", "pipe"],
   });
@@ -2321,6 +2322,58 @@ test("the shop's Coke embedding is written, replaced and cleared directly and ov
     }
   } finally {
     await server?.stop();
+    try {
+      database?.deleteDatabase();
+    } finally {
+      database?.close();
+      await rm(stage, { recursive: true, force: true });
+    }
+  }
+});
+
+test("a connection's query limits bound its plans, directly and over the proxy", { timeout: 360_000 }, async () => {
+  const stage = await mkdtemp(join(tmpdir(), "type-bridge-node-limits-"));
+  const servers: Awaited<ReturnType<typeof smokeServer>>[] = [];
+  let database: ReturnType<typeof connectIntegration> | undefined;
+  try {
+    run("cargo", ["run", "--quiet", "--locked", "-p", "type-bridge-schema-codegen", "--example",
+      "emit_typescript_acceptance", "--", resolve(ACCEPTANCE, "schema-shop-embedding.yaml"), stage], CORE);
+    const scope = resolve(stage, "node_modules/@type-bridge");
+    await mkdir(scope, { recursive: true });
+    await symlink(NODE_RUNTIME_PACKAGE, resolve(scope, "node"), process.platform === "win32" ? "junction" : "dir");
+    run(resolve(NODE_SOURCE_PACKAGE, "node_modules/.bin/tsc"), ["-p", "tsconfig.json"], stage);
+    const { Item, connect, connectProxy, DirectConnectionPolicy } = await import(pathToFileURL(resolve(stage, "dist/index.js")).href);
+    const { QueryLimits } = await import(pathToFileURL(resolve(NODE_RUNTIME_PACKAGE, "dist/public.js")).href);
+    database = connectIntegration();
+    database.resetDatabase();
+    await defineSchema(database, await readFile(resolve(ACCEPTANCE, "schema-shop-embedding.tql"), "utf8"));
+    const authority = await readFile(resolve(stage, "typebridge/authority.json"), "utf8");
+    servers.push(await smokeServer(authority), await smokeServer(authority, undefined, false, '{"boolean_terms":512}'));
+    const url = (index: number) => `http://127.0.0.1:${servers[index]!.port}`;
+    const terms = (count: bigint) => ({ queryLimits: new QueryLimits({ boolean_terms: count }) });
+    // 130 conditions pass the default 256 Boolean terms, 10 pass eight. The
+    // same plan fires on every connection: none keeps another's limits.
+    const plans = [10, 130].map((count) =>
+      Item.where(...Array.from({ length: count }, (_, n) => Item.name_.ne(`i${n}`))));
+    const refused = "query_plan_write_term_limit";
+    const codes = (db: any) => Promise.all(plans.map((plan) =>
+      db.read(plan).then(() => null, (error: { code: string }) => error.code)));
+    const direct = async (options: object) => {
+      const db = connect(new DirectConnectionPolicy(TYPEDB_ADDRESS, INTG_DATABASE, {
+        username: TYPEDB_USERNAME, password: TYPEDB_PASSWORD, httpPort: TYPEDB_HTTP_PORT, ...options,
+      }));
+      try { return await codes(db); } finally { db.close(); }
+    };
+    const proxy = async (options: object, index = 1) => codes(await connectProxy(url(index), options));
+    for (const run of [direct, proxy]) {
+      for (const [options, expected] of [
+        [{}, [null, refused]], [terms(512n), [null, null]], [{}, [null, refused]], [terms(8n), [refused, refused]],
+      ] as const) assert.deepEqual(await run(options), expected);
+    }
+    // The server keeps its own ceiling whatever the client asks.
+    assert.deepEqual(await proxy(terms(512n), 0), [null, refused]);
+  } finally {
+    for (const server of servers) await server.stop();
     try {
       database?.deleteDatabase();
     } finally {

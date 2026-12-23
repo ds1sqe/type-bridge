@@ -10,7 +10,16 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Self, cast, overload
 
-from type_bridge_core import _error, _ModelRegistry, _Step, _step_plan, _StepProgram, _StepValue
+from type_bridge_core import (
+    PyTransactionContext,
+    Transaction,
+    _error,
+    _ModelRegistry,
+    _Step,
+    _step_plan,
+    _StepProgram,
+    _StepValue,
+)
 
 from . import steps as s
 from ._explanation import ExecutionProgramExplanation
@@ -202,12 +211,16 @@ class Plan[R]:
     def _scope(self) -> s._Context:
         return self._context
 
-    def _program(self, expected: _ModelRegistry | None = None) -> _StepProgram:
+    def _program(
+        self,
+        expected: _ModelRegistry | None = None,
+        transaction: Transaction | PyTransactionContext | None = None,
+    ) -> _StepProgram:
         registry = self._scope()._model.__tb_registry__
         if expected is not None:
             s._package(expected, registry)
         step = _step_plan([*self._prefix, self._step]) if self._prefix else self._step
-        return _StepProgram(step, registry)
+        return _StepProgram(step, registry, transaction)
 
     def explain(self) -> ExecutionProgramExplanation:
         """Build the core's JSON explanation against the installed schema, without I/O."""
