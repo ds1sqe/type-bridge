@@ -32,7 +32,10 @@ impl AnswerMeter {
         let nested = value.as_object().map_or(0, |fields| {
             fields
                 .iter()
-                .filter(|(key, _)| key.starts_with("_role_") && key.ends_with("_players"))
+                .filter(|(key, _)| {
+                    key.starts_with("_members_")
+                        || (key.starts_with("_role_") && key.ends_with("_players"))
+                })
                 .filter_map(|(_, value)| value.as_array())
                 .map(|values| values.len() as u64)
                 .sum::<u64>()

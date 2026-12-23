@@ -183,7 +183,9 @@ fn stage_bindings(stage: &mut Stage, f: &mut dyn FnMut(&mut BindingId)) {
                 root_bindings(pattern, f);
             }
         }
-        Stage::Select { bindings } | Stage::Require { bindings } => bindings.iter_mut().for_each(f),
+        Stage::Select { bindings } | Stage::Require { bindings } | Stage::Collect { bindings } => {
+            bindings.iter_mut().for_each(f)
+        }
         Stage::Reduce {
             assignments,
             groups,

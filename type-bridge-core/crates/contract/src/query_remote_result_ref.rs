@@ -108,14 +108,21 @@ impl StagedPlan {
         };
         let mut seen = BTreeSet::new();
         let mut iids = Vec::new();
+        let mut add = |iid, type_id: &TypeId| -> Result<(), Diagnostic> {
+            if types.contains(type_id) && seen.insert(iid) {
+                iids.push(crate::id::Iid::new(iid)?);
+            }
+            Ok(())
+        };
         for row in rows {
             match row.get(usize::from(dependency.source_column)) {
-                Some(RemoteValue::Thing { iid, type_id }) if types.contains(type_id) => {
-                    if seen.insert(iid.as_str()) {
-                        iids.push(crate::id::Iid::new(iid.as_str())?);
+                Some(RemoteValue::Thing { iid, type_id }) => add(iid.as_str(), type_id)?,
+                Some(RemoteValue::Collection { members }) => {
+                    for member in members {
+                        add(member.iid.as_str(), &member.type_id)?;
                     }
                 }
-                Some(RemoteValue::Thing { .. } | RemoteValue::Absent) => {}
+                Some(RemoteValue::Absent) => {}
                 _ => {
                     return Err(Diagnostic::new(
                         ErrorCode::QUERY_STAGE_HYDRATION_COLUMN,
@@ -493,6 +500,7 @@ pub fn validate_staged_result_refs(
             }
             let types = columns
                 .get(usize::from(reference.source_column))
+                .filter(|binding| !source.plan.collected_bindings().contains(binding))
                 .filter(|_| source.plan.fetch_document_shape().is_none())
                 .and_then(|binding| source_types[&reference.source_plan].get(binding))
                 .filter(|types| !types.is_empty())

@@ -259,7 +259,9 @@ fn value_rows(program: &StepProgram, rows: &[Json]) -> Result<Json, SdkExecution
                             Ok(scalar(&value))
                         }
                         RemoteValue::Absent => Ok(Json::Null),
-                        RemoteValue::Thing { .. } => Err(answer_kind()),
+                        RemoteValue::Thing { .. } | RemoteValue::Collection { .. } => {
+                            Err(answer_kind())
+                        }
                     }
                 })
                 .collect::<Result<Vec<_>, _>>()

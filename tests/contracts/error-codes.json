@@ -8237,11 +8237,6 @@
     },
     {
       "category": "invalid_plan",
-      "code": "query_plan_step_collect_write",
-      "message": "a collected column is read only by a plan that does not write"
-    },
-    {
-      "category": "invalid_plan",
       "code": "query_plan_step_empty_set",
       "message": "a condition that matches nothing, such as an empty set of IIDs, is answered without TypeDB only in a statement's leading match and not by a reduce without groups: TypeQL has no empty or"
     },

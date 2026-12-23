@@ -1050,6 +1050,10 @@ impl PlanBuilder {
         Ok(())
     }
 
+    pub(crate) fn collect_members(&mut self, bindings: Vec<BindingId>) {
+        self.stages.push(Stage::Collect { bindings });
+    }
+
     /// Keep only the rows' `bindings`, in ascending order.
     pub fn select(&mut self, mut bindings: Vec<BindingId>) -> &mut Self {
         bindings.sort();

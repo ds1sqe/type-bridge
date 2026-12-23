@@ -2200,18 +2200,20 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   Bound again after it was dropped, an entity or relation may state
   other types and an attribute states the types it had. A name bound
   only inside a negation is local to it.
-- Step reads take collected columns (`collect(thing)`): each row carries
+- Step reads and writes take collected columns (`collect(thing)`). Each row carries
   the distinct models of `thing` that match it, in IID order, or an
   empty list, so the window, `first`, `one` and `count` count the other
   columns' rows. Several collected columns may join the same row. A
   collected thing read outside its column is refused
-  (`query_plan_step_collect_scope`), and so is a collect in a plan that
-  writes (`query_plan_step_collect_write`, the library's limit: TypeDB
-  answers it). Every cell of the statement
-  counts against `collection_members` (`collected_concept_limit`). An
-  optional model column that does not match in a row answers absent; a
-  value column that reads an optional thing is refused
-  (`query_plan_step_optional_value`). `PlanBuilder::rematch()` starts a
+  (`query_plan_step_collect_scope`). On a write the provider returns
+  member identities with the mutation. Hydration reads those models by
+  IID. Upgrade proxies for `query.fetch.collections`. Python tuple
+  selections now support `first()` and `one()`, including after a write.
+  A provider document can hit `document_member_limit` while decoding
+  nested lists. Every cell and member also counts against
+  `collection_members` (`collected_concept_limit`). An absent
+  optional model or one of its fields leaves an empty cell.
+  `PlanBuilder::rematch()` starts a
   match stage after the stages so far, and a `select` keeps the plan
   inputs later stages read.
 - Staged plan entries may carry `answer_rows: {min, max}`; the server

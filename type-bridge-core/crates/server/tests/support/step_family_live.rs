@@ -2374,11 +2374,8 @@ async fn select_and_distinct_answer_each_dearer_item_once() {
 /// rows (Mug, Coke, Coke) give each item once, so a count says 2, as
 /// `select $item; distinct; reduce count;` does (a required match of the
 /// notes, none in the cast, would leave none), and the rows answer each
-/// item with its empty list of notes. A plan that zeroes the dearer stock
-/// and then collects is refused where it is recorded, and nothing is
-/// written: TypeDB answers it, but the model fetch reads a collected column
-/// with plans of their own, which would run the write again (the library's
-/// limit).
+/// item with its empty list of notes. A write can also collect after
+/// it has changed the stock that first qualified the rows.
 #[tokio::test]
 #[ignore = "requires a live TypeDB"]
 async fn a_collected_column_before_another_step_keeps_the_other_columns_rows() {
@@ -2387,7 +2384,10 @@ async fn a_collected_column_before_another_step_keeps_the_other_columns_rows() {
         (SHOP_YAML, SHOP_DEFINE),
         (SHOP_RESET, SHOP_SEED),
         async |r| {
+            use type_bridge_contract::migration_assertion::ValueComparator::Greater;
             let (_, dearer, _) = rows_reference::cheap_and_dearer();
+            let zero = Value::literal(CanonicalValue::Long(0));
+            let dearer = dearer.and(dearer.field(attr("stock")).compare(Greater, &zero));
             let note = Thing::exact(TypeId::new(TypeKind::Relation, "restock-note").unwrap());
             let note = note.and(note.links(RoleId::new("restock-note", "noted").unwrap(), &dearer));
             let rows = select(vec![Column::Model(dearer.clone()), Column::Collect(note)]);
@@ -2400,15 +2400,130 @@ async fn a_collected_column_before_another_step_keeps_the_other_columns_rows() {
                 assert_eq!(row[1], json!([]));
             }
             let stock = OwnsFactId::new(ty("item"), attr("stock")).unwrap();
-            let zeroed = dearer.set(vec![(stock, Value::literal(CanonicalValue::Long(0)))]);
+            let zeroed = dearer.set(vec![(stock, zero)]);
             let collected = type_bridge_contract::query_steps::plan(&[zeroed, rows]);
+            let write = TransactionKind::Write;
             assert_eq!(
-                r.run(collected, TransactionKind::Write).await.unwrap_err(),
-                "query_plan_step_collect_write"
+                r.run(collected.one(), write).await.unwrap_err(),
+                "query_model_exactly_one"
             );
+            let sold = "match $i isa item, has stock 0; select $i;";
+            assert_eq!(super::row_count(r.db, sold).await, 0);
+            r.db.execute_raw(
+                r#"match $i isa item, has name "Coke";
+                   insert $a isa restock-note, links (noted:$i); $b isa restock-note, links (noted:$i);"#,
+                TxType::Write,
+            ).await.unwrap();
+            let typeql = r.typeql(&collected);
+            assert_eq!(typeql.matches("update ").count(), 1, "{typeql}");
+            let answer = r.run(collected.clone(), write).await.unwrap();
+            assert_eq!(item_names(&answer), ["Coke", "Coke", "Mug"]);
+            let mut ids = Vec::new();
+            for row in answer["rows"].as_array().unwrap() {
+                let notes = row[1].as_array().unwrap();
+                let coke = row[0].as_array().unwrap().contains(&json!("Coke"));
+                if coke {
+                    assert_eq!(notes.len(), 2);
+                    let pair = notes.iter().map(|note| note[1].as_str().unwrap()).collect::<Vec<_>>();
+                    assert!(pair[0] < pair[1]);
+                    ids.push(pair);
+                } else {
+                    assert!(notes.is_empty());
+                }
+            }
+            assert_eq!(ids[0], ids[1]);
+            assert_eq!(super::row_count(r.db, sold).await, 2);
+            assert_eq!(r.run(collected, write).await.unwrap()["rows"], json!([]));
+        },
+    )
+    .await;
+}
+
+/// An insert is observable if any of the member lookups repeats it.
+/// Check both a new relation and an existing set against the stored IIDs.
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn a_write_collects_two_lists_beside_values_once() {
+    use type_bridge_contract::query_steps::{insert, plan};
+    use type_bridge_orm::session::backend::QueryResult;
+    each_route_in(
+        (SHOP_YAML, SHOP_DEFINE),
+        (SHOP_RESET, SHOP_SEED),
+        async |r| {
+            let account = Thing::exact(ty("account"));
+            let relation = |name| TypeId::new(TypeKind::Relation, name).unwrap();
+            let linked = |name, role| {
+                let link = Thing::exact(relation(name));
+                link.and(link.links(RoleId::new(name, role).unwrap(), &account))
+            };
+            let (holding, _) = insert(
+                relation("holding"),
+                vec![],
+                vec![(RoleId::new("holding", "held").unwrap(), account.clone())],
+            );
+            let selection = select(vec![
+                Column::Collect(linked("order", "buyer")),
+                Column::Value(account.field(attr("code"))),
+                Column::Collect(linked("holding", "held")),
+                Column::Value(account.field(attr("smallest-total"))),
+            ]);
+            let step = plan(&[holding, selection]);
+            assert_eq!(r.typeql(&step).matches("insert ").count(), 1);
+            let answer = r.run(step, TransactionKind::Write).await.unwrap();
+            let mut rows = Vec::new();
+            for row in answer["rows"].as_array().unwrap() {
+                let ids = |column: &Json| {
+                    column
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|model| model[1].as_str().unwrap().to_owned())
+                        .collect::<Vec<_>>()
+                };
+                assert!(row[3].is_null(), "{row}");
+                rows.push((
+                    row[1].as_str().unwrap().to_owned(),
+                    ids(&row[0]),
+                    ids(&row[2]),
+                ));
+            }
+            rows.sort();
             assert_eq!(
-                super::row_count(r.db, "match $i isa item, has stock 0; select $i;").await,
-                0
+                rows.iter()
+                    .map(|(code, orders, holds)| (code.as_str(), orders.len(), holds.len()))
+                    .collect::<Vec<_>>(),
+                [
+                    ("alice", 0, 1),
+                    ("danial", 1, 1),
+                    ("jack", 2, 1),
+                    ("mina", 1, 1)
+                ]
+            );
+            let QueryResult::Rows(raw) =
+                r.db.execute_raw(
+                    r#"match $a isa account, has code $c; $h isa holding, links (held: $a);
+                    try { $o isa order, links (buyer:$a); }; select $c, $h, $o;"#,
+                    TxType::Read,
+                )
+                .await
+                .unwrap()
+            else {
+                panic!("rows")
+            };
+            assert_eq!(raw.len(), 5);
+            for (code, orders, holdings) in rows {
+                let matching = raw.iter().filter(|row| row["c"]["value"] == code);
+                let mut stored = Vec::new();
+                for row in matching {
+                    assert_eq!(row["h"]["iid"], holdings[0]);
+                    stored.extend(row["o"]["iid"].as_str().map(str::to_owned));
+                }
+                stored.sort();
+                assert_eq!(orders, stored);
+            }
+            assert_eq!(
+                super::row_count(r.db, "match $h isa holding; select $h;").await,
+                4
             );
         },
     )

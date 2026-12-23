@@ -3637,6 +3637,54 @@ def test_generated_step_collect_live(
 
     asyncio.run(check())
 
+    # The caller can return lists with a write. A refusal of that
+    # answer rolls the change back, including through a proxy.
+    assert db.read(all_rows.first()) == rows[0]
+    assert db.read(all_rows.offset(3).first()) is None
+    assert db.read(all_rows.offset(2).one()) == rows[2]
+    update = m.plan(parents.set(balance=5), all_rows)
+    with pytest.raises(TypeBridgeError) as cardinality:
+        db.write(update.one())
+    assert cardinality.value.code == "query_model_exactly_one"
+    assert all(account.balance is None for account in db.read(parents))
+    with pytest.raises(TypeBridgeError) as too_many:
+        with db.write() as tx:
+            tx.stage(update)
+            tx.stage(parents.one())
+    assert too_many.value.code == "query_model_exactly_one"
+    assert all(account.balance is None for account in db.read(parents))
+    # Three rows of three cells plus seven members. A low limit stops
+    # the provider's nested lists first. With room for those lists the
+    # semantic meter still has to count every cell and member.
+    for threshold, expected_code in [
+        (5, "document_member_limit"),
+        (15, "collected_concept_limit"),
+    ]:
+        with pytest.raises(TypeBridgeError) as limited:
+            db.with_limits(QueryExecutionResourceLimits(collection_members=threshold)).write(update)
+        assert limited.value.code == expected_code
+        assert all(account.balance is None for account in db.read(parents))
+    updated = db.write(update)
+    verify(updated, ["A", "B", "C"])
+    assert all(account.balance.value == 5 for account, _, _ in updated)
+    after = db.write(m.plan(parents.set(balance=7), mixed))
+    assert [line.iid if line else None for _, line, _ in after] == [
+        line.iid if line else None for _, line, _ in mixed_rows
+    ]
+    for account, _, members in after:
+        assert [str(line.iid) for line in members] == sorted(expected[account.account_id.value])
+    assert all(account.balance.value == 7 for account in db.read(parents))
+
+    # Both selected balances are 9. Each occurrence carries its own list
+    # through the window, even without a selected account or account ID.
+    selected = m.select(parents.balance, m.collect(lines)).sort(parents.account_id)
+    last = db.write(m.plan(parents.set(balance=9), selected.offset(1).limit(2)))
+    assert [amount.value for amount, _ in last] == [9, 9]
+    assert [[str(line.iid) for line in group] for _, group in last] == [
+        sorted(expected[name]) for name in ("B", "C")
+    ]
+    assert all(account.balance.value == 9 for account in db.read(parents))
+
 
 def _temporal_person(generated: ModuleType, name: str, score: int) -> _GeneratedPerson:
     person: Any = _make_generated_person(generated, name, score)

@@ -231,9 +231,9 @@ pub fn build_plan_fetch_stack(
     })
 }
 
-/// As [`build_plan_fetch_stack`], for a read whose `collected` output
-/// columns are collected lists: its window is followed by one match of
-/// `try` blocks, each binding one of them. Each row answers the members
+/// As [`build_plan_fetch_stack`], with collected columns. A read has
+/// member plans after its window. A write returns the member identities
+/// in its selection, so it runs once. Each row answers the members
 /// of each collected column beside it, proved as models of their own.
 /// With an empty collection list, hydrate the models from the selected
 /// rows directly, including when a later match supplies scalar columns.
@@ -248,7 +248,11 @@ pub fn build_collected_plan_fetch_stack(
     collected: &[BindingId],
 ) -> Result<PlanFetchStack, Diagnostic> {
     let mut stack = build_fetch_stack(registry, plan, model_slots, |authority| {
-        if collected.is_empty() {
+        if plan.writes() && plan.collected_bindings() != collected {
+            let code = ErrorCode::QUERY_PLAN_STEP_COLLECT_SCOPE;
+            return Err(Diagnostic::new(code, code.message()));
+        }
+        if plan.writes() || collected.is_empty() {
             build_selected_rows(registry, plan, model_slots, authority)
         } else {
             build_collected(registry, plan, model_slots, authority, collected)
@@ -713,6 +717,26 @@ fn build_selected_rows(
             &mut plans,
         )?);
     }
+    // With an inline list, partition its members by the same selected
+    // column. Keep a separate proof for the members, as for a read.
+    let mut collected = Vec::new();
+    for member in plan.collected_bindings() {
+        let slot = slots
+            .iter()
+            .position(|(id, _)| id == member)
+            .ok_or_else(refusal)?;
+        let hydration = slot_hydration(registry, plan, &slots[slot..=slot], authority)?;
+        let (binding, descriptor) = slots.remove(slot);
+        collected.push(CollectedColumn {
+            binding,
+            descriptor,
+            hydration,
+            members: 0,
+            partitions: partitions
+                .extract_if(.., |(_, id, _)| *id == binding)
+                .collect(),
+        });
+    }
     Ok(PlanFetchStack {
         plans,
         selection: Some(0),
@@ -723,7 +747,7 @@ fn build_selected_rows(
         schema_proof: None,
         prepared: None,
         rows: None,
-        collected: Vec::new(),
+        collected,
         optional: Vec::new(),
         bulk: None,
     })
@@ -1097,7 +1121,7 @@ pub(crate) struct CollectedColumn {
     /// The collected binding, an output column of the authored plan.
     binding: BindingId,
     descriptor: DescriptorId,
-    /// The plan answering the row's columns with each member.
+    /// The member plan for a read, or the selection itself for a write.
     members: usize,
     hydration: HydrationProjection,
     partitions: Vec<super::plan_adapter::HydrationPartition>,
@@ -1210,7 +1234,19 @@ impl OwnedPlanFetchResult {
             .columns
             .iter()
             .position(|candidate| *candidate == binding)?;
-        match rows.get(row)?.get(column)? {
+        // The proof's own columns exclude lists. The staged answer of
+        // a write has the lists interleaved with the scalar cells.
+        match rows
+            .get(row)?
+            .iter()
+            .filter(|cell| {
+                !matches!(
+                    cell,
+                    type_bridge_contract::query_remote::RemoteValue::Collection { .. }
+                )
+            })
+            .nth(column)?
+        {
             type_bridge_contract::query_remote::RemoteValue::Value { value }
             | type_bridge_contract::query_remote::RemoteValue::Attribute { value, .. } => {
                 Some(PlanFetchCell::Scalar(value))
@@ -1497,7 +1533,11 @@ impl PlanFetchStack {
         if let Some(index) = self.selection {
             owned.evidence = Some(std::sync::Arc::clone(&evidence[index]));
             if let QueryOutput::Rows { columns } = self.selection_plan().output() {
-                owned.columns = columns.clone();
+                owned.columns = columns
+                    .iter()
+                    .filter(|id| !self.selection_plan().collected_bindings().contains(id))
+                    .copied()
+                    .collect();
             }
         }
         if let Some(rows) = &self.rows
@@ -1589,31 +1629,67 @@ impl PlanFetchStack {
                 .map_err(shared)?
                 .concrete_descriptors()
                 .to_vec();
-            // Each row's distinct members, by the row's own cells; a row
-            // without members is there once, its member absent.
-            let mut by_row: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-            for row in rows {
-                let (member, cells) = row.split_last().ok_or_else(fail)?;
-                if cells.len() != columns.len() {
+            // One group of distinct members per row. A list returned
+            // directly by the write belongs to that occurrence even if
+            // another row has the same scalar values.
+            let mut types = BTreeMap::new();
+            let mut groups: Vec<BTreeSet<String>> = Vec::new();
+            let mut add = |members: &mut BTreeSet<String>, iid: &String, type_id: &TypeId| {
+                if !concrete.contains(type_id)
+                    || types
+                        .insert(iid.clone(), type_id.clone())
+                        .is_some_and(|old| old != *type_id)
+                {
                     return Err(fail());
                 }
-                let members = by_row.entry(key(cells)?).or_default();
-                match member {
-                    RemoteValue::Thing { iid, type_id } if concrete.contains(type_id) => {
-                        members.insert(iid.clone());
+                members.insert(iid.clone());
+                Ok(())
+            };
+            let indices = if Some(column.members) == self.selection {
+                let at = columns
+                    .iter()
+                    .position(|id| *id == column.binding)
+                    .ok_or_else(fail)?;
+                for row in rows {
+                    let Some(RemoteValue::Collection { members }) = row.get(at) else {
+                        return Err(fail());
+                    };
+                    let mut group = BTreeSet::new();
+                    for member in members {
+                        add(&mut group, &member.iid, &member.type_id)?;
                     }
-                    RemoteValue::Absent => {}
-                    _ => return Err(fail()),
+                    groups.push(group);
                 }
-            }
-            let expected = selected
-                .iter()
-                .map(|row| key(row))
-                .collect::<Result<BTreeSet<_>, _>>()?;
-            if by_row.keys().cloned().collect::<BTreeSet<_>>() != expected {
-                return Err(fail());
-            }
-            let iids: BTreeSet<String> = by_row.values().flatten().cloned().collect();
+                (0..groups.len()).collect::<Vec<_>>()
+            } else {
+                // Separate read plans join the distinct outer cells.
+                let mut by_row = BTreeMap::new();
+                for row in rows {
+                    let (member, cells) = row.split_last().ok_or_else(fail)?;
+                    if cells.len() != columns.len() {
+                        return Err(fail());
+                    }
+                    let index = by_row.entry(key(cells)?).or_insert_with(|| {
+                        groups.push(BTreeSet::new());
+                        groups.len() - 1
+                    });
+                    match member {
+                        RemoteValue::Thing { iid, type_id } => {
+                            add(&mut groups[*index], iid, type_id)?
+                        }
+                        RemoteValue::Absent => {}
+                        _ => return Err(fail()),
+                    }
+                }
+                let indices = selected
+                    .iter()
+                    .map(|row| by_row.get(&key(row)?).copied().ok_or_else(fail))
+                    .collect::<Result<Vec<_>, _>>()?;
+                if indices.iter().copied().collect::<BTreeSet<_>>().len() != by_row.len() {
+                    return Err(fail());
+                }
+                indices
+            };
             let mut graph = GraphBuilder::new(reply_limits);
             for (_, concrete, actual) in insert_hydration_partitions(
                 &mut graph,
@@ -1625,21 +1701,16 @@ impl PlanFetchStack {
             .map_err(shared)?
             {
                 let actual = actual.into_iter().collect::<BTreeSet<_>>();
-                let fetched = iids
+                let fetched = types
                     .iter()
-                    .filter(|iid| {
-                        rows.iter().any(|row| {
-                            matches!(row.last(), Some(RemoteValue::Thing { iid: member, type_id })
-                                if member == *iid && concrete.contains(type_id))
-                        })
-                    })
-                    .cloned()
+                    .filter(|(_, ty)| concrete.contains(ty))
+                    .map(|(iid, _)| iid.clone())
                     .collect::<BTreeSet<_>>();
                 if actual != fetched {
                     return Err(fail());
                 }
             }
-            let tuples = iids.iter().map(|iid| vec![iid.clone()]).collect();
+            let tuples = types.keys().map(|iid| vec![iid.clone()]).collect();
             let (request, result) = tuple_proof(
                 registry,
                 &[(column.binding, column.descriptor.clone())],
@@ -1648,18 +1719,15 @@ impl PlanFetchStack {
                 self.selection_plan().limits(),
                 limits,
             )?;
-            let ordinal: BTreeMap<&String, usize> = iids
-                .iter()
+            let ordinal: BTreeMap<&String, usize> = types
+                .keys()
                 .enumerate()
                 .map(|(index, iid)| (iid, index))
                 .collect();
-            let rows = selected
-                .iter()
-                .map(|row| {
-                    let members = by_row.get(&key(row)?).ok_or_else(fail)?;
-                    Ok(members.iter().map(|iid| ordinal[iid]).collect())
-                })
-                .collect::<Result<Vec<Vec<usize>>, Diagnostic>>()?;
+            let rows = indices
+                .into_iter()
+                .map(|i| groups[i].iter().map(|iid| ordinal[iid]).collect())
+                .collect();
             proofs.push(ColumnModels {
                 binding: column.binding,
                 request,
@@ -1712,30 +1780,32 @@ impl PlanFetchStack {
         else {
             return Err(fail());
         };
-        let key = |values: &[RemoteValue]| serde_json::to_string(values).map_err(|_| fail());
-        let expected = selected
-            .iter()
-            .map(|row| key(row))
-            .collect::<Result<BTreeSet<_>, _>>()?;
-        let actual = mapping
-            .iter()
-            .map(|row| {
-                columns
-                    .iter()
-                    .map(|column| {
-                        mapping_columns
-                            .iter()
-                            .position(|candidate| candidate == column)
-                            .and_then(|index| row.get(index))
-                            .cloned()
-                            .ok_or_else(fail)
-                    })
-                    .collect::<Result<Vec<_>, _>>()
-                    .and_then(|values| key(&values))
-            })
-            .collect::<Result<BTreeSet<_>, _>>()?;
-        if expected != actual {
-            return Err(fail());
+        if mapping_index != index {
+            let key = |values: &[RemoteValue]| serde_json::to_string(values).map_err(|_| fail());
+            let expected = selected
+                .iter()
+                .map(|row| key(row))
+                .collect::<Result<BTreeSet<_>, _>>()?;
+            let actual = mapping
+                .iter()
+                .map(|row| {
+                    columns
+                        .iter()
+                        .map(|column| {
+                            mapping_columns
+                                .iter()
+                                .position(|candidate| candidate == column)
+                                .and_then(|index| row.get(index))
+                                .cloned()
+                                .ok_or_else(fail)
+                        })
+                        .collect::<Result<Vec<_>, _>>()
+                        .and_then(|values| key(&values))
+                })
+                .collect::<Result<BTreeSet<_>, _>>()?;
+            if expected != actual {
+                return Err(fail());
+            }
         }
         let authority = HydrationAuthority::new(&self.hydration).map_err(shared)?;
         let reply_limits = ModelReplyDecodeLimits {

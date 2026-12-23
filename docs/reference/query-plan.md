@@ -303,6 +303,15 @@ requires `query.pipeline.write-projection`.
 | delete | `items:[Delete,...]` |
 | attach | `items:[Attach,...]` |
 | fetch | `thing:B`, `roles:[R,...]` |
+| collect | `bindings:[B,...]` |
+
+`collect` ends a write that returns rows. The preceding match consists
+of one `try` per listed binding, in order. Each introduces the thing it
+returns. A list can refer to incoming bindings. Its local variables
+stay inside that match. Each list occupies one column of each result
+row. A cell such as `{"kind":"collection","members":[]}` is present even
+on a row with no members. Each member carries its `iid` and `type_id`.
+The result preserves the outer rows, including repetitions.
 
 Step and plan builders record a plain put with `include_subtypes:true`,
 requiring `query.write.put-subtypes`. It matches the declared type and
@@ -643,7 +652,7 @@ produce a different plan digest.
 Recompute the sorted union from syntax. staged includes `query.plan.v3`; released
 read syntax also derives `query.plan`. New stages add `query.write.insert`,
 `query.write.put`, `query.write.update`, `query.write.delete`,
-`query.write.attach` and `query.fetch.thing`. A deletion snapshot also requires
+`query.write.attach`, `query.fetch.thing` and `query.fetch.collections`. A deletion snapshot also requires
 `query.write.delete-snapshot`. Let adds `query.let`; an iid
 pattern adds `query.pattern.iid`. A `let` or scalar call inside `try` also adds
 `query.pattern.optional-assignment`. An assignment inside a negation
@@ -1827,8 +1836,9 @@ A collected column (`Column::Collect(thing)`) gives each row of the other
 columns the distinct models of `thing` that match with it, in IID order,
 and an empty list when none does: it neither filters nor multiplies rows,
 so the window, `first`, `one`, a count and a `select` that another step
-follows see the rows of the other columns; only the answer reads it. The
-step records the window over the row's columns, then a later match with
+follows see the rows of the other columns; only the answer reads it.
+
+For a read, the step records the window over the row's columns, then a later match with
 each collected thing (and what only its conditions reach) in a `try` of
 its own, then `select` of the row's columns and members, `distinct`:
 
@@ -1853,14 +1863,39 @@ members included, counts against the `collection_members` budget
 statement is refused (`collected_concept_limit`). The
 collected thing is read by its column alone: another column, a sort, an
 earlier step, or a member's join to a thing the window drops is refused
-(`query_plan_step_collect_scope`). A plan that writes cannot collect yet
-(`query_plan_step_collect_write`, where it is recorded): TypeDB answers
-`update ...; match try { ... }; select ...; distinct;`, but the fetch
-stack reads each collected column with plans of its own, which would run
-the write again, so this is the library's limit. A row with no model
-column beside a collected one is `plan_returning_models_shape`. The fetch stack
-answers the rows as any read and fetches each collected column's members
-beside each row, proved as models of their own.
+(`query_plan_step_collect_scope`). A row can contain just scalar values
+and a list, for example an account code and its purchases.
+
+A write returns member identities in nested fetches. Each occurrence of
+the outer row keeps its own list. The runtime then reads the models by IID
+in the same transaction. For example, a query can change the balance that
+qualified an account and return its purchases. The balance condition runs
+once. An account with no purchases still returns a row.
+
+```typeql
+match $a isa account, has account-id $code, has balance $old;
+$old >= 10;
+let $new = $old - 10;
+update $a has balance == $new;
+fetch {
+    "account": $code,
+    "purchases": [
+        match $p isa purchase, links (buyer: $a);
+        $p isa! $kind;
+        fetch { "_iid": iid($p), "_type": label($kind) };
+    ]
+};
+```
+
+Use `one()` on the selection to require exactly one outer row. In Python
+the result is a tuple even for a single column. Use `first()` for the
+first tuple or `None`. A collection in that tuple can be empty.
+
+If `one()` fails or the result exceeds the transaction's answer budget,
+the write rolls back. The provider checks nested lists as it reads the
+document (`document_member_limit`). The plan then counts all cells and
+members (`collected_concept_limit`). A proxy must advertise
+`query.fetch.collections`.
 
 Two handles of a multi-valued field are two of its values; one handle
 compared twice is one value. B has the tags 1 and 2 and C the tag 1:
@@ -1877,13 +1912,14 @@ add each condition once.
 ### Utilities and their expansions
 
 A statement's rows are TypeDB's rows ([Rows](#rows)). The utilities below
-shape only how an answer is read. Each says what it adds; only a
-collected column adds a `distinct`.
+shape how an answer is read. A collected column on a read adds `distinct`
+to its member selection. A write keeps every outer row.
 
 | Utility | Expansion |
 |---|---|
 | a model answer | the answer's `select`, which keeps every row (`... limit 100001; select $item;`), then the rows' things fetched by IID in the same transaction, one model per row (`fetch { "_iid": iid($item), ... }`, or a literal-IID fetch per column for several) |
-| a collected column | after the window, each collected thing in a `try` of its own, then `select` of the row's columns and members and `distinct`: `match try { $purchase isa! purchase, links (buyer: $account); }; select $account, $purchase; distinct;` |
+| a collected column on a read | after the window, each collected thing in a `try` of its own, then `select` of the row's columns and members and `distinct`: `match try { $purchase isa! purchase, links (buyer: $account); }; select $account, $purchase; distinct;` |
+| a collected column on a write | a nested fetch of member IIDs and their exact types per row, followed by hydration by IID |
 | a value column | read where first named, in a `try` when the field may be absent: `match try { $p has score $s; }; select $p, $s;` |
 | `thing.optional_field(attribute)` | `try { $p has score $s; };` where the handle rule binds it |
 | a read without a limit of its own | `limit 100001;`, and more than 100000 rows is `query_model_complete_rows_exceeded`; after a `reduce` too, in TypeDB's order where its rows hold no thing: `reduce $n = count; limit 100001; select $n;` |

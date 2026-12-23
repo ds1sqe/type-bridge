@@ -903,7 +903,12 @@ over multiple given rows whose split rematch reads a given column fails with
 the window's `select` names the given columns the rematch reads, so its
 `distinct` would keep rows of different given rows apart that the authored
 `distinct` merges; a rematch that reads no given column is answered. A write can fetch a single model
-in place or return model columns for hydration by selected IID. The step
+in place or return model columns for hydration by selected IID. A
+terminal `collect` stage on a write associates each final `try` with
+one list binding. The provider returns one document per outer row. The
+staged answer has a `collection` cell for each declared list. Charge
+every member to the answer and collection limits before deduplicating
+IIDs for hydration. A list cannot supply a single-IID input. The step
 rules govern [which models a write may return](../reference/query-plan.md#result-shapes).
 Shared staged plan carriers retain the
 original canonical Arc allocation and refuse a source that changes its plan

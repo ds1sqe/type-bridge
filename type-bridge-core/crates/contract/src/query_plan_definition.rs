@@ -184,6 +184,7 @@ pub fn query_plan_capability_vocabulary() -> CapabilitySet {
         "query.fetch.thing",
         "query.fetch.scalar-fields",
         "query.fetch.role-lists",
+        "query.fetch.collections",
         "query.pipeline.write-projection",
         "query.write.attach",
         "query.let",
@@ -454,6 +455,12 @@ pub enum Stage {
         /// Maximum number of rows.
         rows: u64,
     },
+    /// Return each trailing optional match as a separate list on its
+    /// incoming row. Terminal on a write returning rows.
+    Collect {
+        /// Thing bindings in the order of the final match's `try` blocks.
+        bindings: Vec<BindingId>,
+    },
     /// Fetch one thing document per row. Terminal; the plan's output is then
     /// empty rows and its answer is the documents.
     Fetch(ThingDocument),
@@ -673,6 +680,15 @@ impl QueryPlan {
     /// Whether this output binding can be absent in a returned row.
     pub fn output_is_optional(&self, binding: BindingId) -> bool {
         self.optional_output.contains(&binding)
+    }
+
+    /// Output columns returned as lists by this plan, in fetch order.
+    #[must_use]
+    pub fn collected_bindings(&self) -> &[BindingId] {
+        match self.pipeline.last() {
+            Some(Stage::Collect { bindings }) => bindings,
+            _ => &[],
+        }
     }
 
     /// The statement's lints, in stage order: found where it was built
@@ -899,6 +915,7 @@ impl QueryPlan {
                     }
                     "query.write.put"
                 }
+                Stage::Collect { .. } => "query.fetch.collections",
                 Stage::Fetch(document) => {
                     if !document.scalars.is_empty() {
                         insert_capability(&mut required_capabilities, "query.fetch.scalar-fields")?;
@@ -1584,6 +1601,9 @@ fn validate_stages(
                 if !locals.is_empty() {
                     mandatory.retain(|binding| !locals.contains(binding));
                 }
+                if let Some(Stage::Collect { bindings }) = spec.pipeline.get(stage_index + 1) {
+                    validate_collections(spec, patterns, bindings, &carried)?;
+                }
                 // A top-level `let` reads an earlier stage's optional binding
                 // as present: TypeDB keeps only the rows where it is set.
                 let mut present = BTreeSet::new();
@@ -2101,6 +2121,43 @@ fn validate_stages(
                     }
                 }
                 fetched = Some(document);
+            }
+            Stage::Collect { bindings } => {
+                // Nested fetch returns a plain JSON value, including for
+                // optional attributes. Keep its schema domain for decoding.
+                if let QueryOutput::Rows { columns } = &spec.output {
+                    for id in columns {
+                        if let Some(domain) = types.get(id).and_then(|t| index.scalar_domain(t)) {
+                            scalar_types.insert(*id, domain);
+                        } else if !scalar_types.contains_key(id)
+                            && !types.get(id).is_some_and(|t| {
+                                !t.is_empty()
+                                    && t.iter().all(|ty| {
+                                        matches!(ty.kind(), TypeKind::Entity | TypeKind::Relation)
+                                    })
+                            })
+                        {
+                            return Err(collect_scope());
+                        }
+                    }
+                }
+                if stage_index + 1 != spec.pipeline.len()
+                    || !matches!(
+                        spec.pipeline[..stage_index].last(),
+                        Some(Stage::Match { .. })
+                    )
+                    || bindings.iter().any(|id| {
+                        !optional.contains(id)
+                            || !types.get(id).is_some_and(|domains| {
+                                !domains.is_empty()
+                                    && domains.iter().all(|ty| {
+                                        matches!(ty.kind(), TypeKind::Entity | TypeKind::Relation)
+                                    })
+                            })
+                    })
+                {
+                    return Err(collect_scope());
+                }
             }
             _ => {
                 reading = true;
@@ -3633,6 +3690,24 @@ fn decode_stage(
         });
     }
 
+    if value.get("kind").and_then(serde_json::Value::as_str) == Some("collect") {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct CollectWire {
+            kind: String,
+            bindings: Vec<u16>,
+        }
+        let wire: CollectWire = serde_json::from_value(value).map_err(|_| collect_scope())?;
+        debug_assert_eq!(wire.kind, "collect");
+        return Ok(Stage::Collect {
+            bindings: wire
+                .bindings
+                .into_iter()
+                .map(BindingId::new)
+                .collect::<Result<_, _>>()?,
+        });
+    }
+
     if value.get("kind").and_then(serde_json::Value::as_str) == Some("fetch") {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
@@ -3777,6 +3852,58 @@ pub(crate) fn decode_unlinted(
         ));
     }
     Ok(plan)
+}
+
+fn collect_scope() -> Diagnostic {
+    let code = ErrorCode::QUERY_PLAN_STEP_COLLECT_SCOPE;
+    invalid(code, code.message())
+}
+
+// A nested fetch can read outer bindings but cannot introduce a binding
+// for another column. A sibling list must never multiply or filter a row.
+fn validate_collections(
+    spec: &PlanSpec,
+    patterns: &[Pattern],
+    bindings: &[BindingId],
+    carried: &BTreeSet<BindingId>,
+) -> Result<(), Diagnostic> {
+    let QueryOutput::Rows { columns } = &spec.output else {
+        return Err(collect_scope());
+    };
+    if !matches!(
+        spec.operation,
+        Operation::Write {
+            returns: WriteReturns::Rows
+        }
+    ) || bindings.is_empty()
+        || bindings.len() != patterns.len()
+    {
+        return Err(collect_scope());
+    }
+    let mut seen = BTreeSet::new();
+    for (pattern, binding) in patterns.iter().zip(bindings) {
+        let Pattern::Read(QueryPattern::Try { patterns }) = pattern else {
+            return Err(collect_scope());
+        };
+        if carried.contains(binding)
+            || !columns.contains(binding)
+            || !patterns
+                .iter()
+                .any(|pat| matches!(pat, QueryPattern::Isa { binding: id, .. } if id == binding))
+        {
+            return Err(collect_scope());
+        }
+        let mut used = BTreeSet::new();
+        for child in patterns {
+            collect_pattern_bindings(child, &mut used);
+        }
+        for local in used.difference(carried) {
+            if !seen.insert(*local) || (local != binding && columns.contains(local)) {
+                return Err(collect_scope());
+            }
+        }
+    }
+    Ok(())
 }
 
 fn validate_operation(spec: &PlanSpec) -> Result<(), Diagnostic> {

@@ -175,6 +175,42 @@ pub(crate) fn lower_scoped_patterns_with_values(
     )
 }
 
+/// Lower the trailing `try` bodies as separate fetch subqueries. Share
+/// occurrence counters so inspection redacts the exact same parameters.
+pub(crate) fn lower_member_matches(
+    plan: &type_bridge_contract::query_plan::QueryPlan,
+    patterns: &[type_bridge_contract::query_plan::Pattern],
+    policy: &crate::query_plan_exec::LiteralComparisonPolicy<'_>,
+) -> Result<std::collections::BTreeMap<BindingId, Vec<tql::Pattern>>, Diagnostic> {
+    let mut scope = PatternScope::default();
+    patterns
+        .iter()
+        .zip(plan.collected_bindings())
+        .enumerate()
+        .map(|(i, (pattern, id))| {
+            let type_bridge_contract::query_plan::Pattern::Read(QueryPattern::Try { patterns }) =
+                pattern
+            else {
+                let code = ErrorCode::QUERY_PLAN_STEP_COLLECT_SCOPE;
+                return Err(Diagnostic::new(code, code.message()));
+            };
+            let body = scope.nested(&format!("{i}t"), |scope| {
+                lower_scoped_patterns_inner(
+                    plan.inputs(),
+                    plan.bindings(),
+                    patterns,
+                    None,
+                    Some(plan),
+                    plan.given_rows(),
+                    Some(policy),
+                    scope,
+                )
+            })?;
+            Ok((*id, body))
+        })
+        .collect()
+}
+
 #[derive(Default)]
 struct PatternScope {
     comparison_counts:

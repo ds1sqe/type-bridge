@@ -123,9 +123,9 @@ impl PlanAnswer {
                                 }
                             }
                             RemoteValue::Absent if !declared_only => Ok(None),
-                            RemoteValue::Absent | RemoteValue::Thing { .. } => {
-                                Err(staged_answer_shape())
-                            }
+                            RemoteValue::Absent
+                            | RemoteValue::Thing { .. }
+                            | RemoteValue::Collection { .. } => Err(staged_answer_shape()),
                         }
                     })
                     .collect()
@@ -1210,6 +1210,12 @@ fn lower_inner(
             continue;
         }
         match stage {
+            Stage::Match { patterns }
+                if matches!(plan.pipeline().get(index + 1), Some(Stage::Collect { .. })) =>
+            {
+                stages.push(scope.fetch_columns(index, patterns)?);
+            }
+            Stage::Collect { .. } => {} // Emitted with its match.
             Stage::Match { patterns } => {
                 let omitted = dead_optional_attributes(plan.pipeline(), index);
                 let lowered = if let Some(membership) = &membership {
@@ -1383,6 +1389,7 @@ fn lower_inner(
         // A pipeline ending in `select columns; distinct;` already projects them.
         QueryOutput::Rows { columns }
             if projects
+                && plan.collected_bindings().is_empty()
                 && !columns.is_empty()
                 && !matches!(
                     plan.pipeline(),
@@ -1599,6 +1606,81 @@ pub(crate) fn resolve_plan(
     resolve_plan_with_wire(plan, result).map(|resolved| resolved.answer)
 }
 
+fn column_key(plan: &QueryPlan, id: BindingId) -> String {
+    if plan.collected_bindings().contains(&id) {
+        format!("_members_{}", id.get())
+    } else {
+        format!("_column_{}", id.get())
+    }
+}
+
+fn decode_columns(
+    document: &serde_json::Value,
+    plan: &QueryPlan,
+) -> Result<Vec<RemoteValue>, Diagnostic> {
+    use type_bridge_contract::query_remote::CollectedThing;
+    let QueryOutput::Rows { columns } = plan.output() else {
+        return Err(staged_answer_shape());
+    };
+    let fields = document.as_object().ok_or_else(staged_answer_shape)?;
+    if fields.len() != columns.iter().collect::<BTreeSet<_>>().len() {
+        return Err(staged_answer_shape());
+    }
+    columns
+        .iter()
+        .map(|id| {
+            let field = fields
+                .get(&column_key(plan, *id))
+                .ok_or_else(staged_answer_shape)?;
+            let optional = plan.output_is_optional(*id);
+            if let Some(domain) = plan.scalar_value_type(*id) {
+                if optional && field.is_null() {
+                    return Ok(RemoteValue::Absent);
+                }
+                return Ok(RemoteValue::Value {
+                    value: parse_plan_scalar(field, domain, plan.limits().codec)?,
+                });
+            }
+            let types = plan.binding_types(*id).ok_or_else(staged_answer_shape)?;
+            let decode = |item: &serde_json::Value| -> Result<CollectedThing, Diagnostic> {
+                let object = item
+                    .as_object()
+                    .filter(|o| o.len() == 2)
+                    .ok_or_else(staged_answer_shape)?;
+                let text = |key| {
+                    object
+                        .get(key)
+                        .and_then(serde_json::Value::as_str)
+                        .ok_or_else(staged_answer_shape)
+                };
+                let label = text("_type")?;
+                let ty = types
+                    .iter()
+                    .find(|ty| ty.label().as_str() == label)
+                    .ok_or_else(staged_answer_shape)?;
+                Ok(CollectedThing {
+                    iid: text("_iid")?.to_owned(),
+                    type_id: ty.clone(),
+                })
+            };
+            let items = field.as_array().ok_or_else(staged_answer_shape)?;
+            if plan.collected_bindings().contains(id) {
+                return Ok(RemoteValue::Collection {
+                    members: items.iter().map(decode).collect::<Result<_, _>>()?,
+                });
+            }
+            match items.as_slice() {
+                [] if optional => Ok(RemoteValue::Absent),
+                [one] => {
+                    let CollectedThing { iid, type_id } = decode(one)?;
+                    Ok(RemoteValue::Thing { iid, type_id })
+                }
+                _ => Err(staged_answer_shape()),
+            }
+        })
+        .collect()
+}
+
 pub(crate) struct ResolvedPlanAnswer {
     pub answer: PlanAnswer,
     pub wire: StagedAnswer,
@@ -1609,6 +1691,23 @@ pub(crate) fn resolve_plan_with_wire(
     plan: &QueryPlan,
     result: QueryResult,
 ) -> Result<ResolvedPlanAnswer, Diagnostic> {
+    if !plan.collected_bindings().is_empty() {
+        let QueryResult::Documents(documents) = result else {
+            return Err(staged_answer_shape());
+        };
+        let wire = StagedAnswer::Rows {
+            rows: documents
+                .iter()
+                .map(|doc| decode_columns(doc, plan))
+                .collect::<Result<_, _>>()?,
+        };
+        let answer = PlanAnswer::from_staged(&wire, plan)?;
+        return Ok(ResolvedPlanAnswer {
+            answer,
+            wire,
+            correlation: None,
+        });
+    }
     if plan.fetch_document_shape().is_some() {
         let QueryResult::Documents(documents) = result else {
             return Err(staged_answer_shape());
@@ -2613,6 +2712,51 @@ impl Scope<'_> {
             Stage::Limit { rows } => Ok(tql::limit(*rows)),
             _ => unreachable!("validated snapshot answer window"),
         }
+    }
+
+    /// One document per surviving write row. Each thing returns its
+    /// exact type and IID. A non-collected thing has zero or one answer.
+    fn fetch_columns(&self, index: usize, patterns: &[Pattern]) -> Result<tql::Stage, Diagnostic> {
+        let QueryOutput::Rows { columns } = self.plan.output() else {
+            return Err(staged_answer_shape());
+        };
+        self.literal_policy.stage.set(index);
+        let mut matches =
+            crate::plan_lowering::lower_member_matches(self.plan, patterns, self.literal_policy)?;
+        let ids = columns.iter().copied().collect::<BTreeSet<_>>();
+        let keys: Vec<_> = ids.iter().map(|id| column_key(self.plan, *id)).collect();
+        let mut entries = Vec::new();
+        for (id, key) in ids.into_iter().zip(&keys) {
+            let name = self.name(id)?;
+            let value = if self.plan.scalar_value_type(id).is_some() {
+                ast(tql::fetch_read(name, self.plan.output_is_optional(id)))?
+            } else {
+                let ty = format!("PlanColumnType{}", id.get());
+                let mut body = matches.remove(&id).unwrap_or_default();
+                body.push(ast(tql::thing(
+                    name,
+                    vec![ast(tql::isa(&format!("${ty}"), true))?],
+                ))?);
+                tql::fetch_subquery(vec![
+                    self.match_stage(body)?,
+                    ast(tql::fetch(vec![
+                        (
+                            "_iid",
+                            tql::fetch_expr(ast(tql::function("iid", vec![ast(tql::var(name))?]))?),
+                        ),
+                        (
+                            "_type",
+                            tql::fetch_expr(ast(tql::function(
+                                "label",
+                                vec![ast(tql::var(&ty))?],
+                            ))?),
+                        ),
+                    ]))?,
+                ])
+            };
+            entries.push((key.as_str(), value));
+        }
+        ast(tql::fetch(entries))
     }
 
     /// Read each role inside the fetch. An outer match would merge equal rows

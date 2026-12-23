@@ -85,6 +85,7 @@ fn advertisement() -> RemoteCapabilities {
                         | "query.expr.iid"
                         | "query.input.wide-strings"
                         | "query.fetch.scalar-fields"
+                        | "query.fetch.collections"
                         | "query.pipeline.write-projection"
                         | "query.pattern.nested-iid"
                         | "query.pattern.optional-assignment"
@@ -690,6 +691,102 @@ fn fetch_documents(relation: bool) -> (StagedRequest, Vec<BTreeMap<String, Remot
         })
     };
     (request, vec![serde_json::from_value(document).unwrap()])
+}
+
+#[test]
+fn a_collection_requires_executor_support_and_complete_hydration() {
+    use type_bridge_contract::query_plan::PlanBuilder;
+    use type_bridge_contract::query_steps::{Column, Thing, insert, plan, select};
+    let schema = support::schema();
+    let who = Thing::exact(support::entity("account"));
+    let (insert, _) = insert(
+        support::relation(),
+        vec![],
+        vec![(support::role(), who.clone())],
+    );
+    let membership = Thing::exact(support::relation());
+    let linked = membership.and(membership.links(support::role(), &who));
+    let step = plan(&[
+        insert,
+        select(vec![Column::Model(who), Column::Collect(linked)]),
+    ]);
+    let write = step
+        .record()
+        .unwrap()
+        .builder
+        .build(&schema, support::semantics())
+        .unwrap();
+    let mut fetch = PlanBuilder::new();
+    let root = fetch.exact(support::relation());
+    fetch.fetch(root, vec![support::role()]);
+    let fetch = fetch.build(&schema, support::semantics()).unwrap();
+    let dependency = StagedHydration {
+        source_plan: 0,
+        source_column: 1,
+        provider_bytes: None,
+    };
+    let base = advertisement();
+    let mut caps = base.capabilities().clone();
+    caps.insert(CapabilityId::new(CAP_QUERY_STAGE_HYDRATION_V1).unwrap());
+    for cap in write.required_capabilities().iter() {
+        if cap.as_str() != "query.fetch.collections" {
+            caps.insert(cap.clone());
+        }
+    }
+    let keys = Keys::new();
+    let request_spec = || StagedRequestSpec {
+        plans: vec![
+            entry(write.clone()),
+            StagedPlan::new_with_hydration(&fetch, dependency, &schema).unwrap(),
+        ],
+        ..spec()
+    };
+    let old = RemoteCapabilities::new(caps.clone(), base.executor().clone(), keys.public_key());
+    assert_eq!(
+        StagedRequest::new(request_spec(), &schema, &old)
+            .unwrap_err()
+            .code()
+            .as_str(),
+        "unsupported_required_capability"
+    );
+    caps.insert(CapabilityId::new("query.fetch.collections").unwrap());
+    let supported = RemoteCapabilities::new(caps, base.executor().clone(), keys.public_key());
+    let request = StagedRequest::new(request_spec(), &schema, &supported).unwrap();
+    let row = vec![
+        RemoteValue::Thing {
+            iid: "0x01".into(),
+            type_id: support::entity("account"),
+        },
+        RemoteValue::Collection {
+            members: vec![CollectedThing {
+                iid: "0x02".into(),
+                type_id: support::relation(),
+            }],
+        },
+    ];
+    // The member occurs in two rows. Its proof must occur exactly once.
+    let rows = StagedAnswer::Rows {
+        rows: vec![row.clone(), row],
+    };
+    let verify = |documents| {
+        StagedReply::new(
+            &request,
+            StagedOutcome::Committed,
+            vec![rows.clone(), StagedAnswer::Documents { documents }],
+        )
+    };
+    let (_, docs) = fetch_documents(true);
+    for bad in [vec![], [docs.clone(), docs.clone()].concat()] {
+        assert_eq!(
+            verify(bad).unwrap_err().code().as_str(),
+            "query_stage_hydration_answer"
+        );
+    }
+    let bytes = verify(docs)
+        .unwrap()
+        .encode_signed(&request, &supported, &keys)
+        .unwrap();
+    VerifiedStagedReply::decode(&bytes, &request, &supported, keys.public_key(), &keys).unwrap();
 }
 
 #[test]
@@ -1701,6 +1798,7 @@ fn current_vocabulary_only_adds_explicitly_named_capabilities_to_frozen_advertis
         "query.expr.iid",
         "query.input.wide-strings",
         "query.fetch.scalar-fields",
+        "query.fetch.collections",
         "query.pipeline.write-projection",
         "query.pattern.nested-iid",
         "query.pattern.optional-assignment",

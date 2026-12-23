@@ -105,6 +105,10 @@ def result_types(db: StepConnection) -> None:
     assert_type(db.read(select(i).sort(i.stock).offset(1).limit(3)), list[tuple[Item]])
     assert_type(db.read(plan(select(i), i)), list[Item])
     assert_type(db.read(plan(i, select(i)).distinct()), list[tuple[Item]])
+    assert_type(db.read(select(i).one()), tuple[Item])
+    assert_type(db.read(plan(i, select(i, i.sku)).first()), tuple[Item, Sku] | None)
+    assert_type(db.write(plan(write, select(i)).one()), tuple[Item])
+    assert_type(db.write(plan(write, select(i)).first()), tuple[Item] | None)
     assert_type(db.write(plan(i, select(i).distinct(), literal)), list[Item])
     assert_type(db.write(plan(i, literal)), list[Item])
     with db.write() as tx:

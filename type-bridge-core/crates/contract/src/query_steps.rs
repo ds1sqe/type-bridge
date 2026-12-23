@@ -2693,6 +2693,7 @@ impl Flatten {
         &mut self,
         columns: &[Column],
         bindings: &mut [BindingId],
+        writes: bool,
     ) -> Result<(), Diagnostic> {
         if !columns
             .iter()
@@ -2706,7 +2707,14 @@ impl Flatten {
                 "a collected thing is read only by its own column and joins only things its row keeps",
             )
         };
+        // The writing query returns one list per column in a nested fetch.
+        // Keep its member scopes separate from the answer's outer match.
+        if writes {
+            self.close_match();
+            self.open();
+        }
         let mut collected = BTreeSet::new();
+        let mut members = Vec::new();
         for (index, column) in columns.iter().enumerate() {
             let Column::Collect(thing) = column else {
                 continue;
@@ -2728,6 +2736,11 @@ impl Flatten {
             }
             self.end();
             bindings[index] = self.thing(thing)?;
+            members.push(bindings[index]);
+        }
+        if writes {
+            self.builder.collect_members(members);
+            return Ok(());
         }
         let mut selected = bindings.to_vec();
         selected.sort();
@@ -2853,18 +2866,6 @@ impl Step {
             ));
         }
         let writes = node.stages.iter().any(Stage::writes);
-        // TypeDB answers a collect after a write, but the model fetch reads
-        // a collected column with plans of their own that would run the
-        // write again: the library's limit.
-        if writes
-            && matches!(&node.shape, Shape::Rows(columns)
-                if columns.iter().any(|column| matches!(column, Column::Collect(_))))
-        {
-            return Err(Diagnostic::new(
-                ErrorCode::QUERY_PLAN_STEP_COLLECT_WRITE,
-                "a collected column is read only by a plan that does not write",
-            ));
-        }
         // An optional column matches its thing in a `try`; a created thing
         // is not matched, it is there.
         if let Shape::Rows(columns) = &node.shape
@@ -3310,7 +3311,7 @@ impl Flatten {
                     ));
                 }
                 let mut bindings = bindings;
-                self.collect(columns, &mut bindings)?;
+                self.collect(columns, &mut bindings, writes)?;
                 if written.is_none() {
                     self.builder.returning(bindings);
                 }

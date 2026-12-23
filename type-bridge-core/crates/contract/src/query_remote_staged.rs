@@ -963,7 +963,7 @@ impl StagedAnswer {
         validate_answer(self, plan).map(|_| ())
     }
 
-    /// Provider documents, including every collected player document.
+    /// Provider items, including each nested member or player document.
     pub fn item_count(&self) -> u64 {
         match self {
             Self::Documents { documents } => {
@@ -979,7 +979,15 @@ impl StagedAnswer {
                         })
                     })
             }
-            Self::Rows { rows } => rows.len() as u64,
+            Self::Rows { rows } => rows
+                .iter()
+                .flatten()
+                .fold(rows.len() as u64, |total, cell| match cell {
+                    RemoteValue::Collection { members } => {
+                        total.saturating_add(members.len() as u64)
+                    }
+                    _ => total,
+                }),
             _ => 1,
         }
     }
@@ -1006,6 +1014,11 @@ impl StagedAnswer {
             Self::Rows { rows } => {
                 for value in rows.iter().flatten() {
                     match value {
+                        RemoteValue::Collection { members } => {
+                            let n = members.len() as u64;
+                            counts[0] = counts[0].saturating_add(n);
+                            counts[2] = counts[2].saturating_add(n);
+                        }
                         RemoteValue::Thing { .. } => counts[0] = counts[0].saturating_add(1),
                         RemoteValue::Attribute { .. } => counts[1] = counts[1].saturating_add(1),
                         _ => {}
@@ -1792,6 +1805,9 @@ fn validate_reply(
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum ValueWire {
+    Collection {
+        members: Vec<crate::query_remote::CollectedThing>,
+    },
     Thing {
         iid: String,
         type_id: crate::id::TypeId,
@@ -1808,6 +1824,7 @@ enum ValueWire {
 impl ValueWire {
     fn rebuild(self, limits: crate::limits::CodecLimits) -> Result<RemoteValue, Diagnostic> {
         Ok(match self {
+            Self::Collection { members } => RemoteValue::Collection { members },
             Self::Thing { iid, type_id } => RemoteValue::Thing { iid, type_id },
             Self::Attribute { type_id, value } => RemoteValue::Attribute {
                 type_id,
@@ -2047,6 +2064,34 @@ fn validate_answer(
                     return Err(bad());
                 }
                 for (value, column) in row.iter().zip(columns) {
+                    if plan.collected_bindings().contains(column) {
+                        let RemoteValue::Collection { members } = value else {
+                            return Err(bad());
+                        };
+                        let types = plan.binding_types(*column).ok_or_else(bad)?;
+                        if members.iter().any(|thing| {
+                            !crate::id::is_canonical_thing_iid(&thing.iid)
+                                || !types.contains(&thing.type_id)
+                        }) {
+                            return Err(bad());
+                        }
+                        continue;
+                    }
+                    if !plan.collected_bindings().is_empty() {
+                        match value {
+                            RemoteValue::Absent if plan.output_is_optional(*column) => {}
+                            RemoteValue::Thing { type_id, .. }
+                                if plan
+                                    .binding_types(*column)
+                                    .is_some_and(|types| types.contains(type_id)) => {}
+                            RemoteValue::Value { value }
+                                if plan.scalar_value_type(*column) == Some(value.value_type()) => {}
+                            _ => return Err(bad()),
+                        }
+                    }
+                    if matches!(value, RemoteValue::Collection { .. }) {
+                        return Err(bad());
+                    }
                     if let Some(expected) = plan.scalar_value_type(*column) {
                         match value {
                             RemoteValue::Value { value } | RemoteValue::Attribute { value, .. }

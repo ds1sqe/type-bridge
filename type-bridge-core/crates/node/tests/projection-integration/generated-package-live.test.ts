@@ -1753,9 +1753,11 @@ test("generated step values read, write and stage directly and over the proxy", 
       // A write answers what its rows bind, as TypeDB does: the second
       // person, matched after the write, and the actor's score read by a new
       // handle after it.
-      const [[raised, other, raisedScore]] = await target.write(
-        plan(actor.set({ score: 99n }), select(actor, Person.get(second), actor.score)),
+      const eventsByActor = Interaction.where(Interaction.actor.eq(actor));
+      const [[raised, other, events, raisedScore]] = await target.write(
+        plan(actor.set({ score: 99n }), select(actor, Person.get(second), collect(eventsByActor), actor.score)),
       );
+      assert.deepEqual(events.map((event: typeof interaction) => event.iid.toString()), members.map(m => m.iid.toString()));
       assert.ok(raised.iid.equals(p1.iid));
       assert.equal(other.identifier.value, second);
       assert.equal(raisedScore, 99n);

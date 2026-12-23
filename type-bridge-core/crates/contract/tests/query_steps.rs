@@ -2956,22 +2956,112 @@ fn a_collected_thing_is_read_only_by_its_column() {
     assert_eq!(refusal(&twice), "query_plan_step_collect_scope");
 }
 
-/// A plan that writes collects after its write, as TypeDB 3.16 answers
-/// `match $a isa account, has code "a2"; update $a has balance == 21; match
-/// try { $o isa order, links (buyer: $a); }; select $a, $o; distinct;`
-/// (a2 beside each of its two orders).
-/// TypeDB answers a collect after a write (`update ...; match try { ...
-/// }; select ...; distinct;` gives one row per account and purchase), but
-/// the model fetch reads a collected column with plans of their own, which
-/// would run the write again: the library refuses it where it is recorded.
-#[test]
-fn a_write_cannot_collect_yet() {
+fn account_update_with_purchases() -> QueryPlan {
     let (account, purchase) = account_purchases();
-    let written = plan(&[
+    build(&plan(&[
         account.set(vec![(owns(entity("account"), "balance"), long(0))]),
         select(vec![Column::Model(account), Column::Collect(purchase)]),
-    ]);
-    assert_eq!(refusal(&written), "query_plan_step_collect_write");
+    ]))
+}
+
+#[test]
+fn a_write_collects_the_members_of_each_row_in_place() {
+    use type_bridge_contract::query_plan::{PlanSpec, decode_query_plan};
+
+    let written = account_update_with_purchases();
+    let bytes = written.canonical_bytes().unwrap();
+    let decoded = decode_query_plan(&bytes, &schema()).unwrap();
+    assert_eq!(decoded.canonical_bytes().unwrap(), bytes);
+    assert!(
+        decoded
+            .required_capabilities()
+            .iter()
+            .any(|id| id.as_str() == "query.fetch.collections")
+    );
+    let QueryOutput::Rows { columns } = decoded.output() else {
+        panic!()
+    };
+    assert_eq!(decoded.collected_bindings(), &[columns[1]]);
+    assert!(matches!(
+        decoded.pipeline(),
+        [.., Stage::Match { .. }, Stage::Collect { .. }]
+    ));
+    let mut spec = PlanSpec {
+        bindings: decoded.bindings().to_vec(),
+        inputs: decoded.inputs().to_vec(),
+        given_rows: decoded.given_rows().map(<[_]>::to_vec),
+        operation: decoded.operation(),
+        pipeline: decoded.pipeline().to_vec(),
+        output: decoded.output().clone(),
+        managed_semantics: semantics(),
+        functions: vec![],
+    };
+    let refused = |spec| {
+        let error = QueryPlan::new(spec, &schema()).unwrap_err();
+        assert_eq!(error.code().as_str(), "query_plan_step_collect_scope");
+    };
+    spec.pipeline.push(Stage::Distinct);
+    refused(spec.clone());
+    spec.pipeline.pop();
+    for bindings in [vec![], vec![columns[0]], vec![columns[1]; 2]] {
+        *spec.pipeline.last_mut().unwrap() = Stage::Collect { bindings };
+        refused(spec.clone());
+    }
+}
+
+#[test]
+fn collected_write_rows_require_typed_bounded_member_evidence() {
+    use type_bridge_contract::query_remote::{CollectedThing, RemoteValue, StagedAnswer};
+
+    let plan = account_update_with_purchases();
+    let account = RemoteValue::Thing {
+        iid: "0x11".to_owned(),
+        type_id: entity("account"),
+    };
+    let good = CollectedThing {
+        iid: "0x31".to_owned(),
+        type_id: purchase_type(),
+    };
+    let answer = |cell| StagedAnswer::Rows {
+        rows: vec![vec![account.clone(), cell]],
+    };
+    let list = |members| RemoteValue::Collection { members };
+    answer(list(vec![])).validate_for(&plan).unwrap();
+    let two = answer(list(vec![
+        good.clone(),
+        CollectedThing {
+            iid: "0x32".to_owned(),
+            ..good.clone()
+        },
+    ]));
+    two.validate_for(&plan).unwrap();
+    assert_eq!(two.resource_counts(), [3, 0, 4, 0]);
+    assert_eq!(two.item_count(), 3);
+    let mut items = 0;
+    assert_eq!(
+        two.charge_items(&mut items, 2).unwrap_err().code().as_str(),
+        "processed_item_limit"
+    );
+    for invalid in [
+        answer(account.clone()),
+        answer(RemoteValue::Absent),
+        answer(list(vec![CollectedThing {
+            iid: "unknown".to_owned(),
+            ..good.clone()
+        }])),
+        answer(list(vec![CollectedThing {
+            type_id: entity("account"),
+            ..good.clone()
+        }])),
+        StagedAnswer::Rows {
+            rows: vec![vec![list(vec![]), list(vec![good])]],
+        },
+    ] {
+        assert_eq!(
+            invalid.validate_for(&plan).unwrap_err().code().as_str(),
+            "query_remote_answer_kind"
+        );
+    }
 }
 
 #[test]

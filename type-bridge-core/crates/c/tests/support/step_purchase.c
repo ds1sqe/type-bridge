@@ -557,6 +557,30 @@ int main(int argc, char **argv) {
                                       strcmp(member->order_id, "O2") == 0));
     }
     type_bridge_rows_result_free(&rows);
+    if (buyer_index == 0) {
+      /* Charge once and return both order lines with the new balance. */
+      tb_step_t charge[2];
+      CHECK(shop_account_set(p, buyer, &(shop_account_set_t){
+          .balance = tb_integer_64_sub(shop_account_plan_balance(p, buyer), tb_integer_64(1))},
+          &charge[0]));
+      charge[1] = rows_step;
+      CHECK(write_rows(database, proxy, p, charge, 2, &rows, &diagnostics));
+      CHECK(type_bridge_rows_result_count(rows, &count, &diagnostics));
+      EXPECT(count == 1);
+      CHECK(shop_account_at(rows, 0, 0, &account, &diagnostics));
+      EXPECT(account->has_balance && account->balance == 19);
+      CHECK(type_bridge_rows_result_collect_count(rows, 0, 1, &count, &diagnostics));
+      EXPECT(count == 2);
+      unsigned orders = 0;
+      for (index = 0; index < count; ++index) {
+        CHECK(shop_order_line_collect_at(rows, 0, 1, index, &member, &diagnostics));
+        EXPECT(member->has_order_id);
+        if (strcmp(member->order_id, "O1") == 0) orders |= 1u;
+        if (strcmp(member->order_id, "O2") == 0) orders |= 2u;
+      }
+      EXPECT(orders == 3u);
+      type_bridge_rows_result_free(&rows);
+    }
   }
   /* Each account with its optional order line and that line's quantity. */
   {

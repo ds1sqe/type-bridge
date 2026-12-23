@@ -892,9 +892,21 @@ def cross[A: mv.Model, B: mv.Model](
 class _Selection[R](_Windowed[R], _Stage):
     """A tuple of columns that can be sorted or used by a subsequent step."""
 
+    def first[T](self: _Selection[list[T]]) -> Plan[T | None]:
+        """Return the first tuple, or None if there are no rows."""
+        return Plan(self._scope(), self._step.first(), self._prefix, self._layout)
+
+    def one[T](self: _Selection[list[T]]) -> Plan[T]:
+        """Require exactly one tuple before commit."""
+        return Plan(self._scope(), self._step.one(), self._prefix, self._layout)
+
 
 class _ReadSelection[R](_Selection[R], ReadPlan[R], _ReadStage):
-    pass
+    def first[T](self: _ReadSelection[list[T]]) -> ReadPlan[T | None]:
+        return ReadPlan(self._scope(), self._step.first(), self._prefix, self._layout)
+
+    def one[T](self: _ReadSelection[list[T]]) -> ReadPlan[T]:
+        return ReadPlan(self._scope(), self._step.one(), self._prefix, self._layout)
 
 
 @overload

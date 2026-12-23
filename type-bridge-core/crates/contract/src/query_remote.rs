@@ -49,10 +49,25 @@ pub const DEFAULT_ADMISSION_WINDOW_MILLISECONDS: u64 = 60_000;
 /// forged future request.
 pub const MAX_REMOTE_CLOCK_SKEW_MS: u64 = 60 * 1_000;
 
+/// One member of a collected thing column, before hydration.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CollectedThing {
+    /// The provider instance identity.
+    pub iid: String,
+    /// The exact runtime type.
+    pub type_id: TypeId,
+}
+
 /// One typed value of a remote result row.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum RemoteValue {
+    /// The identities selected by one nested match on this row.
+    Collection {
+        /// Members in provider order, empty for an unanswered match.
+        members: Vec<CollectedThing>,
+    },
     /// An entity or relation reference.
     Thing {
         /// The provider instance identity.

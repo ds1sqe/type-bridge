@@ -329,6 +329,17 @@ async fn iid_lookup(db: type_bridge::Connection<AppSchema>) -> type_bridge::Resu
     assert_eq!(db.write(target.delete().count()).await?, 1);
     assert!(db.read(Document::all().where_iid(memo.iid())).await?.is_empty());
     assert_eq!(db.read(Document::all()).await?, [DocumentFamily::Letter(letter)]);
+
+    // The same mutation returns the new field and the related models.
+    let root = Letter::get("source");
+    let members = Ownership::where_(Ownership::OWNED.eq(&root));
+    let (stored, links): (Letter, Vec<Ownership>) = db.write(plan((
+        root.clone().set(Letter::NICKNAME, "collected"),
+        select((&root, collect(&members))),
+    )).one()).await?;
+    assert_eq!(stored.nickname().unwrap().value(), "collected");
+    assert_eq!(links, linked);
+    assert_eq!(db.read(Letter::get("source").one()).await?, stored);
     Ok(())
 }
 

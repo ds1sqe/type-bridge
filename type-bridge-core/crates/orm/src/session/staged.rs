@@ -307,6 +307,7 @@ impl StagedQuery {
                     // A separated pre-delete capture keeps the deletion plan's
                     // trusted fetch shape, but runs as a read-only statement.
                     (!self.writes && plan.fetch_document_shape().is_some())
+                        || !plan.collected_bindings().is_empty()
                         || matches!(
                             plan.output(),
                             type_bridge_contract::query_plan::QueryOutput::Documents { .. }
@@ -439,6 +440,7 @@ async fn collect_counted(
     let mut consumer = |item: AnswerItem| {
         meter.accept(&item)?;
         if let (Some(plan), AnswerItem::Document(document)) = (validation, &item)
+            && plan.fetch_document_shape().is_some()
             && let Err(error) = crate::query_plan_exec::remote_document(document, plan)
         {
             deferred.get_or_insert_with(|| crate::query_plan_exec::plan_diagnostic_error(error));
