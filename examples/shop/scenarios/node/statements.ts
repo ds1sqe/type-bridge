@@ -1,4 +1,4 @@
-import { Account, Book, Drink, Item, Listing, OrderLine, Store, plan, select } from "./index.js";
+import { Account, Book, Drink, Item, Listing, OrderLine, Store, collect, optional, plan, select } from "./index.js";
 
 function cokeAtBBay() {
   const coke = Drink.get("coke");
@@ -56,6 +56,17 @@ export function clears_its_sold_out_shelf(store: string) {
     Listing.seller.eq(Store.get(store)), Listing.stock.eq(0n), Listing.product.eq(item),
   );
   return shelf.sort(item.price).limit(2).delete();
+}
+
+export function what_the_stores_sell(_reader: string) {
+  const store = Store.all();
+  const shelf = Listing.where(Listing.seller.eq(store));
+  const product = Item.where(Item.price.lt(25n));
+  const item = product.where(shelf.product.eq(product));
+  const sale = OrderLine.where(OrderLine.product.eq(item), OrderLine.seller.eq(store));
+  const account = Account.all();
+  const buyer = account.where(sale.buyer.eq(account));
+  return { inventory: select(store, optional(item), collect(buyer)).sort(store.storeName, item.price) };
 }
 
 export function drops_unstocked_items(_actor: string) {

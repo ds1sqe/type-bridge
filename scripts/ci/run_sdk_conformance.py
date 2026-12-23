@@ -1566,7 +1566,10 @@ def run_shop_scenarios(
                 command, cwd, extra = programs[sdk]
                 entry = outputs[sdk][name]
                 target = fixture["bindings"][sdk]
-                entry["keys"] = target["keys"]
+                entry["keys"] = dict(target["keys"])
+                if story.get("read_only"):
+                    entry["before"] = target["before"]
+                    entry["original_keys"] = target["keys"]
                 for route in writes_contract.TRANSPORTS:
                     try:
                         output = run(
@@ -1588,7 +1591,10 @@ def run_shop_scenarios(
             }
             # Keys read after the statement also name the things it inserted.
             for route in writes_contract.TRANSPORTS:
-                entry["keys"][route] = entry["keys"][route] | observed[f"{route}_keys"]
+                after = observed[f"{route}_keys"]
+                entry["keys"][route] = (
+                    after if story.get("read_only") else entry["keys"][route] | after
+                )
     return outputs, server_version
 
 

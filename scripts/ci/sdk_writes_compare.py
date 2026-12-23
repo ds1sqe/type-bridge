@@ -185,29 +185,44 @@ def race_cast(cast: list[str], number: int) -> list[tuple[str, str]]:
     ]
 
 
+def named_model(model: Any, keys: dict[str, str]) -> dict[str, Any]:
+    if not isinstance(model, dict) or "key" in model:
+        raise ValueError("expected a model with an IID")
+    named = model.copy()
+    iid = named.pop("iid")
+    if not isinstance(iid, str) or not iid:
+        raise ValueError("expected a model with an IID")
+    if named["type"] != "listing":  # A listing is identified by its seller and product.
+        named["key"] = keys[iid]
+    named["roles"] = {role: keys[iid] for role, iid in named["roles"].items()}
+    return named
+
+
+def named_inventory(stores: list[Any], keys: dict[str, str]) -> list[Any]:
+    """Keep every store, item and buyer in the order supplied by the caller."""
+    result = []
+    for row in stores:
+        if not isinstance(row, list) or len(row) != 2 or not isinstance(row[1], list):
+            raise ValueError("expected [store IID, items]")
+        items = []
+        for item in row[1]:
+            if not isinstance(item, list) or len(item) != 2 or not isinstance(item[1], list):
+                raise ValueError("expected [product, buyer IIDs]")
+            items.append([named_model(item[0], keys), [keys[buyer] for buyer in item[1]]])
+        result.append([keys[row[0]], items])
+    return result
+
+
 def named_answer(answer: Any, keys: dict[str, str]) -> Any:
     """Resolve only IIDs returned by the SDK against the fixture’s raw reads of this database."""
-    if (
-        not isinstance(answer, list)
-        or len(answer) != 2
-        or answer[0] != "models"
-        or not isinstance(answer[1], list)
-    ):
+    if not isinstance(answer, list) or len(answer) != 2 or not isinstance(answer[1], list):
         return answer
     try:
-        models = []
-        for model in answer[1]:
-            if not isinstance(model, dict) or "key" in model:
-                raise ValueError("expected a model with an IID")
-            named = model.copy()
-            iid = named.pop("iid")
-            if not isinstance(iid, str) or not iid:
-                raise ValueError("expected a model with an IID")
-            if named["type"] != "listing":  # A listing is identified by its seller and product.
-                named["key"] = keys[iid]
-            named["roles"] = {role: keys[iid] for role, iid in named["roles"].items()}
-            models.append(named)
-        return ["models", models]
+        if answer[0] == "inventory":
+            return ["inventory", named_inventory(answer[1], keys)]
+        if answer[0] == "models":
+            return ["models", [named_model(model, keys) for model in answer[1]]]
+        return answer
     except (AttributeError, KeyError, TypeError, ValueError) as error:
         return f"invalid model answer ({error}): {answer!r}"
 
@@ -604,6 +619,22 @@ def scenario_cell(
         return f"FAIL ({problem or f'answer {answer!r}, expected {expected!r}'})"
     states = actual.get("state")
     state = states.get(route) if isinstance(states, dict) else None
+    if story.get("read_only"):
+        keys = actual["keys"][route]
+        if (
+            not isinstance(state, dict)
+            or state != actual.get("before", {}).get(route)
+            or keys != actual.get("original_keys", {}).get(route)
+        ):
+            return "FAIL (state or identities changed during the read)"
+        # Compare the order against the fixed fixture after checking its database-specific IID.
+        orders = []
+        for raw in state.get("orders", []):
+            order = raw.copy()
+            if keys.get(order.pop("iid", None)) != order.get("order"):
+                return "FAIL (state has a wrong order IID)"
+            orders.append(order)
+        state = {**state, "orders": orders}
     if state != story["state"]:
         return f"FAIL (state {state!r}, expected {story['state']!r})"
     return "pass"

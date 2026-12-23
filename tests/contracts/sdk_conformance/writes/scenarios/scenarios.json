@@ -267,8 +267,10 @@
       "state": {"orders": []}
     },
     "what_the_stores_sell": {
-      "cast": [],
-      "given": "B-bay lists Coke and the Paperback. Night Owl lists nothing. Jack bought a Coke and nobody bought the Paperback.",
+      "statement": "what_the_stores_sell",
+      "cast": ["noor"],
+      "read_only": true,
+      "given": "B-bay lists Coke, the Paperback and iced tea at 25. Night Owl lists nothing. Jack bought a Coke at B-bay. Nobody bought the Paperback.",
       "when": "Read each store’s items under 25, cheapest first, with each item’s buyers.",
       "then": "The Drink keeps its volume and the Book its author. The Paperback and Night Owl each keep their empty list.",
       "claim": "One ordered read preserves subtype fields and empty collections.",
@@ -278,6 +280,11 @@
           "match $store isa store, has store-name \"b-bay\";",
           "insert $item isa book, has sku \"paperback\", has price 9, has author \"Noor Vale\";",
           "(seller: $store, product: $item) isa listing, has stock 4;"
+        ],
+        [
+          "match $store isa store, has store-name \"b-bay\";",
+          "insert $item isa drink, has sku \"iced-tea\", has price 25, has volume 500;",
+          "(seller: $store, product: $item) isa listing, has stock 10;"
         ],
         [
           "insert $store isa store, has store-name \"night-owl\";"
@@ -291,10 +298,32 @@
           "insert (buyer: $jack, product: $coke, seller: $store) isa order-line, has order-id \"jacks-coke\", has quantity 1, has placed-at 2026-12-02T09:00:00;"
         ]
       ],
-      "answer": "Both stores, ordered items, and each item’s buyers.",
-      "state": "The shelves and orders are unchanged.",
-      "waiting": {
-        "scenario": "An ordered store query cannot keep both empty buyer lists and empty item lists."
+      "answer": ["inventory", [
+        ["b-bay", [
+          [{"type": "book", "key": "paperback", "deleted": false, "fields": {"sku": "paperback", "price": 9, "author": "Noor Vale"}, "roles": {}}, []],
+          [{"type": "drink", "key": "coke", "deleted": false, "fields": {"sku": "coke", "price": 19, "volume": 330}, "roles": {}}, ["jack"]]
+        ]],
+        ["night-owl", []]
+      ]],
+      "state": {
+        "catalog": [
+          {"type": "drink", "fields": {"sku": "coke", "price": 19, "volume": 330}},
+          {"type": "drink", "fields": {"sku": "iced-tea", "price": 25, "volume": 500}},
+          {"type": "book", "fields": {"sku": "paperback", "price": 9, "author": "Noor Vale"}}
+        ],
+        "balances": [
+          {"person": "alice", "balance": 10},
+          {"person": "danial", "balance": 100},
+          {"person": "jack", "balance": 81}
+        ],
+        "shelf": [
+          {"store": "b-bay", "item": "coke", "stock": 29},
+          {"store": "b-bay", "item": "iced-tea", "stock": 10},
+          {"store": "b-bay", "item": "paperback", "stock": 4}
+        ],
+        "orders": [
+          {"order": "jacks-coke", "buyer": "jack", "store": "b-bay", "item": "coke", "quantity": 1, "placed-at": "2026-12-02T09:00:00.000000000"}
+        ]
       }
     },
     "the_items_nobody_stocks_are_dropped": {

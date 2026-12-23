@@ -1825,6 +1825,12 @@ match try { $purchase isa! purchase, links (buyer: $account); };
 select $account, $purchase; distinct;
 ```
 
+The [store inventory](../guide/shop-queries.md#stores-and-their-buyers)
+sorts store and optional product rows by store name and price.
+The sale connects each collected buyer to **both** models. A store
+without a listed product still gets a row with an absent product and
+no buyers.
+
 Members are not windowed. Every cell the statement's plans answer,
 members included, counts against the `collection_members` budget
 (1,000,000 directly and 65,536 over a proxy by default); beyond it the

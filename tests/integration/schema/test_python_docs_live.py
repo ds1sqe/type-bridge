@@ -303,6 +303,12 @@ def test_python_task_examples_live(
                     "coke",
                     "iced-tea",
                 ]
+                shelves = scope["shelves"]
+                assert list(shelves) == ["b-bay", "night-owl"]
+                book, drink, missing = [row[1] for row in scope["rows"]]
+                assert isinstance(book, m.Book) and book.author.value == "Noor Vale"
+                assert isinstance(drink, m.Drink) and drink.volume.value == 330
+                assert missing is None
                 night = m.Store.get("night-owl")
                 listings = client.read(m.Listing.where(m.Listing.seller == night))
                 assert {line.iid for line in scope["listings"]} == {line.iid for line in listings}

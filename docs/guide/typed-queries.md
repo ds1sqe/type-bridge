@@ -211,6 +211,9 @@ their individual types. Use `collect(children)` for a list per parent or
 before selecting its children.
 
 TypeScript `select(a, b, ...)` answers one tuple per row.
+To sort on an optional product, put the sort on the selection.
+See [stores and their buyers](shop-queries.md#stores-and-their-buyers)
+for a store with no products and a product with no buyers.
 
 ### One write per drink
 

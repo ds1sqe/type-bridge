@@ -1,9 +1,10 @@
 import json
 import os
 import sys
+from itertools import groupby
 
 import statements
-from shop_models import DirectConnectionPolicy, connect, connect_proxy
+from shop_models import Account, Book, DirectConnectionPolicy, Drink, Store, connect, connect_proxy
 
 from type_bridge import TypeBridgeError, debug
 from type_bridge.model_values import Model
@@ -29,6 +30,20 @@ def model_snapshot(model: Model) -> dict[str, object]:
         "fields": fields,
         "roles": roles,
     }
+
+
+def print_inventory(rows: list[tuple[Store, Book | Drink | None, list[Account]]]) -> None:
+    inventory = []
+    for store, group in groupby(rows, key=lambda row: str(row[0].iid)):
+        items = []
+        for _, item, buyers in group:
+            if item is None:
+                if buyers:
+                    raise ValueError("buyers without a product")
+            else:
+                items.append([model_snapshot(item), [str(buyer.iid) for buyer in buyers]])
+        inventory.append([store, items])
+    print(json.dumps(["inventory", inventory]))
 
 
 def print_plans(steps: tuple[Plan[object], ...]) -> None:
@@ -96,6 +111,9 @@ def main() -> None:
     refusal = mode[1] if len(mode) == 2 else None
     wait = racing
     try:
+        if name == "what_the_stores_sell":
+            print_inventory(database.read(statement))
+            return
         while True:
             if racing or first:
                 models = race(database, first, statement, racing, wait)

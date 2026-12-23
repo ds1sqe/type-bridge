@@ -158,7 +158,14 @@ All four SDKs run B-bay’s shelf delete, which answers its two cheapest
 sold-out listings, and Noor’s unstocked Item delete. Each checks the
 catalog and the answers, including the volume of a Drink and the author
 of a Book.
-The ordered, nested store read has no statement yet.
+
+Noor reads every store’s inventory under 25 with each product’s buyers.
+The application makes one read, recorded as six plans. It groups adjacent
+rows by store IID to display the inventory. B-bay has a paperback with
+no buyers and a Coke with Jack. Night Owl has no items. An iced tea
+at exactly 25 is excluded. The `inventory` answer keeps this order.
+For `read_only` stories compare raw state and key-to-IID assignments
+before and after, then compare with the expected shop state.
 
 Four stories state TypeDB’s rows. Night Owl lists, at stock 0, each drink
 dearer than a drink under 10. Water (2), iced tea (5) and Coke (19) give three

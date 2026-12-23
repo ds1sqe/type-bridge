@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Iterable
-from copy import copy
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from inspect import getattr_static
@@ -59,6 +58,7 @@ from ._step_results import (
     _scalar,
     _slot,
     _Window,
+    _Windowed,
     count,
     max_,
     mean,
@@ -853,12 +853,8 @@ def cross[A: mv.Model, B: mv.Model](
     )
 
 
-class _Selection[R](Plan[R], _Stage):
-    def distinct(self) -> Self:
-        """Keep one row per combination of selected handles."""
-        selected = copy(self)
-        selected._step = self._step.distinct()
-        return selected
+class _Selection[R](_Windowed[R], _Stage):
+    """A tuple of columns that can be sorted or used by a subsequent step."""
 
 
 class _ReadSelection[R](_Selection[R], ReadPlan[R], _ReadStage):

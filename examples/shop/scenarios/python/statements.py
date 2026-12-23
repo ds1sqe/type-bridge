@@ -1,4 +1,16 @@
-from shop_models import Account, Book, Drink, Item, Listing, OrderLine, Store, plan, select
+from shop_models import (
+    Account,
+    Book,
+    Drink,
+    Item,
+    Listing,
+    OrderLine,
+    Store,
+    collect,
+    optional,
+    plan,
+    select,
+)
 
 
 def coke_at_b_bay():
@@ -61,6 +73,17 @@ def clears_its_sold_out_shelf(store: str):
         Listing.seller == Store.get(store), Listing.stock == 0, Listing.product == item
     )
     return shelf.sort(item.price).limit(2).delete()
+
+
+def what_the_stores_sell(_reader: str):
+    store = Store.all()
+    shelf = Listing.where(Listing.seller == store)
+    item = Item.where(Item.price < 25)
+    item = item.where(shelf.product == item)
+    sale = OrderLine.where(OrderLine.product == item, OrderLine.seller == store)
+    buyer = Account.all()
+    buyer = buyer.where(sale.buyer == buyer)
+    return select(store, optional(item), collect(buyer)).sort(store.store_name, item.price)
 
 
 def drops_unstocked_items(_actor: str):

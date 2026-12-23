@@ -9,6 +9,7 @@ typedef struct {
 typedef struct {
   statement_t statements[3];
   size_t count;
+  bool read_only;
 } statements_t;
 
 #define MODEL_ROWS(...)                                                                            \
@@ -133,6 +134,47 @@ static type_bridge_status_t takes_the_oldest_open_order(type_bridge_plan_builder
   TRY(tb_writes_order_line_delete(plan, order, &claim));
   out->statements[0] = MODEL_ROWS(oldest, claim);
   out->count = 1;
+  return TYPE_BRIDGE_STATUS_OK;
+}
+
+static type_bridge_status_t what_the_stores_sell(type_bridge_plan_builder_t *plan,
+                                                  const char *reader, statements_t *out) {
+  (void)reader;
+  tb_writes_store_handle_t store;
+  tb_writes_listing_handle_t shelf;
+  tb_writes_item_handle_t item;
+  tb_writes_order_line_handle_t sale;
+  tb_writes_account_handle_t buyer;
+  TRY(tb_writes_store_all(plan, &store));
+  TRY(tb_writes_listing_all(plan, &shelf));
+  TRY(tb_writes_listing_where(plan, &shelf, tb_writes_listing_links_seller(plan, shelf, store)));
+  TRY(tb_writes_item_all(plan, &item));
+  TRY(tb_writes_item_where(plan, &item,
+                           tb_integer_64_lt(tb_writes_item_plan_price(plan, item), tb_integer_64(25))));
+  tb_writes_listing_plan_product_player_t listed = {.item = item};
+  TRY(tb_writes_item_where(plan, &item, tb_writes_listing_links_product(plan, shelf, listed)));
+
+  TRY(tb_writes_order_line_all(plan, &sale));
+  tb_writes_order_line_plan_product_player_t sold = {.item = item};
+  TRY(tb_writes_order_line_where(plan, &sale, tb_writes_order_line_links_product(plan, sale, sold)));
+  TRY(tb_writes_order_line_where(plan, &sale, tb_writes_order_line_links_seller(plan, sale, store)));
+  TRY(tb_writes_account_all(plan, &buyer));
+  TRY(tb_writes_account_where(plan, &buyer, tb_writes_order_line_links_buyer(plan, sale, buyer)));
+
+  const uint32_t kinds[] = {TYPE_BRIDGE_PLAN_STEP_COLUMN_MODEL,
+                            TYPE_BRIDGE_PLAN_STEP_COLUMN_OPTIONAL,
+                            TYPE_BRIDGE_PLAN_STEP_COLUMN_COLLECT};
+  const uint32_t columns[] = {store.binding, item.binding, buyer.binding};
+  const uint32_t directions[] = {TYPE_BRIDGE_PLAN_STEP_ASCENDING, TYPE_BRIDGE_PLAN_STEP_ASCENDING};
+  uint32_t keys[2];
+  tb_step_t inventory;
+  TRY(type_bridge_plan_step_select(plan, kinds, columns, 3, &inventory));
+  TRY(type_bridge_plan_string_step_value(plan, tb_writes_store_plan_store_name(plan, store), &keys[0]));
+  TRY(type_bridge_plan_integer_64_step_value(plan, tb_writes_item_plan_price(plan, item), &keys[1]));
+  TRY(type_bridge_plan_step_sort(plan, inventory, keys, directions, 2, &inventory));
+  out->statements[0] = MODEL_ROWS(inventory);
+  out->count = 1;
+  out->read_only = true;
   return TYPE_BRIDGE_STATUS_OK;
 }
 

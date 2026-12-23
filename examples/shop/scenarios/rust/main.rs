@@ -99,12 +99,7 @@ where
             plans.extend(step.plans()?);
         }
         plans.extend(self.answer.plan_bytes()?);
-        let hex = plans.iter().map(|plan| {
-            plan.iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>()
-        });
-        Ok(json!(["plans", hex.collect::<Vec<_>>()]))
+        Ok(encoded_plans(&plans))
     }
 }
 
@@ -167,17 +162,19 @@ where
     unreachable!("the last attempt returns")
 }
 
-async fn run<M>(
-    statements: Statements<M>,
-    mut arguments: impl Iterator<Item = String>,
-    snapshot: Snapshot<M>,
-) -> Result<Value, Box<dyn std::error::Error>>
-where
-    Vec<M>: Decode,
-{
-    let db = match arguments.next().as_deref() {
-        // Offline: the plans alone, without a connection.
-        Some("plans") => return Ok(statements.plans()?),
+fn encoded_plans(plans: &[Vec<u8>]) -> Value {
+    let hex = plans.iter().map(|plan| {
+        plan.iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    });
+    json!(["plans", hex.collect::<Vec<_>>()])
+}
+
+async fn connection(
+    route: Option<&str>,
+) -> Result<Connection<AppSchema>, Box<dyn std::error::Error>> {
+    Ok(match route {
         Some("direct") => Connection::Direct(
             Database::connect(
                 ConnectionOptions::new(
@@ -198,7 +195,56 @@ where
             .with_schema(SCHEMA)?,
         ),
         _ => return Err("Expected direct, proxy or plans".into()),
-    };
+    })
+}
+
+fn item_snapshot(model: ItemFamily) -> Result<Value, Box<dyn std::error::Error>> {
+    let deleted = model.deleted();
+    match model {
+        ItemFamily::Book(book) => model_snapshot(book, deleted),
+        ItemFamily::Drink(drink) => model_snapshot(drink, deleted),
+    }
+}
+
+async fn inventory(route: Option<&str>) -> Result<Value, Box<dyn std::error::Error>> {
+    let read = statements::what_the_stores_sell();
+    if route == Some("plans") {
+        return Ok(encoded_plans(&read.plan_bytes()?));
+    }
+    let db = connection(route).await?;
+    let mut stores: Vec<(String, Vec<Value>)> = Vec::new();
+    for (store, item, buyers) in db.read(read).await? {
+        let iid = store.iid().as_str();
+        if stores.last().is_none_or(|(last, _)| last != iid) {
+            stores.push((iid.to_owned(), Vec::new()));
+        }
+        if let Some(item) = item {
+            let buyers: Vec<_> = buyers
+                .iter()
+                .map(|account| account.iid().as_str())
+                .collect();
+            let (_, items) = stores.last_mut().ok_or("missing store")?;
+            items.push(json!([item_snapshot(item)?, buyers]));
+        } else if !buyers.is_empty() {
+            return Err("buyers without a product".into());
+        }
+    }
+    Ok(json!(["inventory", stores]))
+}
+
+async fn run<M>(
+    statements: Statements<M>,
+    mut arguments: impl Iterator<Item = String>,
+    snapshot: Snapshot<M>,
+) -> Result<Value, Box<dyn std::error::Error>>
+where
+    Vec<M>: Decode,
+{
+    let route = arguments.next();
+    if route.as_deref() == Some("plans") {
+        return Ok(statements.plans()?);
+    }
+    let db = connection(route.as_deref()).await?;
     let mode = arguments.next();
     let racing = mode.is_some();
     let repeats = mode.as_deref() == Some("race-until-empty");
@@ -252,14 +298,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "cancels_an_order" => run_models!(cancels_an_order),
         "takes_the_oldest_open_order" => run_models!(takes_the_oldest_open_order),
         "clears_its_sold_out_shelf" => run_models!(clears_its_sold_out_shelf),
+        "what_the_stores_sell" => inventory(arguments.next().as_deref()).await?,
         "drops_unstocked_items" => {
-            run(drops_unstocked_items(&actor).into(), arguments, |model| {
-                let deleted = model.deleted();
-                match model {
-                    ItemFamily::Book(book) => model_snapshot(book, deleted),
-                    ItemFamily::Drink(drink) => model_snapshot(drink, deleted),
-                }
-            })
+            run(
+                drops_unstocked_items(&actor).into(),
+                arguments,
+                item_snapshot,
+            )
             .await?
         }
         "checks_out_a_coke" => run_models!(checks_out_a_coke),

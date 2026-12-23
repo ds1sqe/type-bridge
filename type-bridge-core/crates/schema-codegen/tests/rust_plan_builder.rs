@@ -553,6 +553,48 @@ fn takes_the_oldest_open_order() -> Step {
         .delete(&order)
 }
 
+fn what_the_stores_sell() -> Step {
+    use type_bridge_contract::{
+        id::{AttributeId, RoleId, TypeId, TypeKind},
+        migration_assertion::ValueComparator,
+        query_plan::OrderDirection::Ascending,
+        query_steps::{Column, Thing, Value, select},
+        value::CanonicalValue,
+    };
+    let entity = |label: &str| Thing::subtypes(TypeId::new(TypeKind::Entity, label).unwrap());
+    let relation = |label: &str| Thing::subtypes(TypeId::new(TypeKind::Relation, label).unwrap());
+    let role = |relation: &str, label: &str| RoleId::new(relation, label).unwrap();
+
+    let store = entity("store");
+    let shelf = relation("listing");
+    let shelf = shelf.and(shelf.links(role("listing", "seller"), &store));
+    let item = entity("item");
+    let item = item.and(item.field(AttributeId::new("price").unwrap()).compare(
+        ValueComparator::Less,
+        &Value::literal(CanonicalValue::Long(25)),
+    ));
+    let item = item.and(shelf.links(role("listing", "product"), &item));
+    let line = relation("order-line");
+    let line = line
+        .and(line.links(role("order-line", "product"), &item))
+        .and(line.links(role("order-line", "seller"), &store));
+    let buyer = entity("account");
+    let buyer = buyer.and(line.links(role("order-line", "buyer"), &buyer));
+    let sort = vec![
+        (
+            store.field(AttributeId::new("store-name").unwrap()),
+            Ascending,
+        ),
+        (item.field(AttributeId::new("price").unwrap()), Ascending),
+    ];
+    select(vec![
+        Column::Model(store),
+        Column::Optional(item),
+        Column::Collect(buyer),
+    ])
+    .sort(sort)
+}
+
 fn drops_unstocked_items() -> Step {
     use type_bridge_contract::{
         id::{RoleId, TypeId, TypeKind},
@@ -754,6 +796,7 @@ fn shop_plans_match_each_actors_recording() {
         [takes_the_oldest_open_order()]
     });
     check_shop_plan("jack_cancels_his_order", |buyer| [cancels_an_order(buyer)]);
+    check_shop_plan("what_the_stores_sell", |_| [what_the_stores_sell()]);
     check_shop_plan("the_items_nobody_stocks_are_dropped", |_| {
         [drops_unstocked_items()]
     });

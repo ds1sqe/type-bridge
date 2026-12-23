@@ -2838,7 +2838,7 @@ def test_generated_step_thing_function_live(
         m.SpecialDeal.where(m.SpecialDeal.seller == seller).sort(m.SpecialDeal.n.desc()).limit(1)
     )
     total = m.functions.seller_total(sales, seller, 2)
-    assert isinstance(total, model_values.Many)
+    assert isinstance(total, model_values.Scalar)
     ((amount,),) = db.read(m.select(total))
     assert type(amount) is model_values.Integer and amount.value == 13
     with pytest.raises(TypeError, match="Person binding"):

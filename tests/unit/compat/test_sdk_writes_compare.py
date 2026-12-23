@@ -271,6 +271,7 @@ def test_a_recorded_plan_string_reads_as_a_list_of_one(tmp_path: Path) -> None:
 
 ALICE = "alice_cannot_afford_a_coke"
 JACK = "jack_cancels_his_order"
+INVENTORY = "what_the_stores_sell"
 TOGETHER = "danial_and_jack_buy_at_the_same_moment"
 LAST_COKE = "the_last_coke"
 CHECKOUT = "a_checkout_that_fails_after_paying"
@@ -451,6 +452,27 @@ def shop_report(binding: str) -> dict[str, Any]:
         for route in COMPARE.TRANSPORTS:
             answer = copy.deepcopy(story["answer"])
             keys = {}
+            if name == INVENTORY:
+                state = copy.deepcopy(story["state"])
+
+                def iid(key: str) -> str:
+                    value = f"iid-of-{key}"
+                    keys[value] = key
+                    return value
+
+                for store in answer[1]:
+                    store[0] = iid(store[0])
+                    for item, buyers in store[1]:
+                        item["iid"] = iid(item.pop("key"))
+                        buyers[:] = [iid(buyer) for buyer in buyers]
+                for order in state["orders"]:
+                    order["iid"] = iid(order["order"])
+                entry.setdefault("before", {})[route] = copy.deepcopy(state)
+                entry.setdefault("original_keys", {})[route] = keys.copy()
+                entry["keys"][route] = keys
+                entry[route] = answer
+                entry["state"][route] = state
+                continue
             for number, model in enumerate(answer[1]):
                 # A listing has no key: its seller and product name it.
                 order = model.pop("key", f"{model['type']}-{number}")
@@ -756,6 +778,44 @@ def test_offline_a_plan_that_differs_from_its_recording_fails(
                 {"store": "night-owl", "item": "coke", "stock": 0}
             ),
             "proxy",
+            "state",
+        ),
+        (
+            INVENTORY,
+            lambda report: report["scenarios"][INVENTORY]["direct"][1][0][1].reverse(),
+            "direct",
+            "answer",
+        ),
+        (
+            INVENTORY,
+            lambda report: report["scenarios"][INVENTORY]["proxy"][1][0][1][1][1].clear(),
+            "proxy",
+            "answer",
+        ),
+        (
+            INVENTORY,
+            lambda report: report["scenarios"][INVENTORY]["direct"][1].pop(),
+            "direct",
+            "answer",
+        ),
+        (
+            INVENTORY,
+            lambda report: report["scenarios"][INVENTORY]["proxy"][1][0][1].pop(0),
+            "proxy",
+            "answer",
+        ),
+        (
+            INVENTORY,
+            lambda report: report["scenarios"][INVENTORY]["proxy"][1][0][1][0][0]["fields"].pop(
+                "author"
+            ),
+            "proxy",
+            "answer",
+        ),
+        (
+            INVENTORY,
+            lambda report: report["scenarios"][INVENTORY]["before"]["direct"]["orders"].clear(),
+            "direct",
             "state",
         ),
         (

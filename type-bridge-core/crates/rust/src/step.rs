@@ -1329,17 +1329,18 @@ impl<R, K, S> Rows<R, K, S> {
     /// [`cross`]. The first term sorts first.
     #[must_use]
     pub fn sort(self, terms: impl SortTerms<S>) -> Self {
-        let mut fault = self.fault.clone();
-        let terms = terms
-            .__terms()
-            .into_iter()
-            .map(|term| {
-                fault = fault.clone().and(&term.fault);
-                (term.value, term.direction)
-            })
-            .collect();
-        Self::new(self.step.sort(terms), fault)
+        let (step, fault) = sorted(self.step, self.fault, terms);
+        Self::new(step, fault)
     }
+}
+
+fn sorted<S>(step: Step, mut fault: Fault, terms: impl SortTerms<S>) -> (Step, Fault) {
+    let mut keys = Vec::new();
+    for term in terms.__terms() {
+        fault = fault.and(&term.fault);
+        keys.push((term.value, term.direction));
+    }
+    (step.sort(keys), fault)
 }
 
 /// One sort term of [`Rows::sort`]: a value, ascending, or its
@@ -1466,6 +1467,13 @@ impl<R, K, S> Selected<R, K, S> {
     #[must_use]
     pub fn limit(self, rows: u64) -> Self {
         Self::new(self.step.limit(rows), self.fault)
+    }
+
+    /// Order selected rows by values in scope, including optional fields.
+    #[must_use]
+    pub fn sort(self, terms: impl SortTerms<S>) -> Self {
+        let (step, fault) = sorted(self.step, self.fault, terms);
+        Self::new(step, fault)
     }
 
     /// Keep one row for each distinct combination of selected handles.

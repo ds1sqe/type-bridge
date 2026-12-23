@@ -77,6 +77,19 @@ pub fn clears_its_sold_out_shelf(store: &str) -> ModelRows<Listing> {
     plan((cheapest, shelf.delete()))
 }
 
+pub fn what_the_stores_sell() -> type_bridge::step::Selected<
+    (Store, Option<ItemFamily>, Vec<Account>),
+    type_bridge::step::Read,
+    AppSchema,
+> {
+    let store = Store::all();
+    let shelf = Listing::where_(Listing::SELLER.eq(&store));
+    let item = Item::where_(Item::PRICE.lt(25_i64)).where_(Listing::PRODUCT.of(&shelf));
+    let sale = OrderLine::where_(OrderLine::PRODUCT.eq(&item)).where_(OrderLine::SELLER.eq(&store));
+    let buyer = Account::all().where_(OrderLine::BUYER.of(&sale));
+    select((&store, optional(&item), collect(&buyer))).sort((store.store_name(), item.price()))
+}
+
 pub fn drops_unstocked_items(_actor: &str) -> ModelRows<ItemFamily> {
     let listing = Listing::all();
     Item::all().where_(!Listing::PRODUCT.of(&listing)).delete()

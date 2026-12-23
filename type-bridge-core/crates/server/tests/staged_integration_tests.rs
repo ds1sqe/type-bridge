@@ -1038,10 +1038,12 @@ async fn sdk_writes_fixture_serves_until_stopped() {
     .expect("shop scenarios");
     let mut seeds = Vec::from_iter(suite.seed.map(str::to_owned));
     let mut race = false;
+    let mut read_only = false;
     let scenario_reads = (suite_name == "scenarios").then(|| {
         let name = std::env::var("TB_SDK_WRITES_SCENARIO").expect("scenario name");
         let story = &stories["scenarios"][name];
         race = story["race"] == true;
+        read_only = story["read_only"] == true;
         let setup = story["setup_from"]
             .as_str()
             .map_or(story, |name| &stories["scenarios"][name]);
@@ -1091,7 +1093,7 @@ async fn sdk_writes_fixture_serves_until_stopped() {
                 let names = shop_keys(&db, stories["read_keys"].as_str().unwrap()).await;
                 keys.insert(transport.to_owned(), names);
             }
-            if race {
+            if race || read_only {
                 before.insert(
                     transport.to_owned(),
                     writes_state(suite, scenario_reads, &db).await,

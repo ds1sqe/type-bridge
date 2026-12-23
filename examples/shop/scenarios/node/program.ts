@@ -26,11 +26,13 @@ function modelSnapshot(model: CompleteFacet<string>) {
 const [name, buyer, route, mode, refusal] = process.argv.slice(2);
 if (!Object.hasOwn(statements, name!)) throw new Error(`Missing statement ${name}`);
 const action = statements[name as keyof typeof statements](buyer!);
-const { before, answer: statement } = "before" in action ? action : { before: [], answer: action };
+
 if (route === "plans") {
   // Offline: every plan the statements stage, in order, from the plan bytes
   // accessor, without a connection.
-  const plans = [...before, statement].flatMap((step) => step.planBytes())
+  const steps = "inventory" in action ? [action.inventory]
+    : "before" in action ? [...action.before, action.answer] : [action];
+  const plans = steps.flatMap((step) => step.planBytes())
     .map((bytes) => Buffer.from(bytes).toString("hex"));
   writeSync(1, JSON.stringify(["plans", plans]) + "\n");
   process.exit(0);
@@ -45,7 +47,25 @@ const database = route === "proxy"
       { username: env.TYPEDB_USERNAME!, password: env.TYPEDB_PASSWORD!, httpPort: Number(env.TYPEDB_HTTP_PORT) },
     ));
 const racing = mode === "race" || repeats;
-try {
+async function execute() {
+  if ("inventory" in action) {
+    function identity(model: CompleteFacet<string>): string {
+      if (model.iid === null) throw new Error("a read must return an IID");
+      return model.iid.toString();
+    }
+    type Product = [ReturnType<typeof modelSnapshot>, string[]];
+    const stores: [string, Product[]][] = [];
+    for (const [store, item, buyers] of await database.read(action.inventory)) {
+      const iid = identity(store);
+      if (stores.at(-1)?.[0] !== iid) stores.push([iid, []]);
+      const products = stores.at(-1)![1];
+      if (item !== null) products.push([modelSnapshot(item), buyers.map(identity)]);
+      else if (buyers.length) throw new Error("buyers without a product");
+    }
+    writeSync(1, JSON.stringify(["inventory", stores]) + "\n");
+    return;
+  }
+  const { before, answer: statement } = "before" in action ? action : { before: [], answer: action };
   async function race(wait: boolean) {
     for (let attempt = 1; ; attempt++) {
       try {
@@ -73,6 +93,9 @@ try {
     if (!repeats || !models.length) break;
     wait = false;
   }
+}
+try {
+  await execute();
 } catch (error) {
   if (error instanceof TypeBridgeError && (!racing || error.code === refusal)) {
     console.log(JSON.stringify(["failure", { code: error.code }]));
@@ -81,4 +104,6 @@ try {
     console.error(error.code, error.message);
     process.exitCode = 1;
   }
+} finally {
+  if ("close" in database) database.close();
 }

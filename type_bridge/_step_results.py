@@ -248,7 +248,7 @@ def _size(rows: int) -> int:
     return rows
 
 
-class _RowOps[M, R](Plan[R]):
+class _Windowed[R](Plan[R]):
     def _window(self, apply: _Window) -> Self:
         result = copy(self)
         result._step = apply(self._step)
@@ -278,6 +278,8 @@ class _RowOps[M, R](Plan[R]):
             terms.append((_scalar(self._scope(), field), direction))
         return self._window(lambda step: step.sort(terms))
 
+
+class _RowOps[M, R](_Windowed[R]):
     def _reduce(
         self, keys: tuple[s._Key[object], ...], terms: tuple[Reduction[object], ...]
     ) -> _Step:

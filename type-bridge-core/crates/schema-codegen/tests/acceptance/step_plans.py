@@ -102,6 +102,7 @@ def result_types(db: StepConnection) -> None:
             assert_type(stage["plan"]["statements"], list[str])
     assert_type(db.read(plan(a)), list[Item])
     assert_type(db.read(i.distinct()), list[Item])
+    assert_type(db.read(select(i).sort(i.stock).offset(1).limit(3)), list[tuple[Item]])
     assert_type(db.read(plan(select(i), i)), list[Item])
     assert_type(db.read(plan(i, select(i)).distinct()), list[tuple[Item]])
     assert_type(db.write(plan(i, select(i).distinct(), literal)), list[Item])

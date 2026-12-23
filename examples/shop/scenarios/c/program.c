@@ -84,6 +84,75 @@ static type_bridge_status_t print_listings(const type_bridge_rows_result_t *rows
 }
 
 /* Items read through Item: each row is the concrete Drink or Book. */
+static void print_item(const tb_writes_item_plan_view_t *item) {
+  if (item->kind == tb_writes_drink_model.ordinal) {
+    const tb_writes_drink_plan_exact_view_t *drink = &item->value.drink;
+    printf("{\"type\":\"drink\",\"iid\":\"%s\",\"deleted\":%s,\"fields\":{\"sku\":", drink->iid,
+           drink->deleted ? "true" : "false");
+    json_string(drink->sku);
+    printf(",\"price\":%" PRId64 ",\"volume\":%" PRId64 "},\"roles\":{}}", drink->price,
+           drink->volume);
+  } else {
+    const tb_writes_book_plan_exact_view_t *book = &item->value.book;
+    printf("{\"type\":\"book\",\"iid\":\"%s\",\"deleted\":%s,\"fields\":{\"sku\":", book->iid,
+           book->deleted ? "true" : "false");
+    json_string(book->sku);
+    printf(",\"price\":%" PRId64 ",\"author\":", book->price);
+    json_string(book->author);
+    fputs("},\"roles\":{}}", stdout);
+  }
+}
+
+static type_bridge_status_t print_inventory(const type_bridge_rows_result_t *rows,
+                                           type_bridge_execution_diagnostics_t **diagnostics) {
+  size_t count;
+  const char *last = NULL;
+  bool comma = false;
+  TRY(type_bridge_rows_result_count(rows, &count, diagnostics));
+  fputs("[\"inventory\",[", stdout);
+  for (size_t row = 0; row < count; ++row) {
+    const tb_writes_store_plan_view_t *store;
+    const tb_writes_item_plan_view_t *item;
+    size_t buyers;
+    TRY(tb_writes_store_at(rows, row, 0, &store, diagnostics));
+    TRY(tb_writes_item_at(rows, row, 1, &item, diagnostics));
+    TRY(type_bridge_rows_result_collect_count(rows, row, 2, &buyers, diagnostics));
+    if (!last || strcmp(store->iid, last)) {
+      if (last)
+        fputs("]],", stdout);
+      putchar('[');
+      json_string(store->iid);
+      fputs(",[", stdout);
+      last = store->iid;
+      comma = false;
+    }
+    if (!item) {
+      if (buyers)
+        return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
+      continue;
+    }
+    if (comma)
+      putchar(',');
+    comma = true;
+    putchar('[');
+    print_item(item);
+    fputs(",[", stdout);
+    for (size_t i = 0; i < buyers; ++i) {
+      const tb_writes_account_plan_view_t *buyer;
+      TRY(tb_writes_account_collect_at(rows, row, 2, i, &buyer, diagnostics));
+      if (i)
+        putchar(',');
+      json_string(buyer->iid);
+    }
+    fputs("]]", stdout);
+  }
+  if (last)
+    fputs("]]", stdout);
+  puts("]]");
+  fflush(stdout);
+  return TYPE_BRIDGE_STATUS_OK;
+}
+
 static type_bridge_status_t print_items(const type_bridge_rows_result_t *rows,
                                         type_bridge_execution_diagnostics_t **diagnostics) {
   size_t count;
@@ -94,22 +163,7 @@ static type_bridge_status_t print_items(const type_bridge_rows_result_t *rows,
     TRY(tb_writes_item_at(rows, index, 0, &item, diagnostics));
     if (index)
       putchar(',');
-    if (item->kind == tb_writes_drink_model.ordinal) {
-      const tb_writes_drink_plan_exact_view_t *drink = &item->value.drink;
-      printf("{\"type\":\"drink\",\"iid\":\"%s\",\"deleted\":%s,\"fields\":{\"sku\":", drink->iid,
-             drink->deleted ? "true" : "false");
-      json_string(drink->sku);
-      printf(",\"price\":%" PRId64 ",\"volume\":%" PRId64 "},\"roles\":{}}", drink->price,
-             drink->volume);
-    } else {
-      const tb_writes_book_plan_exact_view_t *book = &item->value.book;
-      printf("{\"type\":\"book\",\"iid\":\"%s\",\"deleted\":%s,\"fields\":{\"sku\":", book->iid,
-             book->deleted ? "true" : "false");
-      json_string(book->sku);
-      printf(",\"price\":%" PRId64 ",\"author\":", book->price);
-      json_string(book->author);
-      fputs("},\"roles\":{}}", stdout);
-    }
+    print_item(item);
   }
   puts("]]");
   fflush(stdout);
@@ -248,7 +302,12 @@ static type_bridge_status_t execute(type_bridge_database_t *db,
     const statement_t *first = &action->statements[0];
     type_bridge_rows_result_t *rows = NULL;
     type_bridge_status_t status;
-    if (racing || action->count > 1)
+    if (action->read_only)
+      status = db ? type_bridge_database_read(db, plan, first->steps, first->count, first->shape,
+                                              &rows, diagnostics)
+                  : type_bridge_proxy_connection_read(proxy, plan, first->steps, first->count,
+                                                      first->shape, &rows, diagnostics);
+    else if (racing || action->count > 1)
       status = race(db, proxy, plan, action, racing, wait, &rows, diagnostics);
     else
       status = db ? type_bridge_database_write(db, plan, first->steps, first->count, first->shape,
@@ -284,6 +343,7 @@ static const struct {
     {"checks_out_a_coke", checks_out_a_coke, print_orders},
     {"cancels_an_order", cancels_an_order, print_orders},
     {"takes_the_oldest_open_order", takes_the_oldest_open_order, print_orders},
+    {"what_the_stores_sell", what_the_stores_sell, print_inventory},
     {"drops_unstocked_items", drops_unstocked_items, print_items},
     {"clears_its_sold_out_shelf", clears_its_sold_out_shelf, print_listings},
     {"lists_each_drink_dearer_than_a_cheap_one", lists_each_drink_dearer_than_a_cheap_one,
