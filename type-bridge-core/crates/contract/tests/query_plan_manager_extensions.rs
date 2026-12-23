@@ -308,8 +308,10 @@ fn fetch_roles_and_scalars_require_complete_lists_and_reject_obsolete_flags() {
             let mut wire: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
             let fetch = wire["pipeline"].as_array_mut().unwrap().last_mut().unwrap();
             fetch["roles"][0] = obsolete;
+            // Keep the obsolete flag as the only invalid input under either JSON map order.
+            let canonical = type_bridge_contract::codec::to_canonical_json(&wire).unwrap();
             assert_eq!(
-                decode_query_plan(&serde_json::to_vec(&wire).unwrap(), &schema())
+                decode_query_plan(&canonical, &schema())
                     .unwrap_err()
                     .code()
                     .as_str(),
