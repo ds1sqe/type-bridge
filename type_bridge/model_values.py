@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal as DecimalValue
 from functools import partial
-from typing import ClassVar, Self, Unpack, cast
+from typing import ClassVar, Never, Self, Unpack, cast
 
 from pydantic import (
     BaseModel,
@@ -269,10 +269,22 @@ class Vector(Attribute):
         super().__init__(tuple(cast(list[float], value)) if type(value) is list else value)
 
 
-class Many[A: Attribute](_Fraction, _Text):
-    """A plan operand with potentially several values, even for a single owner."""
+class Expression[A: Attribute, Missing](_Fraction, _Text):
+    """A plan value. Selecting it answers one cell per row."""
 
     _attribute_type: type[A]
+
+
+class Scalar[A: Attribute, Missing](Expression[A, Missing]):
+    """A scalar operand such as an optional field or a function result."""
+
+
+class Many[A: Attribute](Expression[A, None]):
+    """A multiple-valued field that may have no values."""
+
+
+class RequiredMany[A: Attribute](Expression[A, Never]):
+    """A multiple-valued field with at least one value per owner."""
 
 
 @dataclass(frozen=True)
@@ -330,7 +342,7 @@ class _RoleField(_PlanDisplay, Role[object]):  # pyright: ignore[reportUnusedCla
         )
 
 
-class _StepDescriptor[R, W, V, VM]:
+class _StepDescriptor[R, W, V]:
     """Return the schema token on a class and the stored field on an instance."""
 
     def __init__(self, name: str, token: V) -> None:
@@ -618,7 +630,7 @@ def _install(  # pyright: ignore[reportUnusedFunction]
             # Install after rebuilding so tokens never become field defaults.
             for name in cls.model_fields:
                 token = _s._member(cls, name) if name in cls.__tb_step_members__ else None
-                descriptor = _StepDescriptor[object, object, object, object](name, token)
+                descriptor = _StepDescriptor[object, object, object](name, token)
                 type.__setattr__(cls, name, descriptor)
             if issubclass(cls, _Thing):
                 type.__setattr__(cls, "iid", _s._IidDescriptor())

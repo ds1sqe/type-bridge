@@ -235,7 +235,20 @@ export async function steps(): Promise<void> {
   // @ts-expect-error Observation is outside the Staff subtree
   staffWeight(Observation.all());
   const qualified = await db.read(select(call, qualifyingScore(target, call)));
-  is<typeof qualified, [bigint, bigint][]>(true);
+  is<typeof qualified, [bigint | null, bigint | null][]>(true);
+  const individual = await db.read(select(target.nickname));
+  is<typeof individual, [string | null][]>(true);
+  const fields = await db.read(select(target, target.identifier, target.nickname, call, target.score.add(1n), target.score.add(call), call.sub(1n)));
+  is<typeof fields, [Models.Person, string, string | null, bigint | null, bigint, bigint | null, bigint | null][]>(true);
+  for (const [, identifier, nickname, score] of fields) {
+    identifier.toUpperCase();
+    if (nickname !== null) nickname.toUpperCase();
+    if (score !== null) score + 1n;
+    // @ts-expect-error a nickname may be absent
+    nickname.toUpperCase();
+    // @ts-expect-error a function may return no answer
+    score + 1n;
+  }
   // @ts-expect-error the function's first argument is a Person binding
   qualifyingScore(Robot.get(1n), 1n);
   // @ts-expect-error a loaded Person is not a binding

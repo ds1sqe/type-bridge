@@ -32,6 +32,7 @@ declare const modelOf: unique symbol;
 declare const attrOf: unique symbol;
 declare const domainOf: unique symbol;
 declare const optionalOf: unique symbol;
+declare const nullableOf: unique symbol;
 declare const collectedOf: unique symbol;
 
 // ---------------------------------------------------------------- types
@@ -73,20 +74,21 @@ interface Comparisons<S, V, TextReceiver> {
   like(this: TextReceiver, pattern: string): Pred<S>;
 }
 
-/** A value of type `V`; `S` as for {@link Pred}. */
-export interface Expr<S, V> extends Comparisons<S, V extends Date ? V | string : V, Expr<S, string>> {
+/** `V` is the operand domain. `Nullable` says whether its selected cell can be absent. */
+export interface Expr<S, V, Nullable extends boolean = boolean> extends Comparisons<S, V extends Date ? V | string : V, Expr<S, string>> {
   readonly [selfOf]: S;
   readonly [valueOf]: V;
-  add(other: V): Expr<S, V>;
-  add<S2, V2 extends Comparable<V>>(other: Expr<S2, V2>): Expr<S | S2, Mixed<V, V2>>;
-  sub(other: V): Expr<S, V>;
-  sub<S2, V2 extends Comparable<V>>(other: Expr<S2, V2>): Expr<S | S2, Mixed<V, V2>>;
-  mul(other: V): Expr<S, V>;
-  mul<S2, V2 extends Comparable<V>>(other: Expr<S2, V2>): Expr<S | S2, Mixed<V, V2>>;
-  div(other: V): Expr<S, number>;
-  div<S2>(other: Expr<S2, Comparable<V>>): Expr<S | S2, number>;
-  mod(other: V): Expr<S, V extends string ? number : V>;
-  mod<S2, V2 extends Comparable<V>>(other: Expr<S2, V2>): Expr<S | S2, V extends string ? number : Mixed<V, V2>>;
+  readonly [nullableOf]: Nullable;
+  add(other: V): Expr<S, V, Nullable>;
+  add<S2, V2 extends Comparable<V>, N extends boolean>(other: Expr<S2, V2, N>): Expr<S | S2, Mixed<V, V2>, Nullable | N>;
+  sub(other: V): Expr<S, V, Nullable>;
+  sub<S2, V2 extends Comparable<V>, N extends boolean>(other: Expr<S2, V2, N>): Expr<S | S2, Mixed<V, V2>, Nullable | N>;
+  mul(other: V): Expr<S, V, Nullable>;
+  mul<S2, V2 extends Comparable<V>, N extends boolean>(other: Expr<S2, V2, N>): Expr<S | S2, Mixed<V, V2>, Nullable | N>;
+  div(other: V): Expr<S, number, Nullable>;
+  div<S2, N extends boolean>(other: Expr<S2, Comparable<V>, N>): Expr<S | S2, number, Nullable | N>;
+  mod(other: V): Expr<S, V extends string ? number : V, Nullable>;
+  mod<S2, V2 extends Comparable<V>, N extends boolean>(other: Expr<S2, V2, N>): Expr<S | S2, V extends string ? number : Mixed<V, V2>, Nullable | N>;
 }
 
 /** Arithmetic of an Integer and a Double gives a Double, as in TypeDB. */
@@ -97,7 +99,7 @@ export interface StepAttributeDomain<D extends string> { readonly [domainOf]: D 
 type DecimalField<S> = Field<S, StepAttributeDomain<"Decimal">, string>;
 
 /** A field: a value that may be absent, sorted on, and grouped by as attribute `A`. */
-export interface Field<S, A, V> extends Expr<S, V> {
+export interface Field<S, A, V, Nullable extends boolean = boolean> extends Expr<S, V, Nullable> {
   readonly [attrOf]: A;
   /** The thing owns a value of this field. */
   isPresent(): Pred<S>;
@@ -213,7 +215,7 @@ type InputOf<D> = D extends { readonly input: infer I } ? I : never;
 type AttrOf<D> = D extends Key<infer A, unknown> | One<infer A, unknown> | Opt<infer A, unknown> | Many<infer A, unknown> ? A : never;
 type ReadValue<A> = A extends { readonly value: infer V } ? V : never;
 type FieldOn<S, D> = D extends Role<infer P, boolean> ? RoleRef<S, P>
-  : (D extends Many<unknown, infer V> ? ManyField<S, V> : Field<S, AttrOf<D>, ReadValue<AttrOf<D>>>)
+  : (D extends Many<unknown, infer V> ? ManyField<S, V> : Field<S, AttrOf<D>, ReadValue<AttrOf<D>>, D extends Opt<unknown, unknown> ? true : false>)
     & (AttrOf<D> extends StepAttributeDomain<"Boolean" | "Duration" | "Vector"> ? Record<"lt" | "le" | "gt" | "ge", never> : unknown)
     & (AttrOf<D> extends StepAttributeDomain<"Decimal" | "Duration"> ? Record<"contains" | "startsWith" | "endsWith" | "like", never> : unknown)
     & (AttrOf<D> extends StepAttributeDomain<"Integer" | "Double" | "Decimal"> ? unknown : Record<"add" | "sub" | "mul" | "div" | "mod", never>);
@@ -308,7 +310,7 @@ type Column = Thing<unknown> | Optional<unknown> | Collected<unknown> | Expr<nev
 type Cell<C, Absent> = C extends Optional<infer M> ? M | null
   : C extends Collected<infer M> ? M[]
   : C extends Thing<infer M> ? M
-  : C extends Expr<never, infer V> ? V | Absent : never;
+  : C extends Expr<never, infer V, infer N> ? V | Absent | (true extends N ? null : never) : never;
 type Selected<C extends readonly Column[]> = {
   -readonly [I in keyof C]: Cell<C[I], Extract<C[number], Optional<unknown>> extends never ? never : null>;
 };
@@ -532,7 +534,7 @@ function thingOf(value: unknown, pkg: StepPackage): NativeStepThing {
 /** @internal A generated schema function with thing or scalar operands. */
 export function stepFunction<V>(
   pkg: StepPackage, name: string, kind: string, args: readonly (readonly [string | null, unknown])[],
-): Expr<never, V> {
+): Expr<never, V, true> {
   const lowered = args.map(([domain, value]) => domain === null ? null : operand(pkg, domain, value));
   return new StepExpr(pkg, kind, (self) => call(() => {
     const values = args.map(([, value], index) => {
@@ -540,7 +542,7 @@ export function stepFunction<V>(
       return lower ? lower(self) : native().NodeStepValue.thing(thingOf(value, pkg));
     });
     return native().NodeStepValue.function(name, values);
-  })) as unknown as Expr<never, V>;
+  })) as unknown as Expr<never, V, true>;
 }
 
 /** The program a plan builds, once. */

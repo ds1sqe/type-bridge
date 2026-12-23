@@ -23,25 +23,31 @@ from type_bridge import steps
 
 def check_writes(value: int | mv.Integer, wire: bytes) -> None:
     item = Item.get("A")
-    # A key lookup answers rows; its fields stay single values.
+    # A scan and a lookup both read one scalar per row.
     answers: ItemQuery[list[Item]] = item
     assert_type(answers.one(), steps.ReadPlan[Item])
     # The stub admits a model argument. Authored validation rejects the binding at runtime.
     assert_type(Purchase(product=item), Purchase)
     assert_type(item.stock, Stock)
     assert_type(Item.stock, Stock)
-    assert_type(Item.all().stock, mv.Many[Stock])
-    assert_type(Item.all().stock * 2, mv.Many[mv.Integer])
-    assert_type(2 * Item.all().stock, mv.Many[mv.Integer])
+    assert_type(answers.stock, Stock)
+    shelf = Item.all()
+    assert_type(shelf.set(stock=shelf.stock - 1), steps.WriteRows[Item])
+    assert_type(Item.get("L").set(stock=shelf.stock), steps.WriteRows[Item])
+    assert_type(Item.get("L").set(stock=shelf.stock * 2), steps.WriteRows[Item])
+    assert_type(shelf.set(stock=shelf.stock * 2), steps.WriteRows[Item])
+    assert_type(Item.all().stock, Stock)
+    assert_type(Item.all().stock * 2, mv.Integer)
+    assert_type(2 * Item.all().stock, mv.Integer)
     assert_type(item.stock - 1, mv.Integer)
-    assert_type(item.stock - Item.all().stock, mv.Many[mv.Integer])
+    assert_type(item.stock - Item.all().stock, mv.Integer)
     sample = Sample.all()
-    assert_type(sample.amount + item.stock, mv.Many[mv.Decimal])
-    assert_type(item.stock + sample.reading, mv.Many[mv.Double])
+    assert_type(sample.amount + item.stock, mv.Decimal)
+    assert_type(item.stock + sample.reading, mv.Double)
     assert_type(sample.span == Sample.span, steps.Condition)
     assert_type(sample.day <= Sample.day, steps.Condition)
     assert_type(Item.all().sku.contains(item.sku), steps.Condition)
-    assert_type(Item.all().sku.length(), mv.Many[mv.Integer])
+    assert_type(Item.all().sku.length(), mv.Integer)
     purchase = Purchase.all()
     # A literal insert answers its rows, as TypeDB does; one() narrows.
     assert_type(Item.insert(sku="A", stock=1), steps.WriteRows[Item])
@@ -87,9 +93,6 @@ def rejected(wire: bytes) -> None:
     Purchase.all().unlink(product=Item(sku="A", stock=1))  # E: unlink_instance:reportArgumentType
     many = Item.all()
     many.unknown()  # E: query_member:reportUnknownMemberType,reportAttributeAccessIssue
-    Item.get("L").set(stock=many.stock)  # E: set_many_value:reportArgumentType
-    Item.get("L").set(stock=many.stock * 2)  # E: set_many_computation:reportArgumentType
-    many.set(stock=many.stock * 2)  # E: set_own_many:reportArgumentType
     if many.stock > "x":  # E: many_integer_domain:reportOperatorIssue
         pass
     ref = ItemRef.decode_reference(wire)

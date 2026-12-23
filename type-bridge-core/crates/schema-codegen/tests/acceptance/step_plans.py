@@ -14,6 +14,7 @@ from input_models.models import (
     Sku,
     Span,
     Stock,
+    Tagged,
     Tags,
     collect,
     connect_async,
@@ -34,7 +35,7 @@ from rv import Code, Employee, Meeting, N, Person, SpecialDeal, Webinar
 from type_bridge_core import QueryCancellation, QueryExecutionResourceLimits
 
 from type_bridge import ExecutionProgramExplanation, Iid
-from type_bridge.model_values import Decimal, Double, Integer, Many
+from type_bridge.model_values import Decimal, Double, Integer, Many, RequiredMany
 from type_bridge.steps import AsyncStepConnection, SortKey, Staged, StepConnection
 
 type _OptionalRow = tuple[Item, Purchase, Sku | None, Stock | None, Purchase | None]
@@ -72,7 +73,13 @@ def result_types(db: StepConnection) -> None:
     assert_type(a.tags, Many[Tags])
     assert_type(i.tags, Many[Tags])
     assert_type(db.read(i.one()).tags, list[Tags])
-    assert_type(db.read(select(a.tags)), list[tuple[Tags]])
+    assert_type(db.read(select(a.tags)), list[tuple[Tags | None]])
+    assert_type(db.read(select(i, i.tags, i.sku)), list[tuple[Item, Tags | None, Sku]])
+    assert_type(db.read(select(i.tags.length())), list[tuple[Integer | None]])
+    t = Tagged.all()
+    assert_type(t.tags, RequiredMany[Tags])
+    assert_type(db.read(select(t.tags)), list[tuple[Tags]])
+    assert_type(db.read(select(t.tags.length())), list[tuple[Integer]])
     keys: set[Hashable] = {Stock(3), Sku("I1"), Day("2024-01-01")}
     assert_type(keys, set[Hashable])
     assert_type(dict(db.read(i.group_by(i.stock).reduce(count()))), dict[Stock, tuple[int]])
@@ -166,7 +173,9 @@ def optional_owner(db: StepConnection) -> None:
         db.read(select(seller.iid, seller.code, sale)),
         list[tuple[Iid | None, Code | None, SpecialDeal | None]],
     )
-    assert_type(db.read(select(sales.n, seller.code, seller)), list[tuple[N, Code, Employee]])
+    assert_type(
+        db.read(select(sales.n, seller.code, seller)), list[tuple[N | None, Code, Employee]]
+    )
     write = seller.set(n=1)
     assert_type(
         db.write(select(write, sale, sales.n)), list[tuple[Employee, SpecialDeal | None, N | None]]

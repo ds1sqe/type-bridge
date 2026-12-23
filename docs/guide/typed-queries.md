@@ -91,7 +91,10 @@ before execution.
 
 Pass a binding as a thing argument. A scalar argument can be a literal or
 another call, so calls can nest. Select the result in the function's
-declared scalar domain.
+declared scalar domain. A reduction inside a function can return a row
+with a missing cell. Check for `None` in Python and `null` in TypeScript
+before using the result. A function that yields no row gives an empty
+result for that input.
 
 === "Python"
 
@@ -116,7 +119,7 @@ declared scalar domain.
 
     const candidate = ScoredPerson.all();
     const score = qualifyingScore(candidate, 1n);
-    const scores: [bigint][] = await db.read(select(qualifyingScore(candidate, score)));
+    const scores: [bigint | null][] = await db.read(select(qualifyingScore(candidate, score)));
     ```
 
 === "Rust"

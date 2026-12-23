@@ -57,7 +57,7 @@ assert_type(DynamicExpr.iid(Iid("0xa1")), DynamicExpr)
 
 def model_bindings(iid: Iid) -> None:
     person = inputs.Person.get(inputs.Identifier("P1"))
-    assert_type(inputs.Person.nickname, inputs.Nickname)
+    assert_type(inputs.Person.nickname, mv.Scalar[inputs.Nickname, None])
     counter = inputs.Counter.where(inputs.Counter.counter_value > person.score)
     assert_type(inputs.PersonRef(identifier="P1").identifier, inputs.Identifier | None)
     assert_type(person.score, inputs.Score)

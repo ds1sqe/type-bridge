@@ -36,6 +36,9 @@ entities:
       code: { key: true }
   final-item:
     sub: item
+  tagged:
+    owns:
+      tags: { card: { min: 1, max: 2 } }
   meter:
     owns:
       stock: { card: 1 }

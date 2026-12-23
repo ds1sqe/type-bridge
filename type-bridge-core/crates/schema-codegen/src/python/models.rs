@@ -343,22 +343,26 @@ impl Module<'_> {
                     );
                     let input = shape(&format!("{a} | {raw}"), m);
                     let descriptor = if reference {
-                        format!("_StepDescriptor[{read}, {input}, None, None]")
+                        format!("_StepDescriptor[{read}, {input}, None]")
                     } else {
                         // Every owner with the same field shape uses the same descriptor.
-                        let many = format!("_tb.Many[{a}]");
-                        let (shape, single_owner) = match (m.container(), m.required()) {
-                            (ProjectedContainer::Sequence, _) => ("Sequence", many.as_str()),
-                            (_, false) => ("Optional", a),
-                            _ => ("Required", a),
+                        let (shape, cell) = match (m.container(), m.required()) {
+                            (ProjectedContainer::Sequence, true) => {
+                                ("Nonempty", format!("_tb.RequiredMany[{a}]"))
+                            }
+                            (ProjectedContainer::Sequence, false) => {
+                                ("Sequence", format!("_tb.Many[{a}]"))
+                            }
+                            (_, false) => ("Optional", format!("_tb.Scalar[{a}, None]")),
+                            _ => ("Required", a.to_owned()),
                         };
                         let mut alias = format!("_{shape}_{a}");
                         while self.owners.contains_key(&alias) {
                             alias.insert(0, '_');
                         }
-                        self.field_types.entry(alias.clone()).or_insert_with(|| {
-                            format!("_StepDescriptor[{read}, {input}, {single_owner}, {many}]")
-                        });
+                        self.field_types
+                            .entry(alias.clone())
+                            .or_insert_with(|| format!("_StepDescriptor[{read}, {input}, {cell}]"));
                         alias
                     };
                     writeln!(
@@ -474,7 +478,7 @@ impl Module<'_> {
                             self.role_players(token.accepted_players(), RoleUse::Condition)?;
                         writeln!(
                             body,
-                            "    {escaped}: _StepDescriptor[{}, {}, _tb.Role[{players}], _tb.Role[{players}]]{}",
+                            "    {escaped}: _StepDescriptor[{}, {}, _tb.Role[{players}]]{}",
                             shape(&accessed, mult),
                             shape(input, mult),
                             if mult.required() { "" } else { " = ..." }
@@ -603,8 +607,10 @@ impl Module<'_> {
             let mult = token.multiplicity();
             let raw_input = input(tag);
             let domain = attr_base(tag);
-            let scalar = format!("{attr_name} | _tb.{domain} | {raw_input}");
-            let expr = format!("_tb.{domain} | _tb.Many[_tb.{domain}] | {raw_input}");
+            let scalar = format!(
+                "{attr_name} | _tb.{domain} | _tb.Scalar[_tb.{domain}, None] | {raw_input}"
+            );
+            let expr = format!("_tb.{domain} | _tb.Expression[_tb.{domain}, None] | {raw_input}");
             let many = mult.container() == ProjectedContainer::Sequence;
             // `list` is invariant: the second arm admits a `list[str]` variable.
             let operand = if many {
@@ -725,14 +731,12 @@ impl Module<'_> {
                 if verb == "get_exact" && m.declaration().is_abstract() {
                     continue;
                 }
-                // `_Pinned` mirrors the core's pin: the answer is rows, but
-                // the bound fields read one value each.
                 method(
                     verb,
                     &params,
-                    &format!("list[{name}], _Pinned"),
+                    &format!("list[{name}]"),
                     &format!(
-                        "_lookup(_cast('type[{binding}[list[{name}], _Pinned]]', {binding}), cls, {}, {attr}, value, exact={exact})",
+                        "_lookup(_cast('type[{binding}[list[{name}]]]', {binding}), cls, {}, {attr}, value, exact={exact})",
                         python_string(&field)?
                     ),
                 );
@@ -879,7 +883,7 @@ impl Module<'_> {
             String::new()
         };
         Ok(format!(
-            "class {binding}({model_base}_Query[{name}, _R, _P]):\n{members}\n"
+            "class {binding}({model_base}_Query[{name}, _R]):\n{members}\n"
         ))
     }
 }
@@ -1074,10 +1078,7 @@ pub(super) fn emit(
             }
             out.push('\n');
             if render.code.contains("_Query[") {
-                if render.code.contains("_Pinned") {
-                    out.push_str("from type_bridge.steps import _Pinned  # pyright: ignore[reportPrivateUsage]\n");
-                }
-                out.push_str("from type_bridge.steps import _Query  # pyright: ignore[reportPrivateUsage]\nfrom typing_extensions import TypeVar as _TypeVar\n_R = _TypeVar('_R', covariant=True)\n_P = _TypeVar('_P', covariant=True, default=object)\n\n");
+                out.push_str("from type_bridge.steps import _Query  # pyright: ignore[reportPrivateUsage]\nfrom typing_extensions import TypeVar as _TypeVar\n_R = _TypeVar('_R', covariant=True)\n\n");
             }
             out.push_str(&render.code);
             files.push((
@@ -1218,43 +1219,37 @@ fn emit_step_functions(
             continue;
         }
         let mut typed = Vec::new();
-        let mut singles = Vec::new();
         let mut args = Vec::new();
         for p in f.parameters() {
             let name = p.target_name().as_str();
-            let (single, any, kind) = match p.type_ref() {
+            let (operand, kind) = match p.type_ref() {
                 ProjectedTypeRef::Scalar(tag) => {
                     let domain = attr_base(*tag);
                     let raw = input(*tag);
                     (
-                        format!("_tb.{domain} | {raw}"),
-                        format!("_tb.{domain} | _tb.Many[_tb.{domain}] | {raw}"),
+                        format!("_tb.{domain} | _tb.Expression[_tb.{domain}, None] | {raw}"),
                         python_string(step_domain(*tag))?,
                     )
                 }
                 ProjectedTypeRef::Model(m)
                     if matches!(m.id().kind(), TypeKind::Entity | TypeKind::Relation) =>
                 {
-                    let mut single = Vec::new();
                     let mut any = Vec::new();
                     for model in proj.models().values().filter(|model| {
                         model.id() == m.id()
                             || model.complete_read().nominal_upcasts().contains(m.id())
                     }) {
                         let query = query_name(proj, model);
-                        single.push(format!("_models.{query}[object, _Pinned]"));
                         any.push(format!("_models.{query}[object]"));
                     }
                     (
-                        single.join(" | "),
                         any.join(" | "),
                         format!("_models.{}", proj.models()[m.id()].target_name().as_str()),
                     )
                 }
                 _ => break,
             };
-            singles.push(format!("{name}: {single}"));
-            typed.push(format!("{name}: {any}"));
+            typed.push(format!("{name}: {operand}"));
             args.push(format!("({kind}, {name}),"));
         }
         if args.len() != f.parameters().len() {
@@ -1263,20 +1258,15 @@ fn emit_step_functions(
         let name = f.target_name().as_str();
         let params = typed.join(", ");
         let expr = format!("_tb.{}", attr_base(*result));
-        let signature = format!("def {name}({params}) -> {expr}");
+        let signature = format!("def {name}({params}) -> _tb.Scalar[{expr}, None]");
         writeln!(
             code,
-            "{signature} | _tb.Many[{expr}]:\n    from . import _registry  # pyright: ignore[reportPrivateUsage]\n    return _function(_registry, {}, {expr}, ({}))\n",
+            "{signature}:\n    from . import _registry  # pyright: ignore[reportPrivateUsage]\n    return _function(_registry, {}, {expr}, ({}))\n",
             python_string(f.id().label().as_str())?,
             args.join(" ")
         )
         .unwrap();
-        if args.is_empty() {
-            writeln!(stub, "{signature}: ...").unwrap();
-        } else {
-            let single = singles.join(", ");
-            writeln!(stub,"@_overload\ndef {name}({single}) -> {expr}: ...  # pyright: ignore[reportOverlappingOverload]\n@_overload\ndef {name}({params}) -> _tb.Many[{expr}]: ...").unwrap();
-        }
+        writeln!(stub, "{signature}: ...").unwrap();
     }
     if code.is_empty() {
         return Ok(false);
@@ -1305,19 +1295,7 @@ fn emit_step_functions(
     ));
     files.push((
         "models/functions.pyi".into(),
-        finish(format!(
-            "{header}{}{}\n{stub}",
-            if stub.contains("_Pinned") {
-                "from type_bridge.steps import _Pinned  # pyright: ignore[reportPrivateUsage]\n"
-            } else {
-                ""
-            },
-            if stub.contains("@_overload") {
-                "from typing import overload as _overload\n"
-            } else {
-                ""
-            }
-        )),
+        finish(format!("{header}\n{stub}")),
     ));
     Ok(true)
 }

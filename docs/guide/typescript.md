@@ -210,18 +210,19 @@ their bindings (`.sort(accounts.balance)`).
 `collect(lines)` gives each buyer an array of matching lines in IID order,
 or an empty array if none match. The limit applies to buyers.
 
-With an `optional(...)` column, TypeScript includes `null` in the type of
-every value column. A field read from the optional binding can be absent
-even when its model is present. Without an optional column, value cells
-have their native read types, such as `bigint` for an integer and `Date`
-for a datetime.
+When a selected field can be absent, its type includes `null`. Selecting
+a required identifier next to an optional nickname keeps the identifier
+required. Arithmetic and string length preserve the operand's nullability.
+With an `optional(...)` model column, TypeScript includes `null` in every
+value column because a source binding can be absent.
 
 A schema function with a single required scalar result and model or scalar
 parameters is available from the generated package. A model parameter accepts
 a binding of that model or any subtype. Pass a literal or bound expression
 for a scalar parameter.
 For example, `select(qualifyingScore(person, 1n))` selects the integer
-returned by the schema's `qualifying-score` function as a `bigint`.
+returned by the schema's `qualifying-score` function as a `bigint | null`.
+A function can return a row with a missing result.
 
 Division returns a `number`. A remainder is a `bigint` for integer
 operands and a `number` for decimal or double operands.

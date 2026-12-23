@@ -8,7 +8,7 @@ also provide `exact()` to restrict a scan to the named type.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from inspect import getattr_static
@@ -41,7 +41,6 @@ from type_bridge_core import (
     _StepThing,
     _StepValue,
 )
-from typing_extensions import TypeVar as _TypeVar
 
 from ._step_connection import AsyncStepConnection, Staged, StagedTransaction, StepConnection
 from ._step_results import (
@@ -170,22 +169,13 @@ class _ReadColumn[T](_Column[T]):
     pass
 
 
-class _Pinned:  # pyright: ignore[reportUnusedClass]
-    """Marks a binding pinned by key: its fields read one value each.
-
-    The static mirror of the core's pin; the answer is rows either way.
-    """
-
-
 _M = TypeVar("_M", bound="mv.Model", covariant=True)
 _R = TypeVar("_R", covariant=True)
-_P = _TypeVar("_P", covariant=True, default=object)
 
 
-class _Query(_PlanDisplay, _ReadOps[_M, _R], _ReadStage, _ReadColumn[_M], Generic[_M, _R, _P]):  # noqa: UP046 - the parameters are covariant
+class _Query(_PlanDisplay, _ReadOps[_M, _R], _ReadStage, _ReadColumn[_M], Generic[_M, _R]):  # noqa: UP046 - the parameters are covariant
     _model: type[_M]
     _thing: _StepThing
-    _many: bool
     _windows: tuple[_Window, ...]
     __tb_query__: ClassVar[bool] = True
 
@@ -214,15 +204,11 @@ class _Query(_PlanDisplay, _ReadOps[_M, _R], _ReadStage, _ReadColumn[_M], Generi
         model: type[mv.Model],
         thing: _StepThing,
         *,
-        many: bool,
         windows: tuple[_Window, ...] = (),
     ) -> Self:
         query = object.__new__(cls)
         object.__setattr__(query, "_model", model)
         object.__setattr__(query, "_thing", thing)
-        # A key-pinned binding (many=False) reads one value per field, as the
-        # core's pin has it; every binding answers rows.
-        object.__setattr__(query, "_many", many)
         step = thing.step()
         for apply in windows:
             step = apply(step)
@@ -239,7 +225,6 @@ class _Query(_PlanDisplay, _ReadOps[_M, _R], _ReadStage, _ReadColumn[_M], Generi
         return self._bind(
             self._model,
             self._thing,
-            many=self._many,
             windows=(*self._windows, apply),
         )
 
@@ -249,7 +234,7 @@ class _Query(_PlanDisplay, _ReadOps[_M, _R], _ReadStage, _ReadColumn[_M], Generi
             if not isinstance(condition, Condition):
                 raise TypeError("where expects a Condition for each argument")
             thing = thing.and_(condition._resolve(self))
-        return self._bind(self._model, thing, many=self._many, windows=self._windows)
+        return self._bind(self._model, thing, windows=self._windows)
 
     def delete(self) -> WriteRows[_M]:
         return WriteRows(self._model, self._thing, self._step.delete(self._thing))
@@ -309,7 +294,7 @@ class _Write[M: mv.Model, R](_RowOps[M, R], _Stage, _Column[M]):
     def __init__(self, model: type[M], thing: _StepThing, step: _Step) -> None:
         self._model = model
         self._thing = thing
-        super().__init__(_Query[mv.Model, object]._bind(model, thing, many=True), step)
+        super().__init__(_Query[mv.Model, object]._bind(model, thing), step)
 
 
 type _CreateVerb = Literal["insert", "put", "put_exact"]
@@ -494,7 +479,7 @@ def _scan_root[B: _Bound](  # pyright: ignore[reportUnusedFunction]
     else:
         scan = _StepThing.exact if exact else _StepThing.subtypes
         thing = scan(model.__type_id__)
-    return binding._bind(model, thing, many=key is None)
+    return binding._bind(model, thing)
 
 
 def _lookup[B: _Bound](  # pyright: ignore[reportUnusedFunction]
@@ -629,10 +614,12 @@ def _reference[A: mv.Attribute](cls: type[A], resolve: Callable[[_Context], _Ste
     return attr
 
 
-def _many_reference[A: mv.Attribute](
-    cls: type[A], resolve: Callable[[_Context], _StepValue]
-) -> mv.Many[A]:
-    attr = cast(mv.Many[A], object.__new__(mv.Many))
+def _field_reference[A: mv.Attribute](
+    kind: type[mv.Expression[mv.Attribute, None]],
+    cls: type[A],
+    resolve: Callable[[_Context], _StepValue],
+) -> mv.Expression[A, None]:
+    attr = cast(mv.Expression[A, None], object.__new__(kind))
     object.__setattr__(attr, "_domain", cls._domain)
     attr._reference = resolve
     object.__setattr__(attr, "_attribute_type", cls)
@@ -661,18 +648,20 @@ def _expression(  # pyright: ignore[reportUnusedFunction]
 
 
 def _derived[A: mv.Attribute](
-    cls: type[A], resolve: Callable[[_Context], _StepValue], operands: tuple[object, ...]
-) -> A | mv.Many[A]:
-    many = False
+    cls: type[A],
+    resolve: Callable[[_Context], _StepValue],
+    operands: tuple[object, ...],
+    *,
+    wrap_scalar: bool = False,
+) -> A | mv.Expression[A, None]:
     anchors: list[_Bound] = []
     for operand in operands:
         if isinstance(operand, _Query):
-            many |= operand._many
             anchors.append(cast(_Bound, operand))
         elif isinstance(operand, _Scalar):
-            many |= isinstance(operand, mv.Many)
+            wrap_scalar |= isinstance(operand, mv.Expression)
             anchors.extend(operand._anchors)
-    result = _many_reference(cls, resolve) if many else _reference(cls, resolve)
+    result = _field_reference(mv.Scalar, cls, resolve) if wrap_scalar else _reference(cls, resolve)
     result._anchors = tuple(anchors)
     return result
 
@@ -701,10 +690,15 @@ def _member(  # pyright: ignore[reportUnusedFunction]
     def resolve(b: _Context) -> _StepValue:
         return _receiver(owner, b, bound).field(label)
 
-    many = (bound is not None and bound._many) or any(
-        isinstance(marker, mv.Card) for marker in owner.model_fields[name].metadata
-    )
-    field = _many_reference(attr, resolve) if many else _reference(attr, resolve)
+    spec = owner.model_fields[name]
+    card = next((mark for mark in spec.metadata if isinstance(mark, mv.Card)), None)
+    if card is not None:
+        kind = mv.RequiredMany if card.minimum else mv.Many
+        field = _field_reference(kind, attr, resolve)
+    elif not spec.is_required():
+        field = _field_reference(mv.Scalar, attr, resolve)
+    else:
+        field = _reference(attr, resolve)
     field._anchors = (bound,) if bound is not None else ()
     field._display = f"{owner.__name__}.{name}"
     field._presence = lambda b, yes: (
@@ -754,7 +748,7 @@ def _function[E: mv.Attribute](  # pyright: ignore[reportUnusedFunction]
     name: str,
     result: type[E],
     args: tuple[tuple[str | type[mv.Model], object], ...],
-) -> E | mv.Many[E]:
+) -> mv.Scalar[E, None]:
     for kind, value in args:
         if isinstance(kind, type):
             if not isinstance(value, _Query):
@@ -776,7 +770,9 @@ def _function[E: mv.Attribute](  # pyright: ignore[reportUnusedFunction]
             ],
         )
 
-    return _derived(result, resolve, tuple(v for _, v in args))
+    return cast(
+        mv.Scalar[E, None], _derived(result, resolve, tuple(v for _, v in args), wrap_scalar=True)
+    )
 
 
 from . import model_values as mv  # noqa: E402
@@ -793,17 +789,22 @@ class _NullableProjected[T](Protocol):
     def _nullable_attribute_type(self) -> type[T]: ...
 
 
-# The first overload for each width excludes optional model cells.
-type _Present = mv.Model | Sequence[mv.Model] | mv.Attribute | Iid
-type _NullableReadArg[T] = _ReadColumn[T] | _NullableProjected[T]
-type _NullableArg[T] = _Column[T] | _NullableProjected[T]
-type _ReadArg[T] = _ReadColumn[T] | _Projected[T]
-type _Arg[T] = _Column[T] | _Projected[T]
+class _Selected[T](Protocol):
+    @property
+    def _selected_type(self) -> type[T]: ...
+
+
+# An optional model can also leave fields from its match unbound.
+# A nullable scalar alone leaves all its neighbouring cells unchanged.
+type _NullableReadArg[T] = Column[T] | _ReadColumn[T] | _NullableProjected[T]
+type _NullableArg[T] = Column[T] | _Column[T] | _NullableProjected[T]
+type _ReadArg[T] = _ReadColumn[T] | _Selected[T]
+type _Arg[T] = _Column[T] | _Selected[T]
 # A group key: a field, or a binding to group by its things.
 type _Key[T] = _Query[T, object] | _Projected[T]  # pyright: ignore[reportInvalidTypeArguments]
 
 
-class Column[T](_ReadColumn[T]):
+class Column[T]:
     """A related model projected as an optional cell or a collected list."""
 
     def __init__(self, binding: _Bound, kind: str) -> None:
@@ -820,9 +821,13 @@ def optional[M: mv.Model](binding: _Query[M, object], /) -> Column[M | None]:
     return Column(binding, "optional")
 
 
-def collect[M: mv.Model](binding: _Query[M, object], /) -> Column[list[M]]:
+class Collected[M: mv.Model](Column[list[M]], _ReadColumn[list[M]]):
+    """A collection is present even if it has no members."""
+
+
+def collect[M: mv.Model](binding: _Query[M, object], /) -> Collected[M]:
     """Keep each outer row, including those with no members."""
-    return Column(binding, "collect")
+    return Collected(binding, "collect")
 
 
 class Cross[A, B](ReadRows[tuple[A, B]], _ReadStage):
@@ -847,17 +852,15 @@ def cross[A: mv.Model, B: mv.Model](
 @overload
 def select[M: mv.Model](a: _Query[M, object], /) -> ReadPlan[list[tuple[M]]]: ...
 @overload
-def select[A](a: Column[A] | _Projected[A], /) -> ReadPlan[list[tuple[A]]]: ...
+def select[A](a: Column[A] | _Selected[A], /) -> ReadPlan[list[tuple[A]]]: ...
 @overload
-def select[A: _Present, B: _Present](
-    a: _ReadArg[A], b: _ReadArg[B], /
-) -> ReadPlan[list[tuple[A, B]]]: ...
+def select[A, B](a: _ReadArg[A], b: _ReadArg[B], /) -> ReadPlan[list[tuple[A, B]]]: ...
 @overload
 def select[A, B](
     a: _NullableReadArg[A], b: _NullableReadArg[B], /
 ) -> ReadPlan[list[tuple[A, B]]]: ...
 @overload
-def select[A: _Present, B: _Present, C: _Present](
+def select[A, B, C](
     a: _ReadArg[A], b: _ReadArg[B], c: _ReadArg[C], /
 ) -> ReadPlan[list[tuple[A, B, C]]]: ...
 @overload
@@ -865,7 +868,7 @@ def select[A, B, C](
     a: _NullableReadArg[A], b: _NullableReadArg[B], c: _NullableReadArg[C], /
 ) -> ReadPlan[list[tuple[A, B, C]]]: ...
 @overload
-def select[A: _Present, B: _Present, C: _Present, D: _Present](
+def select[A, B, C, D](
     a: _ReadArg[A], b: _ReadArg[B], c: _ReadArg[C], d: _ReadArg[D], /
 ) -> ReadPlan[list[tuple[A, B, C, D]]]: ...
 @overload
@@ -877,7 +880,7 @@ def select[A, B, C, D](
     /,
 ) -> ReadPlan[list[tuple[A, B, C, D]]]: ...
 @overload
-def select[A: _Present, B: _Present, C: _Present, D: _Present, E: _Present](
+def select[A, B, C, D, E](
     a: _ReadArg[A], b: _ReadArg[B], c: _ReadArg[C], d: _ReadArg[D], e: _ReadArg[E], /
 ) -> ReadPlan[list[tuple[A, B, C, D, E]]]: ...
 @overload
@@ -890,7 +893,7 @@ def select[A, B, C, D, E](
     /,
 ) -> ReadPlan[list[tuple[A, B, C, D, E]]]: ...
 @overload
-def select[A: _Present, B: _Present, C: _Present, D: _Present, E: _Present, F: _Present](
+def select[A, B, C, D, E, F](
     a: _ReadArg[A],
     b: _ReadArg[B],
     c: _ReadArg[C],
@@ -911,13 +914,13 @@ def select[A, B, C, D, E, F](
 ) -> ReadPlan[list[tuple[A, B, C, D, E, F]]]: ...
 @overload
 def select[
-    A: _Present,
-    B: _Present,
-    C: _Present,
-    D: _Present,
-    E: _Present,
-    F: _Present,
-    G: _Present,
+    A,
+    B,
+    C,
+    D,
+    E,
+    F,
+    G,
 ](
     a: _ReadArg[A],
     b: _ReadArg[B],
@@ -941,14 +944,14 @@ def select[A, B, C, D, E, F, G](
 ) -> ReadPlan[list[tuple[A, B, C, D, E, F, G]]]: ...
 @overload
 def select[
-    A: _Present,
-    B: _Present,
-    C: _Present,
-    D: _Present,
-    E: _Present,
-    F: _Present,
-    G: _Present,
-    H: _Present,
+    A,
+    B,
+    C,
+    D,
+    E,
+    F,
+    G,
+    H,
 ](
     a: _ReadArg[A],
     b: _ReadArg[B],
@@ -974,34 +977,32 @@ def select[A, B, C, D, E, F, G, H](
 ) -> ReadPlan[list[tuple[A, B, C, D, E, F, G, H]]]: ...
 @overload
 def select(
-    a: _ReadArg[object],
-    b: _ReadArg[object],
-    c: _ReadArg[object],
-    d: _ReadArg[object],
-    e: _ReadArg[object],
-    f: _ReadArg[object],
-    g: _ReadArg[object],
-    h: _ReadArg[object],
-    i: _ReadArg[object],
+    a: _NullableReadArg[object],
+    b: _NullableReadArg[object],
+    c: _NullableReadArg[object],
+    d: _NullableReadArg[object],
+    e: _NullableReadArg[object],
+    f: _NullableReadArg[object],
+    g: _NullableReadArg[object],
+    h: _NullableReadArg[object],
+    i: _NullableReadArg[object],
     /,
-    *rest: _ReadArg[object],
+    *rest: _NullableReadArg[object],
 ) -> ReadPlan[list[tuple[object, ...]]]: ...
 @overload
 def select[M: mv.Model](a: _Write[M, object], /) -> Plan[list[tuple[M]]]: ...
 @overload
-def select[A: _Present, B: _Present](a: _Arg[A], b: _Arg[B], /) -> Plan[list[tuple[A, B]]]: ...
+def select[A, B](a: _Arg[A], b: _Arg[B], /) -> Plan[list[tuple[A, B]]]: ...
 @overload
 def select[A, B](a: _NullableArg[A], b: _NullableArg[B], /) -> Plan[list[tuple[A, B]]]: ...
 @overload
-def select[A: _Present, B: _Present, C: _Present](
-    a: _Arg[A], b: _Arg[B], c: _Arg[C], /
-) -> Plan[list[tuple[A, B, C]]]: ...
+def select[A, B, C](a: _Arg[A], b: _Arg[B], c: _Arg[C], /) -> Plan[list[tuple[A, B, C]]]: ...
 @overload
 def select[A, B, C](
     a: _NullableArg[A], b: _NullableArg[B], c: _NullableArg[C], /
 ) -> Plan[list[tuple[A, B, C]]]: ...
 @overload
-def select[A: _Present, B: _Present, C: _Present, D: _Present](
+def select[A, B, C, D](
     a: _Arg[A], b: _Arg[B], c: _Arg[C], d: _Arg[D], /
 ) -> Plan[list[tuple[A, B, C, D]]]: ...
 @overload
@@ -1009,7 +1010,7 @@ def select[A, B, C, D](
     a: _NullableArg[A], b: _NullableArg[B], c: _NullableArg[C], d: _NullableArg[D], /
 ) -> Plan[list[tuple[A, B, C, D]]]: ...
 @overload
-def select[A: _Present, B: _Present, C: _Present, D: _Present, E: _Present](
+def select[A, B, C, D, E](
     a: _Arg[A], b: _Arg[B], c: _Arg[C], d: _Arg[D], e: _Arg[E], /
 ) -> Plan[list[tuple[A, B, C, D, E]]]: ...
 @overload
@@ -1022,7 +1023,7 @@ def select[A, B, C, D, E](
     /,
 ) -> Plan[list[tuple[A, B, C, D, E]]]: ...
 @overload
-def select[A: _Present, B: _Present, C: _Present, D: _Present, E: _Present, F: _Present](
+def select[A, B, C, D, E, F](
     a: _Arg[A], b: _Arg[B], c: _Arg[C], d: _Arg[D], e: _Arg[E], f: _Arg[F], /
 ) -> Plan[list[tuple[A, B, C, D, E, F]]]: ...
 @overload
@@ -1037,13 +1038,13 @@ def select[A, B, C, D, E, F](
 ) -> Plan[list[tuple[A, B, C, D, E, F]]]: ...
 @overload
 def select[
-    A: _Present,
-    B: _Present,
-    C: _Present,
-    D: _Present,
-    E: _Present,
-    F: _Present,
-    G: _Present,
+    A,
+    B,
+    C,
+    D,
+    E,
+    F,
+    G,
 ](
     a: _Arg[A], b: _Arg[B], c: _Arg[C], d: _Arg[D], e: _Arg[E], f: _Arg[F], g: _Arg[G], /
 ) -> Plan[list[tuple[A, B, C, D, E, F, G]]]: ...
@@ -1060,14 +1061,14 @@ def select[A, B, C, D, E, F, G](
 ) -> Plan[list[tuple[A, B, C, D, E, F, G]]]: ...
 @overload
 def select[
-    A: _Present,
-    B: _Present,
-    C: _Present,
-    D: _Present,
-    E: _Present,
-    F: _Present,
-    G: _Present,
-    H: _Present,
+    A,
+    B,
+    C,
+    D,
+    E,
+    F,
+    G,
+    H,
 ](
     a: _Arg[A],
     b: _Arg[B],
@@ -1093,17 +1094,17 @@ def select[A, B, C, D, E, F, G, H](
 ) -> Plan[list[tuple[A, B, C, D, E, F, G, H]]]: ...
 @overload
 def select(
-    a: _Arg[object],
-    b: _Arg[object],
-    c: _Arg[object],
-    d: _Arg[object],
-    e: _Arg[object],
-    f: _Arg[object],
-    g: _Arg[object],
-    h: _Arg[object],
-    i: _Arg[object],
+    a: _NullableArg[object],
+    b: _NullableArg[object],
+    c: _NullableArg[object],
+    d: _NullableArg[object],
+    e: _NullableArg[object],
+    f: _NullableArg[object],
+    g: _NullableArg[object],
+    h: _NullableArg[object],
+    i: _NullableArg[object],
     /,
-    *rest: _Arg[object],
+    *rest: _NullableArg[object],
 ) -> Plan[list[tuple[object, ...]]]: ...
 def select(*columns: object) -> Plan[object]:
     """End a statement with tuple columns, one tuple per answer row."""

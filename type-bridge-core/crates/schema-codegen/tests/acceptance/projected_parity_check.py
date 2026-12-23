@@ -767,11 +767,14 @@ def _build_report(
         package.Person.foo__bar is not package.Person.score__gte
         and foo_fact["id"] != score_gte_fact["id"]
     )
-    # A field's token is a value of its own package's attribute class.
+    # Optional fields carry the selected attribute's package identity.
     package_branded = (
-        type(package.Person.foo__bar) is package.FooBar
-        and type(foreign.Person.foo__bar) is foreign.FooBar
+        package.Person.foo__bar._attribute_type is package.FooBar
+        and foreign.Person.foo__bar._attribute_type is foreign.FooBar
+        and package.Person.score__gte._attribute_type is package.ScoreGte
+        and foreign.Person.score__gte._attribute_type is foreign.ScoreGte
         and package.FooBar is not foreign.FooBar
+        and package.ScoreGte is not foreign.ScoreGte
     )
     if not token_identities_distinct or not package_branded:
         raise AssertionError("generated field token identities are not exact and package-owned")

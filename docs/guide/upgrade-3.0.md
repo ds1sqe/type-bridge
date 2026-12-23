@@ -564,6 +564,19 @@ TypeScript has no managers: a step write answers its models directly (see
 A Rust insert answers `Vec<Item>`; `.one()` gives the model
 (`let item: Item = db.write(Item::insert(..).one()).await?`).
 
+## Check selected values for absence
+
+Regenerate Python and TypeScript models. Check an optional field or a
+scalar function result for `None` or `null` before reading it. For example,
+`select(person.identifier, person.nickname)` keeps a required identifier
+and allows a missing nickname. A length or arithmetic expression using
+an optional value can be missing too.
+
+In Python a scan has the same field types as a key lookup. Replace
+`Many[Stock]` with `Stock` for a required stock field. Use `Many[Tag]`
+for a zero or more tag field and `RequiredMany[Tag]` for one or more.
+Loaded model lists keep their existing shape.
+
 ## Match a type and its subtypes
 
 A plain `put` matches the stored pattern on the named model or any

@@ -773,7 +773,7 @@ fn render_functions(projection: &RuntimeProjection) -> Result<String, Diagnostic
         }
         let _ = writeln!(
             steps,
-            "export function {name}({}): Expr<never, {}> {{\n  return _stepFunction(__stepPackage, {id}, \"{}\", [{}]);\n}}\n",
+            "export function {name}({}): Expr<never, {}, true> {{\n  return _stepFunction(__stepPackage, {id}, \"{}\", [{}]);\n}}\n",
             step_parameters.join(", "),
             scalar_type(*return_domain),
             step_kind(*return_domain),

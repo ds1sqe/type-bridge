@@ -7,7 +7,7 @@ from type_bridge_core import TypeBridgeError
 
 # Class annotations and write metadata must resolve the nominal attribute.
 assert Shared.__tb_field_names__["Links"] == "Links_"
-assert Shared.Links_.__class__ is Links
+assert Shared.Links_._attribute_type is Links
 assert Shared.__tb_write_fields__["Links_"][0] is Links
 assert Shared.model_fields["Links_"].annotation == Links | None
 

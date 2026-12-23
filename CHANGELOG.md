@@ -10,6 +10,9 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 <!-- --8<-- [start:breaking-3-0] -->
 
+- Python and TypeScript selections now type possibly absent fields and
+  function results as nullable, including expressions that use them.
+  In Python a scan and a key lookup expose the same per-row field types.
 - Plain `put` on a step or plan builder now matches subtypes (TypeQL
   `isa`). A matched subtype keeps its concrete type and IID. Use
   `put_exact` (`putExact` in TypeScript) to match only the named type.

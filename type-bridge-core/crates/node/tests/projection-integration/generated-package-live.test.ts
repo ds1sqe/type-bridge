@@ -1637,6 +1637,22 @@ test("generated step values read, write and stage directly and over the proxy", 
       assert.deepEqual(await target.read(scores), [[expected, expected]]);
       assert.deepEqual(await target.read(select(generated.qualifyingScore(scored, scored.score))), [[expected]]);
 
+      {
+        const mixed = select(scored, scored.identifier, scored.nickname, qualified);
+        const [[present, id, nickname, value]] = await target.read(mixed);
+        assert.equal(present.iid.toString(), p1.iid.toString());
+        assert.deepEqual([id, nickname, value], [first, `n-${first}`, expected]);
+        assert.equal(await target.write(scored.set({ nickname: null }).count()), 1n);
+        const unanswered = generated.qualifyingScore(scored, expected + 1n);
+        const [[kept, key, absent, missing]] = await target.read(select(scored, scored.identifier, scored.nickname, unanswered));
+        assert.equal(kept.iid.toString(), p1.iid.toString());
+        assert.deepEqual([key, absent, missing], [first, null, null]);
+        assert.deepEqual(await target.read(select(scored.nickname)), [[null]]);
+        assert.deepEqual(await target.read(select(unanswered)), [[null]]);
+        assert.deepEqual(await target.read(select(unanswered.add(1n))), [[null]]);
+        assert.equal(await target.write(scored.set({ nickname }).count()), 1n);
+      }
+
       // The purchase: take a point from the first person and record that it acted on the second.
       const actor = Person.get(first).where(Person.score.gt(0n));
       const purchase = plan(

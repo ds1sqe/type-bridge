@@ -280,7 +280,9 @@ def test_construction_and_registries(generated: ModuleType, foreign: ModuleType)
         sku="abc", stock=2**63 - 1, tags=["a", "b"], get_="method", field_model_dump="value"
     )
     assert type(m.Item.sku) is m.Sku
-    assert type(m.Item.get_) is m.Get
+    assert type(m.Item.get_) is runtime.Scalar
+    assert m.Item.get_._attribute_type is m.Get
+    assert type(item.get_) is m.Get and item.get_.value == "method"
     assert runtime.Key in m.Item.model_fields["sku"].metadata
     assert runtime.Card(0, 2) in m.Item.model_fields["tags"].metadata
     assert any(
@@ -622,23 +624,37 @@ def test_reachable_bounds_are_the_cores(generated: ModuleType) -> None:
     assert "(product: $item, alternatives: " in str(explain(1, 1))
 
 
+def test_selected_multi_values_follow_the_minimum(generated: ModuleType) -> None:
+    m = generated
+    for model, kind, nullable in (
+        (m.Item, runtime.Many, True),
+        (m.Tagged, runtime.RequiredMany, False),
+    ):
+        row = model.all()
+        assert type(row.tags) is kind
+        for field in (row.tags, row.tags.length()):
+            for columns in ((field,), (row, field)):
+                program = m.select(*columns)._program()
+                assert json.loads(program.result_json())["columns"][-1]["optional"] is nullable
+
+
 def test_query_and_loaded_scalar_values(generated: ModuleType) -> None:
     m = generated
     query = m.Item.get("x")
     loaded = m.Item(sku="x", stock=4)
     assert m.Purchase.product.card == runtime.Card(1, 1)
     assert type(query) is m.ItemQuery and not isinstance(query, m.Item)
-    # A key lookup answers rows, but its fields read one value each.
+    # A key lookup and a scan both read one scalar per row.
     assert type(m.Item.stock) is type(query.stock) is type(loaded.stock) is m.Stock
     many = m.Item.all().where(m.Item.stock > 0)
     assert type(m.Item.tags) is type(query.tags) is type(many.tags) is runtime.Many
-    assert type(m.Item.tags.length()) is type(query.tags.length()) is runtime.Many
+    assert type(m.Item.tags.length()) is type(query.tags.length()) is runtime.Scalar
     assert type(loaded.tags) is list
-    assert type(many.stock) is runtime.Many
+    assert type(many.stock) is m.Stock
     assert type(query.where(m.Item.stock > 0).stock) is m.Stock
-    assert type(query.stock - many.stock) is type(many.stock * 2) is runtime.Many
-    assert type(m.functions.increment(many.stock)) is runtime.Many
-    assert type(m.functions.increment(query.stock)) is runtime.Integer
+    assert type(query.stock - many.stock) is type(many.stock * 2) is runtime.Integer
+    assert type(m.functions.increment(many.stock)) is runtime.Scalar
+    assert type(m.functions.increment(query.stock)) is runtime.Scalar
     assert not getattr(m.Stock, "__parameters__", ())
     assert loaded.stock > 0 and not (loaded.stock < 0)
     assert type(loaded.stock - 1) is runtime.Integer and (loaded.stock - 1).value == 3

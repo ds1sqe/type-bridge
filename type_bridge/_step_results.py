@@ -24,9 +24,9 @@ type _Ordered = (
     | s.mv.DateTime
     | s.mv.DateTimeTZ
 )
-type _SortField = _Ordered | s.mv.Many[_Ordered] | s.Iid
+type _SortField = _Ordered | s.mv.Expression[_Ordered, None] | s.Iid
 type _Numeric = s.mv.Integer | s.mv.Double | s.mv.Decimal
-type _Number = _Numeric | s.mv.Many[_Numeric]
+type _Number = _Numeric | s.mv.Expression[_Numeric, None]
 type _Window = Callable[[_Step], _Step]
 
 
@@ -46,50 +46,66 @@ def count() -> Reduction[int]:
 
 
 @overload
-def sum_(field: s.mv.Integer | s.mv.Many[s.mv.Integer]) -> Reduction[s.mv.Integer]: ...
+def sum_(field: s.mv.Integer | s.mv.Expression[s.mv.Integer, None]) -> Reduction[s.mv.Integer]: ...
 @overload
-def sum_(field: s.mv.Double | s.mv.Many[s.mv.Double]) -> Reduction[s.mv.Double]: ...
+def sum_(field: s.mv.Double | s.mv.Expression[s.mv.Double, None]) -> Reduction[s.mv.Double]: ...
 @overload
-def sum_(field: s.mv.Decimal | s.mv.Many[s.mv.Decimal]) -> Reduction[s.mv.Decimal]: ...
+def sum_(field: s.mv.Decimal | s.mv.Expression[s.mv.Decimal, None]) -> Reduction[s.mv.Decimal]: ...
 def sum_(field: _Number) -> Reduction[object]:
     return Reduction("sum", field)
 
 
 @overload
-def min_(field: s.mv.Integer | s.mv.Many[s.mv.Integer]) -> Reduction[s.mv.Integer | None]: ...
+def min_(
+    field: s.mv.Integer | s.mv.Expression[s.mv.Integer, None],
+) -> Reduction[s.mv.Integer | None]: ...
 @overload
-def min_(field: s.mv.Double | s.mv.Many[s.mv.Double]) -> Reduction[s.mv.Double | None]: ...
+def min_(
+    field: s.mv.Double | s.mv.Expression[s.mv.Double, None],
+) -> Reduction[s.mv.Double | None]: ...
 @overload
-def min_(field: s.mv.Decimal | s.mv.Many[s.mv.Decimal]) -> Reduction[s.mv.Decimal | None]: ...
+def min_(
+    field: s.mv.Decimal | s.mv.Expression[s.mv.Decimal, None],
+) -> Reduction[s.mv.Decimal | None]: ...
 def min_(field: _Number) -> Reduction[object]:
     return Reduction("min", field)
 
 
 @overload
-def max_(field: s.mv.Integer | s.mv.Many[s.mv.Integer]) -> Reduction[s.mv.Integer | None]: ...
+def max_(
+    field: s.mv.Integer | s.mv.Expression[s.mv.Integer, None],
+) -> Reduction[s.mv.Integer | None]: ...
 @overload
-def max_(field: s.mv.Double | s.mv.Many[s.mv.Double]) -> Reduction[s.mv.Double | None]: ...
+def max_(
+    field: s.mv.Double | s.mv.Expression[s.mv.Double, None],
+) -> Reduction[s.mv.Double | None]: ...
 @overload
-def max_(field: s.mv.Decimal | s.mv.Many[s.mv.Decimal]) -> Reduction[s.mv.Decimal | None]: ...
+def max_(
+    field: s.mv.Decimal | s.mv.Expression[s.mv.Decimal, None],
+) -> Reduction[s.mv.Decimal | None]: ...
 def max_(field: _Number) -> Reduction[object]:
     return Reduction("max", field)
 
 
 @overload
-def mean(field: s.mv.Decimal | s.mv.Many[s.mv.Decimal]) -> Reduction[s.mv.Decimal | None]: ...
+def mean(
+    field: s.mv.Decimal | s.mv.Expression[s.mv.Decimal, None],
+) -> Reduction[s.mv.Decimal | None]: ...
 @overload
 def mean(
-    field: s.mv.Integer | s.mv.Double | s.mv.Many[s.mv.Integer | s.mv.Double],
+    field: s.mv.Integer | s.mv.Double | s.mv.Expression[s.mv.Integer | s.mv.Double, None],
 ) -> Reduction[s.mv.Double | None]: ...
 def mean(field: _Number) -> Reduction[object]:
     return Reduction("mean", field)
 
 
 @overload
-def median(field: s.mv.Decimal | s.mv.Many[s.mv.Decimal]) -> Reduction[s.mv.Decimal | None]: ...
+def median(
+    field: s.mv.Decimal | s.mv.Expression[s.mv.Decimal, None],
+) -> Reduction[s.mv.Decimal | None]: ...
 @overload
 def median(
-    field: s.mv.Integer | s.mv.Double | s.mv.Many[s.mv.Integer | s.mv.Double],
+    field: s.mv.Integer | s.mv.Double | s.mv.Expression[s.mv.Integer | s.mv.Double, None],
 ) -> Reduction[s.mv.Double | None]: ...
 def median(field: _Number) -> Reduction[object]:
     return Reduction("median", field)
@@ -109,9 +125,9 @@ type _Layout = tuple[int, tuple[_Slot, ...]] | None
 def _slot(field: object) -> tuple[str, type[object]]:
     if isinstance(field, s._IidField):
         return "iid", field._attribute_type
-    if not isinstance(field, (s.mv.Attribute, s.mv.Many)):
+    if not isinstance(field, (s.mv.Attribute, s.mv.Expression)):
         raise _error("query_plan_step_value_unbound")
-    cls = cast(s.mv.Attribute | s.mv.Many[s.mv.Attribute], field)._attribute_type
+    cls = cast(s.mv.Attribute | s.mv.Expression[s.mv.Attribute, None], field)._attribute_type
     return field._domain, cls
 
 

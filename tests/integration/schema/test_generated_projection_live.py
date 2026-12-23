@@ -2112,6 +2112,41 @@ def test_generated_step_composition_live(clean_db: Database, generated_models: M
 
 
 @pytest.mark.parametrize("transport", ["direct", "proxy"])
+def test_generated_step_optional_values_live(
+    clean_db: Database, generated_models: ModuleType, tmp_path: Path, transport: str
+) -> None:
+    m = generated_models
+    with ExitStack() as stack:
+        db: StepConnection = clean_db
+        if transport == "proxy":
+            endpoint = stack.enter_context(
+                _generated_proxy_server(clean_db, m, tmp_path, tmp_path / "requests.jsonl")
+            )
+            db = m.connect_proxy(endpoint)
+
+        for name, score, nick in (("A", 7, None), ("B", 20, "Bea")):
+            stored = db.write(
+                m.Person.insert(_make_generated_person(m, name, score, nickname=nick)).one()
+            )
+            person = m.Person.get(name)
+            qualifying = m.functions.qualifying_score(person, 10)
+            (row,) = db.read(m.select(person, person.identifier, person.nickname, qualifying))
+            model, identifier, nickname, value = row
+            assert model.iid == stored.iid and identifier.value == name
+            assert db.read(m.select(person.nickname)) == [(nickname,)]
+            assert db.read(m.select(qualifying)) == [(value,)]
+            if nick is None:
+                assert nickname is None and value is None
+                assert db.read(m.select(person.nickname.length())) == [(None,)]
+                assert db.read(m.select(qualifying + 1)) == [(None,)]
+            else:
+                assert type(nickname) is m.Nickname and nickname.value == nick
+                assert value.value == score
+                assert db.read(m.select(person.nickname.length()))[0][0].value == len(nick)
+                assert db.read(m.select(qualifying + 1))[0][0].value == score + 1
+
+
+@pytest.mark.parametrize("transport", ["direct", "proxy"])
 def test_generated_step_explicit_role_rows_live(
     clean_db: Database, generated_models: ModuleType, tmp_path: Path, transport: str
 ) -> None:

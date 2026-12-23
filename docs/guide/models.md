@@ -151,11 +151,19 @@ testing, iteration and model operations such as `model_dump()` on a binding rais
 `step_binding_requires_loaded_model`. Printing the binding gives
 `<binding Item>`, and printing its stock gives `<plan field Item.stock>`.
 
-An `ItemQuery` from `get` exposes `item.stock` as `Stock`. On a scan it is
-`Many[Stock]`. Both are references until the query runs. A loaded
-optional stock is `Stock | None`. A multi-valued field such as `Person.tag` has
-type `Many[Tag]` on the class and on every binding. A loaded person holds a
-`list[Tag]`. Sort rows by a field on the scan or a joined binding, for
+A required field such as `item.stock` has type `Stock` on a keyed lookup
+and on a scan. Each row supplies one stock value. An optional field such
+as `person.nickname` has type `Scalar[Nickname, None]` on a binding.
+Selecting it returns `Nickname | None` in that column. A loaded person
+holds `Nickname | None` directly.
+
+A field with multiple values has type `Many[Tag]` when the minimum is zero
+and `RequiredMany[Tag]` when at least one tag is required. A loaded person
+holds a `list[Tag]`. Selecting the field reads a tag per matching row.
+The column can be `None` only when a row can lack the value, for example
+if the minimum is zero or the binding is optional.
+
+Sort rows by a field on the scan or a joined binding, for
 example `people.sort(people.code.desc())` or `lines.sort(items.sku)`. A
 multi-valued sort key gives one row per value, as TypeQL's `has` binds it.
 Operators on loaded attributes use Python
@@ -174,8 +182,10 @@ requires no connection.
 For a schema function with a thing parameter, pass an entity or relation
 binding of the declared type or a subtype. For example,
 `select(functions.qualifying_score(Person.get("A"), 3))` selects the
-function's scalar result. A scan argument such as `Person.all()` makes
-the expression a `Many[Integer]` for this integer-returning function.
+function's scalar result. Its selected type is `Integer | None`. A function
+can leave its cell empty, for example when no score reaches the threshold.
+Expressions such as `functions.qualifying_score(person, 3) + 1` preserve
+that possibility.
 
 ## Python write steps
 
@@ -227,7 +237,8 @@ TypeQL's `has` does: `Person.all().set(n=Person.n + 1)` writes only the
 persons that have an `n`.
 With `lines = OrderLine.where(OrderLine.quantity.present())`,
 `lines.set(quantity=OrderLine.quantity * 2)` doubles each matched line’s quantity.
-The binding field `lines.quantity` has type `Many[Quantity]`.
+The binding field `lines.quantity` has type `Quantity`. You can also write
+`lines.set(quantity=lines.quantity * 2)`.
 Each `link` or `unlink` changes one
 edge between the relation and a player binding. A delete returns the
 target’s pre-delete snapshot when fired.
@@ -256,7 +267,9 @@ update = plan(item, lines.delete()).count()
 A selection ends a plan. Selecting a binding, keyed or not, or a scalar
 field returns a list of one-tuples. Pyright preserves each column’s type
 through width eight.
-Wider selections use `tuple[object, ...]` for each row. Use
+Wider selections use `tuple[object, ...]` for each row.
+`select(person.identifier, person.nickname)` can return a missing nickname
+while keeping a required identifier. Use
 `optional(lines)` for a model or `None`.
 In `select(buyer, optional(lines), lines.quantity)`, the quantity can be
 absent, and Pyright types every scalar cell in that selection as nullable.
