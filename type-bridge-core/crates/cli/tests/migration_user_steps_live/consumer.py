@@ -40,9 +40,21 @@ def plan(applied, targets, rollback=False):
 print(plan([], [ids[0]]).execute(db, "python-initial").status)
 db.execute_query('insert $p isa person, has ssn "1231"; $q isa person, has ssn "1232";', "write")
 escaped = []
-proof_errors = []
+caught = []
 failure = "raise"
 cancellation = None
+
+
+def diagnostic(error: TypeBridgeError):
+    return (
+        error.code,
+        error.category,
+        error.message,
+        error.path,
+        error.details,
+        error.failure,
+        error.retry_safe,
+    )
 
 
 def stored_genders():
@@ -63,13 +75,26 @@ def derive(tx: MigrationTransaction) -> None:
         updated = tx.execute(key.set(gender=value))
         assert len(updated) == 1 and updated[0].gender.value == value
         assert tx.execute(key.one()).gender.value == value
-    if failure == "proof":
-        try:
-            tx.execute(Person.all().set(gender="value").one())
-        except TypeBridgeError as err:
-            proof_errors.append(err.code)
-            return  # Even a caught write-proof failure must prevent commit.
-        raise AssertionError("two changed people answered one()")
+    if failure in ("proof", "provider"):
+        write = (
+            Person.all().set(gender="value").one()
+            if failure == "proof"
+            else Person.insert(ssn="1231")
+        )
+        for call in (
+            lambda: tx.execute(write),
+            lambda: tx.execute(Person.all()),
+            lambda: tx.execute(Person.get("1232").set(gender="after")),
+            lambda: tx.execute_query("match $p isa person; reduce $n = count;"),
+        ):
+            try:
+                call()
+            except TypeBridgeError as err:
+                caught.append(diagnostic(err))
+                assert "1231" not in str(err)
+            else:
+                raise AssertionError("expected a refused operation")
+        return
     if failure == "raise":
         raise RuntimeError("private failure detail")
     if cancellation is not None:
@@ -96,14 +121,26 @@ except Exception as e:
 else:
     raise AssertionError("callback error accepted")
 assert stored_genders() == {"1231": None, "1232": None}
-failure = "proof"
-try:
-    plan([ids[0]], [ids[1]]).execute(db, "python-proof")
-except TypeBridgeError:
-    assert proof_errors == ["query_model_exactly_one"], proof_errors
-else:
-    raise AssertionError("a caught write-proof failure committed")
-assert stored_genders() == {"1231": None, "1232": None}
+for failure, code in (
+    ("proof", "query_model_exactly_one"),
+    ("provider", "provider_operation_failed"),
+):
+    caught.clear()
+    try:
+        plan([ids[0]], [ids[1]]).execute(db, f"python-{failure}")
+    except TypeBridgeError as error:
+        assert error.code == code, error
+        assert caught == [diagnostic(error)] * 4, caught
+        assert "1231" not in str(error)
+    else:
+        raise AssertionError("a caught write failure committed")
+    assert stored_genders() == {"1231": None, "1232": None}
+    try:
+        escaped[-1].execute(Person.all())
+    except TypeBridgeError as error:
+        assert error.code == "transaction_state_invalid", error
+    else:
+        raise AssertionError("failed callback's transaction survived")
 failure = None
 cancellation = MigrationCancellation()
 try:

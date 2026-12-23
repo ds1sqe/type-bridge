@@ -19,6 +19,9 @@ mod migration_catalog_runtime;
 mod perf_stages;
 #[cfg(feature = "perf-stages")]
 pub use perf_stages::perf_stages;
+#[cfg(test)]
+#[path = "../../../../tests/support/borrowed_cancellation.rs"]
+mod borrowed_cancellation;
 mod plan_builder_runtime;
 mod plan_model_remote_runtime;
 pub mod plan_runtime;
@@ -653,10 +656,14 @@ impl NodeRustTransactionContext {
     ) -> napi::Result<napi::bindgen_prelude::Object<'static>> {
         let tx = self.context.clone();
         crate::proxy_connection_runtime::settle(&env, &self.runtime, async move {
+            use type_bridge_orm::session::raw::ContextQueryError;
             let bytes = tx
-                .execute_query(&query)
+                .execute_query_classified(&query)
                 .await
-                .map_err(crate::raw_runtime::raw_error)?;
+                .map_err(|error| match error {
+                    ContextQueryError::Raw(error) => crate::raw_runtime::raw_error(error),
+                    ContextQueryError::Refused(cause) => match_runtime::napi_sdk_diagnostic(*cause),
+                })?;
             serde_json::from_slice(&bytes)
                 .map(crate::raw_runtime::RawJson)
                 .map_err(|_| {

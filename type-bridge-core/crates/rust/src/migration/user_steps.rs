@@ -35,7 +35,9 @@ impl<S: PlanSchema> MigrationTransaction<S> {
     }
 
     /// Run a plan in this callback's transaction and return its typed answer.
-    /// The migration engine commits the transaction when the callback succeeds.
+    /// The migration engine commits when the callback succeeds and the
+    /// transaction is still usable. After a dispatched write fails, later
+    /// calls and a normal callback return report the first failure.
     /// Bulk rows require staging and return `plan_batch_requires_staging` here.
     pub async fn write<P: IntoPlan>(&self, plan: P) -> Result<P::Out>
     where
@@ -48,11 +50,15 @@ impl<S: PlanSchema> MigrationTransaction<S> {
 impl<S: Schema> MigrationTransaction<S> {
     /// Execute raw TypeQL and return the same JSON answer as `Database::execute_query`.
     pub async fn execute_query(&self, query: &str) -> crate::Result<serde_json::Value> {
+        use type_bridge_orm::session::raw::ContextQueryError;
         let bytes = self
             .tx
-            .execute_query(query)
+            .execute_query_classified(query)
             .await
-            .map_err(crate::Error::from_raw)?;
+            .map_err(|error| match error {
+                ContextQueryError::Raw(error) => crate::Error::from_raw(error),
+                ContextQueryError::Refused(cause) => crate::Error::from_sdk(*cause),
+            })?;
         serde_json::from_slice(&bytes).map_err(|_| {
             crate::Error::coded(
                 crate::ErrorCode::RAW_ANSWER_ENCODING,

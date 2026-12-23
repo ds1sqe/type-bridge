@@ -660,12 +660,15 @@ pub unsafe extern "C" fn type_bridge_migration_transaction_execute_query(
             Ok(value) => value,
             Err(_) => return TypeBridgeStatus::ResourceLimit,
         };
+        use type_bridge_contract::sdk_diagnostic::{SdkExecutionDiagnostic, SdkProviderOperation};
+        use type_bridge_orm::session::raw::ContextQueryError;
         let result = match transaction.context() {
-            Some(context) => transaction.block_on(context.execute_query(query)),
-            None => Err(local_error(
-                "raw_transaction_closed",
-                "migration transaction is closed",
-            )),
+            Some(context) => transaction.block_on(context.execute_query_classified(query)),
+            None => Err(ContextQueryError::Refused(Box::new(
+                SdkExecutionDiagnostic::from_code(
+                    type_bridge_contract::error_code::ErrorCode::RAW_TRANSACTION_CLOSED,
+                ),
+            ))),
         };
         match result {
             Ok(bytes) => {
@@ -677,11 +680,15 @@ pub unsafe extern "C" fn type_bridge_migration_transaction_execute_query(
                 };
                 TypeBridgeStatus::Ok
             }
-            // SAFETY: output was fenced and initialized.
-            Err(error) => {
-                use type_bridge_contract::sdk_diagnostic::{
-                    SdkExecutionDiagnostic, SdkProviderOperation,
-                };
+            Err(ContextQueryError::Refused(cause)) => {
+                let status = crate::execution_diagnostic::status_for(&cause);
+                let handle =
+                    crate::execution_diagnostic::execution_diagnostics_handle(vec![*cause]);
+                // SAFETY: output was fenced and initialized.
+                unsafe { errors.write_unaligned(Box::into_raw(Box::new(handle))) };
+                status
+            }
+            Err(ContextQueryError::Raw(error)) => {
                 let diagnostic = match error.code.as_str() {
                     "provider_cancelled" | "query_cancelled" | "cancelled_before_dispatch" => {
                         SdkExecutionDiagnostic::data_operation_cancelled()

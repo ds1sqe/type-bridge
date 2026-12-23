@@ -1781,6 +1781,7 @@ entities:
         );
         let root = sdk_models_repository_root();
         let sources = [
+            "tests/support/borrowed_cancellation.rs",
             "type-bridge-core/crates/c/include/typebridge/type_bridge.h",
             "type-bridge-core/crates/c/src/projected_model.rs",
             "type-bridge-core/crates/c/src/runtime.rs",
@@ -1788,10 +1789,13 @@ entities:
             "type-bridge-core/crates/orm/src/execution_diagnostic.rs",
             "type-bridge-core/crates/orm/src/manager/dynamic.rs",
             "type-bridge-core/crates/orm/src/projected_crud.rs",
+            "type-bridge-core/crates/orm/src/query_plan_exec.rs",
             "type-bridge-core/crates/orm/src/session/context.rs",
             "type-bridge-core/crates/orm/src/session/database.rs",
+            "type-bridge-core/crates/orm/src/session/eager.rs",
             "type-bridge-core/crates/orm/src/session/mod.rs",
             "type-bridge-core/crates/orm/src/session/transaction.rs",
+            "type-bridge-core/crates/orm/tests/support/plan_race.rs",
             "type-bridge-core/crates/typedb-runtime/src/lib.rs",
         ];
         let fragment = json!({
@@ -3161,8 +3165,8 @@ entities:
         );
     }
 
-    #[test]
-    fn sdk_models_c_data_plane_fragment() {
+    #[tokio::test]
+    async fn sdk_models_c_data_plane_fragment() {
         let cancellation = AnswerCancellation::default();
         assert!(!cancellation.is_cancelled());
         cancellation.cancel();
@@ -3199,10 +3203,13 @@ entities:
         let expected = journey["expected_observations"]
             .as_object()
             .expect("staged expected observations are an object");
+        let mut cancellation_observation = expected["data_operation_cancellation"].clone();
+        cancellation_observation["borrowed_in_flight"] =
+            crate::borrowed_cancellation::observe().await;
         let test_id = "runtime::tests::sdk_models_c_data_plane_fragment";
         publish_sdk_models_data_fragment(vec![
             json!({"observation": expected["complete_connection_policy"], "observation_ref": "complete_connection_policy", "outcome": "passed", "proof_kind": "direct_runtime", "test_id": test_id}),
-            json!({"observation": expected["data_operation_cancellation"], "observation_ref": "data_operation_cancellation", "outcome": "passed", "proof_kind": "direct_runtime", "test_id": test_id}),
+            json!({"observation": cancellation_observation, "observation_ref": "data_operation_cancellation", "outcome": "passed", "proof_kind": "direct_runtime", "test_id": test_id}),
             json!({"observation": expected["data_operation_resource_limits"], "observation_ref": "data_operation_resource_limits", "outcome": "passed", "proof_kind": "direct_runtime", "test_id": test_id}),
             json!({"observation": expected["data_operation_structured_diagnostic"], "observation_ref": "data_operation_structured_diagnostic", "outcome": "passed", "proof_kind": "diagnostic", "test_id": test_id}),
         ]);

@@ -659,7 +659,11 @@ async fn native_write_holds_the_borrowed_mutation_lease_through_materialization(
             tx.lifecycle_state().await,
             crate::session::context::TransactionContextState::RollbackOnly
         );
-        assert!(tx.commit_sdk().await.is_err());
+        let cause = crate::lower_execution_error(
+            error,
+            type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Write,
+        );
+        assert_eq!(tx.commit_sdk().await.unwrap_err(), cause);
         assert_eq!(commits.load(Ordering::SeqCst), 0);
         tx.rollback().await.unwrap();
     }
@@ -814,6 +818,11 @@ async fn refused_update_admission_sends_no_statement_and_emits_no_program() {
                 .all(|event| event.name != "type_bridge.plan.program"
                     && event.name != "type_bridge.io.provider.statement")
         );
+        assert_eq!(
+            tx.lifecycle_state().await,
+            crate::session::context::TransactionContextState::Active
+        );
+        assert!(tx.rollback_only_cause().await.is_none());
         tx.rollback().await.unwrap();
     }
 }

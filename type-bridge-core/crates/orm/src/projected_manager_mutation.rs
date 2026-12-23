@@ -146,6 +146,7 @@ impl ProjectedManagerFilterExecutor<'_> {
         replacement: crate::ProjectedCreate,
         control: ProjectedManagerFilterInvocationControl,
     ) -> Result<PreparedFilteredUpdateInput, QueryTargetError> {
+        target.require_reusable_now()?;
         let control = control.constrained_by(target.answer_limits());
         self.preflight(filter, &control, false)?;
         filter.require_exact_mutation()?;
@@ -217,6 +218,7 @@ impl ProjectedManagerFilterExecutor<'_> {
         ),
         QueryTargetError,
     > {
+        target.require_reusable_now()?;
         let control = control.constrained_by(target.answer_limits());
         self.preflight(filter, &control, false)?;
         filter.require_exact_mutation()?;

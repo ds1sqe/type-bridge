@@ -12,6 +12,9 @@
 #![recursion_limit = "256"]
 #![warn(missing_docs)]
 
+#[cfg(test)]
+#[path = "../../../../tests/support/borrowed_cancellation.rs"]
+mod borrowed_cancellation;
 mod debug;
 mod errors;
 #[allow(deprecated)] // PyO3 automatic FromPyObject for Clone pyclasses.

@@ -2929,11 +2929,24 @@ mod tests {
                 },
             );
             let expected = serde_json::to_value(diagnostic.error_json()).unwrap();
+            let carried = crate::errors::contract_error(
+                &type_bridge_contract::diagnostic::Diagnostic::from_execution(diagnostic.clone()),
+            );
             let error = crate::orm_runtime::py_orm_error(OrmError::ExecutionDiagnostic(Box::new(
                 diagnostic,
             )));
             Python::attach(|py| {
                 let value = error.value(py);
+                assert!(carried.value(py).get_type().is(value.get_type()));
+                assert_eq!(
+                    carried
+                        .value(py)
+                        .getattr("retry_safe")
+                        .unwrap()
+                        .extract::<bool>()
+                        .unwrap(),
+                    outcome != SdkCommitFailureOutcome::Unknown
+                );
                 assert_eq!(
                     value
                         .getattr("category")

@@ -8,6 +8,7 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::error_code::{ErrorCategory, ErrorCode};
+use crate::sdk_diagnostic::SdkExecutionDiagnostic;
 
 /// Longest diagnostic code, in bytes.
 pub const MAX_DIAGNOSTIC_CODE_BYTES: usize = 128;
@@ -145,11 +146,18 @@ impl From<Vec<String>> for DiagnosticDetailValue {
     }
 }
 
+// An execution failure can pass through a contract API such as a migration.
+// Keep the typed origin in memory. Contract JSON never grants commit evidence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Cause {
+    Contract { code: ErrorCode, message: String },
+    Execution(Box<SdkExecutionDiagnostic>),
+}
+
 /// One stable structured contract failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diagnostic {
-    code: ErrorCode,
-    message: String,
+    cause: Cause,
     path: DiagnosticPath,
     details: BTreeMap<String, DiagnosticDetailValue>,
 }
@@ -158,10 +166,33 @@ impl Diagnostic {
     /// Construct a diagnostic under a table code with the site's message.
     pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
         Self {
-            code,
-            message: message.into(),
+            cause: Cause::Contract {
+                code,
+                message: message.into(),
+            },
             path: DiagnosticPath::new(),
             details: BTreeMap::new(),
+        }
+    }
+
+    /// Carry a redacted execution diagnostic through a contract API. The
+    /// contract wire keeps its usual fields. SDK callers can recover the
+    /// original path, details and commit classification in this process.
+    #[doc(hidden)]
+    pub fn from_execution(cause: SdkExecutionDiagnostic) -> Self {
+        Self {
+            cause: Cause::Execution(Box::new(cause)),
+            path: DiagnosticPath::new(),
+            details: BTreeMap::new(),
+        }
+    }
+
+    /// The original execution diagnostic, when supplied by a local executor.
+    #[doc(hidden)]
+    pub fn execution_cause(&self) -> Option<&SdkExecutionDiagnostic> {
+        match &self.cause {
+            Cause::Contract { .. } => None,
+            Cause::Execution(cause) => Some(cause),
         }
     }
 
@@ -186,15 +217,21 @@ impl Diagnostic {
     }
     /// Return the code's table category.
     pub fn category(&self) -> ErrorCategory {
-        self.code.category()
+        self.code().category()
     }
     /// Return the stable code.
     pub const fn code(&self) -> ErrorCode {
-        self.code
+        match &self.cause {
+            Cause::Contract { code, .. } => *code,
+            Cause::Execution(cause) => cause.code(),
+        }
     }
     /// Return the human-readable message.
     pub fn message(&self) -> &str {
-        &self.message
+        match &self.cause {
+            Cause::Contract { message, .. } => message,
+            Cause::Execution(cause) => cause.error_message(),
+        }
     }
     /// Return the typed path.
     pub fn path(&self) -> &DiagnosticPath {
@@ -207,15 +244,19 @@ impl Diagnostic {
 }
 
 impl Diagnostic {
-    /// The JSON form an SDK error is built from, as
-    /// [`crate::sdk_diagnostic::SdkErrorJson`] gives it for an SDK
-    /// diagnostic, with this diagnostic's own path and details.
+    /// The JSON form an SDK error is built from. An execution failure
+    /// keeps the executor's path, details and commit classification.
+    /// A contract failure uses the contract path and details.
     #[must_use]
     pub fn error_json(&self) -> serde_json::Value {
+        if let Some(cause) = self.execution_cause() {
+            return serde_json::to_value(cause.error_json())
+                .expect("SDK error JSON always encodes");
+        }
         serde_json::json!({
             "category": self.category().as_str(),
-            "code": self.code.as_str(),
-            "message": self.message,
+            "code": self.code().as_str(),
+            "message": self.message(),
             "path": self.path,
             "details": self.details,
             "failure": null,
@@ -231,13 +272,17 @@ impl fmt::Display for Diagnostic {
             formatter,
             "{} [{}]: {}",
             self.category(),
-            self.code,
-            self.message
+            self.code(),
+            self.message()
         )
     }
 }
 
-impl Error for Diagnostic {}
+impl Error for Diagnostic {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        self.execution_cause().map(|cause| cause as &dyn Error)
+    }
+}
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -258,8 +303,8 @@ impl Serialize for Diagnostic {
     {
         DiagnosticWire {
             category: self.category().as_str().to_owned(),
-            code: self.code.as_str().to_owned(),
-            message: self.message.clone(),
+            code: self.code().as_str().to_owned(),
+            message: self.message().to_owned(),
             path: self.path.clone(),
             details: self.details.clone(),
         }
@@ -282,8 +327,10 @@ impl<'de> Deserialize<'de> for Diagnostic {
             ));
         }
         Ok(Self {
-            code,
-            message: wire.message,
+            cause: Cause::Contract {
+                code,
+                message: wire.message,
+            },
             path: wire.path,
             details: wire.details,
         })

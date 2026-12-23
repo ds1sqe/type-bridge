@@ -128,7 +128,10 @@ const DELETE_OWNED_PAIR: u32 = 3;
 const DELETE_OWNED_JOURNAL_ORPHAN: u32 = 4;
 
 fn failure_status(diagnostic: &Diagnostic) -> TypeBridgeStatus {
-    crate::execution_diagnostic::status_for_category(diagnostic.category())
+    match diagnostic.execution_cause() {
+        Some(cause) => crate::execution_diagnostic::status_for(cause),
+        None => crate::execution_diagnostic::status_for_category(diagnostic.category()),
+    }
 }
 
 unsafe fn initialize_diagnostics(
@@ -2331,6 +2334,20 @@ pub unsafe extern "C" fn type_bridge_migration_catalog_register(
 mod tests {
     use super::*;
     use crate::allocation::{AllocationSite, inject_failure};
+
+    #[test]
+    fn migration_commit_status_requires_typed_evidence() {
+        use type_bridge_contract::sdk_diagnostic::{
+            SdkCommitFailureOutcome, SdkExecutionDiagnostic,
+        };
+        let cause = SdkExecutionDiagnostic::commit_failure(SdkCommitFailureOutcome::Unknown);
+        let ordinary = Diagnostic::new(cause.code(), cause.error_message());
+        assert_eq!(failure_status(&ordinary), TypeBridgeStatus::ExecutionFailed);
+        assert_eq!(
+            failure_status(&Diagnostic::from_execution(cause)),
+            TypeBridgeStatus::CommitOutcomeUnknown
+        );
+    }
 
     #[test]
     fn candidate_c_all_handle_publication_failpoints_are_atomic_and_retryable() {

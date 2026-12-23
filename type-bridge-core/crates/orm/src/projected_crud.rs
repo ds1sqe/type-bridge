@@ -5851,7 +5851,13 @@ fn require_transaction(
         TxType::Schema => transaction.tx_type() == TxType::Schema,
     };
     if allowed {
-        Ok(())
+        let operation = match required {
+            TxType::Read => SdkProviderOperation::Read,
+            TxType::Write | TxType::Schema => SdkProviderOperation::Write,
+        };
+        transaction
+            .require_reusable_now()
+            .map_err(|error| lower_orm_error(&error, operation))
     } else {
         Err(diagnostic_at_type(
             ErrorCode::TRANSACTION_TYPE_MISMATCH,

@@ -767,19 +767,18 @@ impl Database {
             crate::execution_phases::record(
                 type_bridge_contract::execution_timeline::ExecutionPhase::ExecutionStarted,
             );
-            let result = catch_execution_unwind(
-                crate::query_plan_exec::execute_plan_stack_counted::<false>(
+            let result =
+                catch_execution_unwind(crate::query_plan_exec::execute_plan_stack_counted(
                     transaction.provider_mut()?,
                     self.lower_options(),
                     program,
-                    policy,
+                    &policy,
                     cancellation,
                     deadline,
+                    crate::query_plan_exec::PlanAccess::Read(None),
                     None,
-                    None,
-                ),
-            )
-            .await;
+                ))
+                .await;
             match result {
                 Err(payload) => {
                     close_after_execution_panic(transaction).await;

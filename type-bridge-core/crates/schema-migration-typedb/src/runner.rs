@@ -1738,6 +1738,9 @@ async fn load_verified_legacy_partition(
     crate::legacy_ledger::load_verified_legacy_partition_in_transaction(transaction, expectation)
         .await
         .map_err(|error: LegacyCutoverSentinelError| {
+            if let Some(cause) = error.diagnostic() {
+                return cause.clone();
+            }
             if error.is_contract_violation() {
                 Diagnostic::new(
                     ErrorCode::MIGRATION_LEGACY_CUTOVER_SENTINEL_INVALID,

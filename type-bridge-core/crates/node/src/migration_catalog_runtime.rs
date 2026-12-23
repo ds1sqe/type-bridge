@@ -501,11 +501,7 @@ impl NodeMigrationPlan {
                         database, &catalog, &holder, plan, &control, &user_steps).await
                         .map(type_bridge_schema_migration::MigrationExecutionReport::from_rollback)
                 }
-            }.map(node_execution_report).map_err(|error| {
-                if error.code().as_str() == "migration_user_step_failed" {
-                    catalog_error_with_message(error.code(), format!("migration catalog rejected [{}]: {error}", error.code()))
-                } else { catalog_error(error.code()) }
-            })
+            }.map(node_execution_report).map_err(execution_error)
         }.instrument(entry.clone()))
     }
 }
@@ -648,6 +644,19 @@ fn safety_name(safety: SafetyClass) -> &'static str {
         SafetyClass::Destructive => "destructive",
         SafetyClass::Opaque => "opaque",
         SafetyClass::Unsupported => "unsupported",
+    }
+}
+
+fn execution_error(error: type_bridge_contract::diagnostic::Diagnostic) -> Error {
+    if error.execution_cause().is_some() {
+        crate::plan_runtime::napi_error(&error)
+    } else if error.code() == ErrorCode::MIGRATION_USER_STEP_FAILED {
+        catalog_error_with_message(
+            error.code(),
+            format!("migration catalog rejected [{}]: {error}", error.code()),
+        )
+    } else {
+        catalog_error(error.code())
     }
 }
 
@@ -797,6 +806,20 @@ mod tests {
     };
 
     use super::{NodeMigrationCancellation, NodeMigrationCatalog, NodeMigrationExecutionResources};
+
+    #[test]
+    fn migration_commit_keeps_typed_certainty() {
+        use type_bridge_contract::diagnostic::Diagnostic;
+        use type_bridge_contract::sdk_diagnostic::{
+            SdkCommitFailureOutcome, SdkExecutionDiagnostic,
+        };
+        let cause = SdkExecutionDiagnostic::commit_failure(SdkCommitFailureOutcome::Unknown);
+        let typed = super::execution_error(Diagnostic::from_execution(cause.clone()));
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&typed.reason).unwrap(),
+            serde_json::to_value(cause.error_json()).unwrap()
+        );
+    }
 
     #[test]
     fn node_migration_controls_share_tighten_only_semantics() {

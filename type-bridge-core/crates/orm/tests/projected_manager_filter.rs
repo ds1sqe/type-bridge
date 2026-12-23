@@ -538,6 +538,7 @@ fn manager_query_validation_flattens_the_full_boolean_term_ceiling() {
 
 #[tokio::test]
 async fn filtered_delete_dispatches_once_and_keeps_borrowed_failures_rollback_only() {
+    use type_bridge_contract::sdk_diagnostic::SdkProviderOperation;
     use type_bridge_orm::session::backend::QueryResult;
     use type_bridge_orm::{ProjectedManagerFilterInvocationControl, QueryTarget, TxType};
     let installed = installed(BindingTarget::Rust);
@@ -593,7 +594,7 @@ async fn filtered_delete_dispatches_once_and_keeps_borrowed_failures_rollback_on
         .unwrap_err();
     assert_eq!(
         error
-            .into_diagnostic(type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Write)
+            .into_diagnostic(SdkProviderOperation::Write)
             .code()
             .as_str(),
         "transaction_type_mismatch"
@@ -611,7 +612,7 @@ async fn filtered_delete_dispatches_once_and_keeps_borrowed_failures_rollback_on
         .unwrap_err();
     assert_eq!(
         error
-            .into_diagnostic(type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Write)
+            .into_diagnostic(SdkProviderOperation::Write)
             .code()
             .as_str(),
         "provider_cancelled"
@@ -621,15 +622,43 @@ async fn filtered_delete_dispatches_once_and_keeps_borrowed_failures_rollback_on
     let queries = backend.queries.clone();
     let db = Database::with_backend(Box::new(backend), "filtered-delete-failure");
     let transaction = db.transaction_context(TxType::Write).await.unwrap();
-    assert!(
-        ProjectedManagerFilterExecutor::new(&installed)
-            .delete_on_target(QueryTarget::Transaction(&transaction), &filter, control())
+    let cause = ProjectedManagerFilterExecutor::new(&installed)
+        .delete_on_target(QueryTarget::Transaction(&transaction), &filter, control())
+        .await
+        .unwrap_err()
+        .into_diagnostic(SdkProviderOperation::Write);
+    let empty = ProjectedManagerFilter::try_new(&installed, person)
+        .unwrap()
+        .try_and_iids(&installed, &[])
+        .unwrap();
+    let executor = ProjectedManagerFilterExecutor::new(&installed);
+    let target = QueryTarget::Transaction(&transaction);
+    for next in [&filter, &empty] {
+        let explanation = executor
+            .explain_on_target(
+                target,
+                next,
+                type_bridge_orm::ProjectedManagerReadTerminal::Count,
+                control(),
+            )
+            .unwrap_err();
+        assert_eq!(
+            explanation.into_diagnostic(SdkProviderOperation::Read),
+            cause
+        );
+        let read = executor
+            .count_on_target(target, next, control())
             .await
-            .is_err()
-    );
+            .unwrap_err();
+        assert_eq!(read.into_diagnostic(SdkProviderOperation::Read), cause);
+        let write = executor
+            .delete_on_target(target, next, control())
+            .await
+            .unwrap_err();
+        assert_eq!(write.into_diagnostic(SdkProviderOperation::Write), cause);
+    }
+    assert_eq!(transaction.commit_sdk().await.unwrap_err(), cause);
     assert_eq!(queries.lock().unwrap().len(), 1);
-    let error = transaction.commit_sdk().await.unwrap_err();
-    assert_eq!(error.code().as_str(), "transaction_rollback_only");
     transaction.rollback().await.unwrap();
 }
 
@@ -727,17 +756,13 @@ async fn filtered_update_hydrates_all_matches_and_refuses_input_limits_before_io
         )
         .await
         .unwrap_err();
+    let cause =
+        error.into_diagnostic(type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Write);
     assert_eq!(
-        error
-            .into_diagnostic(type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Write)
-            .code()
-            .as_str(),
+        cause.code().as_str(),
         "projected_batch_update_identity_changed"
     );
-    assert_eq!(
-        transaction.commit_sdk().await.unwrap_err().code().as_str(),
-        "transaction_rollback_only"
-    );
+    assert_eq!(transaction.commit_sdk().await.unwrap_err(), cause);
     transaction.rollback().await.unwrap();
     let backend = MockBackend::new(vec![QueryResult::Documents(vec![
         serde_json::json!({"_iid":"0x10", "_type":"person", "attributes":{"identifier":"Ada", "age":[40]}}),
@@ -759,17 +784,10 @@ async fn filtered_update_hydrates_all_matches_and_refuses_input_limits_before_io
         )
         .await
         .unwrap_err();
-    assert_eq!(
-        error
-            .into_diagnostic(type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Write)
-            .code()
-            .as_str(),
-        "internal_failure"
-    );
-    assert_eq!(
-        transaction.commit_sdk().await.unwrap_err().code().as_str(),
-        "transaction_rollback_only"
-    );
+    let cause =
+        error.into_diagnostic(type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Write);
+    assert_eq!(cause.code().as_str(), "internal_failure");
+    assert_eq!(transaction.commit_sdk().await.unwrap_err(), cause);
     transaction.rollback().await.unwrap();
 }
 

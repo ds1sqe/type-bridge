@@ -338,6 +338,9 @@ impl Error {
         diagnostic: type_bridge_contract::diagnostic::Diagnostic,
     ) -> Self {
         use type_bridge_contract::diagnostic::{DiagnosticDetailValue, DiagnosticPathSegment};
+        if let Some(cause) = diagnostic.execution_cause() {
+            return Self::from_sdk(cause.clone());
+        }
         let details: BTreeMap<String, ErrorDetail> = diagnostic
             .details()
             .iter()
@@ -779,6 +782,11 @@ mod tests {
                     message: "SECRET_SENTINEL".into(),
                 },
             );
+            let carried = Error::from_contract_diagnostic(
+                type_bridge_contract::diagnostic::Diagnostic::from_execution(diagnostic.clone()),
+            );
+            assert_eq!(carried.commit_failure(), Some(expected));
+            assert_eq!(carried.retry_safe(), diagnostic.retry_safe());
             let error = Error::from_orm(type_bridge_orm::OrmError::ExecutionDiagnostic(Box::new(
                 diagnostic.clone(),
             )));

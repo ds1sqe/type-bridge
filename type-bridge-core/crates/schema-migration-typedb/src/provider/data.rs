@@ -273,10 +273,7 @@ impl TypeDbMigrationProvider {
             return Err(definitely_aborted(error));
         }
         tx.commit_classified().await.map_err(|error| {
-            GroupCommitFailure::new(
-                group_commit_certainty(&error),
-                map_orm_error(error.into_orm_error()),
-            )
+            GroupCommitFailure::new(group_commit_certainty(&error), map_commit_error(error))
         })
     }
 }

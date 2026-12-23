@@ -464,6 +464,7 @@ impl<'a> SelectedResultExecutor<'a> {
         let collect = self.limits.policy.collect_phase_timestamps;
         let span = tracing::debug_span!(target: "type_bridge.plan", "type_bridge.plan.execute", transport = "borrowed");
         crate::execution_phases::observe_orm(deadline.started(), collect, async move {
+            require_reusable_borrow(context)?;
             self.check_lifecycle_budget()?;
             let registry = self.registry.owned_registry_snapshot()?;
             self.check_lifecycle_budget()?;
@@ -638,14 +639,14 @@ impl<'a> SelectedResultExecutor<'a> {
             crate::execution_program::ExecutionProgram::Bound(&adapted.plans),
             |prepared| prepared.program(),
         );
-        let answers = crate::query_plan_exec::execute_plan_stack_counted::<false>(
+        let answers = crate::query_plan_exec::execute_plan_stack_counted(
             provider,
             options,
             program,
-            policy,
+            &policy,
             &self.limits.cancellation,
             deadline,
-            reply_budget,
+            crate::query_plan_exec::PlanAccess::Read(reply_budget),
             None,
         )
         .await

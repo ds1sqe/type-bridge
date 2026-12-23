@@ -48,14 +48,18 @@ fn publish_models_data_fragment(results: Vec<Value>) {
     );
     let root = repository_root();
     let sources = [
+        "tests/support/borrowed_cancellation.rs",
         "type-bridge-core/crates/contract/src/sdk_diagnostic.rs",
         "type-bridge-core/crates/orm/src/execution_diagnostic.rs",
         "type-bridge-core/crates/orm/src/manager/dynamic.rs",
         "type-bridge-core/crates/orm/src/projected_crud.rs",
+        "type-bridge-core/crates/orm/src/query_plan_exec.rs",
         "type-bridge-core/crates/orm/src/session/context.rs",
         "type-bridge-core/crates/orm/src/session/database.rs",
+        "type-bridge-core/crates/orm/src/session/eager.rs",
         "type-bridge-core/crates/orm/src/session/mod.rs",
         "type-bridge-core/crates/orm/src/session/transaction.rs",
+        "type-bridge-core/crates/orm/tests/support/plan_race.rs",
         "type-bridge-core/crates/rust/src/data_plane_proof.rs",
         "type-bridge-core/crates/rust/src/session.rs",
         "type-bridge-core/crates/typedb-runtime/src/lib.rs",
@@ -199,7 +203,7 @@ async fn sdk_models_rust_data_plane_fragment() {
     let cancellation_observation = json!({
         "pre_dispatch": {"category": "cancelled", "code": "provider_cancelled", "provider_calls": 0, "partial_result": false},
         "owned_in_flight": {"category": "cancelled", "code": "provider_cancelled", "provider_await_woken": true, "rollback_completed": true, "committed_prefix": false, "published_results": 0},
-        "borrowed_in_flight": {"category": "cancelled", "code": "provider_cancelled", "provider_await_woken": true, "state": "rollback_only", "first_cause_retained": true, "commit_rejected": "transaction_rollback_only", "rollback_available": true},
+        "borrowed_in_flight": crate::borrowed_cancellation::observe().await,
         "after_commit": {"committed_outcome_preserved": true, "relabeled_cancelled": false}
     });
     let limits = json!({

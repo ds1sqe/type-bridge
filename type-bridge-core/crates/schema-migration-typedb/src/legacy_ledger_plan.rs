@@ -1,7 +1,6 @@
 //! Native data plans over the canonical legacy migration-state schema.
 use super::legacy_ledger::{LegacyReadError as MigrationError, Result};
 use super::legacy_schema::migration_state_schema;
-use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::fingerprint::SemanticProfileId;
 use type_bridge_contract::id::{AttributeId, TypeId, TypeKind};
 use type_bridge_contract::migration_assertion::{
@@ -15,14 +14,9 @@ use type_bridge_contract::schema::{DeclaredSchema, DocumentId};
 use type_bridge_contract::schema_fingerprint::ManagedSemanticSchemaFingerprint;
 use type_bridge_contract::value::{CanonicalString, CanonicalValue};
 
-fn diagnostic(error: Diagnostic) -> MigrationError {
-    MigrationError::State {
-        message: error.to_string(),
-    }
-}
 pub(super) fn text(value: &str) -> Result<CanonicalValue> {
     Ok(CanonicalValue::String(
-        CanonicalString::new(value).map_err(diagnostic)?,
+        CanonicalString::new(value).map_err(MigrationError::Diagnostic)?,
     ))
 }
 fn binding(index: u16) -> BindingId {
@@ -73,7 +67,7 @@ fn build(
         },
         schema,
     )
-    .map_err(diagnostic)
+    .map_err(MigrationError::Diagnostic)
 }
 fn root() -> AssertionBinding {
     AssertionBinding::new(
@@ -86,7 +80,7 @@ fn matches(kind: &str, fixed: &[(&str, &str)]) -> Result<(Vec<AssertionBinding>,
     let mut patterns = vec![
         QueryPattern::Isa {
             binding: binding(0),
-            type_id: TypeId::new(TypeKind::Entity, kind).map_err(diagnostic)?,
+            type_id: TypeId::new(TypeKind::Entity, kind).map_err(MigrationError::Diagnostic)?,
             include_subtypes: false,
         }
         .into(),
@@ -97,13 +91,13 @@ fn matches(kind: &str, fixed: &[(&str, &str)]) -> Result<(Vec<AssertionBinding>,
         })?;
         bindings.push(AssertionBinding::new(
             binding(slot),
-            QueryVariable::new(format!("predicate{slot}")).map_err(diagnostic)?,
+            QueryVariable::new(format!("predicate{slot}")).map_err(MigrationError::Diagnostic)?,
         ));
         patterns.extend([
             QueryPattern::Has {
                 attribute: binding(slot),
                 owner: binding(0),
-                attribute_id: AttributeId::new(*field).map_err(diagnostic)?,
+                attribute_id: AttributeId::new(*field).map_err(MigrationError::Diagnostic)?,
             }
             .into(),
             QueryPattern::Value {

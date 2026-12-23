@@ -962,8 +962,29 @@ async fn borrowed_mapper_failure_latches_the_exact_cause_and_rejects_commit() {
         transaction.rollback_only_cause().await.as_ref(),
         Some(&diagnostic)
     );
-    let commit = transaction.commit_sdk().await.unwrap_err();
-    assert_eq!(commit.code().as_str(), "transaction_rollback_only");
+    let empty = ProjectedBatch::try_new(
+        &installed,
+        batch.model().clone(),
+        ProjectedBatchOperation::Insert,
+        vec![],
+    )
+    .unwrap();
+    for next in [&batch, &empty] {
+        let explained = ProjectedBatchExecutor::new(&installed)
+            .explain_on_target(
+                type_bridge_orm::QueryTarget::Transaction(&transaction),
+                next,
+                control(),
+            )
+            .unwrap_err();
+        assert_eq!(explained, diagnostic);
+        let refused = ProjectedBatchExecutor::new(&installed)
+            .execute_in_transaction(&transaction, next, control())
+            .await
+            .unwrap_err();
+        assert_eq!(refused, diagnostic);
+    }
+    assert_eq!(transaction.commit_sdk().await.unwrap_err(), diagnostic);
     let state = state.lock().unwrap();
     assert_eq!(state.calls.len(), 1);
     assert_eq!(state.commits, 0);
@@ -1026,15 +1047,7 @@ async fn borrowed_mapper_panic_poisons_before_resuming_the_original_panic() {
         cause.path(),
         [SdkDiagnosticPathSegment::Argument(argument)] if argument.as_str() == "rows"
     ));
-    assert_eq!(
-        inspected_transaction
-            .commit_sdk()
-            .await
-            .unwrap_err()
-            .code()
-            .as_str(),
-        "transaction_rollback_only"
-    );
+    assert_eq!(inspected_transaction.commit_sdk().await.unwrap_err(), cause);
     let state = state.lock().unwrap();
     assert_eq!(state.calls.len(), 1);
     assert_eq!(state.commits, 0);
@@ -1088,10 +1101,7 @@ async fn cancellation_triggered_by_the_mapper_poisons_borrowed_execution() {
         transaction.rollback_only_cause().await.as_ref(),
         Some(&diagnostic)
     );
-    assert_eq!(
-        transaction.commit_sdk().await.unwrap_err().code().as_str(),
-        "transaction_rollback_only"
-    );
+    assert_eq!(transaction.commit_sdk().await.unwrap_err(), diagnostic);
     let state = state.lock().unwrap();
     assert_eq!(state.commits, 0);
     assert_eq!(state.rollbacks, 0);
@@ -1158,10 +1168,7 @@ async fn deadline_crossed_by_the_mapper_poisons_borrowed_execution() {
         transaction.rollback_only_cause().await.as_ref(),
         Some(&diagnostic)
     );
-    assert_eq!(
-        transaction.commit_sdk().await.unwrap_err().code().as_str(),
-        "transaction_rollback_only"
-    );
+    assert_eq!(transaction.commit_sdk().await.unwrap_err(), diagnostic);
     let state = state.lock().unwrap();
     assert_eq!(state.commits, 0);
     assert_eq!(state.rollbacks, 0);
@@ -1372,10 +1379,7 @@ async fn empty_ordered_only_model_batches_insert_and_update_without_empty_write_
         transaction.rollback_only_cause().await.unwrap().code(),
         diagnostic.code()
     );
-    assert_eq!(
-        transaction.commit_sdk().await.unwrap_err().code().as_str(),
-        "transaction_rollback_only"
-    );
+    assert_eq!(transaction.commit_sdk().await.unwrap_err(), diagnostic);
     let state = state.lock().unwrap();
     assert_eq!(state.calls.len(), 1);
     assert_eq!((state.commits, state.rollbacks), (0, 0));
@@ -1761,8 +1765,7 @@ async fn borrowed_postmutation_failure_is_atomic_and_latches_exact_first_cause()
         transaction.rollback_only_cause().await.unwrap().code(),
         diagnostic.code()
     );
-    let commit = transaction.commit_sdk().await.unwrap_err();
-    assert_eq!(commit.code().as_str(), "transaction_rollback_only");
+    assert_eq!(transaction.commit_sdk().await.unwrap_err(), diagnostic);
     let state = state.lock().unwrap();
     assert_eq!(state.calls.len(), 1);
     assert_eq!(state.commits, 0);

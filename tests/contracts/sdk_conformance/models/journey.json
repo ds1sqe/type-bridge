@@ -576,7 +576,7 @@
         "provider_await_woken": true,
         "state": "rollback_only",
         "first_cause_retained": true,
-        "commit_rejected": "transaction_rollback_only",
+        "commit_rejected": "provider_cancelled",
         "rollback_available": true
       },
       "after_commit": {

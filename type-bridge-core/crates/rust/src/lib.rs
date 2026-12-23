@@ -36,6 +36,9 @@ pub use type_bridge_contract::execution_timeline::{
     ExecutionPhase, ExecutionPhaseStamp, ExecutionTimeline,
 };
 pub use type_bridge_contract::failure;
+#[cfg(test)]
+#[path = "../../../../tests/support/borrowed_cancellation.rs"]
+mod borrowed_cancellation;
 pub mod migration;
 pub mod model;
 mod projected_codec;

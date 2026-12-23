@@ -498,6 +498,9 @@ impl TypeDbMigrationStore<'_> {
             let partition = load_verified_legacy_partition_in_transaction(&mut tx, expectation)
                 .await
                 .map_err(|error| {
+                    if let Some(cause) = error.diagnostic() {
+                        return cause.clone();
+                    }
                     let code = if error.is_contract_violation() {
                         ErrorCode::MIGRATION_JOURNAL_IMPORT_INVALID
                     } else {

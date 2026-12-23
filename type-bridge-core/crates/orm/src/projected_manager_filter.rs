@@ -907,6 +907,7 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
         ),
         crate::QueryTargetError,
     > {
+        target.require_reusable_now()?;
         let lowered = match terminal {
             ProjectedManagerReadTerminal::All => {
                 ManagerTerminal::all(&control, target.manager_item_limit())
@@ -1228,6 +1229,7 @@ impl<'projection> ProjectedManagerFilterExecutor<'projection> {
         model: &TypeId,
         control: ProjectedManagerFilterInvocationControl,
     ) -> Result<ProjectedManagerFilterInvocationControl, crate::QueryTargetError> {
+        target.require_reusable_now()?;
         let control = control.constrained_by(target.answer_limits());
         self.compatibility_preflight(model, &control)?;
         Ok(control)

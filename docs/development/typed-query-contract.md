@@ -450,9 +450,27 @@ Rust core callers can use `TransactionContext::execute_plans`,
 `OwnedTransaction::execute_plans`, or `EagerTransaction::execute_plans` on a
 caller-owned Read, Write, or Schema transaction. Read transactions refuse
 write plans with `query_plan_read_only`. The stack shares one answer budget
-and deadline and leaves commit, rollback, and close to the caller. A failed
-or cancelled write makes the transaction rollback-only; a Schema transaction
-can combine native data plans with schema statements before one commit.
+and deadline and leaves commit, rollback, and close to the caller. A Schema
+transaction can combine native data plans with schema statements before one commit.
+
+A refusal before the first write in a stack leaves the transaction reusable.
+Once a write may have taken effect, failure or cancellation makes the
+transaction rollback-only. The context retains its first redacted diagnostic.
+Reads, writes, raw queries and commit return that cause without provider I/O.
+A successful rollback clears it. A failed rollback closes the provider.
+A migration callback borrows execution only. The engine recovers the same
+cause when the callback returns the transaction.
+
+The migration provider carries that execution diagnostic in memory through
+the contract error. The SDK reads the original path, details, provider
+failure and commit classification. The serialized contract diagnostic
+keeps its existing fields. Its code alone cannot prove a commit outcome.
+C returns the commit classification in the status and the migration
+diagnostic in the existing JSON array.
+
+An ordinary staged block has a different lifetime. If a statement fails,
+the commit fails and pending handles report the failure, including handles
+for statements the provider never ran.
 
 Provider capability and schema-fingerprint checks happen before a data
 statement. Provider/session hard ceilings cover processed rows, collected

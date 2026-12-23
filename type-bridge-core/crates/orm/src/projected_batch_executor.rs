@@ -98,10 +98,7 @@ impl<'projection> ProjectedBatchExecutor<'projection> {
                 batch.model(),
             ));
         }
-        let ceiling = match target {
-            Target::Database(database) => database.answer_limits(),
-            Target::Transaction(transaction) => transaction.answer_limits(),
-        };
+        let ceiling = target.checked_answer_limits()?;
         let invocation = PreparedProjectedBatchInvocation::try_new(
             self.installed,
             batch,

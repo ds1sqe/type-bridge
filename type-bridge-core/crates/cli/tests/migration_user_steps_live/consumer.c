@@ -21,20 +21,30 @@ static const char *const ssns[2] = {"1231", "1232"};
 static type_bridge_byte_view_t view(const char *s) {
   return (type_bridge_byte_view_t){(const uint8_t *)s, strlen(s)};
 }
-/* The refusal's code is `code`; the diagnostics are closed. */
-/* A refused call leaves its rows NULL and names the refusal. */
-static void refused_with(type_bridge_status_t status, const type_bridge_rows_result_t *rows,
+/* A refused call leaves its result NULL and names the refusal. */
+static void refused_with(type_bridge_status_t status, const void *result,
                          const char *code, type_bridge_execution_diagnostics_t **errors) {
   type_bridge_execution_diagnostic_view_v1_t error;
-  assert(status != TYPE_BRIDGE_STATUS_OK && rows == NULL);
+  assert(status != TYPE_BRIDGE_STATUS_OK && result == NULL);
   CHECK(type_bridge_execution_diagnostics_get_v1(*errors, 0, &error));
   assert(error.code.length == strlen(code) &&
          memcmp(error.code.data, code, error.code.length) == 0);
+  if (strcmp(code, "provider_operation_failed") == 0) {
+    type_bridge_execution_failure_v1_t failure;
+    CHECK(type_bridge_execution_diagnostics_failure_get_v1(*errors, 0, &failure));
+    assert(status == TYPE_BRIDGE_STATUS_EXECUTION_FAILED);
+    assert(failure.outcome == TYPE_BRIDGE_FAILURE_OUTCOME_REJECTED);
+    assert(failure.phase == TYPE_BRIDGE_FAILURE_PHASE_QUERY);
+    assert(failure.retry_safe && failure.code.length > 0);
+  } else if (strcmp(code, "query_model_exactly_one") == 0) {
+    assert(status == TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
+  }
   CHECK(type_bridge_execution_diagnostics_close(errors));
 }
 typedef struct context {
   type_bridge_schema_package_t *package;
-  int fail;
+  bool fail;
+  const char *caught_code;
   type_bridge_write_transaction_t *escaped;
 } context;
 static type_bridge_status_t
@@ -93,6 +103,32 @@ derive(type_bridge_write_transaction_t *tx, void *data,
     assert(person->has_gender);
   }
   type_bridge_rows_result_free(&rows);
+  if (ctx->caught_code) {
+    const char *code = ctx->caught_code;
+    if (strcmp(code, "query_model_exactly_one") == 0) {
+      CHECK(tb_users_person_set(p, people,
+                                &(tb_users_person_set_t){.gender = tb_string(view("other"))},
+                                &step));
+    } else {
+      CHECK(tb_users_person_insert(p, &(tb_users_person_values_t){.ssn = ssns[0]}, &step,
+                                   NULL));
+    }
+    type_bridge_status_t status = type_bridge_migration_transaction_write(
+        tx, p, &step, 1, TYPE_BRIDGE_PLAN_STEP_ONE, &rows, errors);
+    refused_with(status, rows, code, errors);
+    status = type_bridge_migration_transaction_read(
+        tx, p, &all, 1, TYPE_BRIDGE_PLAN_STEP_COUNT, &rows, errors);
+    refused_with(status, rows, code, errors);
+    status = type_bridge_migration_transaction_write(
+        tx, p, &step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS, &rows, errors);
+    refused_with(status, rows, code, errors);
+    type_bridge_raw_result_t *raw = NULL;
+    status = type_bridge_migration_transaction_execute_query(
+        tx, view("match $p isa person; reduce $n = count;"), &raw, errors);
+    refused_with(status, raw, code, errors);
+    type_bridge_plan_builder_free(&p);
+    return TYPE_BRIDGE_STATUS_OK;
+  }
   type_bridge_plan_builder_free(&p);
   if (ctx->fail) {
     type_bridge_raw_result_t *failed_result = NULL;
@@ -178,7 +214,7 @@ plan(type_bridge_migration_catalog_t *catalog,
   return result;
 }
 static type_bridge_status_t execute(type_bridge_migration_plan_t *plan,
-                                    type_bridge_database_t *db) {
+                                    type_bridge_database_t *db, const char *expected) {
   type_bridge_migration_execution_outcome_t *out = NULL;
   type_bridge_diagnostics_t *errors = NULL;
   type_bridge_migration_execution_options_v1_t options = {
@@ -192,6 +228,7 @@ static type_bridge_status_t execute(type_bridge_migration_plan_t *plan,
   type_bridge_status_t status = type_bridge_migration_plan_execute_with_options(
       plan, db, view("c-callback"), &options, &out, &errors);
   CHECK(type_bridge_migration_execution_outcome_close(&out));
+  assert((errors != NULL) == (expected != NULL));
   if (errors) {
     type_bridge_byte_view_t json = {0};
     CHECK(type_bridge_diagnostics_json(errors, &json));
@@ -199,7 +236,14 @@ static type_bridge_status_t execute(type_bridge_migration_plan_t *plan,
     assert(text);
     memcpy(text, json.data, json.length);
     text[json.length] = '\0';
-    if (strstr(text, "migration_user_step_failed")) {
+    char field[96];
+    int size = snprintf(field, sizeof(field), "\"code\":\"%s\"", expected);
+    assert(size > 0 && (size_t)size < sizeof(field));
+    assert(strstr(text, field));
+    assert(!strstr(text, "1231"));
+    if (strcmp(expected, "provider_operation_failed") == 0)
+      assert(strstr(text, "\"provider_code\""));
+    if (strcmp(expected, "migration_user_step_failed") == 0) {
       assert(strstr(text, "cause"));
       assert(strstr(text, "callback_missing_type"));
     }
@@ -224,7 +268,7 @@ int main(int argc, char **argv) {
   type_bridge_runtime_t *runtime = NULL;
   type_bridge_database_t *db = NULL;
   context ctx = {0};
-  ctx.fail = 1;
+  ctx.fail = true;
   type_bridge_execution_diagnostics_t *errors = NULL;
   type_bridge_diagnostics_t *diagnostics = NULL;
   CHECK(type_bridge_runtime_open_v1(&rc, &runtime, &errors));
@@ -262,7 +306,7 @@ int main(int argc, char **argv) {
     CHECK(type_bridge_migration_history_entry_close(&entry));
   }
   type_bridge_migration_plan_t *p = plan(catalog, ids, 0, 0);
-  CHECK(execute(p, db));
+  CHECK(execute(p, db, NULL));
   CHECK(type_bridge_migration_plan_close(&p));
   {
     type_bridge_plan_builder_t *p = NULL;
@@ -281,21 +325,27 @@ int main(int argc, char **argv) {
   CHECK(type_bridge_migration_catalog_register(catalog, view("derive-gender"),
                                                derive, reverse, &ctx, &errors));
   p = plan(catalog, ids, 1, 0);
-  assert(execute(p, db) != TYPE_BRIDGE_STATUS_OK);
+  assert(execute(p, db, "migration_user_step_failed") != TYPE_BRIDGE_STATUS_OK);
   assert_no_gender(db, &errors);
-  ctx.fail = 0;
+  ctx.fail = false;
+  const char *causes[] = {"query_model_exactly_one", "provider_operation_failed"};
+  for (size_t i = 0; i < 2; ++i) {
+    ctx.caught_code = causes[i];
+    assert(execute(p, db, causes[i]) != TYPE_BRIDGE_STATUS_OK);
+    assert_no_gender(db, &errors);
+  }
+  ctx.caught_code = NULL;
   CHECK(type_bridge_migration_cancellation_new(&cancellation));
-  assert(execute(p, db) != TYPE_BRIDGE_STATUS_OK);
+  assert(execute(p, db, "migration_execution_cancelled") != TYPE_BRIDGE_STATUS_OK);
   assert(atomic_load(&callback_returned));
   assert_no_gender(db, &errors);
   CHECK(type_bridge_migration_cancellation_close(&cancellation));
-  CHECK(execute(p, db));
+  CHECK(execute(p, db, NULL));
   CHECK(type_bridge_migration_plan_close(&p));
   type_bridge_raw_result_t *raw = NULL;
-  assert(type_bridge_migration_transaction_execute_query(
-             ctx.escaped, view("match $p isa person; fetch {\"ssn\":$p.ssn};"),
-             &raw, &errors) != TYPE_BRIDGE_STATUS_OK);
-  CHECK(type_bridge_execution_diagnostics_close(&errors));
+  type_bridge_status_t expired = type_bridge_migration_transaction_execute_query(
+      ctx.escaped, view("match $p isa person; fetch {\"ssn\":$p.ssn};"), &raw, &errors);
+  refused_with(expired, raw, "raw_transaction_closed", &errors);
   {
     /* Steps on an escaped callback transaction are refused too. */
     type_bridge_plan_builder_t *p = NULL;
@@ -311,10 +361,10 @@ int main(int argc, char **argv) {
     type_bridge_plan_builder_free(&p);
   }
   p = plan(catalog, ids, 1, 1);
-  CHECK(execute(p, db));
+  CHECK(execute(p, db, NULL));
   CHECK(type_bridge_migration_plan_close(&p));
   p = plan(catalog, ids, 1, 0);
-  CHECK(execute(p, db));
+  CHECK(execute(p, db, NULL));
   CHECK(type_bridge_migration_plan_close(&p));
   for (size_t i = 0; i < 2; i++)
     CHECK(type_bridge_migration_identity_close(&ids[i]));

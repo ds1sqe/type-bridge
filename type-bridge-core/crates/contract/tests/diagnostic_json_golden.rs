@@ -146,4 +146,17 @@ fn commit_failures_are_classified_in_the_error_form() {
         conflict.commit_failure_kind(),
         Some(CommitFailure::Conflict)
     );
+
+    for cause in [unknown, conflict] {
+        let carried = Diagnostic::from_execution(cause.clone());
+        assert_eq!(carried.error_json(), error_json(&cause));
+        // Persisted contract text cannot authorize a retry or prove a commit.
+        let plain = Diagnostic::new(cause.code(), cause.error_message());
+        let wire = serde_json::to_value(&carried).unwrap();
+        assert_eq!(wire, serde_json::to_value(&plain).unwrap());
+        let decoded: Diagnostic = serde_json::from_value(wire).unwrap();
+        assert_eq!(decoded, plain);
+        assert!(decoded.execution_cause().is_none());
+        assert!(decoded.error_json()["commit_failure"].is_null());
+    }
 }

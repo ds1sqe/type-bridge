@@ -1192,7 +1192,7 @@ impl QueryTarget<'_> {
                 match lease
                     .execute_read_program(
                         program.execution_program(),
-                        resources,
+                        &resources,
                         cancellation,
                         deadline,
                         None,
@@ -1265,6 +1265,14 @@ impl QueryTarget<'_> {
             }
             Self::Proxy(proxy) => CompatibilityReadRoute::Proxy(proxy),
         })
+    }
+
+    /// Check borrowed state before a terminal can finish locally or invoke a hook.
+    pub(crate) fn require_reusable_now(&self) -> Result<(), QueryTargetError> {
+        if let Self::Transaction(transaction) = self {
+            transaction.require_reusable_now()?;
+        }
+        Ok(())
     }
 
     pub(crate) fn require_manager_read_target(&self) -> Result<(), QueryTargetError> {

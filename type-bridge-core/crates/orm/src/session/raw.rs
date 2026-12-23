@@ -8,6 +8,17 @@ use crate::CommitFailureCertainty;
 use type_bridge_contract::error_code::{CommitFailure, ErrorCode};
 use type_bridge_contract::execution_limits::{RawByteScope, scope};
 
+/// A raw provider response or a refusal issued before a callback query ran.
+/// Bindings retain all the typed details of an earlier failed write.
+#[doc(hidden)]
+#[derive(Debug, thiserror::Error)]
+pub enum ContextQueryError {
+    #[error(transparent)]
+    Raw(#[from] RawQueryError),
+    #[error(transparent)]
+    Refused(Box<type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic>),
+}
+
 /// An unchecked provider error or a raw transaction lifecycle refusal.
 #[derive(Debug, thiserror::Error)]
 #[error("{code}: {message}")]

@@ -363,6 +363,7 @@ impl StepProgram {
         cancellation: &crate::session::backend::AnswerCancellation,
         deadline: crate::QueryExecutionDeadline,
     ) -> Result<StepOutcome, crate::OrmError> {
+        transaction.require_reusable_now()?;
         let failure = crate::execution_diagnostic::plan_answer_error;
         // Proved inside the writing stack's lease: a refused answer leaves
         // the caller's context rollback-only before it can commit.

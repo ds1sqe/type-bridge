@@ -1403,9 +1403,9 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 - Empty Rust manager batches now validate schema and model authority before
   returning without provider work; previously bypassed errors now include
   `schema_not_bound` and `wrong_model_kind`. Rust write-transaction commits
-  use the shared classified boundary: an unclassified transaction error is
-  replaced by `commit_definitely_aborted`, `commit_outcome_unknown`, or
-  `transaction_rollback_only`, according to the retained transaction state.
+  preserve `commit_definitely_aborted` and `commit_outcome_unknown` for
+  dispatched commits. A rollback-only transaction reports the first
+  failed write's diagnostic when available.
 
 - Native Python `PyRustDatabase` and `PyRustTransactionContext` are renamed to
   `PyDatabase` and `PyTransactionContext`. Update direct native consumers and
@@ -3303,12 +3303,13 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   optional field no longer crash TypeDB 3.16.0-rc0. That server panics
   on a write `try` block whose two variables are both optional; the
   library now sends `if` blocks to it.
-- Migration callbacks report what happened: `transaction_rollback_only`
-  after a caught failed write, `raw_transaction_failed` after a raw
-  query that made TypeDB abort the transaction,
-  `migration_execution_cancelled` for a cancel TypeDB acknowledged, and
-  `generated_token_package_mismatch` for a plan from another generated
-  package (Python, TypeScript). Their steps share the migration's
+- A failed migration data plan keeps its typed code. When a callback
+  catches a write failure that requires rollback, later operations and
+  the migration report that first cause. A raw query that makes TypeDB
+  abort the transaction leaves `raw_transaction_failed`. Acknowledged
+  cancellation reports `migration_execution_cancelled`. A plan from
+  another generated package reports `generated_token_package_mismatch`
+  (Python, TypeScript). Callback steps share the migration's
   cancellation, deadline and limits (TypeScript, Rust), and a cancel or
   a deadline interrupts a raw query that is still running.
 - A C optional scalar column whose value is absent reads as absent

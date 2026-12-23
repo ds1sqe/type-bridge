@@ -3,6 +3,7 @@ use super::legacy_ledger_plan as plans;
 use super::legacy_schema::{labels::*, migration_state_schema};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::reserved::{
     LEGACY_CUTOVER_SENTINEL_APP_LABEL, LEGACY_CUTOVER_SENTINEL_APPLIED_AT,
     LEGACY_CUTOVER_SENTINEL_MIGRATION_ID, LEGACY_CUTOVER_SENTINEL_NAME,
@@ -14,11 +15,13 @@ use type_bridge_orm::{OrmError, OwnedTransaction as Transaction};
 pub(super) type Result<T> = std::result::Result<T, LegacyReadError>;
 #[derive(Debug)]
 pub(super) enum LegacyReadError {
+    Diagnostic(Diagnostic),
     State { message: String },
 }
 impl std::fmt::Display for LegacyReadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Diagnostic(error) => error.fmt(f),
             Self::State { message } => f.write_str(message),
         }
     }
@@ -32,8 +35,11 @@ impl From<tql::TqlError> for LegacyReadError {
     }
 }
 fn map_orm_error(error: OrmError) -> LegacyReadError {
-    LegacyReadError::State {
-        message: error.to_string(),
+    match crate::provider::typed_orm_diagnostic(error) {
+        Some(cause) => LegacyReadError::Diagnostic(cause),
+        None => LegacyReadError::State {
+            message: "legacy ledger provider read failed".into(),
+        },
     }
 }
 /// Applied migration record as loaded from migration state.
@@ -111,6 +117,13 @@ impl From<tql::TqlError> for LegacyCutoverSentinelError {
 }
 
 impl LegacyCutoverSentinelError {
+    pub(crate) fn diagnostic(&self) -> Option<&Diagnostic> {
+        match self {
+            Self::Storage(LegacyReadError::Diagnostic(cause)) => Some(cause),
+            _ => None,
+        }
+    }
+
     /// Return whether this is durable stored drift rather than provider
     /// infrastructure failure.
     pub fn is_contract_violation(&self) -> bool {
@@ -535,6 +548,20 @@ async fn owned_state_documents(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sentinel_reads_preserve_only_typed_provider_evidence() {
+        use type_bridge_contract::error_code::ErrorCode;
+        use type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic;
+        let cause = SdkExecutionDiagnostic::from_code(ErrorCode::STALE_SCHEMA);
+        let error =
+            map_sentinel_storage_error(OrmError::ExecutionDiagnostic(Box::new(cause.clone())));
+        assert_eq!(error.diagnostic().unwrap().execution_cause(), Some(&cause));
+        assert!(!error.is_contract_violation());
+        let untyped = map_sentinel_storage_error(OrmError::QueryExecution("private value".into()));
+        assert!(untyped.diagnostic().is_none());
+        assert!(!format!("{untyped:?}").contains("private value"));
+    }
+
     fn sentinel() -> serde_json::Value {
         serde_json::json!({"migration_id": LEGACY_CUTOVER_SENTINEL_MIGRATION_ID,
             "app": LEGACY_CUTOVER_SENTINEL_APP_LABEL, "name": LEGACY_CUTOVER_SENTINEL_NAME,

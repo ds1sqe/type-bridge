@@ -26,6 +26,7 @@ use type_bridge_contract::migration_backfill::AttributeBackfillPlan;
 use type_bridge_contract::migration_backfill::COPY_ATTRIBUTE_BACKFILL_CAPABILITY;
 use type_bridge_contract::query_plan::QueryPlan;
 use type_bridge_contract::schema::{DeclaredSchema, DocumentId, ManagedSchemaState};
+use type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic;
 use type_bridge_core_lib::version::{GeneratedPackageRelease, Version};
 use type_bridge_orm::migration_assertion::{
     MigrationAssertionExecutionContext, MigrationAssertionExecutionError,
@@ -461,7 +462,7 @@ impl MigrationExecutionProvider for TypeDbMigrationProvider {
                     } else {
                         GroupCommitCertainty::Unknown
                     };
-                    GroupCommitFailure::new(certainty, map_orm_error(error.into_orm_error()))
+                    GroupCommitFailure::new(certainty, map_commit_error(error))
                 })?;
                 changed = changed.checked_add(affected).ok_or_else(|| {
                     backfill_failure(
@@ -671,7 +672,7 @@ impl PreparedMigrationGroup for TypeDbPreparedGroup<'_> {
             }
             this.transaction.commit_classified().await.map_err(|error| {
                 let certainty = group_commit_certainty(&error);
-                GroupCommitFailure::new(certainty, map_orm_error(error.into_orm_error()))
+                GroupCommitFailure::new(certainty, map_commit_error(error))
             })
         })
     }
@@ -958,6 +959,14 @@ fn map_assertion_error(error: MigrationAssertionExecutionError) -> Diagnostic {
     if let Some(diagnostic) = error.diagnostic() {
         return diagnostic.clone();
     }
+    if let MigrationAssertionExecutionError::Provider(error) = error {
+        return typed_orm_diagnostic(error).unwrap_or_else(|| {
+            Diagnostic::new(
+                ErrorCode::MIGRATION_TYPEDB_ASSERTION_FAILED,
+                "migration assertion execution failed against live provider data",
+            )
+        });
+    }
     Diagnostic::new(
         ErrorCode::MIGRATION_TYPEDB_ASSERTION_FAILED,
         "migration assertion execution failed against live provider data",
@@ -965,17 +974,47 @@ fn map_assertion_error(error: MigrationAssertionExecutionError) -> Diagnostic {
     .with_detail("assertion", error.to_string())
 }
 
-pub(crate) fn map_orm_error(error: OrmError) -> Diagnostic {
-    if let OrmError::ExecutionDiagnostic(diagnostic) = &error
-        && diagnostic.code() == ErrorCode::TRANSACTION_ROLLBACK_ONLY
-    {
-        return Diagnostic::new(diagnostic.code(), diagnostic.error_message());
+pub(crate) fn execution_diagnostic(cause: SdkExecutionDiagnostic) -> Diagnostic {
+    let provider_code = cause
+        .failure()
+        .and_then(type_bridge_contract::failure::Failure::code)
+        .map(str::to_owned);
+    let mut diagnostic = Diagnostic::from_execution(cause);
+    if let Some(code) = provider_code {
+        diagnostic = diagnostic.with_detail("provider_code", code);
     }
+    diagnostic
+}
+
+/// Only typed evidence can replace the operation's fallback. In particular,
+/// never copy an arbitrary provider's message into a migration diagnostic.
+pub(crate) fn typed_orm_diagnostic(error: OrmError) -> Option<Diagnostic> {
+    let cause = match error {
+        OrmError::ExecutionDiagnostic(cause) => *cause,
+        OrmError::Match(cause) => type_bridge_orm::lower_match_error(&cause),
+        other => SdkExecutionDiagnostic::from_failure(&other.failure()?, Default::default()),
+    };
+    Some(execution_diagnostic(cause))
+}
+
+pub(crate) fn untyped_provider_error() -> Diagnostic {
     Diagnostic::new(
         ErrorCode::MIGRATION_TYPEDB_PROVIDER_ERROR,
         "TypeDB migration execution provider operation failed",
     )
-    .with_detail("provider", error.to_string())
+}
+
+pub(crate) fn map_orm_error(error: OrmError) -> Diagnostic {
+    typed_orm_diagnostic(error).unwrap_or_else(untyped_provider_error)
+}
+
+pub(crate) fn map_commit_error(error: ClassifiedCommitError) -> Diagnostic {
+    match error {
+        ClassifiedCommitError::Orm(error) => map_orm_error(error),
+        error @ ClassifiedCommitError::Driver { .. } => {
+            execution_diagnostic(type_bridge_orm::lower_classified_commit_error(error))
+        }
+    }
 }
 
 async fn finish_provider_schema_guard<T>(
@@ -986,16 +1025,14 @@ async fn finish_provider_schema_guard<T>(
     match (primary, rollback_and_close(transaction).await) {
         (Ok(value), Ok(())) => Ok(value),
         (Err(error), Ok(())) => Err(error),
-        (Ok(_), Err(cleanup)) => Err(provider_schema_cleanup_failure(cleanup, None, operation)),
-        (Err(primary), Err(cleanup)) => Err(provider_schema_cleanup_failure(
-            cleanup,
-            Some(&primary),
-            operation,
-        )),
+        (Ok(_), Err(cleanup)) => Err(schema_cleanup_failure(cleanup, None, operation)),
+        (Err(primary), Err(cleanup)) => {
+            Err(schema_cleanup_failure(cleanup, Some(&primary), operation))
+        }
     }
 }
 
-fn provider_schema_cleanup_failure(
+pub(crate) fn schema_cleanup_failure(
     cleanup: OrmError,
     primary: Option<&Diagnostic>,
     operation: &'static str,
@@ -1005,7 +1042,7 @@ fn provider_schema_cleanup_failure(
         "provider schema transaction termination was not acknowledged",
     )
     .with_detail("operation", operation)
-    .with_detail("cleanup", cleanup.to_string());
+    .with_detail("cleanup", map_orm_error(cleanup).to_string());
     if let Some(primary) = primary {
         diagnostic = diagnostic
             .with_detail("primary_code", primary.code().as_str().to_owned())
@@ -1310,6 +1347,33 @@ mod tests {
         schema_only
             .ensure_supported_by(&authority_capabilities)
             .expect("schema authority consumers understand every schema execution requirement");
+    }
+
+    #[test]
+    fn typed_causes_survive_migration_mapping_and_cleanup_stays_distinct() {
+        let cause = SdkExecutionDiagnostic::from_code(ErrorCode::QUERY_MODEL_EXACTLY_ONE);
+        let error = map_orm_error(OrmError::ExecutionDiagnostic(Box::new(cause.clone())));
+        assert_eq!(error.code(), cause.code());
+        assert_eq!(error.message(), cause.error_message());
+        assert_eq!(error.execution_cause(), Some(&cause));
+        let cleanup = schema_cleanup_failure(
+            OrmError::Transaction("secret cleanup text".into()),
+            Some(&error),
+            "data step",
+        );
+        assert_eq!(
+            cleanup.code(),
+            ErrorCode::MIGRATION_TYPEDB_SCHEMA_GUARD_CLEANUP_UNCERTAIN
+        );
+        assert_eq!(
+            cleanup.details()["primary_code"],
+            cause.code().as_str().into()
+        );
+        assert!(!format!("{cleanup:?}").contains("secret"));
+
+        let untyped = map_orm_error(OrmError::QueryExecution("secret query text".into()));
+        assert_eq!(untyped.code(), ErrorCode::MIGRATION_TYPEDB_PROVIDER_ERROR);
+        assert!(!format!("{untyped:?}").contains("secret"));
     }
 
     #[test]

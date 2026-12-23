@@ -840,10 +840,28 @@ async fn single_relation_writes_refuse_stale_ordered_players_and_preserve_transa
                     let state = state.lock().unwrap();
                     assert_eq!((state.commits, state.rollbacks), (0, 0));
                 }
-                assert_eq!(
-                    transaction.commit_sdk().await.unwrap_err().code().as_str(),
-                    "transaction_rollback_only"
-                );
+                let next_read = executor
+                    .count_relations_in_transaction(&transaction, &relation)
+                    .await
+                    .unwrap_err();
+                assert_eq!(next_read, failure);
+                let next_write = executor
+                    .put_relation_in_transaction(&transaction, &create)
+                    .await
+                    .unwrap_err();
+                assert_eq!(next_write, failure);
+                let next_delete = executor
+                    .delete_relation_by_iid_in_transaction_controlled(
+                        &transaction,
+                        &relation,
+                        "0x20",
+                        QueryExecutionResourceLimits::default(),
+                        AnswerCancellation::default(),
+                    )
+                    .await
+                    .unwrap_err();
+                assert_eq!(next_delete, failure);
+                assert_eq!(transaction.commit_sdk().await.unwrap_err(), failure);
                 transaction.rollback().await.unwrap();
                 failure
             } else {
@@ -3687,8 +3705,7 @@ async fn controlled_single_update_preserves_captured_control_and_poison_after_di
                     )
                     .await
                     .unwrap_err();
-                let commit = transaction.commit_sdk().await.unwrap_err();
-                assert_eq!(commit.code().as_str(), "transaction_rollback_only");
+                assert_eq!(transaction.commit_sdk().await.unwrap_err(), failure);
                 transaction.rollback().await.unwrap();
                 failure
             } else {
@@ -3842,10 +3859,7 @@ async fn single_updates_refuse_a_foreign_iid_before_owned_commit_and_poison_borr
                     }
                     .unwrap_err();
                     assert_eq!(state.lock().unwrap().commits, 0);
-                    assert_eq!(
-                        transaction.commit_sdk().await.unwrap_err().code().as_str(),
-                        "transaction_rollback_only"
-                    );
+                    assert_eq!(transaction.commit_sdk().await.unwrap_err(), result);
                     transaction.rollback().await.unwrap();
                     result
                 } else {

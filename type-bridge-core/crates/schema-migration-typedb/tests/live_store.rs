@@ -882,8 +882,10 @@ async fn racing_lease_acquirers_serialize_on_the_control_row() {
     );
     assert_eq!(winner.fence().get(), 2);
     // The later committer is rejected by the fence ownership's exclusive
-    // cardinality lock; the released provider code is unchanged.
-    assert_eq!(loser.code().as_str(), "migration_typedb_provider_error");
+    // cardinality lock. Keep the classified commit and provider code.
+    assert_eq!(loser.code().as_str(), "commit_definitely_aborted");
+    assert_eq!(loser.error_json()["commit_failure"], "conflict");
+    assert_eq!(loser.error_json()["retry_safe"], true);
     assert!(
         format!("{:?}", loser.details()).contains("STC2"),
         "{loser:?}"

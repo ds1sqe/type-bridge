@@ -1,5 +1,5 @@
 use std::sync::{
-    Mutex,
+    Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
 use type_bridge::step::RowStage;
@@ -213,26 +213,64 @@ async fn generated_step_plans_share_the_callback_transaction() {
     assert_state(&db, true).await;
 }
 
+fn assert_same_cause(error: &type_bridge::Error, first: &type_bridge::Error) {
+    assert_eq!(error.code(), first.code());
+    assert_eq!(error.message(), first.message());
+    assert_eq!(error.path(), first.path());
+    assert_eq!(error.details(), first.details());
+    assert_eq!(error.failure(), first.failure());
+    assert_eq!(error.commit_failure(), first.commit_failure());
+    assert_eq!(error.retry_safe(), first.retry_safe());
+}
+
 #[tokio::test]
-async fn swallowed_write_reports_rollback() {
-    let mut c = open_migration_catalog().unwrap();
-    let db = seeded_database(&c, "_swallowed").await;
-    c.register("derive-gender", |tx| async move {
-        tx.write(Person::get("1231").set(Person::GENDER, "male").one())
-            .await?;
-        let refused = tx
-            .write(Person::all().set(Person::GENDER, "other").one())
-            .await;
-        assert_eq!(refused.unwrap_err().code(), "query_model_exactly_one");
-        Ok(())
-    })
-    .unwrap();
-    let first = c.entry(0).unwrap().id().clone();
-    let second = c.entry(1).unwrap().id().clone();
-    let plan = authorize(c.preview_apply([first], Some(vec![second])).unwrap(), true);
-    let outcome = plan.execute(&db, "rust-swallowed").await;
-    assert_state(&db, false).await;
-    db.delete_database().await.unwrap();
-    let error = outcome.unwrap_err();
-    assert_eq!(error.code(), "transaction_rollback_only", "{error:?}");
+async fn caught_write_reports_the_first_cause() {
+    for (suffix, code) in [
+        ("_proof", "query_model_exactly_one"),
+        ("_provider", "provider_operation_failed"),
+    ] {
+        let mut c = open_migration_catalog().unwrap();
+        let db = seeded_database(&c, suffix).await;
+        let observed = Arc::new(Mutex::new(None));
+        let caught = Arc::clone(&observed);
+        c.register("derive-gender", move |tx| {
+            let caught = Arc::clone(&caught);
+            async move {
+                tx.write(Person::get("1231").set(Person::GENDER, "male").one())
+                    .await?;
+                let refused = if suffix == "_proof" {
+                    tx.write(Person::all().set(Person::GENDER, "other").one())
+                        .await
+                        .unwrap_err()
+                } else {
+                    tx.write(Person::insert("1231")).await.unwrap_err()
+                };
+                assert_eq!(refused.code(), code);
+                assert_same_cause(&tx.read(Person::all()).await.unwrap_err(), &refused);
+                assert_same_cause(
+                    &tx.write(Person::all().delete()).await.unwrap_err(),
+                    &refused,
+                );
+                assert_same_cause(
+                    &tx.execute_query("match $p isa person; reduce $n = count;")
+                        .await
+                        .unwrap_err(),
+                    &refused,
+                );
+                *caught.lock().unwrap() = Some(refused);
+                Ok(())
+            }
+        })
+        .unwrap();
+        let first = c.entry(0).unwrap().id().clone();
+        let second = c.entry(1).unwrap().id().clone();
+        let plan = authorize(c.preview_apply([first], Some(vec![second])).unwrap(), true);
+        let outcome = plan.execute(&db, "rust-swallowed").await;
+        assert_state(&db, false).await;
+        db.delete_database().await.unwrap();
+        let error = outcome.unwrap_err();
+        assert_same_cause(&error, observed.lock().unwrap().as_ref().unwrap());
+        assert_eq!(error.code(), code, "{error:?}");
+        assert!(!error.to_string().contains("1231"));
+    }
 }

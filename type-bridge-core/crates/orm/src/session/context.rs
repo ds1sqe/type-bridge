@@ -11,7 +11,7 @@ use super::backend::{
     QueryResult, TransactionOps, TxType,
 };
 use super::database::DatabaseExecutionIdentity;
-use super::raw::{RawQueryError, direct_query};
+use super::raw::{ContextQueryError, RawQueryError, direct_query};
 use crate::_registry::DescriptorRegistry;
 use crate::QueryExecutionResourceLimits;
 use crate::error::{ClassifiedCommitError, OrmError, Result};
@@ -60,23 +60,9 @@ pub enum TransactionContextState {
 }
 
 enum CommitOnceError {
-    RollbackOnly,
-    /// The commit was refused before dispatch because the context no longer
-    /// owns an open transaction; no provider outcome exists to classify.
-    Consumed,
-    Other(ClassifiedCommitError),
-}
-
-impl CommitOnceError {
-    fn into_classified(self) -> ClassifiedCommitError {
-        match self {
-            Self::RollbackOnly => ClassifiedCommitError::from(OrmError::Transaction(
-                "Transaction is rollback-only".into(),
-            )),
-            Self::Consumed => ClassifiedCommitError::from(consumed_error()),
-            Self::Other(error) => error,
-        }
-    }
+    /// No provider commit was dispatched, so there is no durability outcome.
+    Refused(OrmError),
+    Dispatched(ClassifiedCommitError),
 }
 
 struct TransactionContextInner {
@@ -94,13 +80,23 @@ impl TransactionContextInner {
     }
 
     fn inactive_error(&self) -> OrmError {
-        if self.state == TransactionContextState::RollbackOnly
-            && let Some(cause) = &self.rollback_only_cause
-            && cause.code() == ErrorCode::RAW_TRANSACTION_FAILED
-        {
-            return OrmError::ExecutionDiagnostic(Box::new(cause.clone()));
+        if self.state == TransactionContextState::RollbackOnly {
+            return OrmError::ExecutionDiagnostic(Box::new(
+                self.rollback_only_cause
+                    .clone()
+                    .unwrap_or_else(transaction_rollback_only_diagnostic),
+            ));
         }
         consumed_error()
+    }
+
+    fn detach_borrowed(&mut self) -> Option<super::eager::EagerTransaction> {
+        let mut transaction = self.transaction.take()?;
+        if let Some(cause) = self.rollback_only_cause.take() {
+            transaction.latch_rollback_only(cause);
+        }
+        self.state = TransactionContextState::Closed;
+        Some(transaction)
     }
 }
 
@@ -203,7 +199,7 @@ impl TransactionContextMutationLease {
     pub(crate) async fn execute_read_program(
         &mut self,
         program: crate::execution_program::ExecutionProgram<'_>,
-        policy: QueryExecutionResourceLimits,
+        policy: &QueryExecutionResourceLimits,
         cancellation: &super::backend::AnswerCancellation,
         deadline: crate::QueryExecutionDeadline,
         prepared: Option<crate::query_plan_exec::PreparedPlanStack<'_>>,
@@ -220,14 +216,14 @@ impl TransactionContextMutationLease {
         let options = crate::execution_program::LowerOptions {
             given: self.transaction()?.supports_given_rows(),
         };
-        crate::query_plan_exec::execute_plan_stack_counted::<false>(
+        crate::query_plan_exec::execute_plan_stack_counted(
             self.transaction()?,
             options,
             program,
             policy,
             cancellation,
             deadline,
-            None,
+            crate::query_plan_exec::PlanAccess::Read(None),
             prepared,
         )
         .await
@@ -272,6 +268,17 @@ impl TransactionContextMutationLease {
         }
     }
 
+    /// Report and retain the same ORM failure before releasing the lease.
+    pub(crate) fn complete_error(mut self, error: OrmError) -> OrmError {
+        if self.phase == MutationLeasePhase::PossibleEffect && self.exact_failure.is_none() {
+            let (error, cause) = crate::execution_diagnostic::capture_write_failure(error);
+            self.exact_failure = Some(cause);
+            error
+        } else {
+            error
+        }
+    }
+
     /// Mark a fully hydrated, fully reserved borrowed result reusable.
     pub(crate) fn complete_success(mut self) {
         self.phase = MutationLeasePhase::Finished;
@@ -308,7 +315,7 @@ impl TransactionContext {
     /// holds is in use, so it counts as open.
     pub(crate) fn require_reusable_now(&self) -> Result<()> {
         match self.inner.try_lock() {
-            Ok(mut inner) => active_transaction(&mut inner).map(|_| ()),
+            Ok(inner) => active_transaction_ref(&inner).map(|_| ()),
             Err(_) => Ok(()),
         }
     }
@@ -319,21 +326,15 @@ impl TransactionContext {
     }
 
     pub(crate) async fn detach_borrowed(&self) -> Result<super::eager::EagerTransaction> {
-        let mut inner = self.inner.lock().await;
-        let active = inner.state == TransactionContextState::Active;
-        inner.state = TransactionContextState::Closed;
-        let mut transaction = inner.transaction.take().ok_or_else(consumed_error)?;
-        if !active {
-            // Return the provider lease so its owner can roll it back.
-            transaction.latch_rollback_only();
-        }
-        Ok(transaction)
+        self.inner
+            .lock()
+            .await
+            .detach_borrowed()
+            .ok_or_else(consumed_error)
     }
 
     pub(crate) fn detach_borrowed_now(&self) -> Option<super::eager::EagerTransaction> {
-        let mut inner = self.inner.try_lock().ok()?;
-        inner.state = TransactionContextState::Closed;
-        inner.transaction.take()
+        self.inner.try_lock().ok()?.detach_borrowed()
     }
 
     pub(crate) fn abandon_borrowed(&self) {
@@ -546,17 +547,28 @@ impl TransactionContext {
     /// Execute raw TypeQL on this exact transaction and return the ordinary
     /// raw API's encoded JSON answer. This never changes lifecycle ownership.
     pub async fn execute_query(&self, typeql: &str) -> std::result::Result<Vec<u8>, RawQueryError> {
+        self.execute_query_classified(typeql)
+            .await
+            .map_err(|error| match error {
+                ContextQueryError::Raw(error) => error,
+                ContextQueryError::Refused(cause) => {
+                    RawQueryError::refusal(cause.code().as_str(), cause.error_message())
+                }
+            })
+    }
+
+    /// Keep a stored write diagnostic separate from an unchecked provider reply.
+    #[doc(hidden)]
+    pub async fn execute_query_classified(
+        &self,
+        typeql: &str,
+    ) -> std::result::Result<Vec<u8>, ContextQueryError> {
         let mut guard = self.inner.lock().await;
         let tx = active_transaction(&mut guard).map_err(|error| match error {
-            OrmError::ExecutionDiagnostic(cause)
-                if cause.code() == ErrorCode::RAW_TRANSACTION_FAILED =>
-            {
-                RawQueryError::transaction_failed()
-            }
-            _ => RawQueryError::refusal(
-                "raw_transaction_closed",
-                "transaction is no longer available for raw execution",
-            ),
+            OrmError::ExecutionDiagnostic(cause) => ContextQueryError::Refused(cause),
+            _ => ContextQueryError::Refused(Box::new(SdkExecutionDiagnostic::from_code(
+                ErrorCode::RAW_TRANSACTION_CLOSED,
+            ))),
         })?;
         let query = direct_query(tx, typeql);
         let (result, aborted) = match self.migration_controls.as_deref() {
@@ -565,7 +577,7 @@ impl TransactionContext {
                 () = signal.cancelled() => return Err(RawQueryError::refusal(
                     ErrorCode::PROVIDER_CANCELLED.as_str(),
                     "raw query execution was cancelled",
-                )),
+                ).into()),
                 outcome = query => outcome,
             },
             None => query.await,
@@ -575,7 +587,7 @@ impl TransactionContext {
                 ErrorCode::RAW_TRANSACTION_FAILED,
             ));
         }
-        result
+        result.map_err(ContextQueryError::Raw)
     }
 
     /// Stream a prepared read while preserving the caller's transaction lifecycle.
@@ -634,7 +646,7 @@ impl TransactionContext {
             let result = query
                 .execute(
                     lease.transaction()?,
-                    super::backend::AnswerLimits::default(),
+                    &super::backend::AnswerLimits::default(),
                 )
                 .await
                 .and_then(|answer| {
@@ -646,13 +658,7 @@ impl TransactionContext {
                     lease.complete_success();
                     Ok(answer)
                 }
-                Err(error) => {
-                    lease.record_failure(&crate::execution_diagnostic::lower_orm_error(
-                        &error,
-                        SdkProviderOperation::Write,
-                    ));
-                    Err(error)
-                }
+                Err(error) => Err(lease.complete_error(error)),
             };
         }
         let mut guard = self.inner.lock().await;
@@ -715,9 +721,7 @@ impl TransactionContext {
     pub async fn commit(&self) -> Result<()> {
         self.require_lifecycle_owner()?;
         let mut inner = self.inner.lock().await;
-        let mut transaction = begin_commit(&mut inner)
-            .map_err(CommitOnceError::into_classified)
-            .map_err(ClassifiedCommitError::into_orm_error)?;
+        let mut transaction = begin_commit(&mut inner)?;
         let result = transaction.commit().await;
         inner.state = if result.is_ok() {
             TransactionContextState::Committed
@@ -738,7 +742,10 @@ impl TransactionContext {
             .map_err(ClassifiedCommitError::from)?;
         self.commit_classified_once()
             .await
-            .map_err(CommitOnceError::into_classified)
+            .map_err(|error| match error {
+                CommitOnceError::Refused(error) => error.into(),
+                CommitOnceError::Dispatched(error) => error,
+            })
     }
 
     /// Commit with the exact redacted binding-neutral diagnostic contract.
@@ -750,12 +757,13 @@ impl TransactionContext {
         self.commit_classified_once()
             .await
             .map_err(|error| match error {
-                CommitOnceError::RollbackOnly => transaction_rollback_only_diagnostic(),
-                CommitOnceError::Consumed => crate::execution_diagnostic::lower_execution_error(
-                    consumed_error(),
-                    SdkProviderOperation::Write,
-                ),
-                CommitOnceError::Other(error) => {
+                CommitOnceError::Refused(error) => {
+                    crate::execution_diagnostic::lower_execution_error(
+                        error,
+                        SdkProviderOperation::Write,
+                    )
+                }
+                CommitOnceError::Dispatched(error) => {
                     crate::execution_diagnostic::lower_commit_error(&error)
                 }
             })
@@ -918,6 +926,7 @@ impl TransactionContext {
         check: impl FnOnce(Vec<crate::session::staged::PlanAnswer>) -> Result<T> + Send,
     ) -> impl std::future::Future<Output = Result<T>> {
         async move {
+            self.require_reusable_now()?;
             let writes = stack
                 .plans()
                 .any(type_bridge_contract::query_plan::QueryPlan::writes);
@@ -971,38 +980,31 @@ impl TransactionContext {
                         super::backend::BoundedAnswerReader::new(limits.answer.clone())
                             .check_before_read()
                     })?;
-                    // Arm before awaiting provider work; cancellation keeps the context
-                    // rollback-only until the caller explicitly rolls it back.
-                    lease.phase = MutationLeasePhase::PossibleEffect;
                     crate::execution_phases::record(
                         type_bridge_contract::execution_timeline::ExecutionPhase::ExecutionStarted,
                     );
-                    let result = crate::query_plan_exec::execute_plan_stack_counted::<true>(
-                        lease.transaction()?,
+                    let result = crate::query_plan_exec::execute_plan_stack_counted(
+                        active_transaction(&mut lease.inner)?,
                         options,
                         stack,
-                        policy,
+                        &policy,
                         cancellation,
                         deadline,
-                        None,
+                        crate::query_plan_exec::PlanAccess::Write(&mut || {
+                            lease.phase = MutationLeasePhase::PossibleEffect;
+                        }),
                         Some(prepared),
                     )
                     .await;
                     match result.and_then(|(answers, _)| check(answers)) {
                         Ok(checked) => {
                             crate::execution_phases::record(
-                            type_bridge_contract::execution_timeline::ExecutionPhase::BeforeCommit,
-                        );
+                                type_bridge_contract::execution_timeline::ExecutionPhase::BeforeCommit,
+                            );
                             lease.complete_success();
                             Ok(checked)
                         }
-                        Err(error) => {
-                            lease.record_failure(&crate::execution_diagnostic::lower_orm_error(
-                                &error,
-                                SdkProviderOperation::Write,
-                            ));
-                            Err(error)
-                        }
+                        Err(error) => Err(lease.complete_error(error)),
                     }
                 })
                 .await;
@@ -1020,14 +1022,14 @@ impl TransactionContext {
             let options = crate::execution_program::LowerOptions {
                 given: tx.supports_given_rows(),
             };
-            let result = crate::query_plan_exec::execute_plan_stack_counted::<false>(
+            let result = crate::query_plan_exec::execute_plan_stack_counted(
                 tx,
                 options,
                 stack,
-                policy,
+                &policy,
                 cancellation,
                 deadline,
-                None,
+                crate::query_plan_exec::PlanAccess::Read(None),
                 None,
             )
             .await
@@ -1078,7 +1080,7 @@ impl TransactionContext {
 
     async fn commit_classified_once(&self) -> std::result::Result<(), CommitOnceError> {
         let mut inner = self.inner.lock().await;
-        let mut transaction = begin_commit(&mut inner)?;
+        let mut transaction = begin_commit(&mut inner).map_err(CommitOnceError::Refused)?;
 
         // Only commit dispatch is guarded: a provider panic after dispatch
         // cannot establish whether the write committed. Enclosing construction
@@ -1106,26 +1108,24 @@ impl TransactionContext {
             })
             | Err(ClassifiedCommitError::Orm(_)) => TransactionContextState::CommitOutcomeUnknown,
         };
-        result.map_err(CommitOnceError::Other)
+        result.map_err(CommitOnceError::Dispatched)
     }
 }
 
-fn begin_commit(
-    inner: &mut TransactionContextInner,
-) -> std::result::Result<super::eager::EagerTransaction, CommitOnceError> {
+fn begin_commit(inner: &mut TransactionContextInner) -> Result<super::eager::EagerTransaction> {
     match inner.state {
         TransactionContextState::Active | TransactionContextState::RolledBack => {
-            let transaction = inner.transaction.take().ok_or(CommitOnceError::Consumed)?;
+            let transaction = inner.transaction.take().ok_or_else(consumed_error)?;
             // Commit dispatch is irreversible. If this future is dropped,
             // the provider outcome cannot safely be inferred.
             inner.state = TransactionContextState::CommitOutcomeUnknown;
             Ok(transaction)
         }
-        TransactionContextState::RollbackOnly => Err(CommitOnceError::RollbackOnly),
-        TransactionContextState::Committed
+        TransactionContextState::RollbackOnly
+        | TransactionContextState::Committed
         | TransactionContextState::DefinitelyAborted
         | TransactionContextState::CommitOutcomeUnknown
-        | TransactionContextState::Closed => Err(CommitOnceError::Consumed),
+        | TransactionContextState::Closed => Err(inner.inactive_error()),
     }
 }
 
@@ -1209,6 +1209,7 @@ mod tests {
         DefinitelyAborted,
         Unknown,
         LegacyFailure,
+        UnclassifiedDiagnostic,
         Panic,
         PanicBeforeFuture,
     }
@@ -1282,6 +1283,7 @@ mod tests {
                     }
                     CommitResult::Success => Ok(()),
                     CommitResult::LegacyFailure
+                    | CommitResult::UnclassifiedDiagnostic
                     | CommitResult::DefinitelyAborted
                     | CommitResult::Unknown => {
                         Err(OrmError::Transaction("private provider commit text".into()))
@@ -1317,6 +1319,11 @@ mod tests {
                         certainty: CommitFailureCertainty::Unknown,
                         message: "private unknown-outcome text".into(),
                     }),
+                    CommitResult::UnclassifiedDiagnostic => {
+                        Err(ClassifiedCommitError::from(OrmError::ExecutionDiagnostic(
+                            Box::new(SdkExecutionDiagnostic::data_operation_cancelled()),
+                        )))
+                    }
                     CommitResult::LegacyFailure => Err(ClassifiedCommitError::from(
                         OrmError::Transaction("private provider commit text".into()),
                     )),
@@ -1535,24 +1542,64 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn borrowed_write_phases_keep_the_outer_call_clock() {
+    fn plan_context(kind: TxType, malformed: bool) -> (TransactionContext, Arc<Calls>) {
         let calls = Arc::new(Calls::default());
         let context = TransactionContext::new(
             super::super::eager::EagerTransaction::new(
                 Box::new(PlanTransaction {
-                    calls,
-                    malformed: false,
+                    calls: Arc::clone(&calls),
+                    malformed,
                 }),
-                TxType::Write,
+                kind,
                 None,
             ),
-            TxType::Write,
+            kind,
             CapabilitySet::new(),
             None,
-            DatabaseExecutionIdentity::isolated("borrowed-write-phases"),
+            DatabaseExecutionIdentity::isolated("public-plan-context"),
             None,
         );
+        (context, calls)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn interrupted_write_keeps_one_timestamp_through_the_call_boundary() {
+        let (context, calls) = plan_context(TxType::Write, false);
+        let policy = QueryExecutionResourceLimits::default();
+        let deadline = crate::QueryExecutionDeadline::for_limits(policy);
+        let refused = crate::execution_phases::observe_orm(deadline.started(), true, async {
+            let plans = [crate::query_plan_exec::race::touch()];
+            let result = context
+                .execute_plan_stack_checked(
+                    crate::execution_program::ExecutionProgram::Bound(&plans),
+                    &policy,
+                    &crate::AnswerCancellation::default(),
+                    deadline,
+                    |_| {
+                        Err::<(), _>(OrmError::ExecutionDiagnostic(Box::new(
+                            SdkExecutionDiagnostic::data_operation_cancelled(),
+                        )))
+                    },
+                )
+                .await;
+            // Simulate the caller unwinding after the lease recorded the failure.
+            tokio::time::advance(std::time::Duration::from_millis(17)).await;
+            result
+        })
+        .await
+        .unwrap_err();
+        let cause = crate::lower_execution_error(refused, SdkProviderOperation::Write);
+        assert_eq!(cause.code(), ErrorCode::PROVIDER_CANCELLED);
+        assert_eq!(context.commit_sdk().await.unwrap_err(), cause);
+        assert_eq!(context.rollback_only_cause().await, Some(cause));
+        assert_eq!(calls.queries.load(Ordering::SeqCst), 1);
+        assert_eq!(calls.classified_commits.load(Ordering::SeqCst), 0);
+        context.rollback().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn borrowed_write_phases_keep_the_outer_call_clock() {
+        let (context, _) = plan_context(TxType::Write, false);
         let policy = QueryExecutionResourceLimits::default();
         let cancellation = crate::AnswerCancellation::default();
         let deadline = crate::QueryExecutionDeadline::for_limits(policy);
@@ -1601,25 +1648,65 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_refusal_before_the_first_write_leaves_the_transaction_reusable() {
+        use crate::query_plan_exec::race::{stock_reduce_count, touch};
+        let policy = QueryExecutionResourceLimits::default();
+        let signal = crate::AnswerCancellation::default();
+        let deadline = crate::QueryExecutionDeadline::for_limits(policy);
+        for (plans, limit, expected, queries) in [
+            (vec![touch()], 0, ErrorCode::STATEMENT_COUNT_LIMIT, 0),
+            (
+                vec![stock_reduce_count(), touch()],
+                2,
+                ErrorCode::QUERY_PLAN_ANSWER_SHAPE,
+                1,
+            ),
+        ] {
+            let limits = QueryExecutionResourceLimits {
+                statements: Some(limit),
+                ..policy
+            };
+            let (context, calls) = active_context();
+            let refusal = context
+                .execute_plans(&plans, &limits, &signal, deadline)
+                .await
+                .unwrap_err();
+            assert_eq!(
+                crate::lower_execution_error(refusal, SdkProviderOperation::Write).code(),
+                expected
+            );
+            assert_eq!(calls.queries.load(Ordering::SeqCst), queries);
+            assert_eq!(
+                context.lifecycle_state().await,
+                TransactionContextState::Active
+            );
+            assert!(context.rollback_only_cause().await.is_none());
+            context.query("insert $x isa person;").await.unwrap();
+            context.commit().await.unwrap();
+            assert_eq!(calls.commits.load(Ordering::SeqCst), 1);
+
+            let (context, calls) = active_context();
+            let mut owner = context.borrowed().detach_borrowed().await.unwrap();
+            let refusal = owner
+                .execute_plans(&plans, &limits, &signal, deadline)
+                .await
+                .unwrap_err();
+            assert_eq!(
+                crate::lower_execution_error(refusal, SdkProviderOperation::Write).code(),
+                expected
+            );
+            assert_eq!(calls.queries.load(Ordering::SeqCst), queries);
+            owner.query("insert $x isa person;").await.unwrap();
+            owner.commit().await.unwrap();
+            assert_eq!(calls.commits.load(Ordering::SeqCst), 1);
+        }
+    }
+
+    #[tokio::test]
     async fn public_plan_execution_preserves_transaction_kind_ownership_and_poison() {
         for kind in [TxType::Read, TxType::Write, TxType::Schema] {
             for malformed in [false, true] {
-                let calls = Arc::new(Calls::default());
-                let context = TransactionContext::new(
-                    super::super::eager::EagerTransaction::new(
-                        Box::new(PlanTransaction {
-                            calls: calls.clone(),
-                            malformed,
-                        }),
-                        kind,
-                        None,
-                    ),
-                    kind,
-                    CapabilitySet::new(),
-                    None,
-                    DatabaseExecutionIdentity::isolated("public-plan-context"),
-                    None,
-                );
+                let (context, calls) = plan_context(kind, malformed);
                 if kind == TxType::Schema {
                     context.query("define entity next-to-plan;").await.unwrap();
                 }
@@ -1641,13 +1728,34 @@ mod tests {
                     assert_eq!(error.code().as_str(), "query_plan_read_only");
                     assert_eq!(calls.queries.load(Ordering::SeqCst), 0);
                 } else if malformed {
-                    assert!(result.is_err());
+                    let cause = crate::lower_execution_error(
+                        result.unwrap_err(),
+                        SdkProviderOperation::Write,
+                    );
+                    assert_eq!(cause.code(), ErrorCode::QUERY_PLAN_ANSWER_SHAPE);
+                    let dispatched = calls.queries.load(Ordering::SeqCst);
                     assert_eq!(
                         context.lifecycle_state().await,
                         TransactionContextState::RollbackOnly
                     );
-                    assert!(context.commit().await.is_err());
+                    assert_eq!(context.commit_sdk().await.unwrap_err(), cause);
+                    assert_cause(
+                        context.query("match $x isa entity;").await.unwrap_err(),
+                        &cause,
+                    );
+                    assert_cause(context.commit().await.unwrap_err(), &cause);
+                    assert_cause(
+                        context
+                            .commit_classified()
+                            .await
+                            .unwrap_err()
+                            .into_orm_error(),
+                        &cause,
+                    );
+                    assert_eq!(calls.queries.load(Ordering::SeqCst), dispatched);
                     context.rollback().await.unwrap();
+                    context.query("match $x isa entity;").await.unwrap();
+                    assert_eq!(calls.queries.load(Ordering::SeqCst), dispatched + 1);
                     assert_eq!(calls.commits.load(Ordering::SeqCst), 0);
                     assert_eq!(calls.rollbacks.load(Ordering::SeqCst), 1);
                 } else {
@@ -1704,10 +1812,29 @@ mod tests {
                     assert_eq!(error.code().as_str(), "query_plan_read_only");
                     assert_eq!(calls.queries.load(Ordering::SeqCst), 0);
                 } else if malformed {
-                    assert!(result.is_err());
-                    assert!(transaction.commit().await.is_err());
-                    assert!(transaction.query("match $x isa entity;").await.is_err());
+                    let cause = crate::lower_execution_error(
+                        result.unwrap_err(),
+                        SdkProviderOperation::Write,
+                    );
+                    assert_eq!(cause.code(), ErrorCode::QUERY_PLAN_ANSWER_SHAPE);
+                    let dispatched = calls.queries.load(Ordering::SeqCst);
+                    assert_cause(
+                        transaction.query("match $x isa entity;").await.unwrap_err(),
+                        &cause,
+                    );
+                    assert_cause(transaction.commit().await.unwrap_err(), &cause);
+                    assert_cause(
+                        transaction
+                            .commit_classified()
+                            .await
+                            .unwrap_err()
+                            .into_orm_error(),
+                        &cause,
+                    );
+                    assert_eq!(calls.queries.load(Ordering::SeqCst), dispatched);
                     transaction.rollback().await.unwrap();
+                    transaction.query("match $x isa entity;").await.unwrap();
+                    assert_eq!(calls.queries.load(Ordering::SeqCst), dispatched + 1);
                     assert_eq!(calls.commits.load(Ordering::SeqCst), 0);
                     assert_eq!(calls.rollbacks.load(Ordering::SeqCst), 1);
                 } else {
@@ -1758,10 +1885,29 @@ mod tests {
                     assert_eq!(error.code().as_str(), "query_plan_read_only");
                     assert_eq!(calls.queries.load(Ordering::SeqCst), 0);
                 } else if malformed {
-                    assert!(result.is_err());
-                    assert!(transaction.commit_classified().await.is_err());
-                    assert!(transaction.query("match $x isa entity;").await.is_err());
+                    let cause = crate::lower_execution_error(
+                        result.unwrap_err(),
+                        SdkProviderOperation::Write,
+                    );
+                    assert_eq!(cause.code(), ErrorCode::QUERY_PLAN_ANSWER_SHAPE);
+                    let dispatched = calls.queries.load(Ordering::SeqCst);
+                    assert_cause(
+                        transaction.query("match $x isa entity;").await.unwrap_err(),
+                        &cause,
+                    );
+                    assert_cause(transaction.commit().await.unwrap_err(), &cause);
+                    assert_cause(
+                        transaction
+                            .commit_classified()
+                            .await
+                            .unwrap_err()
+                            .into_orm_error(),
+                        &cause,
+                    );
+                    assert_eq!(calls.queries.load(Ordering::SeqCst), dispatched);
                     transaction.rollback().await.unwrap();
+                    transaction.query("match $x isa entity;").await.unwrap();
+                    assert_eq!(calls.queries.load(Ordering::SeqCst), dispatched + 1);
                     assert_eq!(calls.commits.load(Ordering::SeqCst), 0);
                     assert_eq!(calls.rollbacks.load(Ordering::SeqCst), 1);
                 } else {
@@ -1790,34 +1936,131 @@ mod tests {
             context.lifecycle_state().await,
             TransactionContextState::RollbackOnly
         );
-        assert_eq!(clone.rollback_only_cause().await, Some(first));
-        assert!(matches!(
-            context.query("match $x isa thing;").await,
-            Err(OrmError::Transaction(_))
-        ));
+        assert_eq!(clone.rollback_only_cause().await.as_ref(), Some(&first));
+        assert_cause(
+            context.query("match $x isa thing;").await.unwrap_err(),
+            &first,
+        );
+        assert_cause(clone.step_execution_budget().err().unwrap(), &first);
+        let policy = QueryExecutionResourceLimits::default();
+        for plan in [
+            crate::query_plan_exec::race::stock_reduce_count(),
+            crate::query_plan_exec::race::touch(),
+        ] {
+            let error = clone
+                .execute_plans(
+                    &[plan],
+                    &policy,
+                    &crate::AnswerCancellation::default(),
+                    crate::QueryExecutionDeadline::for_limits(policy),
+                )
+                .await
+                .unwrap_err();
+            assert_cause(error, &first);
+        }
+        let refusal = clone
+            .execute_query_classified("insert $x isa thing;")
+            .await
+            .unwrap_err();
+        assert!(matches!(refusal, ContextQueryError::Refused(cause) if *cause == first));
+        let raw = clone
+            .execute_query("insert $x isa thing;")
+            .await
+            .unwrap_err();
+        assert_eq!(raw.error_code(), first.code());
+        assert_eq!(raw.message, first.error_message());
+        assert!(raw.provider_code().is_none());
+        assert!(raw.commit_failure().is_none());
+        assert_eq!(context.commit_sdk().await.unwrap_err(), first);
+        assert_cause(clone.commit().await.unwrap_err(), &first);
+        let error = context.commit_classified().await.unwrap_err();
+        assert_eq!(error.commit_failure_certainty(), None);
+        assert_eq!(crate::lower_classified_commit_error(error), first);
         assert_eq!(calls.queries.load(Ordering::SeqCst), 0);
-    }
-
-    #[tokio::test]
-    async fn rollback_only_sdk_commit_is_exact_and_never_calls_provider() {
-        let (context, calls) = active_context();
-        context
-            .latch_rollback_only(&SdkExecutionDiagnostic::internal_failure())
-            .await;
-
-        let diagnostic = context.commit_sdk().await.unwrap_err();
-        assert_eq!(diagnostic.category(), ErrorCategory::Transaction);
-        assert_eq!(diagnostic.code().as_str(), "transaction_rollback_only");
         assert_eq!(calls.commits.load(Ordering::SeqCst), 0);
         assert_eq!(calls.classified_commits.load(Ordering::SeqCst), 0);
-        assert!(matches!(
-            context.commit().await,
-            Err(OrmError::Transaction(_))
-        ));
         assert_eq!(
             context.lifecycle_state().await,
             TransactionContextState::RollbackOnly
         );
+        clone.rollback().await.unwrap();
+        assert!(context.rollback_only_cause().await.is_none());
+        context.query("match $x isa thing;").await.unwrap();
+        clone.commit_sdk().await.unwrap();
+        assert_eq!(calls.queries.load(Ordering::SeqCst), 1);
+        assert_eq!(calls.classified_commits.load(Ordering::SeqCst), 1);
+        assert_eq!(calls.rollbacks.load(Ordering::SeqCst), 1);
+    }
+
+    fn assert_cause(error: OrmError, first: &SdkExecutionDiagnostic) {
+        let OrmError::ExecutionDiagnostic(cause) = error else {
+            panic!("expected stored execution diagnostic, got {error:?}");
+        };
+        assert_eq!(cause.as_ref(), first);
+    }
+
+    #[tokio::test]
+    async fn borrowed_write_failure_returns_to_the_owner_but_not_to_escaped_handles() {
+        struct Backend(Arc<Calls>);
+        impl crate::session::backend::DriverBackend for Backend {
+            fn open_transaction(
+                &self,
+                _: &str,
+                kind: TxType,
+            ) -> BoxFuture<'_, Result<Box<dyn TransactionOps>>> {
+                assert_eq!(kind, TxType::Write);
+                Box::pin(async {
+                    Ok(Box::new(PlanTransaction {
+                        calls: Arc::clone(&self.0),
+                        malformed: false,
+                    }) as Box<dyn TransactionOps>)
+                })
+            }
+            fn is_open(&self) -> bool {
+                true
+            }
+        }
+
+        for finish in [true, false] {
+            let calls = Arc::new(Calls::default());
+            let db =
+                crate::Database::with_backend(Box::new(Backend(Arc::clone(&calls))), "callback");
+            let mut owner = db.write_transaction().await.unwrap();
+            let borrowed = owner.borrow_context(&db).unwrap();
+            let escaped = borrowed.context().clone();
+            let first = SdkExecutionDiagnostic::from_code(ErrorCode::QUERY_MODEL_EXACTLY_ONE);
+            borrowed.context().latch_rollback_only(&first).await;
+            if finish {
+                assert_cause(borrowed.finish().await.unwrap_err(), &first);
+            } else {
+                drop(borrowed);
+            }
+            assert_cause(
+                owner
+                    .borrow_context(&db)
+                    .err()
+                    .expect("cannot lend a failed transaction"),
+                &first,
+            );
+            assert!(matches!(
+                escaped.query("read").await,
+                Err(OrmError::Transaction(_))
+            ));
+            assert_eq!(
+                escaped.execute_query("raw").await.unwrap_err().error_code(),
+                ErrorCode::RAW_TRANSACTION_CLOSED
+            );
+            assert_cause(owner.query("read").await.unwrap_err(), &first);
+            assert_cause(owner.commit().await.unwrap_err(), &first);
+            assert_eq!(calls.queries.load(Ordering::SeqCst), 0);
+            assert_eq!(calls.commits.load(Ordering::SeqCst), 0);
+            owner.rollback().await.unwrap();
+            owner.query("read").await.unwrap();
+            owner.commit().await.unwrap();
+            assert_eq!(calls.rollbacks.load(Ordering::SeqCst), 1);
+            assert_eq!(calls.queries.load(Ordering::SeqCst), 1);
+            assert_eq!(calls.commits.load(Ordering::SeqCst), 1);
+        }
     }
 
     #[tokio::test]
@@ -1862,8 +2105,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn commit_panics_are_unknown_and_cannot_redispatch_or_roll_back() {
-        for result in [CommitResult::Panic, CommitResult::PanicBeforeFuture] {
+    async fn dispatch_without_commit_evidence_cannot_redispatch_or_roll_back() {
+        for result in [
+            CommitResult::Panic,
+            CommitResult::PanicBeforeFuture,
+            CommitResult::UnclassifiedDiagnostic,
+        ] {
             let (context, calls) = new_context(result, false, false, None, None, None);
             let error = context.commit_sdk().await.unwrap_err();
             assert_eq!(
@@ -2223,7 +2470,7 @@ mod tests {
         let error = lease
             .execute_read_program(
                 crate::execution_program::ExecutionProgram::Bound(&plans),
-                policy,
+                &policy,
                 &crate::AnswerCancellation::default(),
                 crate::QueryExecutionDeadline::for_limits(policy),
                 Some(crate::query_plan_exec::PreparedPlanStack::Bound {

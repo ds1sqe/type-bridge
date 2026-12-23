@@ -319,6 +319,27 @@ def test_finalized_reports_still_fail_closed_on_observation_mutation(
     assert rejected.value.code == "observation_mismatch"
 
 
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("commit_rejected", "transaction_rollback_only"), ("first_cause_retained", False)],
+)
+def test_cancellation_oracle_rejects_even_unanimous_drift(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, field: str, value: str | bool
+) -> None:
+    _copy_authority(tmp_path)
+    _finalize_catalog(tmp_path)
+    path = tmp_path / comparator.JOURNEY_RELATIVE
+    journey = json.loads(path.read_text(encoding="utf-8"))
+    borrowed = journey["expected_observations"]["data_operation_cancellation"]["borrowed_in_flight"]
+    borrowed[field] = value
+    _write_json(path, journey)
+    monkeypatch.setattr(comparator, "ROOT", tmp_path)
+    reports = _write_reports(tmp_path, comparator.load_contracts())
+    with pytest.raises(comparator.ContractError) as rejected:
+        comparator.compare_reports(reports)
+    assert rejected.value.code == "oracle_answer_drift"
+
+
 def test_a_binding_gap_drops_the_field_for_its_bindings_only(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

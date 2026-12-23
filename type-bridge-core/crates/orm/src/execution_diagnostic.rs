@@ -20,17 +20,37 @@ pub(crate) fn lower_orm_error(
     error: &OrmError,
     provider_operation: SdkProviderOperation,
 ) -> SdkExecutionDiagnostic {
+    crate::execution_phases::annotate(orm_diagnostic(error, provider_operation))
+}
+
+/// Freeze the clock once, while the writer still owns the transaction.
+/// Keep the original ORM error whenever no phase facts had to be added.
+pub(crate) fn capture_write_failure(error: OrmError) -> (OrmError, SdkExecutionDiagnostic) {
+    let base = orm_diagnostic(&error, SdkProviderOperation::Write);
+    let cause = crate::execution_phases::annotate(base.clone());
+    let error = if cause == base {
+        error
+    } else {
+        OrmError::ExecutionDiagnostic(Box::new(cause.clone()))
+    };
+    (error, cause)
+}
+
+fn orm_diagnostic(
+    error: &OrmError,
+    provider_operation: SdkProviderOperation,
+) -> SdkExecutionDiagnostic {
     if let OrmError::ExecutionDiagnostic(diagnostic) = error {
-        return crate::execution_phases::annotate((**diagnostic).clone());
+        return (**diagnostic).clone();
     }
     let base = lower_orm_error_base(error, provider_operation);
-    crate::execution_phases::annotate(match error.failure() {
+    match error.failure() {
         Some(failure) if failure.names_unknown_schema() => {
             SdkExecutionDiagnostic::from_failure(&failure, Default::default())
         }
         Some(failure) => base.with_failure(&failure, Default::default()),
         None => base,
-    })
+    }
 }
 
 fn lower_orm_error_base(
@@ -121,6 +141,9 @@ pub fn query_resource_closed_diagnostic() -> SdkExecutionDiagnostic {
 
 /// A query rejection with only a classified commit error reports the commit as a write.
 pub(crate) fn lower_commit_error(error: &ClassifiedCommitError) -> SdkExecutionDiagnostic {
+    if let ClassifiedCommitError::Orm(OrmError::ExecutionDiagnostic(cause)) = error {
+        return (**cause).clone();
+    }
     if let Some(failure) = error.failure() {
         return SdkExecutionDiagnostic::from_failure(&failure, Default::default());
     }

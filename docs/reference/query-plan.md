@@ -1958,7 +1958,9 @@ caller owns and commits, such as a migration callback's; a read context
 refuses a writing statement (`query_plan_read_only`),
 `insert_many`/`put_many` rows need a staged transaction
 (`plan_batch_requires_staging`), and a writing statement whose answer
-fails its proof or rows leaves the context rollback-only. `ExecutionProgramExplanation::text()`
+fails its proof or rows leaves the context rollback-only. Further calls and
+commit return the first failure until a successful rollback clears it.
+`ExecutionProgramExplanation::text()`
 prints the program's provider statements in dispatch order, separated by
 a blank line, with a hydration as its `{hydration_iids}` template; the
 native layers return the same text.

@@ -191,9 +191,9 @@ impl StagedQuery {
     pub(crate) async fn execute(
         &self,
         ops: &mut dyn super::backend::TransactionOps,
-        limits: AnswerLimits,
+        limits: &AnswerLimits,
     ) -> Result<QueryResult, OrmError> {
-        self.execute_inner(ops, limits, false, None)
+        self.execute_inner(ops, limits.clone(), false, None)
             .await
             .map_err(|error| self.provider_error(error))
             .map(|(answer, _)| answer)
@@ -2577,7 +2577,7 @@ impl Transaction {
                         let result = query
                             .execute(
                                 ops.as_mut(),
-                                AnswerLimits {
+                                &AnswerLimits {
                                     answer: answer_limits.clone(),
                                     ..self.options.answer_limits.clone()
                                 },
@@ -6178,17 +6178,22 @@ mod tests {
     #[tokio::test]
     async fn a_failed_program_aborts_the_commit_at_its_index() {
         let (mut tx, state) = fixture(TransactionOptions::default());
-        tx.stage(StagedQuery::new("write", true)).unwrap();
+        let write = tx.stage(StagedQuery::new("write", true)).unwrap();
         let read = tx.stage_program(probe("fail")).unwrap();
+        let later = tx.stage_program(probe("must not run")).unwrap();
         let error = tx.commit().await.unwrap_err();
         assert_eq!(error.op_index, Some(1));
+        let pending = read.get().unwrap_err();
         assert!(matches!(
-            read.get(),
-            Err(PendingError::Failed {
+            pending,
+            PendingError::Failed {
                 op_index: Some(1),
                 ..
-            })
+            }
         ));
+        assert_eq!(pending.diagnostic(), Some(&error.diagnostic()));
+        assert_eq!(write.get().unwrap_err(), pending);
+        assert_eq!(later.get().unwrap_err(), pending);
         assert_eq!(
             state.lock().unwrap().events,
             ["write", "fail", "rollback", "close"]

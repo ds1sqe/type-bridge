@@ -3,7 +3,16 @@
 use super::backend::{GivenRowsSpec, QueryResult, TransactionOps, TxType};
 use crate::error::{ClassifiedCommitError, OrmError, Result};
 use type_bridge_contract::error_code::ErrorCode;
+use type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic;
 use type_bridge_core_lib::version::Version;
+
+/// An interrupted dispatch has no more precise cause. Keep it distinct so
+/// successful writes never have to construct a fallback diagnostic.
+enum WriteState {
+    Ready,
+    Dispatched,
+    Failed(Box<SdkExecutionDiagnostic>),
+}
 
 /// A single TypeDB transaction.
 ///
@@ -14,7 +23,7 @@ pub struct EagerTransaction {
     tx_type: TxType,
     server_version: Option<Version>,
     never_commit: bool,
-    plan_rollback_only: bool,
+    write_state: WriteState,
 }
 
 impl EagerTransaction {
@@ -28,33 +37,33 @@ impl EagerTransaction {
             tx_type,
             server_version,
             never_commit: false,
-            plan_rollback_only: false,
+            write_state: WriteState::Ready,
         }
     }
 
     /// How a plan lowers for this transaction's server and provider.
     pub(crate) fn lower_options(&self) -> Result<crate::execution_program::LowerOptions> {
-        let provider = self
-            .inner
-            .as_ref()
-            .ok_or_else(|| OrmError::Transaction("Transaction already consumed".into()))?;
+        let provider = self.provider_ref()?;
         Ok(crate::execution_program::LowerOptions {
             given: provider.supports_given_rows(),
         })
     }
 
-    pub(crate) fn latch_rollback_only(&mut self) {
-        self.plan_rollback_only = true;
+    pub(crate) fn latch_rollback_only(&mut self, cause: SdkExecutionDiagnostic) {
+        if matches!(self.write_state, WriteState::Ready) {
+            self.write_state = WriteState::Failed(Box::new(cause));
+        }
     }
 
-    pub(crate) fn take_for_borrow(&mut self) -> Self {
-        Self {
+    pub(super) fn take_for_borrow(&mut self) -> Result<Self> {
+        self.provider_ref()?;
+        Ok(Self {
             inner: self.inner.take(),
             tx_type: self.tx_type,
             server_version: self.server_version.clone(),
             never_commit: self.never_commit,
-            plan_rollback_only: self.plan_rollback_only,
-        }
+            write_state: WriteState::Ready,
+        })
     }
 
     pub(crate) fn set_never_commit(&mut self, never_commit: bool) {
@@ -102,12 +111,14 @@ impl EagerTransaction {
     }
 
     pub(super) fn check_plan_latch(&self) -> Result<()> {
-        if self.plan_rollback_only {
-            return Err(OrmError::ExecutionDiagnostic(Box::new(
-                super::context::transaction_rollback_only_diagnostic(),
-            )));
-        }
-        Ok(())
+        let cause = match &self.write_state {
+            WriteState::Ready => return Ok(()),
+            WriteState::Dispatched => {
+                Box::new(super::context::transaction_rollback_only_diagnostic())
+            }
+            WriteState::Failed(cause) => cause.clone(),
+        };
+        Err(OrmError::ExecutionDiagnostic(cause))
     }
 
     /// Execute read plans on Read, Write or Schema transactions, and write
@@ -119,7 +130,7 @@ impl EagerTransaction {
         cancellation: &super::backend::AnswerCancellation,
         deadline: crate::QueryExecutionDeadline,
     ) -> Result<Vec<super::staged::PlanAnswer>> {
-        self.check_plan_latch()?;
+        let options = self.lower_options()?;
         let writes = plans
             .iter()
             .any(type_bridge_contract::query_plan::QueryPlan::writes);
@@ -131,49 +142,48 @@ impl EagerTransaction {
             .into());
         }
         let limits = crate::query_plan_exec::plan_answer_limits(*policy, cancellation, deadline)?;
-        let options = self.lower_options()?;
         let provider = self
             .inner
             .as_mut()
             .ok_or_else(|| OrmError::Transaction("Transaction already consumed".into()))?;
-        let mut queries = Vec::with_capacity(plans.len());
         for plan in plans {
             crate::query_plan_exec::check_provider(plan, self.server_version.clone())
                 .map_err(crate::query_plan_exec::plan_diagnostic_error)?;
-            queries.push(
-                crate::query_plan_exec::prepare_statement(plan, options, true)
-                    .map_err(crate::query_plan_exec::plan_diagnostic_error)?,
-            );
         }
-        // This assignment survives a dropped execution future.
-        self.plan_rollback_only = writes;
         let result = super::staged::bounded(
             &limits.answer,
-            crate::query_plan_exec::execute_plans_counted::<true>(
+            crate::query_plan_exec::execute_plan_stack_counted(
                 provider.as_mut(),
                 options,
-                plans,
-                *policy,
+                crate::execution_program::ExecutionProgram::Bound(plans),
+                policy,
                 cancellation,
                 deadline,
-                Some(queries),
+                crate::query_plan_exec::PlanAccess::Write(&mut || {
+                    // Remain rollback-only if the in-flight future is dropped.
+                    self.write_state = WriteState::Dispatched;
+                }),
+                None,
             ),
         )
         .await;
-        if result.is_ok() {
-            self.plan_rollback_only = false;
+        match result {
+            Ok((answers, _)) => {
+                self.write_state = WriteState::Ready;
+                Ok(answers)
+            }
+            Err(error) if matches!(self.write_state, WriteState::Dispatched) => {
+                let (error, cause) = crate::execution_diagnostic::capture_write_failure(error);
+                self.write_state = WriteState::Failed(Box::new(cause));
+                Err(error)
+            }
+            Err(error) => Err(error),
         }
-        result.map(|(answers, _)| answers)
     }
 
     /// Execute a TypeQL query within this transaction.
     pub async fn query(&mut self, typeql: &str) -> Result<QueryResult> {
-        self.check_plan_latch()?;
-        let tx = self
-            .inner
-            .as_mut()
-            .ok_or_else(|| OrmError::Transaction("Transaction already consumed".into()))?;
-        tx.query(typeql).await
+        self.provider_mut()?.query(typeql).await
     }
 
     /// Borrow the provider boundary without transferring transaction lifecycle ownership.
@@ -191,6 +201,7 @@ impl EagerTransaction {
     }
 
     pub(crate) fn provider_ref(&self) -> Result<&dyn TransactionOps> {
+        self.check_plan_latch()?;
         self.inner
             .as_deref()
             .ok_or_else(|| OrmError::Transaction("Transaction already consumed".into()))
@@ -205,12 +216,7 @@ impl EagerTransaction {
         typeql: &str,
         rows: GivenRowsSpec,
     ) -> Result<QueryResult> {
-        self.check_plan_latch()?;
-        let tx = self
-            .inner
-            .as_mut()
-            .ok_or_else(|| OrmError::Transaction("Transaction already consumed".into()))?;
-        tx.query_with_rows(typeql, rows).await
+        self.provider_mut()?.query_with_rows(typeql, rows).await
     }
 
     /// Commit this transaction.
@@ -243,7 +249,19 @@ impl EagerTransaction {
                 "Transaction already consumed".into(),
             ))
         })?;
-        tx.commit_classified().await
+        // After dispatch, a cancellation or another ordinary diagnostic
+        // cannot establish whether the writes took effect.
+        match tx.commit_classified().await {
+            Err(ClassifiedCommitError::Orm(OrmError::ExecutionDiagnostic(cause)))
+                if cause.commit_failure_kind().is_none() =>
+            {
+                Err(ClassifiedCommitError::Driver {
+                    certainty: crate::CommitFailureCertainty::Unknown,
+                    message: "The provider did not confirm the commit outcome".into(),
+                })
+            }
+            result => result,
+        }
     }
 
     /// Roll back this transaction.
@@ -255,7 +273,7 @@ impl EagerTransaction {
         match tx.rollback().await {
             Ok(()) => {
                 self.inner = Some(tx);
-                self.plan_rollback_only = false;
+                self.write_state = WriteState::Ready;
                 Ok(())
             }
             Err(error) => {
@@ -267,6 +285,7 @@ impl EagerTransaction {
 
     /// Close this transaction without committing.
     pub async fn close(&mut self) -> Result<()> {
+        self.write_state = WriteState::Ready;
         let Some(mut tx) = self.inner.take() else {
             return Ok(());
         };

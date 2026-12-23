@@ -1,7 +1,7 @@
 # Models SDK conformance
 
 This directory is the additive four-binding data/model/runtime successor to
-the preserved sdk V1 and V2 contracts. It freezes exactly 20 selected
+the preserved sdk V1 and V2 contracts. It freezes exactly 19 selected
 proof rows for Python, Node, Rust, and C without changing either earlier wire.
 
 The catalog is `finalized` from the Phase 7 resource freeze. Its semantic and
@@ -20,33 +20,28 @@ the projection and enforced across owners by TypeDB.
 
 The contract consists of:
 
-- `catalog.json`: the exact 20-row ledger, four live report-producer
+- `catalog.json`: the exact 19-row ledger, four live report-producer
   identities, the exact 16-case artifact transition, and the finalized
   fingerprint authority;
 - `journey.json`: authored records, dependency-reversed cleanup order, and
-  20 complete normalized observation objects;
-- `report-schema.json`: the closed four-binding, exact-20 report envelope;
+  19 complete normalized observation objects;
+- `report-schema.json`: the closed four-binding, exact-19 report envelope;
 - `proof-fragment-schema.json`: the models-specific same-run fragment wire;
 - `proof-fragment-allowlist.json`: exactly two committed fragment producers
   and seven deterministic lanes per binding; and
 - `scripts/ci/sdk_models_compare.py`: the independent
   fail-closed comparator.
 
-The journey observations are closed semantic objects, not pass/fail markers.
-They retain exact batch duplicate and rollback outcomes, borrowed transaction
-visibility and poison state, six filter operators and strict-identity `first`,
-canonical field/role/package identity, signed integer keys, unkeyed IID
-lifecycle, ordered scalar/player duplicate identity, connection admission,
-all eight resource dimensions, structured diagnostic classes, and complete
-parent/child/result close behavior. The comparator rejects a changed top-level
-shape after finalization as well as every source or fingerprint mismatch.
+The journey records batch duplicates and rollback outcomes, visibility of
+borrowed writes, the first rollback cause, model and field identity, signed
+integer keys, unkeyed IID lifecycles, ordered collections, connection policy,
+resource limits and structured diagnostics. The comparator rejects changes
+to the report shape, source identities or fingerprints.
 
-The 17 transition cases are C01, C03, C05, C07 through C12, C24 through C27,
-C29, C30, G01, and G03, in that Plan05 order. G05, G06, G08, and G13 contribute
-the selected data-plane cancellation, resource-limit, diagnostic, and close
-rows but remain manifest gaps. The comparator derives pending promotions only
-for the exact 17 and rejects any catalog that moves a broad evidence-only case
-into that set.
+The 16 transition cases are C01, C03, C05, C07 through C10, C12, C24 through
+C27, C29, C30, G01 and G03. Three more cases provide evidence for
+cancellation (G05), resource limits (G06) and diagnostics (G08). The
+comparator rejects a catalog that includes them in the transition set.
 
 ## Live report authority
 
@@ -63,29 +58,21 @@ The exact models live producers are:
 
 Each runner receives a create-new destination through
 `TYPE_BRIDGE_SDK_MODELS_REPORT`. It may publish one compact canonical JSON
-report only after it has computed all 20 observations through its generated
+report only after it has computed all 19 observations through its generated
 public surface, verified cleanup, and matched the finalized source and
 fingerprint authority. Expected journey objects may be compared after
 observation; they may never seed, patch, or complete producer output.
 
-The implementation uses two closed intermediate wires before that
-publication. A binding supplement uses
-`typebridge.sdk-models-live-supplement/v1` for exactly eight lanes not already
-owned by the accepted Projected reports. The live compositor validates
-those older reports through their original comparators, validates the shared
-source-bound atomic-generation and field-identity artifacts, and adds only those five computed
-observations, producing
-`typebridge.sdk-models-live-observations/v1` with exactly 13 lanes. The final
-assembler combines that bundle with the seven source-bound deterministic
-fragment lanes and emits the report wire above. Neither intermediate tool
-loads expected journey observations.
+The `typebridge.sdk-models-live-supplement/v1` report covers seven
+operations across entity and relation batches, unkeyed IID lifecycles and
+borrowed transactions. The assembler validates the projected reports and
+reuses three observations for integer keys, inherited roles and ordered
+collections. It also validates two artifacts from a single four-target
+generation run, `atomic_multibinding_generation` and `field_name_identity`.
 
-The eight-lane supplement has two evidence owners. Generated runtime operations
-own entity/relation batches, unkeyed IID lifecycles, resource lifecycle, and
-borrowed transaction lifecycle. One public four-target CLI transaction owns
-`atomic_multibinding_generation` and the complete cross-binding
-`field_name_identity` artifact, including compatibility lookup spellings that
-are intentionally not a Rust-only generated API.
+These 12 observations form `typebridge.sdk-models-live-observations/v1`.
+The assembler combines them with the seven deterministic observations
+below to produce the final report.
 
 ## Deterministic proof fragments
 
@@ -95,6 +82,12 @@ projection evidence integrity, and token package fencing. Its generated-data
 producer owns four lanes: connection policy, data-operation cancellation,
 data-operation resource limits, and the structured data-operation diagnostic.
 All other selected observations must come from the live producer.
+
+Each binding's data producer runs the same suspended write against a
+recording provider. After cancellation the commit must return the stored
+`provider_cancelled` diagnostic, and rollback must clear it. For this one
+field the comparator uses the original write code from the frozen V2
+capture. The staged transaction observations keep their own expectations.
 
 The shared projection-evidence diagnostic uses one raw-admission mutation that
 exists before every binding-specific ledger is decoded: a missing semantic

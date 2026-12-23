@@ -19,15 +19,15 @@ impl OwnedTransaction {
     pub(crate) fn borrow_context<'a>(
         &'a mut self,
         database: &super::database::Database,
-    ) -> BorrowedTransactionContext<'a> {
+    ) -> Result<BorrowedTransactionContext<'a>> {
         let context = database
-            .context_from_owned(self.inner.take_for_borrow())
+            .context_from_owned(self.inner.take_for_borrow()?)
             .borrowed();
-        BorrowedTransactionContext {
+        Ok(BorrowedTransactionContext {
             owner: self,
             context,
             finished: false,
-        }
+        })
     }
 
     /// Lend a write transaction only after proving its active migration fence.
@@ -55,7 +55,7 @@ impl OwnedTransaction {
             deadline,
         )
         .await?;
-        let mut borrowed = self.borrow_context(database);
+        let mut borrowed = self.borrow_context(database)?;
         borrowed.context.migration_controls =
             Some(std::sync::Arc::new((cancellation.clone(), deadline)));
         Ok(borrowed)
@@ -169,7 +169,8 @@ impl Drop for BorrowedTransactionContext<'_> {
     fn drop(&mut self) {
         if !self.finished {
             if let Some(mut transaction) = self.context.detach_borrowed_now() {
-                transaction.latch_rollback_only();
+                transaction
+                    .latch_rollback_only(super::context::transaction_rollback_only_diagnostic());
                 self.owner.inner = transaction;
             } else {
                 self.context.abandon_borrowed();

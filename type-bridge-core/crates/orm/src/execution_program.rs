@@ -1329,14 +1329,14 @@ mod tests {
                 .map_or(ExecutionProgram::Bound(&adapted.plans), |prepared| {
                     prepared.program()
                 });
-            crate::query_plan_exec::execute_plan_stack_counted::<false>(
+            crate::query_plan_exec::execute_plan_stack_counted(
                 &mut provider,
                 LowerOptions { given: true },
                 program,
-                policy,
+                &policy,
                 &crate::session::backend::AnswerCancellation::default(),
                 crate::QueryExecutionDeadline::for_limits(policy),
-                None,
+                crate::query_plan_exec::PlanAccess::Read(None),
                 None,
             )
             .await
@@ -1456,17 +1456,11 @@ mod tests {
         )
         .unwrap();
         for (plan, capture, _) in &chunks {
-            let answer = capture
-                .execute(&mut provider, limits.clone())
-                .await
-                .unwrap();
+            let answer = capture.execute(&mut provider, &limits).await.unwrap();
             crate::query_plan_exec::resolve_plan(plan, answer).unwrap();
         }
         for (_, _, mutation) in &chunks {
-            mutation
-                .execute(&mut provider, limits.clone())
-                .await
-                .unwrap();
+            mutation.execute(&mut provider, &limits).await.unwrap();
         }
         let expected = explanation
             .steps
@@ -1681,17 +1675,17 @@ mod tests {
             ..Default::default()
         };
         let policy = crate::QueryExecutionResourceLimits::default();
-        crate::query_plan_exec::execute_plan_stack_counted::<false>(
+        crate::query_plan_exec::execute_plan_stack_counted(
             &mut provider,
             LowerOptions { given: true },
             ExecutionProgram::Staged {
                 entries: &entries,
                 schema: &schema,
             },
-            policy,
+            &policy,
             &crate::session::backend::AnswerCancellation::default(),
             crate::QueryExecutionDeadline::for_limits(policy),
-            None,
+            crate::query_plan_exec::PlanAccess::Read(None),
             None,
         )
         .await
@@ -1720,17 +1714,17 @@ mod tests {
             answers: [QueryResult::Rows(vec![]), QueryResult::Rows(vec![])].into(),
             ..Default::default()
         };
-        let empty_result = crate::query_plan_exec::execute_plan_stack_counted::<false>(
+        let empty_result = crate::query_plan_exec::execute_plan_stack_counted(
             &mut empty_provider,
             LowerOptions { given: true },
             ExecutionProgram::Staged {
                 entries: &entries,
                 schema: &schema,
             },
-            policy,
+            &policy,
             &crate::session::backend::AnswerCancellation::default(),
             crate::QueryExecutionDeadline::for_limits(policy),
-            None,
+            crate::query_plan_exec::PlanAccess::Read(None),
             None,
         )
         .await

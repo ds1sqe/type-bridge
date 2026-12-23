@@ -2074,11 +2074,7 @@ impl DynamicExecutionTarget<'_> {
                 Ok(value)
             }
             Err(error) => {
-                lease.record_failure(&crate::execution_diagnostic::lower_orm_error(
-                    &error,
-                    type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Write,
-                ));
-                drop(lease);
+                let error = lease.complete_error(error);
                 if owned {
                     let _ = transaction.rollback().await;
                 }
@@ -2285,11 +2281,7 @@ impl DynamicExecutionTarget<'_> {
                 Ok(value)
             }
             Err(error) => {
-                lease.record_failure(&crate::execution_diagnostic::lower_orm_error(
-                    &error,
-                    type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Write,
-                ));
-                drop(lease);
+                let error = lease.complete_error(error);
                 if owned {
                     let _ = tx.rollback().await;
                 }
@@ -2319,15 +2311,7 @@ impl DynamicExecutionTarget<'_> {
             }
             Self::Transaction(tx) => {
                 ensure_transaction_can_execute(tx.tx_type(), TxType::Write)?;
-                let result = dispatch_manager_plan(tx, plan, map).await;
-                if let Err(error) = &result {
-                    tx.latch_rollback_only(&crate::execution_diagnostic::lower_orm_error(
-                        error,
-                        type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Write,
-                    ))
-                    .await;
-                }
-                result
+                dispatch_manager_plan(tx, plan, map).await
             }
         }
     }
@@ -2452,13 +2436,7 @@ async fn dispatch_manager_plan<T>(
             lease.complete_success();
             Ok(value)
         }
-        Err(error) => {
-            lease.record_failure(&crate::execution_diagnostic::lower_orm_error(
-                &error,
-                type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Write,
-            ));
-            Err(error)
-        }
+        Err(error) => Err(lease.complete_error(error)),
     }
 }
 

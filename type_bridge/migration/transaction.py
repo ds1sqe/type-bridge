@@ -17,6 +17,10 @@ class MigrationTransaction:
     The engine owns commit, rollback and close. The handle expires when the
     callback finishes or is cancelled. After TypeDB acknowledges cleanup, a
     cancelled step reports `migration_execution_cancelled`.
+
+    If a write fails after dispatch, later calls raise the same typed
+    error. Returning normally after catching it rolls back the step and
+    reports the original error code to the migration caller.
     """
 
     def __init__(

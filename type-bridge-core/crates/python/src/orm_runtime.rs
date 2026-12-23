@@ -1082,8 +1082,16 @@ impl PyTransactionContext {
 #[pymethods]
 impl PyTransactionContext {
     fn execute_query(&self, py: Python<'_>, query: &str) -> PyResult<Py<PyAny>> {
-        let bytes = provider_block_on(py, &self.runtime, self.context.execute_query(query))
-            .map_err(crate::raw_runtime::raw_error)?;
+        use type_bridge_orm::session::raw::ContextQueryError;
+        let bytes = provider_block_on(
+            py,
+            &self.runtime,
+            self.context.execute_query_classified(query),
+        )
+        .map_err(|error| match error {
+            ContextQueryError::Raw(error) => crate::raw_runtime::raw_error(error),
+            ContextQueryError::Refused(cause) => py_sdk_diagnostic(*cause),
+        })?;
         let value = serde_json::from_slice(&bytes).map_err(|_| {
             crate::errors::table_error(
                 type_bridge_contract::error_code::ErrorCode::RAW_ANSWER_ENCODING,

@@ -14,6 +14,9 @@ mod iid;
 mod migration_abi;
 mod migration_user_steps;
 pub use migration_user_steps::TypeBridgeMigrationCallback;
+#[cfg(test)]
+#[path = "../../../../tests/support/borrowed_cancellation.rs"]
+mod borrowed_cancellation;
 mod migration_runtime;
 mod perf_stages;
 mod plan_builder;

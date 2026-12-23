@@ -105,21 +105,28 @@ for (const [mode, write] of [
   ])],
   ["catch-provider", tx => tx.write(Person.insert({ ssn: "1231" }))],
 ]) {
-  const label = `${mode}: a swallowed write reports rollback-only`;
-  let caught = false;
-  caughtWrite = async tx => {
-    const provider = mode === "catch-provider";
-    await assert.rejects(write(tx), { code: provider ? "provider_operation_failed" : "query_model_exactly_one" });
-    if (provider) {
-      await assert.rejects(tx.write(Person.get("1232").set({ gender: "after" })), { code: "transaction_state_invalid" });
-    }
-    caught = true;
+  const code = mode === "catch-provider" ? "provider_operation_failed" : "query_model_exactly_one";
+  const label = `${mode}: a caught write reports ${code}`;
+  let first;
+  const sameCause = error => {
+    assert.equal(error.code, code);
+    assert.ok(!error.message.includes("1231"));
+    const { category, message, path, details, failure, retrySafe } = error;
+    const observed = { category, message, path, details, failure, retrySafe };
+    first ??= observed;
+    assert.deepEqual(observed, first, label);
+    return true;
   };
-  await assert.rejects(plan([ids[0]], [ids[1]]).execute(db, mode), {
-    code: "transaction_rollback_only",
-    message: "migration catalog rejected [transaction_rollback_only]",
-  }, label);
-  assert.ok(caught, label);
+  caughtWrite = async tx => {
+    await assert.rejects(write(tx), sameCause);
+    await assert.rejects(tx.read(Person.all()), sameCause);
+    await assert.rejects(tx.write(Person.get("1232").set({ gender: "after" })), sameCause);
+    await assert.rejects(tx.executeQuery("match $p isa person; reduce $n = count;"), sameCause);
+  };
+  await assert.rejects(plan([ids[0]], [ids[1]]).execute(db, mode), error => {
+    assert.ok(first, label);
+    return sameCause(error);
+  });
   assert.equal((await db.executeQuery(genderValues, "read")).answers.length, 0, label);
   console.log(label);
 }

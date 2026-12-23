@@ -22,7 +22,10 @@ pub(crate) fn sdk_error(diagnostic: &SdkExecutionDiagnostic) -> PyErr {
 
 /// The exception for a contract diagnostic.
 pub(crate) fn contract_error(diagnostic: &Diagnostic) -> PyErr {
-    raise("TypeBridgeError", diagnostic.error_json())
+    match diagnostic.execution_cause() {
+        Some(cause) => sdk_error(cause),
+        None => raise("TypeBridgeError", diagnostic.error_json()),
+    }
 }
 
 /// The exception for a raw query failure: a commit failure class, or

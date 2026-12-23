@@ -16,6 +16,23 @@ pub enum WriteTarget<'a> {
     Transaction(&'a TransactionContext),
 }
 
+impl WriteTarget<'_> {
+    /// Inspect and execute through the same transaction check, even for empty inputs.
+    pub(crate) fn checked_answer_limits(
+        self,
+    ) -> Result<Option<QueryExecutionResourceLimits>, SdkExecutionDiagnostic> {
+        match self {
+            Self::Database(database) => Ok(database.answer_limits()),
+            Self::Transaction(transaction) => {
+                transaction
+                    .require_reusable_now()
+                    .map_err(|error| lower_orm_error(&error, SdkProviderOperation::Write))?;
+                Ok(transaction.answer_limits())
+            }
+        }
+    }
+}
+
 pub(crate) enum WriteModel {
     Entity(PreparedEntityCreate),
     Relation(PreparedRelationCreate),
@@ -119,10 +136,7 @@ impl ProjectedCrudExecutor<'_> {
                 batch.model(),
             ));
         }
-        let ceiling = match target {
-            WriteTarget::Database(database) => database.answer_limits(),
-            WriteTarget::Transaction(transaction) => transaction.answer_limits(),
-        };
+        let ceiling = target.checked_answer_limits()?;
         let invocation = PreparedProjectedBatchInvocation::try_new(
             self.installed,
             batch,
@@ -930,10 +944,7 @@ impl ProjectedCrudExecutor<'_> {
         ),
         SdkExecutionDiagnostic,
     > {
-        let ceiling = match target {
-            WriteTarget::Database(database) => database.answer_limits(),
-            WriteTarget::Transaction(transaction) => transaction.answer_limits(),
-        };
+        let ceiling = target.checked_answer_limits()?;
         let prepared = PreparedProjectedBatchInvocation::try_new(
             self.installed,
             batch,

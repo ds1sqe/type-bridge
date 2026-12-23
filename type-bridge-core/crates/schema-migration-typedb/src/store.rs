@@ -56,7 +56,10 @@ use crate::control_schema::{
 use crate::data_plan::{self, DataQuery};
 use crate::lease_plan::{LeasePlans, LeaseRow};
 use crate::observation::{partition_typeql_export, partition_typeql_export_lossless};
-use crate::provider::{TypeDbExecutionBinding, require_managed_state_execution_context};
+use crate::provider::{
+    TypeDbExecutionBinding, execution_diagnostic, map_commit_error, map_orm_error,
+    require_managed_state_execution_context, schema_cleanup_failure,
+};
 use crate::wire::{
     InspectedLedgerRecord, decode_applied, decode_backfill_event, decode_backfill_event_evidence,
     decode_event, decode_plan, decode_rollback_event, decode_rollback_plan, decode_rolled_back,
@@ -3023,7 +3026,7 @@ enum LeaseWrite {
 
 /// Commit one conditional lease plan in its own staged write transaction.
 ///
-/// A rejected commit is definite and maps to the released provider error.
+/// A rejected commit is definite and keeps the provider's classification.
 /// When the outcome is unknown, one fresh read of `settled` (the state the
 /// write leaves behind) can prove it applied; otherwise the original error
 /// stands, because an absent row in one snapshot proves nothing.
@@ -3039,7 +3042,10 @@ async fn commit_lease_plan(
         if outcome_unknown(&error) && matches!(settled_exists(database, settled).await, Ok(true)) {
             return Ok(LeaseWrite::Applied);
         }
-        return Err(map_orm_error(error.error.into_orm_error()));
+        if error.failure.is_some() || error.remote_refusal().is_some() {
+            return Err(execution_diagnostic(error.diagnostic()));
+        }
+        return Err(map_commit_error(*error.error));
     }
     match *answer.get().map_err(pending_failure)? {
         PlanAnswer::Matched(1) => Ok(LeaseWrite::Applied),
@@ -3069,7 +3075,10 @@ fn pending_failure(error: PendingError) -> Diagnostic {
         PendingError::InvalidPlan(diagnostic) | PendingError::NotAllowedInKind(diagnostic) => {
             *diagnostic
         }
-        other => map_orm_error(OrmError::Transaction(other.to_string())),
+        other => other
+            .sdk_diagnostic()
+            .map(execution_diagnostic)
+            .unwrap_or_else(crate::provider::untyped_provider_error),
     }
 }
 
@@ -3569,14 +3578,6 @@ fn payload_digest(payload: &[u8]) -> String {
     encoded
 }
 
-fn map_orm_error(error: OrmError) -> Diagnostic {
-    Diagnostic::new(
-        ErrorCode::MIGRATION_TYPEDB_PROVIDER_ERROR,
-        "TypeDB migration execution store operation failed",
-    )
-    .with_detail("provider", error.to_string())
-}
-
 async fn rollback_schema_error(
     transaction: &mut Transaction,
     primary: Diagnostic,
@@ -3586,25 +3587,6 @@ async fn rollback_schema_error(
         Ok(()) => primary,
         Err(cleanup) => schema_cleanup_failure(cleanup, Some(&primary), operation),
     }
-}
-
-fn schema_cleanup_failure(
-    cleanup: OrmError,
-    primary: Option<&Diagnostic>,
-    operation: &'static str,
-) -> Diagnostic {
-    let mut diagnostic = Diagnostic::new(
-        ErrorCode::MIGRATION_TYPEDB_SCHEMA_GUARD_CLEANUP_UNCERTAIN,
-        "TypeDB schema transaction termination was not acknowledged",
-    )
-    .with_detail("operation", operation)
-    .with_detail("cleanup", cleanup.to_string());
-    if let Some(primary) = primary {
-        diagnostic = diagnostic
-            .with_detail("primary_code", primary.code().as_str().to_owned())
-            .with_detail("primary", primary.to_string());
-    }
-    diagnostic
 }
 
 fn stale_fence() -> Diagnostic {
@@ -5260,6 +5242,45 @@ mod lease_tests {
     }
 
     #[tokio::test]
+    async fn schema_plan_refusal_preserves_the_code_and_permits_a_corrected_call() {
+        let fixture = Fixture::new();
+        let plan = LeasePlans::journal(&profile())
+            .unwrap()
+            .take_over(fixture.row(), 7, Some(9), true)
+            .unwrap();
+        let backend = Scripted::new(true, 1, Commit::Ok, 0);
+        let mut transaction = Transaction::open(
+            &backend.database(),
+            TransactionKind::Schema,
+            TransactionOptions::default(),
+        )
+        .await
+        .unwrap();
+        let limits = type_bridge_orm::QueryExecutionResourceLimits {
+            statements: Some(0),
+            ..Default::default()
+        };
+        let failure = transaction
+            .execute_plans(
+                std::slice::from_ref(&plan),
+                &limits,
+                &type_bridge_orm::AnswerCancellation::default(),
+                type_bridge_orm::QueryExecutionDeadline::for_limits(limits),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(
+            map_orm_error(failure).code(),
+            ErrorCode::STATEMENT_COUNT_LIMIT
+        );
+        assert!(backend.statements().is_empty());
+        let answers = transaction.execute_plan(&plan).await.unwrap();
+        assert!(matches!(&answers[..], [PlanAnswer::Matched(1)]));
+        transaction.rollback().await.unwrap();
+        assert_eq!(backend.statements().len(), 1);
+    }
+
+    #[tokio::test]
     async fn lease_writes_resolve_matched_conflicts_and_unknown_outcomes() {
         let fixture = Fixture::new();
         let plans = LeasePlans::journal(&profile()).unwrap();
@@ -5280,7 +5301,9 @@ mod lease_tests {
             .await
             .err()
             .expect("conflict fails");
-        assert_eq!(error.code().as_str(), "migration_typedb_provider_error");
+        assert_eq!(error.code(), ErrorCode::COMMIT_DEFINITELY_ABORTED);
+        assert_eq!(error.error_json()["retry_safe"], true);
+        assert_eq!(error.error_json()["commit_failure"], "rejected");
         assert_eq!(conflict.statements().len(), 1);
 
         // An unknown outcome is applied only when a fresh read proves it.
@@ -5298,7 +5321,9 @@ mod lease_tests {
             .await
             .err()
             .expect("unproven outcome stays uncertain");
-        assert_eq!(error.code().as_str(), "migration_typedb_provider_error");
+        assert_eq!(error.code(), ErrorCode::COMMIT_OUTCOME_UNKNOWN);
+        assert_eq!(error.error_json()["commit_failure"], "outcome_unknown");
+        assert_eq!(error.error_json()["retry_safe"], false);
         assert_eq!(unknown.statements().len(), 2);
     }
 }

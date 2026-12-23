@@ -470,34 +470,6 @@ pub(crate) fn prepare_statement_with_source(
     }
 }
 
-/// Execute validated plans in a caller-owned transaction of the appropriate kind.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn execute_plans_counted<'a, const ALLOW_WRITES: bool>(
-    provider: &'a mut dyn crate::session::backend::TransactionOps,
-    options: LowerOptions,
-    plans: &'a [QueryPlan],
-    policy: crate::QueryExecutionResourceLimits,
-    cancellation: &'a crate::session::backend::AnswerCancellation,
-    deadline: crate::QueryExecutionDeadline,
-    prepared: Option<Vec<StagedQuery>>,
-) -> impl std::future::Future<
-    Output = crate::error::Result<(Vec<PlanAnswer>, crate::session::backend::BoundedAnswerStats)>,
-> + 'a {
-    execute_plan_stack_counted::<ALLOW_WRITES>(
-        provider,
-        options,
-        ExecutionProgram::Bound(plans),
-        policy,
-        cancellation,
-        deadline,
-        None,
-        prepared.map(|queries| PreparedPlanStack::Bound {
-            plans: plans.iter(),
-            queries: queries.into_iter(),
-        }),
-    )
-}
-
 /// Refuse a program whose fixed (non-deferred) statements exceed the
 /// ceiling, before any statement is sent.
 pub(crate) fn check_fixed_statements(
@@ -533,35 +505,46 @@ pub(crate) struct StagedBudget {
     pub(crate) statement_limit: u32,
 }
 
+/// A caller that permits writes must arm its rollback guard on first dispatch.
+/// A read can share the containing staged transaction's reply budget.
+pub(crate) enum PlanAccess<'a> {
+    Read(Option<&'a mut StagedBudget>),
+    Write(&'a mut (dyn FnMut() + Send)),
+}
+
 #[allow(clippy::too_many_arguments)]
 #[allow(
     clippy::manual_async_fn,
     reason = "avoid duplicate async argument captures in manager futures"
 )]
-pub(crate) fn execute_plan_stack_counted<const ALLOW_WRITES: bool>(
+pub(crate) fn execute_plan_stack_counted(
     provider: &mut dyn crate::session::backend::TransactionOps,
     options: LowerOptions,
     stack: ExecutionProgram<'_>,
-    policy: crate::QueryExecutionResourceLimits,
+    policy: &crate::QueryExecutionResourceLimits,
     cancellation: &crate::session::backend::AnswerCancellation,
     deadline: crate::QueryExecutionDeadline,
-    staged: Option<&mut StagedBudget>,
+    access: PlanAccess<'_>,
     prepared: Option<PreparedPlanStack<'_>>,
 ) -> impl std::future::Future<
     Output = crate::error::Result<(Vec<PlanAnswer>, crate::session::backend::BoundedAnswerStats)>,
 > {
     async move {
         use crate::session::backend::{BoundedAnswerReader, QueryResult};
-        let limits = plan_answer_limits(policy, cancellation, deadline)?;
+        let limits = plan_answer_limits(*policy, cancellation, deadline)?;
         let check = || BoundedAnswerReader::new(limits.answer.clone()).check_before_read();
         check()?;
-        if !ALLOW_WRITES && stack.plans().any(QueryPlan::writes) {
+        let (staged, mut before_write) = match access {
+            PlanAccess::Read(budget) => (budget, None),
+            PlanAccess::Write(arm) => (None, Some(arm)),
+        };
+        if before_write.is_none() && stack.plans().any(QueryPlan::writes) {
             return Err(plan_execution_error(
                 ErrorCode::QUERY_PLAN_READ_ONLY,
                 "one-shot plan execution requires read-only plans",
             ));
         }
-        check_fixed_statements(stack, policy)?;
+        check_fixed_statements(stack, *policy)?;
         let mut prepared = if let Some(prepared) = prepared {
             prepared
         } else {
@@ -569,7 +552,7 @@ pub(crate) fn execute_plan_stack_counted<const ALLOW_WRITES: bool>(
         };
         if let PreparedPlanStack::Bound { plans, queries } = &prepared
             && (plans.len() != queries.len()
-                || (!ALLOW_WRITES && queries.as_slice().iter().any(|query| query.writes)))
+                || (before_write.is_none() && queries.as_slice().iter().any(|query| query.writes)))
         {
             return Err(plan_execution_error(
                 ErrorCode::QUERY_PLAN_READ_ONLY,
@@ -610,10 +593,10 @@ pub(crate) fn execute_plan_stack_counted<const ALLOW_WRITES: bool>(
                 &mut budget.statements,
                 crate::QueryExecutionResourceLimits {
                     statements: Some(budget.statement_limit),
-                    ..policy
+                    ..*policy
                 },
             ),
-            None => (None, &mut statements, policy),
+            None => (None, &mut statements, *policy),
         };
         let mut hydration = crate::iid_hydration::HydrationBudget::new(hydration_policy);
         loop {
@@ -639,10 +622,14 @@ pub(crate) fn execute_plan_stack_counted<const ALLOW_WRITES: bool>(
                 let Some((plan, query)) = prepared.next(&wire_answers, options)? else {
                     break;
                 };
-                let result = crate::session::staged::bounded(
-                    &limits.answer,
-                    query.execute(provider, limits.clone()),
-                )
+                let result = crate::session::staged::bounded(&limits.answer, async {
+                    if query.writes
+                        && let Some(arm) = before_write.take()
+                    {
+                        arm();
+                    }
+                    query.execute(provider, &limits).await
+                })
                 .await?;
                 (plan, result)
             };

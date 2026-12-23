@@ -9513,14 +9513,18 @@ mod tests {
         );
         let root = repository_root();
         let sources = [
+            "tests/support/borrowed_cancellation.rs",
             "type-bridge-core/crates/contract/src/sdk_diagnostic.rs",
             "type-bridge-core/crates/orm/src/execution_diagnostic.rs",
             "type-bridge-core/crates/orm/src/manager/dynamic.rs",
             "type-bridge-core/crates/orm/src/projected_crud.rs",
+            "type-bridge-core/crates/orm/src/query_plan_exec.rs",
             "type-bridge-core/crates/orm/src/session/context.rs",
             "type-bridge-core/crates/orm/src/session/database.rs",
+            "type-bridge-core/crates/orm/src/session/eager.rs",
             "type-bridge-core/crates/orm/src/session/mod.rs",
             "type-bridge-core/crates/orm/src/session/transaction.rs",
+            "type-bridge-core/crates/orm/tests/support/plan_race.rs",
             "type-bridge-core/crates/python/src/orm_runtime.rs",
             "type-bridge-core/crates/python/src/runtime_projection.rs",
             "type-bridge-core/crates/typedb-runtime/src/lib.rs",
@@ -9549,8 +9553,8 @@ mod tests {
         output.sync_all().unwrap();
     }
 
-    #[test]
-    fn sdk_models_python_data_plane_fragment() {
+    #[tokio::test]
+    async fn sdk_models_python_data_plane_fragment() {
         use type_bridge_orm::{
             DEFAULT_DIRECT_QUERY_ATTRIBUTE_VALUES, DEFAULT_DIRECT_QUERY_BYTES,
             DEFAULT_DIRECT_QUERY_COLLECTION_MEMBERS, DEFAULT_DIRECT_QUERY_GRAPH_NODES,
@@ -9642,7 +9646,7 @@ mod tests {
         let cancellation_observation = json!({
             "pre_dispatch": {"category": "cancelled", "code": "provider_cancelled", "provider_calls": 0, "partial_result": false},
             "owned_in_flight": {"category": "cancelled", "code": "provider_cancelled", "provider_await_woken": true, "rollback_completed": true, "committed_prefix": false, "published_results": 0},
-            "borrowed_in_flight": {"category": "cancelled", "code": "provider_cancelled", "provider_await_woken": true, "state": "rollback_only", "first_cause_retained": true, "commit_rejected": "transaction_rollback_only", "rollback_available": true},
+            "borrowed_in_flight": crate::borrowed_cancellation::observe().await,
             "after_commit": {"committed_outcome_preserved": true, "relabeled_cancelled": false}
         });
         let limits = json!({
@@ -18021,7 +18025,7 @@ class BoundaryIterator:
                                 .unwrap()
                                 .extract::<String>()
                                 .unwrap(),
-                            "transaction_rollback_only",
+                            cause.code().as_str(),
                         );
                     }
                     let state = state.lock().unwrap();
@@ -18412,7 +18416,7 @@ class CyclicFinalizer:
                             .unwrap()
                             .extract::<String>()
                             .unwrap(),
-                        "transaction_rollback_only",
+                        cause.code().as_str(),
                     );
                 }
                 let state = state.lock().unwrap();

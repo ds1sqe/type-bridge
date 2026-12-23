@@ -1172,6 +1172,10 @@ fn entity_data_programs(
     schema: &DeclaredSchema,
     context: &ManagedDeltaContext,
     label: &str,
+    fields: Vec<(
+        type_bridge_contract::schema::OwnsFactId,
+        type_bridge_contract::query_plan::QueryOperand,
+    )>,
 ) -> (
     type_bridge_contract::migration_data::DataProgram,
     type_bridge_contract::migration_data::DataProgram,
@@ -1212,7 +1216,7 @@ fn entity_data_programs(
         things: vec![InsertThing {
             binding,
             type_id: entity_id(label),
-            fields: vec![],
+            fields,
             players: vec![],
         }],
     }]);
@@ -1273,6 +1277,206 @@ fn delete_one_after_first_person(
     data_person_step(schema, |p| p.step().offset(1).delete(p).one())
 }
 
+/// Inspect fresh managed and journal snapshots, without acquiring a lease or
+/// relying on the runner's in-memory view of the unsuccessful attempt.
+async fn assert_aborted_data_steps(managed: &Database, journal: &Database, attempts: usize) {
+    use type_bridge_contract::reserved::{
+        APPLIED_RECORD_KIND, DATA_STEP_ENTITY, DATA_STEP_EVENT_RECORD_KIND, JOURNAL_ENTITY,
+        RECORD_KIND, RECORD_PAYLOAD, RECORD_SEQUENCE,
+    };
+    use type_bridge_orm::session::backend::QueryResult;
+    let markers = format!("match $m isa {DATA_STEP_ENTITY}; fetch {{ \"iid\": iid($m) }};");
+    assert!(
+        matches!(managed.execute_raw(&markers, TxType::Read).await.unwrap(),
+        QueryResult::Documents(rows) if rows.is_empty())
+    );
+    let records = format!(
+        "match $r isa {JOURNAL_ENTITY}, has {RECORD_KIND} $kind, has {RECORD_PAYLOAD} $payload, has {RECORD_SEQUENCE} $seq; fetch {{ \"kind\": $kind, \"payload\": $payload, \"seq\": $seq }};"
+    );
+    let QueryResult::Documents(mut rows) =
+        journal.execute_raw(&records, TxType::Read).await.unwrap()
+    else {
+        panic!("expected journal records");
+    };
+    rows.sort_by_key(|row| row["seq"].as_str().unwrap().parse::<u64>().unwrap());
+    assert_eq!(
+        rows.iter()
+            .filter(|row| row["kind"] == APPLIED_RECORD_KIND)
+            .count(),
+        1
+    );
+    let events: Vec<_> = rows
+        .iter()
+        .filter(|row| row["kind"] == DATA_STEP_EVENT_RECORD_KIND)
+        .map(|row| {
+            let event: serde_json::Value =
+                serde_json::from_str(row["payload"].as_str().unwrap()).unwrap();
+            assert_eq!(event["step_id"], "seed-person");
+            assert_eq!(event["direction"], "forward");
+            event["event_kind"].as_str().unwrap().to_owned()
+        })
+        .collect();
+    assert_eq!(
+        events,
+        ["before_commit", "definitely_aborted"].repeat(attempts)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires an isolated TypeDB server paired with TYPE_BRIDGE_MIGRATION_SEMANTIC_PROFILE"]
+async fn data_plan_and_caught_provider_failure_leave_only_an_aborted_attempt() {
+    use type_bridge_contract::id::AttributeId;
+    use type_bridge_contract::migration_data::{DataProgram, DataStep};
+    use type_bridge_contract::query_plan::QueryOperand;
+    use type_bridge_contract::schema::OwnsFactId;
+    use type_bridge_contract::sdk_diagnostic::SdkProviderOperation;
+    use type_bridge_contract::value::{CanonicalString, CanonicalValue};
+
+    let context = context();
+    let empty = declared_facts(vec![]);
+    let schema = typeql_to_declared(
+        DocumentId::new("person-key.tql").unwrap(),
+        "define attribute person-code, value string; entity data-person, owns person-code @key;",
+    )
+    .unwrap();
+    let first = manifest_with_derived_assertions("0001_schema", vec![], &empty, &schema, &context);
+    let key = OwnsFactId::new(
+        entity_id("data-person"),
+        AttributeId::new("person-code").unwrap(),
+    )
+    .unwrap();
+    let value = QueryOperand::Literal {
+        value: CanonicalValue::String(CanonicalString::new("private-key").unwrap()),
+    };
+    let (DataProgram::Plan { plan }, _) =
+        entity_data_programs(&schema, &context, "data-person", vec![(key, value)])
+    else {
+        unreachable!()
+    };
+    let step_id = MigrationStepId::new("seed-person").unwrap();
+
+    for callback in [false, true] {
+        let (managed, journal) = databases().await;
+        let mut users = type_bridge_schema_migration_typedb::MigrationUserSteps::default();
+        let program = if callback {
+            let plan = plan.clone();
+            users
+                .register(step_id.clone(), move |tx| {
+                    let plan = plan.clone();
+                    async move {
+                        tx.execute_query("insert $p isa data-person, has person-code \"prefix\";")
+                            .await
+                            .unwrap();
+                        let (limits, signal, deadline) = tx.step_execution_budget().unwrap();
+                        let error = tx
+                            .execute_plans(&[*plan], &limits, &signal, deadline)
+                            .await
+                            .unwrap_err();
+                        let cause = type_bridge_orm::lower_execution_error(
+                            error,
+                            SdkProviderOperation::Write,
+                        );
+                        assert_eq!(cause.code(), ErrorCode::PROVIDER_OPERATION_FAILED);
+                        let next = tx
+                            .query("match $p isa data-person; reduce $n = count;")
+                            .await
+                            .unwrap_err();
+                        assert_eq!(
+                            type_bridge_orm::lower_execution_error(
+                                next,
+                                SdkProviderOperation::Read
+                            ),
+                            cause
+                        );
+                        let raw = tx
+                            .execute_query("insert $p isa data-person;")
+                            .await
+                            .unwrap_err();
+                        assert_eq!(raw.error_code(), cause.code());
+                        assert_eq!(raw.message, cause.error_message());
+                        Ok(())
+                    }
+                })
+                .unwrap();
+            DataProgram::User {
+                step_id: step_id.clone(),
+            }
+        } else {
+            DataProgram::Plan { plan: plan.clone() }
+        };
+        let data = build_verified_manifest(
+            SchemaMigrationDraft::new(
+                migration_id("0002_data"),
+                vec![first.id().clone()],
+                vec![MigrationStep::Data(
+                    DataStep::new(step_id.clone(), program, None).unwrap(),
+                )],
+            )
+            .unwrap(),
+            (&schema, &context),
+        )
+        .unwrap();
+        let directory = TempDirectory::new();
+        write_manifest(directory.path(), &first);
+        write_manifest(directory.path(), &data);
+        let runner = TypeDbMigrationRunner::new(
+            Arc::clone(&managed),
+            Arc::clone(&journal),
+            empty.clone(),
+            context.clone(),
+            SchemaLoweringBinding::for_context(&context).unwrap(),
+            MigrationSafetyPolicy::default_policy(),
+        )
+        .with_user_steps(users);
+        let holder = LeaseHolderId::new("duplicate-key").unwrap();
+        runner
+            .apply(
+                directory.path(),
+                &MigrationApplyTarget::Explicit(BTreeSet::from([first.id().clone()])),
+                &holder,
+                &[],
+            )
+            .await
+            .unwrap();
+        managed
+            .execute_raw(
+                "insert $p isa data-person, has person-code \"private-key\";",
+                TxType::Write,
+            )
+            .await
+            .unwrap();
+        let error = runner
+            .apply(
+                directory.path(),
+                &MigrationApplyTarget::DefaultHead,
+                &holder,
+                &[MigrationApplyApproval::for_manifest(&data).unwrap()],
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&error, MigrationDirectoryApplyError::Diagnostic(diagnostic)
+            if diagnostic.code() == ErrorCode::PROVIDER_OPERATION_FAILED),
+            "callback={callback}: {error:?}"
+        );
+        assert!(!format!("{error:?}").contains("private-key"));
+        assert_aborted_data_steps(&managed, &journal, 1).await;
+        let rows = managed
+            .execute_raw(
+                "match $p isa data-person, has person-code $code; fetch {\"code\": $code};",
+                TxType::Read,
+            )
+            .await
+            .unwrap();
+        assert!(
+            matches!(rows, type_bridge_orm::session::backend::QueryResult::Documents(rows)
+            if rows == [serde_json::json!({"code":"private-key"})])
+        );
+        journal.delete_database().await.unwrap();
+        managed.delete_database().await.unwrap();
+    }
+}
+
 async fn atomic_data_round_trip(program_kind: u8, checkpoint_gap: bool) {
     use type_bridge_contract::migration_data::{DataProgram, DataStep};
     let (managed, journal) = databases().await;
@@ -1281,7 +1485,7 @@ async fn atomic_data_round_trip(program_kind: u8, checkpoint_gap: bool) {
     let schema = declared_facts(vec![type_fact("data-person")]);
     let first = manifest_with_derived_assertions("0001_schema", vec![], &empty, &schema, &context);
     let (forward, reverse) = if program_kind == 1 {
-        entity_data_programs(&schema, &context, "data-person")
+        entity_data_programs(&schema, &context, "data-person", vec![])
     } else if matches!(program_kind, 2..=4 | 6) {
         let user = DataProgram::User {
             step_id: MigrationStepId::new("seed-person").unwrap(),
@@ -1331,10 +1535,10 @@ async fn atomic_data_round_trip(program_kind: u8, checkpoint_gap: bool) {
     let failures: &[ErrorCode] = match program_kind {
         2 => &[
             ErrorCode::MIGRATION_EXECUTION_UNEXPECTED_OBSERVATION,
-            ErrorCode::TRANSACTION_ROLLBACK_ONLY,
+            ErrorCode::QUERY_MODEL_EXACTLY_ONE,
         ],
         4 => &[ErrorCode::MIGRATION_USER_STEP_PANICKED],
-        6 => &[ErrorCode::TRANSACTION_ROLLBACK_ONLY],
+        6 => &[ErrorCode::RAW_TRANSACTION_FAILED],
         _ => &[],
     };
     if matches!(program_kind, 2..=4 | 6) {
@@ -1397,6 +1601,16 @@ async fn atomic_data_round_trip(program_kind: u8, checkpoint_gap: bool) {
                                 if proof.code() == ErrorCode::QUERY_MODEL_EXACTLY_ONE),
                                 "{error}"
                             );
+                            let cause = type_bridge_orm::lower_execution_error(
+                                error, type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Write,
+                            );
+                            let next = program.execute(&tx, limits, &signal, deadline).await.unwrap_err();
+                            assert_eq!(type_bridge_orm::lower_execution_error(
+                                next, type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Write,
+                            ), cause);
+                            let raw = tx.execute_query("insert $p isa data-person;").await.unwrap_err();
+                            assert_eq!(raw.error_code(), cause.code());
+                            assert_eq!(raw.message, cause.error_message());
                             if attempt == 0 {
                                 return Err(type_bridge_contract::diagnostic::Diagnostic::new(
                                     ErrorCode::MIGRATION_EXECUTION_UNEXPECTED_OBSERVATION,
@@ -1617,7 +1831,7 @@ async fn atomic_data_round_trip(program_kind: u8, checkpoint_gap: bool) {
         // but no Committed event or applied record was ever written.
         store.release(&lease).await.unwrap();
     }
-    for &expected in failures {
+    for (attempt, &expected) in failures.iter().enumerate() {
         let error = runner
             .apply(
                 directory.path(),
@@ -1633,7 +1847,19 @@ async fn atomic_data_round_trip(program_kind: u8, checkpoint_gap: bool) {
             "{error}"
         );
         let saved = escaped.lock().unwrap().take().unwrap();
-        assert!(saved.query("insert $p isa data-person;").await.is_err());
+        assert!(matches!(
+            saved.query("insert $p isa data-person;").await,
+            Err(type_bridge_orm::OrmError::Transaction(_))
+        ));
+        assert_eq!(
+            saved
+                .execute_query("insert $p isa data-person;")
+                .await
+                .unwrap_err()
+                .error_code(),
+            ErrorCode::RAW_TRANSACTION_CLOSED
+        );
+        assert_aborted_data_steps(&managed, &journal, attempt + 1).await;
         let rows = managed
             .execute_raw(
                 "match $p isa data-person; fetch { \"iid\": iid($p) };",
@@ -1861,7 +2087,7 @@ async fn mixed_data_history_recovers_after_a_retired_rollback_prefix() {
     let user = DataProgram::User {
         step_id: MigrationStepId::new("derive-a").unwrap(),
     };
-    let plan = entity_data_programs(&schema, &context, "data-c");
+    let plan = entity_data_programs(&schema, &context, "data-c", vec![]);
     let programs = [
         ("0002_user", user.clone(), user),
         (

@@ -137,14 +137,18 @@ EXPECTED_REPORT_PRODUCERS = {
     },
 }
 COMMON_DATA_SOURCES: set[str] = {
+    "tests/support/borrowed_cancellation.rs",
     "type-bridge-core/crates/contract/src/sdk_diagnostic.rs",
     "type-bridge-core/crates/orm/src/execution_diagnostic.rs",
     "type-bridge-core/crates/orm/src/manager/dynamic.rs",
     "type-bridge-core/crates/orm/src/projected_crud.rs",
+    "type-bridge-core/crates/orm/src/query_plan_exec.rs",
     "type-bridge-core/crates/orm/src/session/context.rs",
     "type-bridge-core/crates/orm/src/session/database.rs",
+    "type-bridge-core/crates/orm/src/session/eager.rs",
     "type-bridge-core/crates/orm/src/session/mod.rs",
     "type-bridge-core/crates/orm/src/session/transaction.rs",
+    "type-bridge-core/crates/orm/tests/support/plan_race.rs",
     "type-bridge-core/crates/typedb-runtime/src/lib.rs",
 }
 EXPECTED_FRAGMENT_PRODUCERS: dict[str, dict[str, dict[str, Any]]] = {
@@ -740,6 +744,7 @@ def test_sdk_models_journey_freezes_20_complete_observation_shapes() -> None:
     assert cancellation["owned_in_flight"]["rollback_completed"] is True
     assert cancellation["owned_in_flight"]["committed_prefix"] is False
     assert cancellation["borrowed_in_flight"]["state"] == "rollback_only"
+    assert cancellation["borrowed_in_flight"]["commit_rejected"] == "provider_cancelled"
     dimensions = observations["data_operation_resource_limits"]["dimensions"]
     assert [item["dimension"] for item in dimensions] == [
         "timeout_milliseconds",

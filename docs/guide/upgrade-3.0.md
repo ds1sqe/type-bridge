@@ -448,6 +448,18 @@ their manager and typed-query connection types accept `MigrationTransaction`.
 See [user data steps](migrations.md#registered-user-data-steps) for each SDK's
 callback signature and transaction ownership.
 
+Update error handlers that expect only `transaction_rollback_only` or
+`migration_typedb_provider_error`. A failed data plan keeps its typed
+code. If a callback catches a failed write and returns normally, the
+migration reports the first error that required rollback. For example,
+a failed one-row check returns `query_model_exactly_one`. Later operations
+on that callback transaction also report the first error. The generic
+codes remain fallbacks when there is no typed cause.
+
+A refused commit on a rollback-only transaction sends no commit request.
+A dispatched commit with a lost reply can still report
+`commit_outcome_unknown`. Check the database before retrying it.
+
 C callbacks fire step statements on their borrowed transaction with
 `type_bridge_migration_transaction_read` and `_write`, in place of the
 generated managers and typed queries on that handle.

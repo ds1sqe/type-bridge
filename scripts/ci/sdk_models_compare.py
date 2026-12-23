@@ -1049,7 +1049,17 @@ def _derive_summary(reports: dict[str, dict[str, Any]], contracts: Contracts) ->
 
     def oracle_row(row: dict[str, Any]) -> dict[str, Any]:
         observation_ref = observation_refs[(row["case_id"], row["proof_kind"])]
-        return row | {"observation": _less_gaps(contracts, observation_ref, row["observation"])}
+        observation = row["observation"]
+        if observation_ref == "data_operation_cancellation":
+            # The frozen V2 commit reported a generic refusal. V3 preserves
+            # the cancellation that the same captured write reported.
+            borrowed = observation["borrowed_in_flight"]
+            if borrowed["commit_rejected"] != "transaction_rollback_only":
+                raise ContractError("oracle_answer_drift", "unexpected V2 rollback refusal")
+            observation = observation | {
+                "borrowed_in_flight": borrowed | {"commit_rejected": borrowed["code"]}
+            }
+        return row | {"observation": _less_gaps(contracts, observation_ref, observation)}
 
     compare_oracle_answers("models", reports, adjust=oracle_row)
     first = reports[REPORT_BINDINGS[0]]
