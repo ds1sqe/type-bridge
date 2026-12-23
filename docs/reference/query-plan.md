@@ -2559,8 +2559,9 @@ beside it, compared exactly in the writes suite. See
 [Debugging plans](../guide/debugging.md) for the four SDK examples, host logger
 setup and event names.
 
-Model materialization coalesces fetch documents by root IID and rejects
-conflicting types, attributes or players before publishing a result. Relation
+Model materialization preserves one row per fetch document. Rows with the
+same root IID share identity. Conflicting types, attributes or players
+cause the whole result to fail before publication. Relation
 fetches must list every effective role of the concrete model. Empty ordered
 roles can materialize in reads and complete authored write/fetch plans. Writes
 validate model evidence before commit. Any populated ordered role is refused with

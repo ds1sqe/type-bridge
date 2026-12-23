@@ -3373,17 +3373,44 @@ async fn registry_relation_updates_follow_typeql_player_and_root_matching() {
         key: Some(("identifier".into(), AttributeValue::String("absent".into()))),
         ..valid.clone()
     };
-    // Each write is one TypeQL statement: an unresolved player or root
-    // matches nothing (count 0, relation unchanged); a non-unique key fans
-    // out to every match; a duplicate alias of one player links it once.
-    // Steps run in order, so each expected state follows from the last.
+    // Each result counts the rows of its TypeQL statement. Both updates
+    // answer one document per matching person, even for the same relation
+    // IID. The keyed put answers the one relation with both players.
+    // Verify the stored state independently after each write.
     macro_rules! check {
         ($label:expr, $call:expr, $count:expr, $players:expr, $note:expr) => {{
             let written = $call.await.unwrap();
             assert_eq!(written.count(), $count, "{} count", $label);
+            assert_eq!(
+                written.item().is_some(),
+                $count == 1,
+                "{} single result",
+                $label
+            );
             let row = relations.get_by_iid_exact(&iid).await.unwrap();
             assert_eq!(row.len(), 1, "{} rows", $label);
             assert_eq!(row[0].role_players.len(), $players, "{} players", $label);
+            for result in written.items() {
+                assert_eq!(result.iid.as_deref(), Some(iid.as_str()), "{} IID", $label);
+                assert!(
+                    result.attributes.contains(&note($note)[0]),
+                    "{} result note",
+                    $label
+                );
+                assert_eq!(
+                    result.role_players.len(),
+                    $players,
+                    "{} returned players",
+                    $label
+                );
+                for player in &row[0].role_players {
+                    assert!(
+                        result.role_players.contains(player),
+                        "{} missing player",
+                        $label
+                    );
+                }
+            }
             assert!(
                 row[0].attributes.contains(&note($note)[0]),
                 "{} note: {:?}",
@@ -3442,14 +3469,14 @@ async fn registry_relation_updates_follow_typeql_player_and_root_matching() {
     check!(
         "ambiguous update",
         relations.update(Some(&iid), &note("after"), &ambiguous),
-        1,
+        2,
         1,
         "after"
     );
     check!(
         "ambiguous update_exact",
         relations.update_exact(&iid, &note("after"), &ambiguous),
-        1,
+        2,
         2,
         "after"
     );

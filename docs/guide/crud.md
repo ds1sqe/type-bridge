@@ -56,8 +56,9 @@ For a relation write, pass a binding for each player as shown in
 ## Manager results in other SDKs
 
 In Rust a single manager write returns a `WriteResult`. Its `items`
-contain every written root; `item` is present when exactly one root was
-written. Batch results also associate each returned root with its original
+contain one root per result row, in answer order. If two player matches
+return the same relation IID, `count()` is two and `item()` is empty.
+Batch results also associate each returned root with its original
 input index. Missing inputs contribute no items. A returning delete captures
 the stored fields and IID before removing the model.
 

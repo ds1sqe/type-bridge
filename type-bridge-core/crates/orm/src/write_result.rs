@@ -1,9 +1,9 @@
 //! Complete answers to single-input and batch manager writes.
 
-/// Every root thing answered by one single-input manager write.
+/// Every root row returned by a single-input manager write, in answer order.
 ///
-/// A non-key reference can fan out to several roots. The result preserves their
-/// answer order; [`Self::item`] is present only when exactly one root was written.
+/// A non-key reference can match several things. Two matches can return the
+/// same root IID twice. [`Self::item`] is present only for a single result row.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WriteResult<T> {
     items: Vec<T>,
@@ -16,7 +16,7 @@ impl<T> WriteResult<T> {
         Self { items }
     }
 
-    /// Exact number of root things written, after coalescing hydration rows.
+    /// Number of returned root rows, including repeated IIDs.
     #[must_use]
     pub fn count(&self) -> usize {
         self.items.len()
@@ -28,7 +28,7 @@ impl<T> WriteResult<T> {
         &self.items
     }
 
-    /// The single root, when the write answered exactly one root.
+    /// The single root, when the write returned exactly one row.
     #[must_use]
     pub fn item(&self) -> Option<&T> {
         match self.items.as_slice() {
