@@ -784,3 +784,71 @@ def test_race_trace_counts_conflicts_across_packer_claims() -> None:
         ["conflict STC2 1", "conflict STC2 2", "conflict STC2 1", "conflict STC2 1"]
     )
     assert (commits, peak, conflicts) == ([], 3, 4)
+
+
+@pytest.mark.parametrize("issue", ["none", "missed", "shared", "client", "server"])
+def test_deadline_runner_requires_a_purchase_on_each_route(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, issue: str
+) -> None:
+    runner = importlib.import_module("run_sdk_deadlines")
+    tests = {
+        name: name
+        for name in ("staged_integration_tests", "deadline_policy_live", "schema_package_abi")
+    }
+    monkeypatch.setattr(runner, "build_tests", lambda: tests)
+    commands: list[list[str]] = []
+
+    def client(command: list[str], env: dict[str, str]) -> None:
+        assert env["TB_DEADLINE_FIXTURE_DIR"] == str(tmp_path)
+        assert not (tmp_path / "stop").exists()
+        commands.append(command)
+        if issue == "client" and command[0] == "schema_package_abi":
+            raise subprocess.CalledProcessError(9, command)
+
+    class Fixture:
+        def __init__(self, command: list[str], *, cwd: Path, env: dict[str, str]) -> None:
+            assert env["TB_DEADLINE_FIXTURE_DIR"] == str(tmp_path)
+            assert command[0] == "staged_integration_tests"
+            assert cwd == runner.CORE
+            entries = {
+                f"{sdk}-{route}": {"database": f"{sdk}_{route}"}
+                for sdk in ("node", "c", "python", "rust")
+                for route in ("direct", "proxy")
+            }
+            if issue == "shared":
+                entries["rust-proxy"] = entries["python-direct"]
+            (tmp_path / "fixture.json").write_text(json.dumps({"entries": entries}))
+
+        def __enter__(self) -> Fixture:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            assert (tmp_path / "stop").exists()
+
+        def wait(self, *, timeout: float) -> int:
+            assert (tmp_path / "stop").exists()
+            states = [[1, 1, 1, 1] for _ in range(8)]
+            if issue == "missed":
+                states[-1] = [0, 0, 0, 1]
+            (tmp_path / "states.json").write_text(json.dumps(states))
+            return 7 if issue == "server" else 0
+
+    monkeypatch.setattr(runner, "run_client", client)
+    monkeypatch.setattr(runner.subprocess, "Popen", Fixture)
+    if issue == "shared":
+        with pytest.raises(RuntimeError, match="eight independent"):
+            runner.run(tmp_path)
+        assert not commands
+    elif issue == "missed":
+        with pytest.raises(RuntimeError, match="one completed purchase"):
+            runner.run(tmp_path)
+    elif issue in ("client", "server"):
+        with pytest.raises(subprocess.CalledProcessError) as caught:
+            runner.run(tmp_path)
+        assert caught.value.returncode == (9 if issue == "client" else 7)
+    else:
+        runner.run(tmp_path)
+        assert sorted(Path(command[0]).name for command in commands) == sorted(
+            (Path(sys.executable).name, "npm", "deadline_policy_live", "schema_package_abi")
+        )
+    assert (tmp_path / "stop").exists()

@@ -193,6 +193,12 @@ Use `CONTAINER_TOOL=podman ./test.sh` or
 `./test.sh --no-isolated` only when intentionally targeting an existing
 TypeDB.
 
+On the server lane that supports given rows, the live suite also runs
+`uv run python scripts/ci/run_sdk_deadlines.py`. After building the C
+shared library, Node binding and Python extension, you can run it alone
+with `TYPEDB_ADDRESS` and `TYPEDB_HTTP_PORT` set. See
+[the deadline fixture](docs/development/testing.md#sdk-transaction-deadlines).
+
 Tests and scripts that run a nested Cargo build place it with one helper,
 `tests/support/build_target.rs` (Rust) or `scripts/ci/test_build_target.sh`
 (shell): `ACCEPTANCE_TARGET_DIR` when set, else a named subdirectory of

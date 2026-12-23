@@ -155,6 +155,27 @@ The generated live journeys cover, where advertised by each binding:
 - immutable owner-aware field/role queries, rows/pages/count/existence,
   aggregation/grouping, and remote materialization.
 
+### SDK transaction deadlines
+
+The live suite runs `scripts/ci/run_sdk_deadlines.py` on the lane
+that supports given rows. The server fixture creates a separate
+database and loopback relay for each combination of SDK and transport.
+Python, Node, Rust and C use their public transaction handles on both
+the direct connection and the proxy.
+
+Each client delays one call by two seconds under a one-second
+deadline and checks the timeout and phase timestamps. With the
+deadline disabled it delays one call by 61 seconds and commits.
+After the clients finish, the fixture checks the stock, price,
+balance and purchase count and deletes its databases. The runner
+requires exactly one purchase per database, so skipping a client
+fails the check. Allow a little over two minutes after compilation.
+
+For a focused run, build the same SDKs as the live suite and set
+`TYPEDB_ADDRESS` and `TYPEDB_HTTP_PORT` for your test server, then run
+`uv run python scripts/ci/run_sdk_deadlines.py`. The runner assigns
+`TB_DEADLINE_FIXTURE_DIR` to its child processes.
+
 ## Writing tests after the cutover
 
 For an application operation:

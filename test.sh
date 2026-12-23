@@ -1160,6 +1160,15 @@ run_live_lane() {
             USE_DOCKER=false TYPEDB_ADDRESS='$TYPEDB_ADDRESS' TYPEDB_HTTP_PORT='$TYPEDB_HTTP_PORT' \
             TYPEDB_VERSION='$typedb_server_version' \
             npm run test:integration"
+
+    if [[ "$lane_given_rows" == 1 ]]; then
+        run_step "SDK deadlines on direct and proxy transactions" \
+            run_with_timeout 15m \
+            env TYPE_BRIDGE_NODE_NATIVE_PATH="$native" USE_DOCKER=false \
+                TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
+                TYPEDB_VERSION="$typedb_server_version" \
+            uv run python scripts/ci/run_sdk_deadlines.py
+    fi
     if [[ -n "$sdk_report_dir" ]]; then
         run_step "emit Node direct-cancellation queries proof fragment" \
             env TYPE_BRIDGE_SDK_QUERIES_PROOF_FRAGMENT="$sdk_node_direct_fragment" \

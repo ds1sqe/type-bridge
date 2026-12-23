@@ -6,11 +6,12 @@ use std::path::PathBuf;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-async fn relay(port: u16, upstream: String, arm: PathBuf) -> tokio::task::JoinHandle<()> {
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
+async fn relay(upstream: String, arm: PathBuf) -> (String, tokio::task::JoinHandle<()>) {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
         .await
         .expect("relay bind");
-    tokio::spawn(async move {
+    let address = listener.local_addr().expect("relay address").to_string();
+    let task = tokio::spawn(async move {
         loop {
             let (client, _) = listener.accept().await.expect("relay accept");
             let upstream = upstream.clone();
@@ -82,7 +83,8 @@ async fn relay(port: u16, upstream: String, arm: PathBuf) -> tokio::task::JoinHa
                 tokio::select! { _ = reading => {}, _ = outgoing => {}, _ = incoming => {} }
             });
         }
-    })
+    });
+    (address, task)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -95,23 +97,18 @@ async fn sdk_deadline_fixture_serves_until_stopped() {
     let dir = PathBuf::from(dir);
     std::fs::create_dir_all(&dir).expect("fixture directory");
     let upstream = std::env::var("TYPEDB_ADDRESS").expect("TypeDB address");
-    let first: u16 = std::env::var("TB_DEADLINE_RELAY_FIRST_PORT")
-        .expect("relay first port")
-        .parse()
-        .expect("port");
     let mut held = Vec::new();
     let mut relays = Vec::new();
     let mut entries = serde_json::Map::new();
-    for (index, (sdk, transport)) in ["python", "node", "rust", "c"]
+    for (sdk, transport) in ["python", "node", "rust", "c"]
         .into_iter()
         .flat_map(|sdk| ["direct", "proxy"].map(|transport| (sdk, transport)))
-        .enumerate()
     {
         let key = format!("{sdk}-{transport}");
         let (name, db) = staged_live::seeded_keyless(&format!("deadline_{sdk}_{transport}")).await;
-        let address = format!("127.0.0.1:{}", first + index as u16);
         let arm = dir.join(format!("{key}.delay"));
-        relays.push(relay(first + index as u16, upstream.clone(), arm.clone()).await);
+        let (address, task) = relay(upstream.clone(), arm.clone()).await;
+        relays.push(task);
         let scope = if sdk == "rust" {
             "rust-plan-purchase".to_owned()
         } else {
@@ -151,11 +148,10 @@ async fn sdk_deadline_fixture_serves_until_stopped() {
     let fixture = serde_json::json!({
         "entries": entries,
         "profile": type_bridge_core_lib::version::semantic_profile_id(&held[0].server_version().expect("version")).expect("profile"),
-        "declared_hex": super::hex(&type_bridge_contract::schema::encode_declared_schema(&race::schema()).expect("schema")),
-        "purchase_hex": super::hex(&race::purchase("O1", "I1", "A1").canonical_bytes().expect("purchase")),
-        "count_hex": super::hex(&race::stock_read(type_bridge_contract::query_plan::Operation::Count).canonical_bytes().expect("count")),
     });
-    std::fs::write(dir.join("fixture.json"), fixture.to_string()).expect("fixture written");
+    let pending = dir.join("fixture.tmp");
+    std::fs::write(&pending, fixture.to_string()).expect("fixture written");
+    std::fs::rename(pending, dir.join("fixture.json")).expect("fixture ready");
     while !dir.join("stop").exists() {
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
