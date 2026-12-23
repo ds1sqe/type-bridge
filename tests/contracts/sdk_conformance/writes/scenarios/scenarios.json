@@ -405,12 +405,6 @@
           {"store": "night-owl", "item": "iced-tea", "stock": 0}
         ],
         "orders": []
-      },
-      "waiting": {
-        "python.statement": "Python has no select or distinct step before a write.",
-        "node.statement": "TypeScript has no select or distinct step before a write.",
-        "rust.statement": "Rust has no select or distinct step before a write.",
-        "c.statement": "C has no select or distinct step before a write."
       }
     },
     "a_put_answers_both_coke_listings_night_owl_has": {

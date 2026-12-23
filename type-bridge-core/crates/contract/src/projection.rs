@@ -130,6 +130,7 @@ pub const TYPESCRIPT_MODEL_RESERVED_NAMES: &[&str] = &[
     "typeTest",
     "limit",
     "model",
+    "distinct",
     "offset",
     "one",
     "pkg",
@@ -1048,6 +1049,7 @@ pub const RUST_MODEL_RESERVED_NAMES: &[&str] = &[
     "count",
     "exists",
     "limit",
+    "distinct",
     "offset",
     "explain",
 ];

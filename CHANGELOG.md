@@ -20,6 +20,9 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   puts now return the generated family. Regenerate model packages.
   The C entry point `type_bridge_plan_step_thing_key` takes the match
   mode after the builder. Rebuild C callers with the matching runtime.
+- Python, TypeScript, Rust and C can select handles and remove duplicate
+  rows before a write. `distinct()` compares the handles in scope.
+  The C entry point is `type_bridge_plan_step_distinct`.
 - Relation fetches preserve input rows and return a list of players for
   each requested role, including an empty list when no player is present.
   Pass role IDs or tokens directly to `fetch`. Replace `required` with
@@ -250,7 +253,7 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   `all` or `any` are refused as argument errors. The 2.x C surface is
   removed: managers, exact CRUD, projected batches, eager read and
   write transactions, the query session, the recording plan builder,
-  and pending, document and row answers. The runtime ABI is 412
+  and pending, document and row answers. The runtime ABI is 413
   exported functions. `type_bridge.h` no longer has
   `type_bridge_matched_plan_t`, `type_bridge_count_plan_t`,
   `type_bridge_exists_plan_t`, `type_bridge_rows_plan_t`,

@@ -126,6 +126,7 @@ nav:
       - 'Checkout: a Cart in One Query': guide/checkout.md
       - Queries, Predicates & Raw TypeQL: guide/queries.md
       - Immutable Typed Queries: guide/typed-queries.md
+      - Shop Listings: guide/shop-queries.md
       - Functions: guide/functions.md
     - Schema Lifecycle:
       - Overview: guide/schema-workflows.md

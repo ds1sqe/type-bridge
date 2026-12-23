@@ -1,4 +1,4 @@
-import { Account, Book, Drink, Item, Listing, OrderLine, Store, plan } from "./index.js";
+import { Account, Book, Drink, Item, Listing, OrderLine, Store, plan, select } from "./index.js";
 
 function cokeAtBBay() {
   const coke = Drink.get("coke");
@@ -69,6 +69,13 @@ export function lists_each_drink_dearer_than_a_cheap_one(store: string) {
   const cheap = Drink.where(Drink.price.lt(10n));
   const dearer = Drink.where(Drink.price.gt(cheap.price));
   return Listing.insert({ stock: 0n, product: dearer, seller: Store.get(store) });
+}
+
+export function lists_each_dearer_drink_once(store: string) {
+  const cheap = Drink.where(Drink.price.lt(10n));
+  const dearer = Drink.where(Drink.price.gt(cheap.price));
+  const listed = Listing.insert({ stock: 0n, product: dearer, seller: Store.get(store) });
+  return plan(dearer, select(dearer).distinct(), listed);
 }
 
 export function puts_a_coke_listing(store: string) {

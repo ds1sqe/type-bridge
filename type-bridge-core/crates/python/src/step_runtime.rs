@@ -384,6 +384,11 @@ impl PyStep {
         Ok(Self(self.0.sort(terms)))
     }
 
+    /// Keep one row per combination of handles in scope.
+    fn distinct(&self) -> Self {
+        Self(self.0.distinct())
+    }
+
     /// Skip `rows` rows.
     fn offset(&self, rows: u64) -> Self {
         Self(self.0.offset(rows))

@@ -124,6 +124,7 @@ type SortTerm<S> = Expr<S, unknown> | SortKey<S>;
 /** Rows of `R`. */
 export interface Rows<R, K extends Kind> extends Plan<R[], K>, Stage<K> {
     sort(...keys: SortTerm<never>[]): Rows<R, K>;
+    distinct(): Rows<R, K>;
     offset(rows: number): Rows<R, K>;
     limit(rows: number): Rows<R, K>;
     /** At most one row. */
@@ -136,6 +137,7 @@ export interface Rows<R, K extends Kind> extends Plan<R[], K>, Stage<K> {
 /** Rows a read answers. */
 export interface ReadRows<R> extends Rows<R, "read"> {
     sort(...keys: SortTerm<never>[]): ReadRows<R>;
+    distinct(): ReadRows<R>;
     offset(rows: number): ReadRows<R>;
     limit(rows: number): ReadRows<R>;
     exists(): Plan<boolean, "read">;
@@ -252,6 +254,7 @@ export type Binding<M, F, S> = {
     }): Pred<never>;
     where: (...conditions: Pred<S>[]) => Binding<M, F, S>;
     sort: (...keys: SortTerm<S>[]) => Binding<M, F, S>;
+    distinct(): Binding<M, F, S>;
     offset(rows: number): Binding<M, F, S>;
     limit(rows: number): Binding<M, F, S>;
     /** Write the fields once per row and return the updated models. Use null to clear an optional field. */

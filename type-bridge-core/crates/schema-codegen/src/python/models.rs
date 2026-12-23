@@ -38,6 +38,7 @@ const MODEL_MEMBER_RESERVED_NAMES: &[&str] = &[
     "json",
     "limit",
     "link",
+    "distinct",
     "offset",
     "one",
     "optional",

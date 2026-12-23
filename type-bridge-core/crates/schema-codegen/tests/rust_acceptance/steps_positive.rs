@@ -13,33 +13,63 @@ fn explained<P: IntoPlan>(plan: &P) {
     plan.explain().expect("explains without a connection");
     let (step, _) = plan.__statement();
     let result = step.record().unwrap().result;
-    assert!(<P::Out as type_bridge::step::Decode>::__accepts(&result), "{result:?}");
+    assert!(
+        <P::Out as type_bridge::step::Decode>::__accepts(&result),
+        "{result:?}"
+    );
 }
 
 // The acceptance consumer runs offline. Type-check both firing methods.
 #[allow(dead_code)]
 async fn fire(db: &type_bridge::Database<AppSchema>) -> type_bridge::Result<()> {
     let _: Employee = db
-        .write(Employee::insert().party_name("Ann").rank(3).identifier("E1").one())
+        .write(
+            Employee::insert()
+                .party_name("Ann")
+                .rank(3)
+                .identifier("E1")
+                .one(),
+        )
         .await?;
     let person = Person::get("P1");
     let lines = Interaction::where_(Interaction::TARGET.eq(&person));
     let _: Vec<(Person, Interaction)> = db.read(select((&person, &lines))).await?;
-    let _: Vec<(String, Vec<Interaction>)> = db.read(select((person.identifier(), collect(&lines)))).await?;
-    let _: Vec<(Person, i64, Option<i64>)> =
-        db.read(select((&person, person.score(), person.foo__bar()))).await?;
-    let _: Vec<(Option<i64>, Option<i64>, Option<Interaction>)> =
-        db.read(select((person.score(), person.foo__bar(), optional(&lines)))).await?;
-    let _: Vec<(Option<i64>,)> = db.read(select((qualifying_score(&person, person.foo__bar()),))).await?;
-    let _: Vec<(Option<i64>, Option<i64>, Option<i64>, Option<i64>)> = db.read(select((
-        person.score() + 1, person.foo__bar() - 1, person.score() + person.foo__bar(),
-        person.foo__bar() - person.score(),
-    ))).await?;
-    let _ = person.clone().where_(person.foo__bar().gt(person.score() + 1));
+    let _: Vec<(String, Vec<Interaction>)> = db
+        .read(select((person.identifier(), collect(&lines))))
+        .await?;
+    let _: Vec<(Person, i64, Option<i64>)> = db
+        .read(select((&person, person.score(), person.foo__bar())))
+        .await?;
+    let _: Vec<(Option<i64>, Option<i64>, Option<Interaction>)> = db
+        .read(select((
+            person.score(),
+            person.foo__bar(),
+            optional(&lines),
+        )))
+        .await?;
+    let _: Vec<(Option<i64>,)> = db
+        .read(select((qualifying_score(&person, person.foo__bar()),)))
+        .await?;
+    let _: Vec<(Option<i64>, Option<i64>, Option<i64>, Option<i64>)> = db
+        .read(select((
+            person.score() + 1,
+            person.foo__bar() - 1,
+            person.score() + person.foo__bar(),
+            person.foo__bar() - person.score(),
+        )))
+        .await?;
+    let _ = person
+        .clone()
+        .where_(person.foo__bar().gt(person.score() + 1));
     let _ = person.set(Person::SCORE, person.score() + person.foo__bar());
     let other = Interaction::where_(Interaction::TARGET.eq(&person));
-    let _: Vec<(Option<String>, Option<Interaction>, Option<Interaction>)> =
-        db.read(select((person.identifier(), optional(&lines), optional(&other)))).await?;
+    let _: Vec<(Option<String>, Option<Interaction>, Option<Interaction>)> = db
+        .read(select((
+            person.identifier(),
+            optional(&lines),
+            optional(&other),
+        )))
+        .await?;
     Ok(())
 }
 
@@ -52,11 +82,23 @@ fn main() {
     explained(&person);
     explained(&select((&person, count_(&person), select_())));
     // A write answers a value its rows bind, as TypeDB does.
-    explained(&plan((person.set(Person::SCORE, 3), select((&person, person.identifier())))));
+    explained(&plan((
+        person.set(Person::SCORE, 3),
+        select((&person, person.identifier())),
+    )));
     let score = qualifying_score(&person, 1);
-    explained(&person.clone().where_(score.clone().gt(1).and(Person::SCORE.gt(0))));
-    let disjunction = person.clone().where_(Person::SCORE.gt(0).or(score.clone().eq(1)));
-    assert_eq!(disjunction.explain().unwrap_err().code().as_str(), "query_plan_function_in_negation");
+    explained(
+        &person
+            .clone()
+            .where_(score.clone().gt(1).and(Person::SCORE.gt(0))),
+    );
+    let disjunction = person
+        .clone()
+        .where_(Person::SCORE.gt(0).or(score.clone().eq(1)));
+    assert_eq!(
+        disjunction.explain().unwrap_err().code().as_str(),
+        "query_plan_function_in_negation"
+    );
     // TypeDB orders strings.
     explained(&Person::where_(Person::IDENTIFIER.gt("s")));
     // TypeDB accepts a schema function in a write's value: `let $v =
@@ -91,13 +133,28 @@ fn main() {
     let _: PhantomData<Vec<(EmployeeFamily, Person)>> =
         out(&plan((&parent, select((&parent, &person)))));
     let _: PhantomData<Vec<EmployeeFamily>> = out(&Employee::put_many([parent]));
-    let exact = Employee::put_exact().rank(3).identifier("E1").party_name("Ann");
+    let exact = Employee::put_exact()
+        .rank(3)
+        .identifier("E1")
+        .party_name("Ann");
     let _: PhantomData<Vec<Employee>> = out(&exact);
     let _: PhantomData<Vec<Employee>> = out(&Employee::put_exact_many([exact]));
     let _: PhantomData<Vec<Employee>> = out(&Employee::exact().where_(Employee::RANK.gt(1)));
     let _: PhantomData<Vec<Person>> = out(&Person::all());
-    assert!(Employee::all().explain().unwrap().text().contains(" isa employee"));
-    assert!(Employee::exact().explain().unwrap().text().contains(" isa! employee"));
+    assert!(
+        Employee::all()
+            .explain()
+            .unwrap()
+            .text()
+            .contains(" isa employee")
+    );
+    assert!(
+        Employee::exact()
+            .explain()
+            .unwrap()
+            .text()
+            .contains(" isa! employee")
+    );
 
     // Required members are arguments; a literal insert answers its rows.
     let counter = Counter::insert(1);
@@ -131,7 +188,9 @@ fn main() {
     let _: PhantomData<Vec<(Interaction, Person)>> = out(&windowed);
     explained(&windowed);
     let missing = plan((Interaction::insert("I2", &person), selected));
-    let error = missing.explain().expect_err("the plan inserted a different interaction");
+    let error = missing
+        .explain()
+        .expect_err("the plan inserted a different interaction");
     assert_eq!(error.code().as_str(), "query_plan_step_not_created");
 
     let charged = plan((
@@ -160,8 +219,13 @@ fn main() {
     let hired_count = hires.count();
     let _: PhantomData<u64> = out(&hired_count);
     explained(&hired_count);
-    let invalid = Employee::insert().rank(4).identifier("E2").party_name("x".repeat(2 * 1024 * 1024));
-    let refused = Employee::insert_many([employee.clone(), invalid]).explain().unwrap_err();
+    let invalid = Employee::insert()
+        .rank(4)
+        .identifier("E2")
+        .party_name("x".repeat(2 * 1024 * 1024));
+    let refused = Employee::insert_many([employee.clone(), invalid])
+        .explain()
+        .unwrap_err();
     assert_eq!(refused.code().as_str(), "canonical_string_limit_exceeded");
     let hired = plan((bump, employee));
     let _: PhantomData<Vec<Employee>> = out(&hired);
@@ -240,7 +304,11 @@ fn main() {
         let refused = refused.unwrap_err();
         assert_eq!(
             (refused.category(), refused.code().as_str(), refused.path()),
-            (type_bridge::ErrorCategory::InvalidInput, "wrong_scalar_domain", &field[..]),
+            (
+                type_bridge::ErrorCategory::InvalidInput,
+                "wrong_scalar_domain",
+                &field[..]
+            ),
         );
     }
 
@@ -260,7 +328,20 @@ fn main() {
     let rows = select((&person, optional(&lines))).limit(10);
     let _: PhantomData<Vec<(Person, Option<Interaction>)>> = out(&rows);
     explained(&rows);
-    // A selection ends a plan: it narrows and windows, nothing follows it.
+    let pairs = plan((
+        lines.clone(),
+        select((&person, &lines)).distinct(),
+        lines.clone(),
+    ));
+    let _: PhantomData<Vec<Interaction>> = out(&pairs);
+    explained(&pairs);
+    let selected = select((&person,)).distinct();
+    let _: PhantomData<Vec<(Person,)>> = out(&selected);
+    explained(&selected);
+    let unique = person.clone().distinct();
+    let _: PhantomData<Vec<Person>> = out(&unique);
+    explained(&unique);
+    // Narrowing still ends the plan.
     let first = select((&person, optional(&lines))).offset(1).first();
     let _: PhantomData<Option<(Person, Option<Interaction>)>> = out(&first);
     explained(&first);
@@ -286,10 +367,13 @@ fn main() {
     ));
     let _: PhantomData<(u64, i64, Option<i64>, Option<f64>)> = out(&reduced);
     explained(&reduced);
-    let _: PhantomData<(f64, Option<f64>, Decimal, Option<Decimal>)> = out(&Person::all().reduce((
-        sum(Person::VAL_DOUBLE), mean(Person::VAL_DOUBLE),
-        sum(Person::VAL_DECIMAL), median(Person::VAL_DECIMAL),
-    )));
+    let _: PhantomData<(f64, Option<f64>, Decimal, Option<Decimal>)> =
+        out(&Person::all().reduce((
+            sum(Person::VAL_DOUBLE),
+            mean(Person::VAL_DOUBLE),
+            sum(Person::VAL_DECIMAL),
+            median(Person::VAL_DECIMAL),
+        )));
     let grouped = Person::all().group_by(Person::SCORE).reduce((count(),));
     let _: PhantomData<Vec<(i64, (u64,))>> = out(&grouped);
     explained(&grouped);

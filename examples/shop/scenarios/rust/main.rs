@@ -266,6 +266,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "lists_each_drink_dearer_than_a_cheap_one" => {
             run_models!(lists_each_drink_dearer_than_a_cheap_one)
         }
+        "lists_each_dearer_drink_once" => run_models!(lists_each_dearer_drink_once),
         "puts_a_coke_listing" => run_models!(puts_a_coke_listing),
         "gives_the_first_customer_a_bonus" => run_models!(gives_the_first_customer_a_bonus),
         "adds_a_paperback" => run_models!(adds_a_paperback),

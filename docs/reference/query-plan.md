@@ -1086,6 +1086,11 @@ and the update stays.
 
 ### `select` and `distinct`
 
+For a [shop example](../guide/shop-queries.md#one-write-per-drink),
+run `select(dearer).distinct()` in Python or TypeScript or
+`select((&dearer,)).distinct()` in Rust. In C, pass the step from
+`type_bridge_plan_step_select` to `type_bridge_plan_step_distinct`.
+
 `select(columns)` before another step keeps the named handles and every
 row. `distinct` removes equal rows: equal on every handle in scope or,
 after a `select`, on the selected ones. `select([dearer]).distinct()`

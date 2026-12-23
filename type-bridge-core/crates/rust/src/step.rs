@@ -231,7 +231,7 @@ impl sealed::Sealed for Write {}
 /// A plan kind that a transaction of kind `Tx` can run.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot run in a `{Tx}` transaction",
-    note = "use `write` to fire a write plan or stage writes in `write_transaction()`. A selection of an insert ends a `plan((..))` that inserts it first"
+    note = "use `write` to fire a write plan or stage writes in `write_transaction()`. A selection of an insert needs a `plan((..))` that inserts it first"
 )]
 pub trait AllowedIn<Tx>: sealed::Sealed {}
 impl AllowedIn<Read> for Read {}
@@ -1279,6 +1279,13 @@ pub trait RowStage: Stage + Sized {
         Rows::new(step.limit(rows), fault)
     }
 
+    /// Keep one row per combination of handles currently in scope.
+    #[must_use]
+    fn distinct(self) -> Rows<Self::Row, Self::Kind, Self::Schema> {
+        let (step, fault) = self.__step();
+        Rows::new(step.distinct(), fault)
+    }
+
     /// Skip `rows` rows.
     #[must_use]
     fn offset(self, rows: u64) -> Rows<Self::Row, Self::Kind, Self::Schema> {
@@ -1438,8 +1445,7 @@ impl<T, K, S> Clone for Plan<T, K, S> {
     }
 }
 
-/// The rows of a selection: the plan's result. It narrows and windows,
-/// but no step follows it.
+/// The columns of a selection. A following step only sees the selected handles.
 pub struct Selected<R, K, S> {
     step: Step,
     fault: Fault,
@@ -1460,6 +1466,12 @@ impl<R, K, S> Selected<R, K, S> {
     #[must_use]
     pub fn limit(self, rows: u64) -> Self {
         Self::new(self.step.limit(rows), self.fault)
+    }
+
+    /// Keep one row for each distinct combination of selected handles.
+    #[must_use]
+    pub fn distinct(self) -> Self {
+        Self::new(self.step.distinct(), self.fault)
     }
 
     /// Skip `rows` rows.
@@ -1484,6 +1496,14 @@ impl<R, K, S> Selected<R, K, S> {
         K: AllowedIn<Write>,
     {
         Plan::new(self.step.one(), self.fault)
+    }
+}
+
+impl<R, K, S: crate::schema::Schema> Stage for Selected<R, K, S> {
+    type Schema = S;
+    type Kind = K;
+    fn __step(&self) -> (Step, Fault) {
+        (self.step.clone(), self.fault.clone())
     }
 }
 
@@ -2123,9 +2143,9 @@ impl<M: Model> Col for CollectColumn<M> {
     }
 }
 
-/// A scalar singleton or a tuple of 2 to 16 columns of one generated package.
+/// A tuple of 1 to 16 columns of one generated package.
 #[diagnostic::on_unimplemented(
-    message = "`select(..)` takes a scalar singleton or a tuple of 2 to 16 columns of one generated package",
+    message = "`select(..)` takes a tuple of 1 to 16 columns of one generated package",
     label = "not a tuple of selected columns"
 )]
 pub trait Selection: sealed::Sealed {
@@ -2139,13 +2159,10 @@ pub trait Selection: sealed::Sealed {
     fn __columns(&self) -> (Vec<Column>, Fault);
 }
 
-impl<D, S: crate::schema::Schema> Selection for (Expr<D, S>,)
-where
-    Expr<D, S>: Col,
-{
-    type Row = (D,);
-    type Kind = Read;
-    type Schema = S;
+impl<C: Col> Selection for (C,) {
+    type Row = (C::Out,);
+    type Kind = C::Kind;
+    type Schema = C::Schema;
     fn __columns(&self) -> (Vec<Column>, Fault) {
         let (column, fault) = self.0.__column();
         (vec![column], fault)
@@ -2202,10 +2219,11 @@ selection!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K 10, L 11, N 12, O
 selection!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K 10, L 11, N 12, O 13, P 14);
 selection!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K 10, L 11, N 12, O 13, P 14, Q 15);
 
-/// The last step: one tuple per row. A read plan when every column reads.
+/// Keep these columns for later steps. As a result this yields one tuple
+/// per row. It is a read plan when every column reads.
 /// An optional field answers `Option<T>`. Selecting an optional model makes
 /// every scalar cell in the tuple `Option<T>`.
-/// A selection of an insert ends a [`plan`] that inserts it first.
+/// A selection of an insert needs a [`plan`] that inserts it first.
 #[must_use]
 pub fn select<S: Selection>(columns: S) -> Selected<S::Row, S::Kind, S::Schema> {
     let (columns, fault) = columns.__columns();

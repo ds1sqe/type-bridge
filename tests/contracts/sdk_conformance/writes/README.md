@@ -154,19 +154,17 @@ returned model matches a distinct raw order, each packer’s orders rise in
 placement time, all twenty orders are gone, and balances and stock are
 unchanged.
 
-Python and TypeScript run B-bay’s shelf delete, which answers its two
-cheapest sold-out listings, and Noor’s unstocked Item delete, which answers each
-Drink and Book with its own fields. Both check the catalog, including each
-drink’s volume and each book’s author.
-The Rust and C cells explain why those SDKs cannot spell the statements.
+All four SDKs run B-bay’s shelf delete, which answers its two cheapest
+sold-out listings, and Noor’s unstocked Item delete. Each checks the
+catalog and the answers, including the volume of a Drink and the author
+of a Book.
 The ordered, nested store read has no statement yet.
 
 Four stories state TypeDB’s rows. Night Owl lists, at stock 0, each drink
 dearer than a drink under 10. Water (2), iced tea (5) and Coke (19) give three
 rows, so the insert runs three times and Coke is listed twice. In the same
 story with the dearer drinks selected and made distinct first, each drink is
-listed once. No SDK spells `select` or `distinct` before a write yet, so that
-story has only the core’s recording and is not run. Night Owl puts a Coke
+listed once. All four SDKs run both statements. Night Owl puts a Coke
 listing while it already lists Coke twice: the put answers both listings and
 inserts none. B-bay adds 5 to the balance of the account opened first. The sort
 key binds the opening date, so Alice’s account, which has none, is not a row,

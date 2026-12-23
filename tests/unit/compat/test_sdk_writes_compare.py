@@ -525,10 +525,11 @@ def test_rust_deletes_require_sorted_or_subtyped_models_on_both_routes(name: str
         assert COMPARE.scenario_cell(name, story, SHOP_PLANS, report, route).startswith("FAIL")
 
 
-def test_a_statement_rust_cannot_spell_requires_an_empty_entry() -> None:
-    name = "night_owl_lists_each_dearer_drink_once_after_distinct"
+def test_a_statement_marked_as_waiting_requires_an_empty_entry() -> None:
+    name = PER_ROW
     report = shop_report("rust")
-    story = STORIES[name]
+    report["scenarios"][name] = {}
+    story = {**STORIES[name], "waiting": {"rust.statement": "Missing operation"}}
     assert COMPARE.scenario_cell(name, story, SHOP_PLANS, report, "direct") == (
         f"waiting ({story['waiting']['rust.statement']})"
     )

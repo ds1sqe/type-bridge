@@ -442,6 +442,14 @@ impl NodeStep {
         })
     }
 
+    /// Keep one row per combination of handles in scope.
+    #[napi]
+    pub fn distinct(&self) -> Self {
+        Self {
+            inner: self.inner.distinct(),
+        }
+    }
+
     /// Skip `rows` rows.
     #[napi]
     pub fn offset(&self, rows: u32) -> Self {

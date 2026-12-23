@@ -258,6 +258,10 @@ class _RowOps[M, R](Plan[R]):
         limit = _size(rows)
         return self._window(lambda step: step.limit(limit))
 
+    def distinct(self) -> Self:
+        """Keep one row for each combination of handles currently in scope."""
+        return self._window(lambda step: step.distinct())
+
     def offset(self, rows: int) -> Self:
         offset = _size(rows)
         return self._window(lambda step: step.offset(offset))

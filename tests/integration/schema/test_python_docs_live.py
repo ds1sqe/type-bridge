@@ -38,6 +38,8 @@ SHOP_MANIFEST = ROOT / "examples/shop/python/typebridge.example.yaml"
 def _schema(page: Path) -> tuple[str, Path]:
     if page == Path("README.md"):
         return "shop", SHOP_MANIFEST
+    if page.name == "shop-queries.md":
+        return "shop_models", SHOP_SCHEMA.parent.parent / "scenarios/schema/fragments/shelf.yaml"
     if page.name == "worked-examples.md":
         return "shop", SHOP_SCHEMA / "fragments/shop.yaml"
     if page.name in ("models.md", "checkout.md", "concurrency.md"):
@@ -291,6 +293,21 @@ def test_python_task_examples_live(
             elif page.name == "abstract-types.md":
                 assert [type(p) for p in scope["people"]] == [m.Person]
                 assert {type(p) for p in scope["parties"]} == {m.Person, m.Company}
+            elif page.name == "shop-queries.md":
+                dearer = scope["dearer"]
+                pairs = m.plan(dearer, m.select(dearer))
+                unique = pairs.distinct()
+                assert sorted(d.sku.value for (d,) in client.read(unique)) == ["coke", "iced-tea"]
+                assert sorted(d.sku.value for (d,) in client.read(pairs)) == [
+                    "coke",
+                    "coke",
+                    "iced-tea",
+                ]
+                night = m.Store.get("night-owl")
+                listings = client.read(m.Listing.where(m.Listing.seller == night))
+                assert {line.iid for line in scope["listings"]} == {line.iid for line in listings}
+                assert sorted(line.product.sku.value for line in listings) == ["coke", "iced-tea"]
+                assert [line.stock.value for line in listings] == [0, 0]
             elif page.name == "checkout.md":
                 assert scope["completed"]
                 assert client.read(m.Account.get("A1").one()).balance.value == 54

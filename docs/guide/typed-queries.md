@@ -212,6 +212,13 @@ before selecting its children.
 
 TypeScript `select(a, b, ...)` answers one tuple per row.
 
+### One write per drink
+
+A write runs once per input row. When the same product occurs
+in two pairs, `select(product).distinct()` passes it on just once.
+See [shop listings](shop-queries.md#one-write-per-drink) for an
+example with two drinks and three matching pairs.
+
 ## Terminals
 
 TypeScript windows a binding or a selection. To read a page and its total

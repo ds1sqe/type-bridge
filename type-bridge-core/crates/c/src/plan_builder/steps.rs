@@ -940,6 +940,22 @@ pub unsafe extern "C" fn type_bridge_plan_step_sort(
     }
 }
 
+/// Keep one row per combination of handles in scope.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn type_bridge_plan_step_distinct(
+    builder: *mut TypeBridgePlanBuilder,
+    step: TypeBridgePlanStep,
+    out_step: *mut TypeBridgePlanStep,
+) -> TypeBridgeStatus {
+    // SAFETY: forwarded pointer contract.
+    unsafe {
+        run_checked(builder, Some(out_step), &[], |b| {
+            let step = b.step_of(step)?.map(|step| step.distinct());
+            Ok(b.push_step(step))
+        })
+    }
+}
+
 /// Skip the step's first `rows` sorted rows.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn type_bridge_plan_step_offset(
@@ -2701,6 +2717,10 @@ entities:
         let mut unused = TypeBridgePlanStep::default();
         // SAFETY: live plan and a distinct writable step slot.
         unsafe {
+            assert_eq!(
+                type_bridge_plan_step_distinct(&mut *builder, unknown, &mut unused),
+                TypeBridgeStatus::Ok
+            );
             assert_eq!(
                 type_bridge_plan_step_offset(&mut *builder, unknown, 1, &mut unused),
                 TypeBridgeStatus::Ok

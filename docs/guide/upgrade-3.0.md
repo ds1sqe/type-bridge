@@ -1032,8 +1032,13 @@ on a database, a proxy connection or a staged transaction; see the
 managers and manager filters, exact CRUD, projected batches, eager read and
 write transactions, the query session (including the caller-owned remote
 exchange), the plan recording, built plans and their answer cursors, and
-per-transaction options. `type_bridge.h` declares 412 functions and the
+per-transaction options. `type_bridge.h` declares 413 functions and the
 runtime exports exactly those.
+Call `type_bridge_plan_step_distinct` on a selection to write once
+per distinct combination of its columns. In Python and TypeScript,
+use `select(drink).distinct()`. Rust accepts a single model in
+`select((&drink,)).distinct()`. Place that step between the match and
+the write. See [the example](shop-queries.md#one-write-per-drink).
 
 | Before | After |
 | --- | --- |

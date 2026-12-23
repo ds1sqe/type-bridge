@@ -1,4 +1,4 @@
-from shop_models import Account, Book, Drink, Item, Listing, OrderLine, Store, plan
+from shop_models import Account, Book, Drink, Item, Listing, OrderLine, Store, plan, select
 
 
 def coke_at_b_bay():
@@ -74,6 +74,13 @@ def lists_each_drink_dearer_than_a_cheap_one(store: str):
     cheap = Drink.where(Drink.price < 10)
     dearer = Drink.where(Drink.price > cheap.price)
     return Listing.insert(stock=0, product=dearer, seller=Store.get(store))
+
+
+def lists_each_dearer_drink_once(store: str):
+    cheap = Drink.where(Drink.price < 10)
+    dearer = Drink.where(Drink.price > cheap.price)
+    listed = Listing.insert(stock=0, product=dearer, seller=Store.get(store))
+    return plan(dearer, select(dearer).distinct(), listed)
 
 
 def puts_a_coke_listing(store: str):

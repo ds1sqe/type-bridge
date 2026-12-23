@@ -3491,7 +3491,7 @@ fn generated_step_layer_types_plans_and_refuses_misuse() {
 
     let incomplete = "the insert does not set every required member";
     let incomplete_row_stage = "error[E0599]\n: type_bridge::step::Complete";
-    let needs_insert = "A selection of an insert ends a `plan((..))` that inserts it first";
+    let needs_insert = "A selection of an insert needs a `plan((..))` that inserts it first";
     let cases = [
         (
             "read-fires-write",
@@ -3694,8 +3694,8 @@ fn generated_step_layer_types_plans_and_refuses_misuse() {
             "E0599",
         ),
         (
-            "selection-before-another-step",
-            "let _ = plan((select((&person, &counter)), counter.delete()));",
+            "narrowed-selection-before-another-step",
+            "let _ = plan((select((&person, &counter)).first(), counter.delete()));",
             "is not a step",
         ),
         (

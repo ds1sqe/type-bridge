@@ -156,6 +156,7 @@ type SortTerm<S> = Expr<S, unknown> | SortKey<S>;
 /** Rows of `R`. */
 export interface Rows<R, K extends Kind> extends Plan<R[], K>, Stage<K> {
   sort(...keys: SortTerm<never>[]): Rows<R, K>;
+  distinct(): Rows<R, K>;
   offset(rows: number): Rows<R, K>;
   limit(rows: number): Rows<R, K>;
   /** At most one row. */
@@ -169,6 +170,7 @@ export interface Rows<R, K extends Kind> extends Plan<R[], K>, Stage<K> {
 /** Rows a read answers. */
 export interface ReadRows<R> extends Rows<R, "read"> {
   sort(...keys: SortTerm<never>[]): ReadRows<R>;
+  distinct(): ReadRows<R>;
   offset(rows: number): ReadRows<R>;
   limit(rows: number): ReadRows<R>;
   exists(): Plan<boolean, "read">;
@@ -251,6 +253,7 @@ export type Binding<M, F, S> = {
   isExact(model: { exact(): Thing<M> }): Pred<never>;
   where: (...conditions: Pred<S>[]) => Binding<M, F, S>;
   sort: (...keys: SortTerm<S>[]) => Binding<M, F, S>;
+  distinct(): Binding<M, F, S>;
   offset(rows: number): Binding<M, F, S>;
   limit(rows: number): Binding<M, F, S>;
   /** Write the fields once per row and return the updated models. Use null to clear an optional field. */
@@ -628,6 +631,7 @@ class StepRows extends StepPlan {
   sort(...keys: readonly (StepExpr | StepSortKey)[]): StepRows {
     return this.window((step) => sorted(step, keys, this.receiver(), this.pkg));
   }
+  distinct(): StepRows { return this.window((step) => call(() => step.distinct())); }
   offset(rows: number): StepRows { return this.window((step) => call(() => step.offset(rows))); }
   limit(rows: number): StepRows { return this.window((step) => call(() => step.limit(rows))); }
   first(): StepPlan {
@@ -785,6 +789,7 @@ class StepBinding extends StepRows {
     return this.model.binding(this.thing, [...this.windows, apply]);
   }
   protected override receiver(): Self { return this; }
+  override distinct(): StepBinding { return this.window((step) => call(() => step.distinct())); }
   override offset(rows: number): StepBinding { return this.window((step) => call(() => step.offset(rows))); }
   override limit(rows: number): StepBinding { return this.window((step) => call(() => step.limit(rows))); }
 

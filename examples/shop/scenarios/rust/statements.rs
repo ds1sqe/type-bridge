@@ -2,10 +2,7 @@ use super::{ModelRows, Statements};
 use models::*;
 use type_bridge::step::Binding;
 
-fn coke_shelf(
-    store: &Binding<Store>,
-    coke: &Binding<Drink>,
-) -> Binding<Listing> {
+fn coke_shelf(store: &Binding<Store>, coke: &Binding<Drink>) -> Binding<Listing> {
     Listing::where_(Listing::SELLER.eq(store))
         .where_(Listing::PRODUCT.eq(coke))
         .where_(Listing::STOCK.gt(0_i64))
@@ -92,6 +89,13 @@ pub fn lists_each_drink_dearer_than_a_cheap_one(store: &str) -> ModelRows<Listin
     plan((Listing::insert(0_i64, &dearer, &Store::get(store)),))
 }
 
+pub fn lists_each_dearer_drink_once(store: &str) -> ModelRows<Listing> {
+    let cheap = Drink::where_(Drink::PRICE.lt(10_i64));
+    let dearer = Drink::where_(Drink::PRICE.gt(cheap.price()));
+    let listed = Listing::insert(0_i64, &dearer, &Store::get(store));
+    plan((dearer.clone(), select((&dearer,)).distinct(), listed))
+}
+
 pub fn puts_a_coke_listing(store: &str) -> ModelRows<Listing> {
     plan((Listing::put(0_i64, &Drink::get("coke"), &Store::get(store)),))
 }
@@ -106,5 +110,8 @@ pub fn gives_the_first_customer_a_bonus(_store: &str) -> ModelRows<Account> {
 }
 
 pub fn adds_a_paperback(_author: &str) -> ModelRows<Book> {
-    plan((Book::insert().sku("paperback").price(9_i64).author("Noor Vale"),))
+    plan((Book::insert()
+        .sku("paperback")
+        .price(9_i64)
+        .author("Noor Vale"),))
 }

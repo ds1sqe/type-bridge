@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Iterable
+from copy import copy
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from inspect import getattr_static
@@ -852,28 +853,40 @@ def cross[A: mv.Model, B: mv.Model](
     )
 
 
+class _Selection[R](Plan[R], _Stage):
+    def distinct(self) -> Self:
+        """Keep one row per combination of selected handles."""
+        selected = copy(self)
+        selected._step = self._step.distinct()
+        return selected
+
+
+class _ReadSelection[R](_Selection[R], ReadPlan[R], _ReadStage):
+    pass
+
+
 @overload
-def select[M: mv.Model](a: _Query[M, object], /) -> ReadPlan[list[tuple[M]]]: ...
+def select[M: mv.Model](a: _Query[M, object], /) -> _ReadSelection[list[tuple[M]]]: ...
 @overload
-def select[A](a: Column[A] | _Selected[A], /) -> ReadPlan[list[tuple[A]]]: ...
+def select[A](a: Column[A] | _Selected[A], /) -> _ReadSelection[list[tuple[A]]]: ...
 @overload
-def select[A, B](a: _ReadArg[A], b: _ReadArg[B], /) -> ReadPlan[list[tuple[A, B]]]: ...
+def select[A, B](a: _ReadArg[A], b: _ReadArg[B], /) -> _ReadSelection[list[tuple[A, B]]]: ...
 @overload
 def select[A, B](
     a: _NullableReadArg[A], b: _NullableReadArg[B], /
-) -> ReadPlan[list[tuple[A, B]]]: ...
+) -> _ReadSelection[list[tuple[A, B]]]: ...
 @overload
 def select[A, B, C](
     a: _ReadArg[A], b: _ReadArg[B], c: _ReadArg[C], /
-) -> ReadPlan[list[tuple[A, B, C]]]: ...
+) -> _ReadSelection[list[tuple[A, B, C]]]: ...
 @overload
 def select[A, B, C](
     a: _NullableReadArg[A], b: _NullableReadArg[B], c: _NullableReadArg[C], /
-) -> ReadPlan[list[tuple[A, B, C]]]: ...
+) -> _ReadSelection[list[tuple[A, B, C]]]: ...
 @overload
 def select[A, B, C, D](
     a: _ReadArg[A], b: _ReadArg[B], c: _ReadArg[C], d: _ReadArg[D], /
-) -> ReadPlan[list[tuple[A, B, C, D]]]: ...
+) -> _ReadSelection[list[tuple[A, B, C, D]]]: ...
 @overload
 def select[A, B, C, D](
     a: _NullableReadArg[A],
@@ -881,11 +894,11 @@ def select[A, B, C, D](
     c: _NullableReadArg[C],
     d: _NullableReadArg[D],
     /,
-) -> ReadPlan[list[tuple[A, B, C, D]]]: ...
+) -> _ReadSelection[list[tuple[A, B, C, D]]]: ...
 @overload
 def select[A, B, C, D, E](
     a: _ReadArg[A], b: _ReadArg[B], c: _ReadArg[C], d: _ReadArg[D], e: _ReadArg[E], /
-) -> ReadPlan[list[tuple[A, B, C, D, E]]]: ...
+) -> _ReadSelection[list[tuple[A, B, C, D, E]]]: ...
 @overload
 def select[A, B, C, D, E](
     a: _NullableReadArg[A],
@@ -894,7 +907,7 @@ def select[A, B, C, D, E](
     d: _NullableReadArg[D],
     e: _NullableReadArg[E],
     /,
-) -> ReadPlan[list[tuple[A, B, C, D, E]]]: ...
+) -> _ReadSelection[list[tuple[A, B, C, D, E]]]: ...
 @overload
 def select[A, B, C, D, E, F](
     a: _ReadArg[A],
@@ -904,7 +917,7 @@ def select[A, B, C, D, E, F](
     e: _ReadArg[E],
     f: _ReadArg[F],
     /,
-) -> ReadPlan[list[tuple[A, B, C, D, E, F]]]: ...
+) -> _ReadSelection[list[tuple[A, B, C, D, E, F]]]: ...
 @overload
 def select[A, B, C, D, E, F](
     a: _NullableReadArg[A],
@@ -914,7 +927,7 @@ def select[A, B, C, D, E, F](
     e: _NullableReadArg[E],
     f: _NullableReadArg[F],
     /,
-) -> ReadPlan[list[tuple[A, B, C, D, E, F]]]: ...
+) -> _ReadSelection[list[tuple[A, B, C, D, E, F]]]: ...
 @overload
 def select[
     A,
@@ -933,7 +946,7 @@ def select[
     f: _ReadArg[F],
     g: _ReadArg[G],
     /,
-) -> ReadPlan[list[tuple[A, B, C, D, E, F, G]]]: ...
+) -> _ReadSelection[list[tuple[A, B, C, D, E, F, G]]]: ...
 @overload
 def select[A, B, C, D, E, F, G](
     a: _NullableReadArg[A],
@@ -944,7 +957,7 @@ def select[A, B, C, D, E, F, G](
     f: _NullableReadArg[F],
     g: _NullableReadArg[G],
     /,
-) -> ReadPlan[list[tuple[A, B, C, D, E, F, G]]]: ...
+) -> _ReadSelection[list[tuple[A, B, C, D, E, F, G]]]: ...
 @overload
 def select[
     A,
@@ -965,7 +978,7 @@ def select[
     g: _ReadArg[G],
     h: _ReadArg[H],
     /,
-) -> ReadPlan[list[tuple[A, B, C, D, E, F, G, H]]]: ...
+) -> _ReadSelection[list[tuple[A, B, C, D, E, F, G, H]]]: ...
 @overload
 def select[A, B, C, D, E, F, G, H](
     a: _NullableReadArg[A],
@@ -977,7 +990,7 @@ def select[A, B, C, D, E, F, G, H](
     g: _NullableReadArg[G],
     h: _NullableReadArg[H],
     /,
-) -> ReadPlan[list[tuple[A, B, C, D, E, F, G, H]]]: ...
+) -> _ReadSelection[list[tuple[A, B, C, D, E, F, G, H]]]: ...
 @overload
 def select(
     a: _NullableReadArg[object],
@@ -991,31 +1004,31 @@ def select(
     i: _NullableReadArg[object],
     /,
     *rest: _NullableReadArg[object],
-) -> ReadPlan[list[tuple[object, ...]]]: ...
+) -> _ReadSelection[list[tuple[object, ...]]]: ...
 @overload
-def select[M: mv.Model](a: _Write[M, object], /) -> Plan[list[tuple[M]]]: ...
+def select[M: mv.Model](a: _Write[M, object], /) -> _Selection[list[tuple[M]]]: ...
 @overload
-def select[A, B](a: _Arg[A], b: _Arg[B], /) -> Plan[list[tuple[A, B]]]: ...
+def select[A, B](a: _Arg[A], b: _Arg[B], /) -> _Selection[list[tuple[A, B]]]: ...
 @overload
-def select[A, B](a: _NullableArg[A], b: _NullableArg[B], /) -> Plan[list[tuple[A, B]]]: ...
+def select[A, B](a: _NullableArg[A], b: _NullableArg[B], /) -> _Selection[list[tuple[A, B]]]: ...
 @overload
-def select[A, B, C](a: _Arg[A], b: _Arg[B], c: _Arg[C], /) -> Plan[list[tuple[A, B, C]]]: ...
+def select[A, B, C](a: _Arg[A], b: _Arg[B], c: _Arg[C], /) -> _Selection[list[tuple[A, B, C]]]: ...
 @overload
 def select[A, B, C](
     a: _NullableArg[A], b: _NullableArg[B], c: _NullableArg[C], /
-) -> Plan[list[tuple[A, B, C]]]: ...
+) -> _Selection[list[tuple[A, B, C]]]: ...
 @overload
 def select[A, B, C, D](
     a: _Arg[A], b: _Arg[B], c: _Arg[C], d: _Arg[D], /
-) -> Plan[list[tuple[A, B, C, D]]]: ...
+) -> _Selection[list[tuple[A, B, C, D]]]: ...
 @overload
 def select[A, B, C, D](
     a: _NullableArg[A], b: _NullableArg[B], c: _NullableArg[C], d: _NullableArg[D], /
-) -> Plan[list[tuple[A, B, C, D]]]: ...
+) -> _Selection[list[tuple[A, B, C, D]]]: ...
 @overload
 def select[A, B, C, D, E](
     a: _Arg[A], b: _Arg[B], c: _Arg[C], d: _Arg[D], e: _Arg[E], /
-) -> Plan[list[tuple[A, B, C, D, E]]]: ...
+) -> _Selection[list[tuple[A, B, C, D, E]]]: ...
 @overload
 def select[A, B, C, D, E](
     a: _NullableArg[A],
@@ -1024,11 +1037,11 @@ def select[A, B, C, D, E](
     d: _NullableArg[D],
     e: _NullableArg[E],
     /,
-) -> Plan[list[tuple[A, B, C, D, E]]]: ...
+) -> _Selection[list[tuple[A, B, C, D, E]]]: ...
 @overload
 def select[A, B, C, D, E, F](
     a: _Arg[A], b: _Arg[B], c: _Arg[C], d: _Arg[D], e: _Arg[E], f: _Arg[F], /
-) -> Plan[list[tuple[A, B, C, D, E, F]]]: ...
+) -> _Selection[list[tuple[A, B, C, D, E, F]]]: ...
 @overload
 def select[A, B, C, D, E, F](
     a: _NullableArg[A],
@@ -1038,7 +1051,7 @@ def select[A, B, C, D, E, F](
     e: _NullableArg[E],
     f: _NullableArg[F],
     /,
-) -> Plan[list[tuple[A, B, C, D, E, F]]]: ...
+) -> _Selection[list[tuple[A, B, C, D, E, F]]]: ...
 @overload
 def select[
     A,
@@ -1050,7 +1063,7 @@ def select[
     G,
 ](
     a: _Arg[A], b: _Arg[B], c: _Arg[C], d: _Arg[D], e: _Arg[E], f: _Arg[F], g: _Arg[G], /
-) -> Plan[list[tuple[A, B, C, D, E, F, G]]]: ...
+) -> _Selection[list[tuple[A, B, C, D, E, F, G]]]: ...
 @overload
 def select[A, B, C, D, E, F, G](
     a: _NullableArg[A],
@@ -1061,7 +1074,7 @@ def select[A, B, C, D, E, F, G](
     f: _NullableArg[F],
     g: _NullableArg[G],
     /,
-) -> Plan[list[tuple[A, B, C, D, E, F, G]]]: ...
+) -> _Selection[list[tuple[A, B, C, D, E, F, G]]]: ...
 @overload
 def select[
     A,
@@ -1082,7 +1095,7 @@ def select[
     g: _Arg[G],
     h: _Arg[H],
     /,
-) -> Plan[list[tuple[A, B, C, D, E, F, G, H]]]: ...
+) -> _Selection[list[tuple[A, B, C, D, E, F, G, H]]]: ...
 @overload
 def select[A, B, C, D, E, F, G, H](
     a: _NullableArg[A],
@@ -1094,7 +1107,7 @@ def select[A, B, C, D, E, F, G, H](
     g: _NullableArg[G],
     h: _NullableArg[H],
     /,
-) -> Plan[list[tuple[A, B, C, D, E, F, G, H]]]: ...
+) -> _Selection[list[tuple[A, B, C, D, E, F, G, H]]]: ...
 @overload
 def select(
     a: _NullableArg[object],
@@ -1108,9 +1121,9 @@ def select(
     i: _NullableArg[object],
     /,
     *rest: _NullableArg[object],
-) -> Plan[list[tuple[object, ...]]]: ...
+) -> _Selection[list[tuple[object, ...]]]: ...
 def select(*columns: object) -> Plan[object]:
-    """End a statement with tuple columns, one tuple per answer row."""
+    """Keep these columns for later steps or return one tuple per answer row."""
     if not columns:
         raise _error("query_plan_output_limit")
     operands: list[_Bound | _Write[mv.Model, object] | Column[object] | _Scalar] = []
@@ -1158,7 +1171,7 @@ def select(*columns: object) -> Plan[object]:
                         prefix.append(part)
     step = _step_select(native)
     layout = (0, tuple(_slot(op) if isinstance(op, _Scalar) else None for op in operands))
-    return (Plan if writes else ReadPlan)[object](context, step, tuple(prefix), layout)
+    return (_Selection if writes else _ReadSelection)[object](context, step, tuple(prefix), layout)
 
 
 @overload
@@ -1168,6 +1181,8 @@ def plan[M: mv.Model](
     *stages: *tuple[*tuple[_ReadStage, ...], _Query[M, list[M]]],
 ) -> ReadRows[M]: ...
 @overload
+def plan[T](*stages: *tuple[*tuple[_ReadStage, ...], _ReadSelection[T]]) -> _ReadSelection[T]: ...
+@overload
 def plan[T](*stages: *tuple[*tuple[_ReadStage, ...], ReadPlan[T]]) -> ReadPlan[T]: ...
 @overload
 def plan[M: mv.Model](*stages: *tuple[*tuple[_Stage, ...], WriteRows[M]]) -> Rows[M]: ...
@@ -1175,6 +1190,8 @@ def plan[M: mv.Model](*stages: *tuple[*tuple[_Stage, ...], WriteRows[M]]) -> Row
 def plan[T](*stages: *tuple[*tuple[_Stage, ...], Rows[T]]) -> Rows[T]: ...
 @overload
 def plan[M: mv.Model](*stages: *tuple[*tuple[_Stage, ...], _Query[M, list[M]]]) -> Rows[M]: ...
+@overload
+def plan[T](*stages: *tuple[*tuple[_Stage, ...], _Selection[T]]) -> _Selection[T]: ...
 @overload
 def plan[T](*stages: *tuple[*tuple[_Stage, ...], Plan[T]]) -> Plan[T]: ...
 def plan(*stages: object) -> Plan[object]:
@@ -1194,6 +1211,10 @@ def plan(*stages: object) -> Plan[object]:
         prefix.append(part._step)
         read = read and isinstance(stage, ReadPlan)
     prefix.extend(dep for dep in last._prefix if dep not in prefix)
+    if isinstance(last, _Selection):
+        return (_ReadSelection if read else _Selection)[object](
+            context, last._step, tuple(prefix), last._layout
+        )
     if not isinstance(last, _RowOps):
         return (ReadPlan if read else Plan)[object](
             context, last._step, tuple(prefix), last._layout

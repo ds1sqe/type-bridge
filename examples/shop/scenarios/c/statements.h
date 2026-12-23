@@ -179,9 +179,9 @@ static type_bridge_status_t clears_its_sold_out_shelf(type_bridge_plan_builder_t
   return TYPE_BRIDGE_STATUS_OK;
 }
 
-static type_bridge_status_t lists_each_drink_dearer_than_a_cheap_one(
-    type_bridge_plan_builder_t *plan, const char *store_name, statements_t *out) {
-  /* One row per pair (dearer, cheap): the insert runs once per row. */
+static type_bridge_status_t list_dearer_drinks(type_bridge_plan_builder_t *plan,
+                                                const char *store_name, statements_t *out,
+                                                int once) {
   tb_writes_drink_handle_t cheap, dearer;
   tb_writes_store_handle_t store;
   TRY(tb_writes_drink_all(plan, &cheap));
@@ -195,9 +195,29 @@ static type_bridge_status_t lists_each_drink_dearer_than_a_cheap_one(
   tb_writes_listing_values_t listing = {.stock = 0, .product = {.drink = dearer}, .seller = store};
   tb_step_t listed;
   TRY(tb_writes_listing_insert(plan, &listing, &listed, NULL));
-  out->statements[0] = MODEL_ROWS(listed);
+  if (once) {
+    tb_step_t pairs, selected, unique;
+    uint32_t kind = TYPE_BRIDGE_PLAN_STEP_COLUMN_MODEL;
+    TRY(tb_writes_drink_rows(plan, dearer, &pairs));
+    TRY(type_bridge_plan_step_select(plan, &kind, &dearer.binding, 1, &selected));
+    TRY(type_bridge_plan_step_distinct(plan, selected, &unique));
+    out->statements[0] = MODEL_ROWS(pairs, unique, listed);
+  } else {
+    /* One insert per pair of drinks. */
+    out->statements[0] = MODEL_ROWS(listed);
+  }
   out->count = 1;
   return TYPE_BRIDGE_STATUS_OK;
+}
+
+static type_bridge_status_t lists_each_drink_dearer_than_a_cheap_one(
+    type_bridge_plan_builder_t *plan, const char *store_name, statements_t *out) {
+  return list_dearer_drinks(plan, store_name, out, 0);
+}
+
+static type_bridge_status_t lists_each_dearer_drink_once(type_bridge_plan_builder_t *plan,
+                                                         const char *store_name, statements_t *out) {
+  return list_dearer_drinks(plan, store_name, out, 1);
 }
 
 static type_bridge_status_t puts_a_coke_listing(type_bridge_plan_builder_t *plan,

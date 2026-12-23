@@ -288,6 +288,7 @@ static const struct {
     {"clears_its_sold_out_shelf", clears_its_sold_out_shelf, print_listings},
     {"lists_each_drink_dearer_than_a_cheap_one", lists_each_drink_dearer_than_a_cheap_one,
      print_listings},
+    {"lists_each_dearer_drink_once", lists_each_dearer_drink_once, print_listings},
     {"puts_a_coke_listing", puts_a_coke_listing, print_listings},
     {"gives_the_first_customer_a_bonus", gives_the_first_customer_a_bonus, print_accounts},
     {"adds_a_paperback", adds_a_paperback, print_books},

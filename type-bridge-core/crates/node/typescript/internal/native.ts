@@ -525,6 +525,7 @@ export interface NativeStepThing {
 }
 export interface NativeStep {
   sort(keys: NativeStepValue[], directions: string[]): NativeStep;
+  distinct(): NativeStep;
   offset(rows: number): NativeStep;
   limit(rows: number): NativeStep;
   set(thing: NativeStepThing, owns: string[], values: NativeStepValue[]): NativeStep;

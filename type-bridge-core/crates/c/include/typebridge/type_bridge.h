@@ -2677,6 +2677,10 @@ TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_plan_step_sort(type_bridge_plan_builder_t *builder, tb_step_t step,
                            const uint32_t *values, const uint32_t *directions,
                            size_t count, tb_step_t *out_step);
+/* Keep one row for each combination of handles in scope. */
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_step_distinct(type_bridge_plan_builder_t *builder, tb_step_t step,
+                               tb_step_t *out_step);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_plan_step_offset(type_bridge_plan_builder_t *builder, tb_step_t step,
                              uint64_t rows, tb_step_t *out_step);
