@@ -39,6 +39,15 @@ generate their own schema packages. See the [C SDK guide](docs/guide/c.md).
 uv sync --extra dev --extra docs
 ```
 
+Before running the Rust tests with a fresh Cargo cache, prepare the workspace
+and the generated consumers. The offline tests compile both consumer variants
+with their own lockfiles, including a live client checked without a server.
+
+```bash
+cargo fetch --locked --manifest-path type-bridge-core/Cargo.toml
+python scripts/ci/refresh_rust_consumer_locks.py --fetch offline live
+```
+
 The patched PyO3 0.29 binding supports the declared CPython 3.12–3.14 source
 matrix directly and preserves the abi3-py312 wheel baseline. No forward-
 compatibility override is required. The module retains its GIL requirement.

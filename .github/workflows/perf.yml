@@ -367,6 +367,7 @@ jobs:
           npm ci --prefix type-bridge-core/crates/node
           npm run build --prefix type-bridge-core/crates/node
           cargo fetch --locked --manifest-path type-bridge-core/Cargo.toml
+          python scripts/ci/refresh_rust_consumer_locks.py --fetch offline live
       - name: Measure existing offline suites
         run: uv run python -m perf.harness.suite --out "$PERF_DIR/suite.json"
       # The harness writes each suite's output to a log, not the job log.

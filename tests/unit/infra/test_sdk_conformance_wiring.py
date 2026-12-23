@@ -551,3 +551,23 @@ def test_offline_rust_producers_prefetch_their_own_locks() -> None:
     }.items():
         commands = "\n".join(step.get("run", "") for step in jobs[job]["steps"])
         assert f"refresh_rust_consumer_locks.py --fetch {graphs}" in commands, job
+
+
+@pytest.mark.parametrize(
+    ("workflow", "job", "test_command"),
+    [
+        ("perf.yml", "suite", "python -m perf.harness.suite"),
+        ("release.yml", "test", "cargo test --all-targets"),
+    ],
+)
+def test_workspace_tests_prepare_generated_consumers_before_execution(
+    workflow: str, job: str, test_command: str
+) -> None:
+    jobs = yaml.safe_load(CI.with_name(workflow).read_text(encoding="utf-8"))["jobs"]
+    commands = [step.get("run", "") for step in jobs[job]["steps"]]
+    start = next(i for i, command in enumerate(commands) if test_command in command)
+    # The workspace tests compile the live consumer offline, even without a server.
+    assert any(
+        "refresh_rust_consumer_locks.py --fetch offline live" in command
+        for command in commands[:start]
+    )

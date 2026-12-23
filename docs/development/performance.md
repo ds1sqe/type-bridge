@@ -478,6 +478,7 @@ uv sync --extra dev
 npm ci --prefix type-bridge-core/crates/node
 npm run build --prefix type-bridge-core/crates/node
 cargo fetch --locked --manifest-path type-bridge-core/Cargo.toml
+python scripts/ci/refresh_rust_consumer_locks.py --fetch offline live
 uv run python -m perf.harness.suite --out tmp/perf/suite.json
 # A short local smoke of the same producer:
 uv run python -m perf.harness.suite --suite python \

@@ -71,6 +71,9 @@ jobs:
       - name: Run linting
         run: uv run ruff check .
 
+      - name: Fetch locked Rust consumer dependencies
+        run: python scripts/ci/refresh_rust_consumer_locks.py --fetch offline live
+
       - name: Run cargo test
         working-directory: type-bridge-core
         run: cargo test --all-targets
