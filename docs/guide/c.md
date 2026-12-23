@@ -172,6 +172,17 @@ The generator emits `<m>_get` when the model declares or inherits exactly
 one eligible `@key`. The lookup includes subtypes. A `datetime-tz` key is
 ineligible, and keys declared only on descendants belong to those descendants.
 
+For concrete types with an eligible key, `<m>_get_exact` looks up only
+that type. A plain `<m>_put` or `<m>_put_many` can return a subtype.
+Check the returned view's `kind` before reading the corresponding union
+member. Use `<m>_put_exact` or `<m>_put_exact_many` to restrict the
+match to the named model. Both modes insert that model on a miss.
+
+In the generic step API, `type_bridge_plan_step_is` takes a `subtypes`
+flag of 1 for `isa` and 0 for `isa!`. The `put` argument of
+`type_bridge_plan_step_insert` and `type_bridge_plan_step_insert_rows`
+takes 0 for insert, 1 for put or 2 for an exact put.
+
 `<m>_values_t` takes host values: a required field is a plain member, an
 optional one has a `has_` flag, a role takes the player's handle. For a
 role with several player types, initialize the union member for that model,

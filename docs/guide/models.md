@@ -128,7 +128,8 @@ TypeDB labels and canonical records retain their schema identities.
 `Item.where(...)`, `Item.all()` and `Item.get("ABC")` match items and
 their subtypes. Each result has its concrete generated class. A write
 through the same binding updates or deletes matching descendants too.
-Use `Item.exact()` to restrict a scan to the concrete `Item` type.
+Use `Item.exact()` to restrict a scan to the concrete `Item` type,
+or `Item.get_exact("ABC")` for a key lookup on that type alone.
 Abstract models expose `all()` and `where(...)`. A model exposes `get`
 when its single declared or inherited key pins at most one result across
 its subtree. For a `datetime-tz` key, use `Meeting.where(Meeting.zoned == value)`.
@@ -165,7 +166,8 @@ receiver of `where`. A field taken from a binding retains that variable,
 including across roles and scalar schema function calls. Refining a
 binding preserves its identity. Pass a binding such as `Item.get("ABC")` for a
 role player or either endpoint of `reachable(...)`. Use `present()` or `absent()` for
-ownership and `is_(ConcreteType)` for a type test. Combine predicates
+ownership. A type test `p.is_(Person)` includes subtypes,
+and `p.is_exact(Person)` matches only a `Person`. Combine predicates
 with `&`, `|` and `~`, parenthesizing comparisons. Building a binding
 requires no connection.
 
@@ -176,6 +178,12 @@ function's scalar result. A scan argument such as `Person.all()` makes
 the expression a `Many[Integer]` for this integer-returning function.
 
 ## Python write steps
+
+`Item.put(sku="ABC")` matches an item or any subtype with the supplied
+fields. `Item.put_exact(sku="ABC")` matches only an `Item`. Both return
+every match as stored and create an `Item` when there is no match.
+The same choice applies to whole models and lists. Build each row in
+a list with the same method you use to write the list.
 
 `Item.insert(sku="ABC", stock=4)` and `Item.put(sku="ABC", stock=4)`
 accept raw keyword values. An insert or put returns a list with one stored

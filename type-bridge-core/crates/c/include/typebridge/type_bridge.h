@@ -2461,8 +2461,9 @@ TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_plan_step_thing(type_bridge_plan_builder_t *builder, uint32_t mode,
                             uint32_t type, uint32_t *out_thing);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
-type_bridge_plan_step_thing_key(type_bridge_plan_builder_t *builder, uint32_t type,
-                                uint32_t field, uint32_t value, uint32_t *out_thing);
+type_bridge_plan_step_thing_key(type_bridge_plan_builder_t *builder, uint32_t mode,
+                                uint32_t type, uint32_t field, uint32_t value,
+                                uint32_t *out_thing);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_plan_step_thing_and(type_bridge_plan_builder_t *builder, uint32_t thing,
                                 tb_cond_t condition, uint32_t *out_thing);
@@ -2595,6 +2596,7 @@ type_bridge_plan_step_links(type_bridge_plan_builder_t *builder, uint32_t relati
 TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL
 type_bridge_plan_step_has(type_bridge_plan_builder_t *builder, uint32_t thing,
                           uint32_t field, uint8_t present);
+/* Test the type using isa (subtypes 1) or isa! (subtypes 0). */
 TYPE_BRIDGE_API tb_cond_t TYPE_BRIDGE_CALL
 type_bridge_plan_step_is(type_bridge_plan_builder_t *builder, uint32_t thing,
                          uint32_t type, uint8_t subtypes);
@@ -2640,7 +2642,10 @@ type_bridge_plan_step_set(type_bridge_plan_builder_t *builder, uint32_t thing,
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_plan_step_delete(type_bridge_plan_builder_t *builder, uint32_t thing,
                              tb_step_t *out_step);
-/* insert_rows inserts (put 0) or puts (put 1) row_count rows, each of
+/* For both insert and insert_rows, put 0 inserts, 1 matches the named
+ * type or a subtype before inserting (put ... isa), and 2 matches only
+ * the named type before inserting (put ... isa!).
+ * insert_rows writes row_count rows, each of
  * field_count literal cells of values and role_count step things of players,
  * one per role of roles. TYPE_BRIDGE_PLAN_STEP_NO_VALUE omits its field or
  * player. This standalone statement answers an entity's rows without

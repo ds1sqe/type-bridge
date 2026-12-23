@@ -2554,6 +2554,7 @@ fn validate_projection(projection: &RuntimeProjection) -> Result<(), Diagnostic>
                 "__subtypes",
                 "by_iid",
                 "get",
+                "get_exact",
                 "all",
                 "where_",
             ] {
@@ -2565,7 +2566,14 @@ fn validate_projection(projection: &RuntimeProjection) -> Result<(), Diagnostic>
                 )?;
             }
             if crate::supports_scalar_plan_writes(model) {
-                for name in ["__insert", "__put", "insert", "put"] {
+                for name in [
+                    "__insert",
+                    "__put",
+                    "insert",
+                    "put",
+                    "put_exact",
+                    "put_exact_from",
+                ] {
                     reserve_rust_name(
                         &mut reservations,
                         model_name,
@@ -2589,7 +2597,13 @@ fn validate_projection(projection: &RuntimeProjection) -> Result<(), Diagnostic>
                 )?;
             }
             if id.kind() == TypeKind::Entity && crate::supports_scalar_plan_writes(model) {
-                for name in ["__insert_many", "__put_many", "insert_many", "put_many"] {
+                for name in [
+                    "__insert_many",
+                    "__put_many",
+                    "insert_many",
+                    "put_many",
+                    "put_exact_many",
+                ] {
                     reserve_rust_name(
                         &mut reservations,
                         model_name,

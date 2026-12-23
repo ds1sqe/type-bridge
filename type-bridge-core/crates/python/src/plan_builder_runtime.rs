@@ -574,8 +574,10 @@ impl PyPlanBuilderCore {
     }
 
     /// Match a thing with the given fields and players, or create it.
-    fn put(&mut self, type_json: &str) -> u32 {
+    #[pyo3(signature = (type_json, *, exact=false))]
+    fn put(&mut self, type_json: &str, exact: bool) -> u32 {
         match self.type_id(type_json) {
+            Some(type_id) if exact => index(self.core.put_exact(type_id)),
             Some(type_id) => index(self.core.put(type_id)),
             None => 0,
         }

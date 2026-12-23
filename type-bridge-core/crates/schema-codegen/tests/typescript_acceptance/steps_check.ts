@@ -86,6 +86,14 @@ export async function steps(): Promise<void> {
   Employee.where(Employee.identifier.eq("M1"));
   Manager.where(Manager.identifier.eq("M1"));
   const employeeBinding = Employee.all();
+  employeeBinding.where(employeeBinding.is(Employee), employeeBinding.isExact(Manager));
+  // @ts-expect-error an abstract type cannot be matched exactly
+  Party.all().isExact(Party);
+  // @ts-expect-error a key cannot name an exact abstract model
+  Party.getExact("E1");
+  // @ts-expect-error an abstract type cannot be inserted on a missed put
+  Party.putExact({});
+
   type UnionBinding = Binding<Models.Employee, Models.EmployeeFields, Models.Employee>;
   // @ts-expect-error the Employee row union cannot replace the binding's exact field owner
   const wide: UnionBinding = employeeBinding;
@@ -123,7 +131,7 @@ export async function steps(): Promise<void> {
   is<typeof updated, Models.Party[]>(true);
   is<typeof deleted, Models.Party[]>(true);
   const exact = await db.read(Employee.exact());
-  is<typeof exact, Models.Employee[]>(true);
+  is<typeof exact, ExactEmployee[]>(true);
   Membership.exact();
   // @ts-expect-error an abstract model has no exact scan
   Party.exact;
@@ -170,6 +178,13 @@ export async function steps(): Promise<void> {
   const put = await db.write(Employee.put(input));
   is<typeof inserted, Models.Employee[]>(true);
   is<typeof put, Models.Employee[]>(true);
+  const exactKey = await db.read(Employee.getExact("E1"));
+  type ExactEmployee = Exclude<Models.Employee, Models.Manager>;
+  is<typeof exactKey, ExactEmployee[]>(true);
+  const exactPut = await db.write(Employee.putExact(input[0]));
+  const exactBulk = await db.write(Employee.putExact(input));
+  is<typeof exactPut, ExactEmployee[]>(true);
+  is<typeof exactBulk, ExactEmployee[]>(true);
   const hired = await db.write(Employee.insert(input).count());
   is<typeof hired, bigint>(true);
   // @ts-expect-error Person owns the multi-valued aliases field

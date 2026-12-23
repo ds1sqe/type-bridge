@@ -480,7 +480,7 @@ export interface NativePlanBuilder {
   update(owner: number, ownsJson: string, value: NativePlanOperand): void;
   updatePlayer(relation: number, roleJson: string, player: number): void;
   insert(typeJson: string): number;
-  put(typeJson: string): number;
+  put(typeJson: string, exact?: boolean): number;
   thingField(thing: number, ownsJson: string, value: NativePlanOperand): void;
   thingPlayer(thing: number, roleJson: string, player: number): void;
   delete(thing: number): void;
@@ -514,6 +514,7 @@ export interface NativeStepCondition {
   not(): NativeStepCondition;
 }
 export interface NativeStepThing {
+  is(typeJson: string, subtypes: boolean): NativeStepCondition;
   and(condition: NativeStepCondition): NativeStepThing;
   field(label: string): NativeStepValue;
   iid(): NativeStepValue;
@@ -547,13 +548,13 @@ export interface NativeStepProgram {
   executeBorrowed(context: NativeTransactionContext, readOnly: boolean): Promise<string>;
   stage(transaction: NativeStagedTransaction): NativeStagedStep;
 }
-type NativeStepCreate = (type: string, owns: string[], values: NativeStepValue[], roles: string[], things: NativeStepThing[]) => { step: NativeStep; thing: NativeStepThing };
-type NativeStepCreateMany = (type: string, owns: string[][], values: NativeStepValue[][], roles: string[][], things: NativeStepThing[][]) => NativeStep;
+type NativeStepCreate = (type: string, owns: string[], values: NativeStepValue[], roles: string[], things: NativeStepThing[], exact?: boolean) => { step: NativeStep; thing: NativeStepThing };
+type NativeStepCreateMany = (type: string, owns: string[][], values: NativeStepValue[][], roles: string[][], things: NativeStepThing[][], exact?: boolean) => NativeStep;
 export interface NativeStepModule {
   NodeStepThing: {
     exact(type: string): NativeStepThing;
     subtypes(type: string): NativeStepThing;
-    get(type: string, key: string, value: NativeStepValue): NativeStepThing;
+    get(type: string, key: string, value: NativeStepValue, exact?: boolean): NativeStepThing;
   };
   NodeStepValue: {
     thing(thing: NativeStepThing): NativeStepValue;

@@ -79,12 +79,18 @@ def test_roots_refinements_and_key(models: ModuleType) -> None:
     assert json.loads(
         _StepProgram(family._thing.step(), models.Person.__tb_registry__).explain_json()
     )["steps"]
-    roots = [
-        p for p in patterns_of(family.where(family.is_(models.Person))._thing) if p["kind"] == "isa"
-    ]
-    assert [(p["type_id"], p["include_subtypes"]) for p in roots] == [
-        ({"kind": "entity", "label": "actor"}, True),
-        ({"kind": "entity", "label": "person"}, False),
+    for condition, inclusive in (
+        (family.is_(models.Person), True),
+        (family.is_exact(models.Person), False),
+    ):
+        roots = [p for p in patterns_of(family.where(condition)._thing) if p["kind"] == "isa"]
+        assert [(p["type_id"], p["include_subtypes"]) for p in roots] == [
+            ({"kind": "entity", "label": "actor"}, True),
+            ({"kind": "entity", "label": "person"}, inclusive),
+        ]
+    exact = models.Person.get_exact("A")
+    assert [p["include_subtypes"] for p in patterns_of(exact._thing) if p["kind"] == "isa"] == [
+        False
     ]
     assert not any(p.get("comparator") == "greater_or_equal" for p in patterns_of(other._thing))
 

@@ -114,8 +114,15 @@ impl PyStepThing {
     /// Things whose field `key` equals `value`: one by a key, every match
     /// by any other field.
     #[staticmethod]
-    fn get(type_json: &str, key: &str, value: PyRef<'_, PyStepValue>) -> PyResult<Self> {
-        Ok(Self(Thing::get(
+    #[pyo3(signature = (type_json, key, value, *, exact=false))]
+    fn get(
+        type_json: &str,
+        key: &str,
+        value: PyRef<'_, PyStepValue>,
+        exact: bool,
+    ) -> PyResult<Self> {
+        let get = if exact { Thing::get_exact } else { Thing::get };
+        Ok(Self(get(
             type_id(type_json)?,
             attribute(key)?,
             value.0.clone(),
@@ -468,17 +475,30 @@ fn _step_insert(
     fields: Vec<(String, PyRef<'_, PyStepValue>)>,
     players: Vec<(String, PyRef<'_, PyStepThing>)>,
 ) -> PyResult<(PyStep, PyStepThing)> {
-    create(type_json, fields, players, false)
+    create(
+        type_json,
+        fields,
+        players,
+        type_bridge_contract::query_steps::insert,
+    )
 }
 
 /// Insert a thing of `type_json` unless an equal one exists.
 #[pyfunction]
+#[pyo3(signature = (type_json, fields, players, *, exact=false))]
 fn _step_put(
     type_json: &str,
     fields: Vec<(String, PyRef<'_, PyStepValue>)>,
     players: Vec<(String, PyRef<'_, PyStepThing>)>,
+    exact: bool,
 ) -> PyResult<(PyStep, PyStepThing)> {
-    create(type_json, fields, players, true)
+    use type_bridge_contract::query_steps::{put, put_exact};
+    create(
+        type_json,
+        fields,
+        players,
+        if exact { put_exact } else { put },
+    )
 }
 
 /// Insert one thing of `type_json` per row: each row its literal fields and
@@ -493,11 +513,11 @@ fn _step_insert_many(type_json: &str, rows: Vec<PyRow<'_>>) -> PyResult<PyStep> 
 
 /// `_step_insert_many` as TypeQL `put`.
 #[pyfunction]
-fn _step_put_many(type_json: &str, rows: Vec<PyRow<'_>>) -> PyResult<PyStep> {
-    Ok(PyStep(type_bridge_contract::query_steps::put_many(
-        type_id(type_json)?,
-        many(rows)?,
-    )))
+#[pyo3(signature = (type_json, rows, *, exact=false))]
+fn _step_put_many(type_json: &str, rows: Vec<PyRow<'_>>, exact: bool) -> PyResult<PyStep> {
+    use type_bridge_contract::query_steps::{put_exact_many, put_many};
+    let put = if exact { put_exact_many } else { put_many };
+    Ok(PyStep(put(type_id(type_json)?, many(rows)?)))
 }
 
 type PyRow<'py> = (
@@ -527,14 +547,9 @@ fn create(
     type_json: &str,
     fields: Vec<(String, PyRef<'_, PyStepValue>)>,
     players: Vec<(String, PyRef<'_, PyStepThing>)>,
-    put: bool,
+    create: impl FnOnce(TypeId, Vec<(OwnsFactId, Value)>, Vec<(RoleId, Thing)>) -> (Step, Thing),
 ) -> PyResult<(PyStep, PyStepThing)> {
     let players = self::players(players)?;
-    let create = if put {
-        type_bridge_contract::query_steps::put
-    } else {
-        type_bridge_contract::query_steps::insert
-    };
     let (step, thing) = create(type_id(type_json)?, self::fields(fields)?, players);
     Ok((PyStep(step), PyStepThing(thing)))
 }

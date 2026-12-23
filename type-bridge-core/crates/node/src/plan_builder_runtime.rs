@@ -610,8 +610,9 @@ impl NodePlanBuilder {
 
     /// Match a thing with the given fields and players, or create it.
     #[napi]
-    pub fn put(&mut self, type_json: String) -> u32 {
+    pub fn put(&mut self, type_json: String, exact: Option<bool>) -> u32 {
         match self.type_id(&type_json) {
+            Some(type_id) if exact.unwrap_or(false) => index(self.core.put_exact(type_id)),
             Some(type_id) => index(self.core.put(type_id)),
             None => 0,
         }

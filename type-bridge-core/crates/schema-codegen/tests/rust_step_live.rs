@@ -270,6 +270,29 @@ async fn run(db: &type_bridge::Database<AppSchema>) -> type_bridge::Result<()> {
     Ok(())
 }
 
+async fn put_subtype(db: type_bridge::Connection<AppSchema>) -> type_bridge::Result<()> {
+    let letter = db.write(Letter::insert("l1").nickname("signed").one()).await?;
+    let expected = MemoFamily::Letter(letter.clone());
+    assert_eq!(db.read(Memo::get("l1").one()).await?, expected);
+    assert_eq!(db.read(Memo::get_exact("l1").first()).await?, None);
+    let plain: Vec<MemoFamily> = db.write(Memo::put("l1")).await?;
+    assert_eq!(plain, [expected.clone()]);
+    let list: Vec<MemoFamily> = db.write(Memo::put_many([Memo::put("l1")])).await?;
+    assert_eq!(list, plain);
+    let all = Memo::all();
+    assert_eq!(db.read(all.clone().where_(all.is::<Memo>()).one()).await?, expected);
+    assert!(db.read(all.clone().where_(all.is_exact::<Memo>())).await?.is_empty());
+    assert_eq!(db.read(all.clone().where_(all.is_exact::<Letter>()).one()).await?, expected);
+    let conflict = db.write(Memo::put_exact("l1")).await.unwrap_err();
+    assert_eq!(conflict.code().as_str(), "provider_operation_failed");
+    assert_eq!(db.read(Memo::all()).await?, plain);
+
+    let memo: Memo = db.write(Memo::put_exact("m1").one()).await?;
+    assert_eq!(db.read(Memo::get_exact("m1").one()).await?, memo);
+    assert_eq!(db.write(Memo::put_exact_many([Memo::put_exact("m1")])).await?, [memo]);
+    Ok(())
+}
+
 async fn iid_lookup(db: type_bridge::Connection<AppSchema>) -> type_bridge::Result<()> {
     let letter = db.write(Letter::insert("source").one()).await?;
     let memo = db.write(Memo::insert("target").one()).await?;
@@ -446,13 +469,8 @@ async fn main() -> type_bridge::Result<()> {
             Some("bulk-proxy") => bulk(proxy(&db).await?).await?,
             Some("values-direct") => value_columns(type_bridge::Connection::Direct(db)).await?,
             Some("values-proxy") => value_columns(proxy(&db).await?).await?,
-            Some("put-subtype") => {
-                let letter = db.write(Letter::insert("l1").one()).await?;
-                let parent = db.write(Memo::put("l1")).await;
-                assert_eq!(db.read(Memo::all()).await?, [MemoFamily::Letter(letter.clone())]);
-                let rows = parent?;
-                assert!(matches!(&rows[..], [memo] if memo.iid() == letter.iid()));
-            }
+            Some("put-direct") => put_subtype(type_bridge::Connection::Direct(db)).await?,
+            Some("put-proxy") => put_subtype(proxy(&db).await?).await?,
             Some("abstract-write") => {
                 db.write(Memo::insert("m1")).await?;
                 let rows: Vec<DocumentFamily> = db.write(Document::all().set(Document::NICKNAME, "revised")).await?;
@@ -806,9 +824,10 @@ fn cokes_embedding_is_written_replaced_and_cleared_on_both_routes() {
 }
 
 #[test]
-#[ignore = "waiting on 12.2d item 14: a parent put must reuse the stored subtype's inherited key"]
-fn put_reuses_stored_subtype_waiting_on_12_2d() {
-    run_consumer(&["put-subtype"]);
+#[ignore = "requires a live TypeDB (TYPEDB_ADDRESS / TYPEDB_HTTP_PORT)"]
+fn put_reuses_stored_subtype_unless_exact_on_both_routes() {
+    run_consumer(&["put-direct"]);
+    run_consumer(&["put-proxy"]);
 }
 
 fn run_consumer(args: &[&str]) {

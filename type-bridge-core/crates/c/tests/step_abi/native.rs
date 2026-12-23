@@ -163,6 +163,7 @@ type RowsResult = c_void;
 const STEP_ROWS: u32 = 0;
 const STEP_COUNT: u32 = 3;
 const STEP_EXACT: u32 = 1;
+const STEP_SUBTYPES: u32 = 2;
 
 unsafe extern "C" {
     fn type_bridge_plan_step_thing_value(
@@ -178,6 +179,7 @@ unsafe extern "C" {
     ) -> TypeBridgePlanInteger64;
     fn type_bridge_plan_step_thing_key(
         b: *mut Builder,
+        mode: u32,
         ty: u32,
         field: u32,
         value: u32,
@@ -436,7 +438,7 @@ fn step_purchase(p: &B, order: &str) -> [TypeBridgePlanStep; 3] {
             p.id(|b, out| type_bridge_plan_step_thing_and(b, thing, condition, out))
         };
         let key = |ty, field, value| {
-            p.id(|b, out| type_bridge_plan_step_thing_key(b, ty, field, value, out))
+            p.id(|b, out| type_bridge_plan_step_thing_key(b, STEP_SUBTYPES, ty, field, value, out))
         };
         let one = || type_bridge_plan_integer_64_literal(1);
 
@@ -927,22 +929,30 @@ fn c_step_rows_and_unset_build_and_explain_as_text() {
 #[test]
 fn c_step_get_by_a_field_that_is_no_key_counts_every_match() {
     let package = OpenPackage::new(&purchase_package());
-    let p = step_plan(&package);
-    // SAFETY: the plan is live and each call has distinct writable outputs.
-    let rows = unsafe {
-        let (item, stock) = (p.ty("item"), p.owns("item", "stock"));
-        let one = p.id(|b, out| {
-            type_bridge_plan_integer_64_step_value(b, type_bridge_plan_integer_64_literal(1), out)
-        });
-        let thing = p.id(|b, out| type_bridge_plan_step_thing_key(b, item, stock, one, out));
-        p.step(|b, out| type_bridge_plan_step_of(b, thing, out))
-    };
-    let statement = explain_steps(&p, &[rows], STEP_COUNT);
-    assert!(statement.contains("has stock"), "{statement}");
-    assert!(
-        statement.contains("reduce $PlanCount = count;"),
-        "{statement}"
-    );
+    for (mode, expected) in [(STEP_SUBTYPES, " isa item"), (STEP_EXACT, " isa! item")] {
+        let p = step_plan(&package);
+        // SAFETY: the plan is live and each call has distinct writable outputs.
+        let rows = unsafe {
+            let (item, stock) = (p.ty("item"), p.owns("item", "stock"));
+            let one = p.id(|b, out| {
+                type_bridge_plan_integer_64_step_value(
+                    b,
+                    type_bridge_plan_integer_64_literal(1),
+                    out,
+                )
+            });
+            let thing =
+                p.id(|b, out| type_bridge_plan_step_thing_key(b, mode, item, stock, one, out));
+            p.step(|b, out| type_bridge_plan_step_of(b, thing, out))
+        };
+        let statement = explain_steps(&p, &[rows], STEP_COUNT);
+        assert!(statement.contains(expected), "{statement}");
+        assert!(statement.contains("has stock"), "{statement}");
+        assert!(
+            statement.contains("reduce $PlanCount = count;"),
+            "{statement}"
+        );
+    }
 }
 
 /// Two counted step purchases stage on one direct C transaction and fire
@@ -1421,7 +1431,9 @@ fn a_fall_back_hour_keeps_its_instant_from_json_to_the_put() {
                 )
             });
             let (item, sold_at) = (p.ty("item"), p.owns("item", "sold-at"));
-            let thing = p.id(|b, out| type_bridge_plan_step_thing_key(b, item, sold_at, sold, out));
+            let thing = p.id(|b, out| {
+                type_bridge_plan_step_thing_key(b, STEP_SUBTYPES, item, sold_at, sold, out)
+            });
             p.step(|b, out| type_bridge_plan_step_of(b, thing, out))
         };
         let statement = explain_steps(&p, &[rows], STEP_ROWS);

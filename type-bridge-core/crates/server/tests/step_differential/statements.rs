@@ -4,7 +4,7 @@ use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
 use type_bridge_contract::migration_assertion::ValueComparator::*;
 use type_bridge_contract::query_plan::{ArithOp, OrderDirection, Reducer};
 use type_bridge_contract::query_steps::{
-    Column, Condition, Step, Thing, Value, cross, insert, optional, plan, put, select,
+    Column, Condition, Step, Thing, Value, cross, insert, optional, plan, put, put_exact, select,
 };
 use type_bridge_contract::schema::OwnsFactId;
 use type_bridge_contract::value::{CanonicalString, CanonicalValue};
@@ -66,6 +66,7 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
             op,
             Insert(Read::Literal | Read::Other)
                 | Put(Read::Literal | Read::Other)
+                | PutExact(Read::Literal | Read::Other)
                 | StockFromAbstractBalance
                 | StockWithEitherGuard
                 | StockWithNegatedGuard
@@ -92,6 +93,7 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
                 | Set(Read::Other)
                 | Insert(Read::Both | Read::Other)
                 | Put(Read::Other)
+                | PutExact(Read::Other)
         )
     });
     if uses_a && uses_b {
@@ -265,8 +267,12 @@ pub fn statement(c: &Case, item_iid: &str, buyer_iid: &str) -> Step {
             ),
             Delete => (a.delete(), a.clone(), "item-id"),
             Clear => (a.unset(vec![owns("item", "stock")]), a.clone(), "item-id"),
-            Insert(r) | Put(r) => {
-                let create = if matches!(op, Put(_)) { put } else { insert };
+            Insert(r) | Put(r) | PutExact(r) => {
+                let create = match op {
+                    Put(_) => put,
+                    PutExact(_) => put_exact,
+                    _ => insert,
+                };
                 let (s, t) = create(ty("note"), vec![(owns("note", "amount"), val(r))], vec![]);
                 (s, t, "amount")
             }

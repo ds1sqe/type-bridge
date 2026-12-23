@@ -233,12 +233,21 @@ export interface WrittenMany<M> extends Plan<M[], "write"> {
     /** The number of rows written instead: each statement ends in `reduce $n = count;`, and their counts add up. */
     count(): Plan<bigint, "write">;
 }
-type BulkWrites<M, F> = Extract<F[keyof F], Many<unknown, unknown>> extends never ? {
+type BulkWrites<M, F, S> = Extract<F[keyof F], Many<unknown, unknown>> extends never ? {
     insert(rows: readonly LiteralInput<F>[]): WrittenMany<M>;
     put(rows: readonly LiteralInput<F>[]): WrittenMany<M>;
+    putExact(rows: readonly LiteralInput<F>[]): WrittenMany<S>;
 } : {};
 /** A binding returning rows of `M`; `S` is the exact model declaring its fields. */
 export type Binding<M, F, S> = {
+    /** Match the given model or one of its subtypes (`isa`). */
+    is(model: {
+        all(): Thing<M>;
+    }): Pred<never>;
+    /** Match the given concrete type alone (`isa!`). */
+    isExact(model: {
+        exact(): Thing<M>;
+    }): Pred<never>;
     where: (...conditions: Pred<S>[]) => Binding<M, F, S>;
     sort: (...keys: SortTerm<S>[]) => Binding<M, F, S>;
     offset(rows: number): Binding<M, F, S>;
@@ -274,15 +283,19 @@ export type Model<M, F, K extends keyof F | null, S, Concrete extends boolean> =
     where: (...conditions: Pred<S>[]) => Binding<M, F, S>;
     /** Every thing of this model (or a subtype). */
     all(): Binding<M, F, S>;
-} & (Concrete extends true ? BulkWrites<M, F> & {
-    exact(): Binding<M, F, S>;
+} & (Concrete extends true ? BulkWrites<M, F, S> & {
+    exact(): Binding<S, F, S>;
     /** Insert the named fields, or every field a loaded or read model of this exact type holds. */
     insert(values: AnyInput<F> | S): InsertedRows<M>;
-    /** Insert unless an equal thing exists (TypeQL `put`). */
+    /** Match this model or a subtype, creating this model if there is no match. */
     put(values: AnyInput<F> | S): InsertedRows<M>;
+    /** Match only this concrete type before inserting (`put ... isa!`). */
+    putExact(values: AnyInput<F> | S): InsertedRows<S>;
 } : {}) & ([K] extends [null] ? {} : {
     get(key: InputOf<F[K & keyof F]>): Binding<M, F, S>;
-});
+} & (Concrete extends true ? {
+    getExact(key: InputOf<F[K & keyof F]>): Binding<S, F, S>;
+} : {}));
 type AnyStage = Stage<Kind>;
 type KindsOf<S extends readonly unknown[]> = {
     [I in keyof S]: S[I] extends {

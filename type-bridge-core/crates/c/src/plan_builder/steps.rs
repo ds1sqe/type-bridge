@@ -28,8 +28,8 @@ use crate::staged::TypeBridgeStagedTransaction;
 use std::sync::OnceLock;
 use type_bridge_contract::query_plan::{OrderDirection, Reducer};
 use type_bridge_contract::query_steps::{
-    Column, Condition, Row, Step, Thing, Value, cross, insert, insert_many, plan, put, put_many,
-    select,
+    Column, Condition, Row, Step, Thing, Value, cross, insert, insert_many, plan, put, put_exact,
+    put_exact_many, put_many, select,
 };
 use type_bridge_contract::sdk_diagnostic::SdkDiagnosticPathSegment;
 use type_bridge_orm::_registry::DescriptorRegistry;
@@ -473,6 +473,7 @@ pub unsafe extern "C" fn type_bridge_plan_step_thing(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn type_bridge_plan_step_thing_key(
     builder: *mut TypeBridgePlanBuilder,
+    mode: u32,
     type_id: u32,
     field: u32,
     value: u32,
@@ -486,9 +487,14 @@ pub unsafe extern "C" fn type_bridge_plan_step_thing_key(
                 Some(field) => b.field_value(field, value),
                 None => b.step_value(value),
             };
-            let thing = match (type_id, field, value) {
-                (Some(type_id), Some(field), Some(value)) => {
-                    Some(Thing::get(type_id, field.attribute().clone(), value))
+            let lookup = b.constant(match mode {
+                TYPE_BRIDGE_PLAN_STEP_SUBTYPES => Some(Thing::get as fn(_, _, _) -> Thing),
+                TYPE_BRIDGE_PLAN_STEP_EXACT => Some(Thing::get_exact as fn(_, _, _) -> Thing),
+                _ => None,
+            });
+            let thing = match (lookup, type_id, field, value) {
+                (Some(lookup), Some(type_id), Some(field), Some(value)) => {
+                    Some(lookup(type_id, field.attribute().clone(), value))
                 }
                 _ => None,
             };
@@ -689,7 +695,7 @@ pub unsafe extern "C" fn type_bridge_plan_step_set(
     }
 }
 
-/// Insert (`put` 0) or put (`put` 1) rows of the registered type.
+/// Insert (0), put (1) or put exact (2) rows of the registered type.
 /// `values` holds `row_count` rows of `field_count` step values, one per
 /// field, and `players` holds `row_count` rows of `role_count` step things,
 /// one per role of `roles`; TYPE_BRIDGE_PLAN_STEP_NO_VALUE omits that field
@@ -734,6 +740,7 @@ pub unsafe extern "C" fn type_bridge_plan_step_insert_rows(
             let create = b.constant(match put_flag {
                 0 => Some(insert_many as fn(_, _) -> Step),
                 1 => Some(put_many as fn(_, _) -> Step),
+                2 => Some(put_exact_many as fn(_, _) -> Step),
                 _ => None,
             });
             let type_id = b.type_id(type_id);
@@ -794,7 +801,7 @@ pub unsafe extern "C" fn type_bridge_plan_step_delete(
     }
 }
 
-/// Insert (`put` 0) or put (`put` 1) a thing of the registered type with
+/// Insert (0), put (1) or put exact (2) a thing of the registered type with
 /// `field_count` fields from step values and `player_count` role players;
 /// returns the step and the thing it creates.
 #[unsafe(no_mangle)]
@@ -827,6 +834,7 @@ pub unsafe extern "C" fn type_bridge_plan_step_insert(
             let create = b.constant(match put_flag {
                 0 => Some(insert as fn(_, _, _) -> (Step, Thing)),
                 1 => Some(put as fn(_, _, _) -> (Step, Thing)),
+                2 => Some(put_exact as fn(_, _, _) -> (Step, Thing)),
                 _ => None,
             });
             let type_id = b.type_id(type_id);
@@ -2542,7 +2550,14 @@ entities:
                 type_bridge_plan_double_64_literal(f64::INFINITY),
                 &mut value,
             );
-            type_bridge_plan_step_thing_key(&mut *b, gauge, level, value, &mut thing);
+            type_bridge_plan_step_thing_key(
+                &mut *b,
+                TYPE_BRIDGE_PLAN_STEP_SUBTYPES,
+                gauge,
+                level,
+                value,
+                &mut thing,
+            );
             type_bridge_plan_step_of(&mut *b, thing, &mut step);
         }
         assert_eq!(explained(&mut b, step), named("level"), "get");
@@ -2661,6 +2676,28 @@ entities:
             assert_eq!(explain_error(&mut builder, steps, result), expected);
             assert!(builder.error.is_none());
         }
+        let ((mut keyed, selected), value) = identifiers(&fixture.package);
+        let (person, [identifier]) = model(&mut keyed, &fixture.package, "person", ["identifier"]);
+        let mut handle = u32::MAX;
+        // SAFETY: live builder and one distinct, writable handle.
+        unsafe {
+            assert_eq!(
+                type_bridge_plan_step_thing_key(
+                    &mut *keyed,
+                    9,
+                    person,
+                    identifier,
+                    value,
+                    &mut handle,
+                ),
+                TypeBridgeStatus::Ok
+            );
+        }
+        assert_eq!(
+            explain_error(&mut keyed, &[selected], TYPE_BRIDGE_PLAN_STEP_ROWS),
+            "c_plan_builder_constant_invalid"
+        );
+
         let mut unused = TypeBridgePlanStep::default();
         // SAFETY: live plan and a distinct writable step slot.
         unsafe {

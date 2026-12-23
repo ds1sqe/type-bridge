@@ -52,8 +52,8 @@ use crate::id::{AttributeId, FunctionId, RoleId, TypeId, TypeKind};
 use crate::limits::QueryLimits;
 use crate::migration_assertion::{BindingId, ValueComparator};
 use crate::query_plan::{
-    ArithOp, AttachItem, Builtin, DeleteItem, Expr, OrderDirection, OrderTerm, PlanBuilder,
-    QueryOperand, Reducer, Set, Site,
+    ArithOp, AttachItem, Builtin, Creation, DeleteItem, Expr, OrderDirection, OrderTerm,
+    PlanBuilder, QueryOperand, Reducer, Set, Site,
 };
 use crate::schema::OwnsFactId;
 use crate::value::CanonicalValue;
@@ -69,6 +69,7 @@ enum Root {
     },
     Created {
         type_id: TypeId,
+        subtypes: bool,
     },
 }
 
@@ -112,6 +113,12 @@ impl Thing {
         Self::matched(type_id, true, Some((key, value)))
     }
 
+    /// A keyed or field lookup restricted to exactly `type_id`.
+    #[must_use]
+    pub fn get_exact(type_id: TypeId, key: AttributeId, value: Value) -> Self {
+        Self::matched(type_id, false, Some((key, value)))
+    }
+
     /// The same thing, also satisfying `condition`.
     #[must_use]
     pub fn and(&self, condition: Condition) -> Self {
@@ -127,7 +134,7 @@ impl Thing {
     #[must_use]
     pub fn type_id(&self) -> &TypeId {
         match self.root.as_ref() {
-            Root::Matched { type_id, .. } | Root::Created { type_id } => type_id,
+            Root::Matched { type_id, .. } | Root::Created { type_id, .. } => type_id,
         }
     }
 
@@ -467,7 +474,7 @@ enum Stage {
     Delete(Thing),
     Create {
         thing: Thing,
-        put: bool,
+        mode: Creation,
         fields: Vec<(OwnsFactId, Value)>,
         players: Vec<(RoleId, Thing)>,
     },
@@ -485,7 +492,7 @@ enum Stage {
     /// A standalone insert or put over rows.
     CreateRows {
         thing: Thing,
-        put: bool,
+        mode: Creation,
         rows: Vec<Row>,
     },
 }
@@ -939,17 +946,27 @@ pub fn insert(
     fields: Vec<(OwnsFactId, Value)>,
     players: Vec<(RoleId, Thing)>,
 ) -> (Step, Thing) {
-    create(type_id, false, fields, players)
+    create(type_id, Creation::Insert, fields, players)
 }
 
-/// Insert a thing of `type_id` unless an equal one exists (TypeQL `put`).
+/// Match an equal thing of `type_id` or a subtype, or insert a `type_id` (TypeQL `put ... isa`).
 #[must_use]
 pub fn put(
     type_id: TypeId,
     fields: Vec<(OwnsFactId, Value)>,
     players: Vec<(RoleId, Thing)>,
 ) -> (Step, Thing) {
-    create(type_id, true, fields, players)
+    create(type_id, Creation::Put, fields, players)
+}
+
+/// As [`put`], restricted to exactly `type_id` (TypeQL `put ... isa!`).
+#[must_use]
+pub fn put_exact(
+    type_id: TypeId,
+    fields: Vec<(OwnsFactId, Value)>,
+    players: Vec<(RoleId, Thing)>,
+) -> (Step, Thing) {
+    create(type_id, Creation::PutExact, fields, players)
 }
 
 /// One row of [`insert_many`] or [`put_many`]: literal fields, and the
@@ -988,7 +1005,7 @@ impl From<Vec<(OwnsFactId, Value)>> for Row {
 /// sum is above zero.
 #[must_use]
 pub fn insert_many(type_id: TypeId, rows: Vec<Row>) -> Step {
-    create_rows(type_id, false, rows)
+    create_rows(type_id, Creation::Insert, rows)
 }
 
 /// Put each row of literal fields and answer the models TypeDB answers:
@@ -998,18 +1015,27 @@ pub fn insert_many(type_id: TypeId, rows: Vec<Row>) -> Step {
 /// and counted as [`insert_many`].
 #[must_use]
 pub fn put_many(type_id: TypeId, rows: Vec<Row>) -> Step {
-    create_rows(type_id, true, rows)
+    create_rows(type_id, Creation::Put, rows)
 }
 
-fn create_rows(type_id: TypeId, put: bool, rows: Vec<Row>) -> Step {
+/// As [`put_many`], matching exactly `type_id` for every row.
+#[must_use]
+pub fn put_exact_many(type_id: TypeId, rows: Vec<Row>) -> Step {
+    create_rows(type_id, Creation::PutExact, rows)
+}
+
+fn create_rows(type_id: TypeId, mode: Creation, rows: Vec<Row>) -> Step {
     let thing = Thing {
-        root: Arc::new(Root::Created { type_id }),
+        root: Arc::new(Root::Created {
+            type_id,
+            subtypes: mode == Creation::Put,
+        }),
         conditions: Arc::from([]),
     };
     Step::new(
         vec![Stage::CreateRows {
             thing: thing.clone(),
-            put,
+            mode,
             rows,
         }],
         Shape::Created(thing),
@@ -1018,18 +1044,21 @@ fn create_rows(type_id: TypeId, put: bool, rows: Vec<Row>) -> Step {
 
 fn create(
     type_id: TypeId,
-    put: bool,
+    mode: Creation,
     fields: Vec<(OwnsFactId, Value)>,
     players: Vec<(RoleId, Thing)>,
 ) -> (Step, Thing) {
     let thing = Thing {
-        root: Arc::new(Root::Created { type_id }),
+        root: Arc::new(Root::Created {
+            type_id,
+            subtypes: mode == Creation::Put,
+        }),
         conditions: Arc::from([]),
     };
     let step = Step::new(
         vec![Stage::Create {
             thing: thing.clone(),
-            put,
+            mode,
             fields,
             players,
         }],
@@ -1141,7 +1170,10 @@ pub fn optional(write: &Step) -> Step {
                 | Stage::Unset(..)
                 | Stage::Delete(..)
                 | Stage::Link { .. }
-                | Stage::Create { put: false, .. }
+                | Stage::Create {
+                    mode: Creation::Insert,
+                    ..
+                }
         ) {
             *stage = Stage::Optional(Box::new(stage.clone()));
         }
@@ -1472,7 +1504,7 @@ impl StepNode {
         else {
             return Ok(None);
         };
-        let Stage::CreateRows { thing, put, rows } = &self.stages[index] else {
+        let Stage::CreateRows { thing, mode, rows } = &self.stages[index] else {
             unreachable!("found above")
         };
         // Its rows as models, or their number: TypeQL's `reduce $n =
@@ -1511,11 +1543,7 @@ impl StepNode {
             .collect::<Result<Vec<_>, _>>()?;
         let mut builder = PlanBuilder::with_limits(limits);
         let type_id = thing.type_id().clone();
-        let binding = if *put {
-            builder.put(type_id.clone())
-        } else {
-            builder.insert(type_id.clone())
-        };
+        let binding = builder.new_thing(type_id.clone(), *mode);
         if type_id.kind() == TypeKind::Relation || rows.iter().any(|row| !row.players.is_empty()) {
             // Each row as the single insert records it.
             let statements = rows
@@ -1523,7 +1551,7 @@ impl StepNode {
                 .map(|row| {
                     let (step, _) = create(
                         type_id.clone(),
-                        *put,
+                        *mode,
                         row.fields.clone(),
                         row.players.clone(),
                     );
@@ -3127,7 +3155,7 @@ impl StepNode {
                 }
                 Stage::Create {
                     thing,
-                    put,
+                    mode,
                     fields,
                     players,
                 } => {
@@ -3139,11 +3167,7 @@ impl StepNode {
                             Ok((role.clone(), flatten.thing(player)?, may_be_absent))
                         })
                         .collect::<Result<Vec<_>, Diagnostic>>()?;
-                    let binding = if *put {
-                        flatten.builder.put(thing.type_id().clone())
-                    } else {
-                        flatten.builder.insert(thing.type_id().clone())
-                    };
+                    let binding = flatten.builder.new_thing(thing.type_id().clone(), *mode);
                     flatten.things.insert(identity(thing), binding);
                     flatten.scopes[0].things.push(identity(thing));
                     for ((field, _), operand) in fields.iter().zip(operands) {
@@ -3543,8 +3567,11 @@ impl Flatten {
                 let builder = &mut self.builder;
                 visit_owners(value, &mut |thing, attribute| {
                     if let Some(attribute) = attribute {
-                        let subtypes =
-                            matches!(thing.root.as_ref(), Root::Matched { subtypes: true, .. });
+                        let subtypes = matches!(
+                            thing.root.as_ref(),
+                            Root::Matched { subtypes: true, .. }
+                                | Root::Created { subtypes: true, .. }
+                        );
                         builder.step_field(
                             OwnsFactId::new(thing.type_id().clone(), attribute.clone())
                                 .expect("thing owner"),

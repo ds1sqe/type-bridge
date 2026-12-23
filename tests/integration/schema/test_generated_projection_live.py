@@ -2733,6 +2733,7 @@ def test_generated_step_zoned_key_lookup_live(
     m, db = inheritance_models, inheritance_connection
     for model in (m.Meeting, m.Webinar):
         assert not hasattr(model, "get")
+        assert not hasattr(model, "get_exact")
     webinar = db.write(m.Webinar.insert(zoned="2026-01-01T00:00:00Z").one())
     assert db.read(m.Meeting.where(m.Meeting.zoned == webinar.zoned)) == [webinar]
     assert db.read(m.Webinar.where(m.Webinar.zoned == "2026-02-01T00:00:00Z")) == []
@@ -2846,11 +2847,6 @@ def test_step_bulk_limit_rolls_back_live(
     ],
     ids=["key", "zoned-key"],
 )
-@pytest.mark.xfail(
-    reason="waiting for plain put to match subtypes in the typed pipeline",
-    strict=True,
-    raises=pytest.RaisesExc(pytest.fail.Exception, match="parent put refused the stored subtype"),
-)
 def test_step_keyed_put_returns_subtype_live(
     inheritance_models: ModuleType,
     inheritance_connection: StepConnection,
@@ -2860,24 +2856,53 @@ def test_step_keyed_put_returns_subtype_live(
 ) -> None:
     db = inheritance_connection
     parent, child = getattr(inheritance_models, model), getattr(inheritance_models, subtype)
-    stored = db.write(child.insert(**fields).one())
-    try:
-        (result,) = db.write(parent.put(**fields))
-    except TypeBridgeError as error:
-        if error.code != "provider_operation_failed":
-            raise
-        assert db.read(parent.all()) == [stored]
-        pytest.fail(f"parent put refused the stored subtype with {error.code}")
-    row = result
+    extra = {"nick": "Eve"} if subtype == "Employee" else {}
+    stored = db.write(child.insert(**fields, **extra).one())
+    (key,) = fields.values()
+    if model == "Meeting":
+        # Distinct zones can compare equal. These lookups cannot pin a single model.
+        assert not hasattr(parent, "get_exact")
+        assert db.read(parent.where(parent.zoned == key)) == [stored]
+        assert db.read(parent.exact().where(parent.zoned == key)) == []
+    else:
+        assert db.read(parent.get(key)) == [stored]
+        assert db.read(parent.get_exact(key)) == []
+        assert db.read(child.get_exact(key)) == [stored]
+
+    (row,) = db.write(parent.put(**fields))
     assert type(row) is child and row.iid == stored.iid
+    assert row == stored
+    assert db.write(parent.put(parent(**fields))) == [stored]
+    with pytest.raises(TypeBridgeError) as refused:
+        db.write(parent.put_exact(**fields))
+    assert refused.value.code == "provider_operation_failed"
     assert db.read(parent.all()) == [stored]
 
 
-@pytest.mark.xfail(
-    reason="waiting for plain put to match subtypes in the typed pipeline",
-    strict=True,
-    raises=pytest.RaisesExc(pytest.fail.Exception, match="parent put inserted a second Deal"),
-)
+def test_step_bulk_put_scope_live(
+    inheritance_models: ModuleType, inheritance_connection: StepConnection
+) -> None:
+    m, db = inheritance_models, inheritance_connection
+    webinar = db.write(m.Webinar.insert(zoned="2026-01-01T00:00:00Z").one())
+    existing = m.Meeting(zoned=webinar.zoned)
+    fresh = m.Meeting(zoned="2026-01-02T00:00:00Z")
+    for rows in ([existing], [m.Meeting.put(zoned=webinar.zoned)]):
+        assert db.write(m.Meeting.put(rows)) == [webinar]
+    for exact in (
+        m.Meeting.put_exact([fresh, existing]),
+        m.Meeting.put_exact([m.Meeting.put_exact(zoned=webinar.zoned)]),
+    ):
+        with pytest.raises(TypeBridgeError) as refused:
+            db.write(exact)
+        assert refused.value.code == "provider_operation_failed"
+        assert db.read(m.Meeting.all()) == [webinar]
+    with pytest.raises(TypeError, match="put_exact"):
+        m.Meeting.put_exact([m.Meeting.put(zoned=webinar.zoned)])
+    (created,) = db.write(m.Meeting.put([fresh]))
+    assert type(created) is m.Meeting and created.zoned == fresh.zoned
+    assert db.write(m.Meeting.put_exact([created])) == [created]
+
+
 def test_step_keyless_put_returns_subtype_live(
     inheritance_models: ModuleType, inheritance_connection: StepConnection
 ) -> None:
@@ -2886,12 +2911,16 @@ def test_step_keyless_put_returns_subtype_live(
     seller = m.Person.get("S")
     (stored,) = db.write(m.SpecialDeal.insert(seller=seller, n=4))
     (result,) = db.write(m.Deal.put(seller=seller, n=4))
-    rows = db.read(m.Deal.all())
-    if type(result) is m.Deal and result.iid != stored.iid:
-        assert len(rows) == 2 and {row.iid for row in rows} == {stored.iid, result.iid}
-        pytest.fail("parent put inserted a second Deal")
     assert type(result) is m.SpecialDeal and result.iid == stored.iid
-    assert rows == [stored]
+    assert result == stored
+    assert db.read(m.Deal.all()) == [stored]
+
+    (created,) = db.write(m.Deal.put_exact(seller=seller, n=4))
+    assert type(created) is m.Deal and created.iid != stored.iid
+    assert db.write(m.Deal.put_exact(seller=seller, n=4)) == [created]
+    rows = db.write(m.Deal.put(seller=seller, n=4))
+    assert len(rows) == 2 and {row.iid for row in rows} == {stored.iid, created.iid}
+    assert db.read(m.Deal.all().count()) == 2
 
 
 def test_step_optional_select_keeps_an_owner_without_the_related_live(
@@ -3146,6 +3175,8 @@ def test_generated_step_type_filtered_models_live(
     person = db.write(m.Person.insert(code="P").one())
     employee = db.write(m.Employee.insert(code="E").one())
     family = m.Person.all()
+    assert db.read(family.where(family.is_(m.Person)).count()) == 2
+    assert db.read(family.where(family.is_exact(m.Person))) == [person]
     condition = family.is_(m.Employee)
     assert db.read(family.where(~condition if negated else condition)) == [
         person if negated else employee

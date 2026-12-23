@@ -362,15 +362,18 @@ impl Case {
                         unlink,
                     }
                 }
-                Op::Insert(r) | Op::Put(r) => {
+                Op::Insert(r) | Op::Put(r) | Op::PutExact(r) => {
                     let result = Created(i, "note");
                     Write::Create {
                         result,
                         field: result.key(),
                         value: value(r),
                         players: vec![],
-                        // The step API's put matches its exact type.
-                        put: matches!(op, Op::Put(_)).then_some(false),
+                        put: match op {
+                            Op::Put(_) => Some(true),
+                            Op::PutExact(_) => Some(false),
+                            _ => None,
+                        },
                     }
                 }
                 Op::DropGoods => Write::Link {
@@ -399,7 +402,7 @@ impl Case {
                             _ => Value::Literal(9),
                         },
                         players: vec![("buyer", Buyer), ("goods", Item)],
-                        put: (*op != Op::Purchase).then_some(false),
+                        put: (*op != Op::Purchase).then_some(true),
                     }
                 }
             })

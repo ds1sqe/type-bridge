@@ -29,10 +29,12 @@ const MODEL_MEMBER_RESERVED_NAMES: &[&str] = &[
     "first",
     "from_orm",
     "get",
+    "get_exact",
     "group_by",
     "iid",
     "insert",
     "is_",
+    "is_exact",
     "json",
     "limit",
     "link",
@@ -43,6 +45,7 @@ const MODEL_MEMBER_RESERVED_NAMES: &[&str] = &[
     "parse_obj",
     "parse_raw",
     "put",
+    "put_exact",
     "reachable",
     "reduce",
     "replace_player",
@@ -672,11 +675,12 @@ impl Module<'_> {
             .transpose()?
             .flatten();
         let mut method = |method: &str, params: &str, result: &str, call: &str| {
-            let hint = if restores_exact && method == "exact" {
+            let hint = if restores_exact && matches!(method, "exact" | "get_exact") {
                 "  # pyright: ignore[reportIncompatibleVariableOverride]"
             } else if parent.is_some_and(|p| match method {
                 "exact" => !p.declaration().is_abstract(),
                 "get" => parent_key.is_some(),
+                "get_exact" => parent_key.is_some() && !p.declaration().is_abstract(),
                 _ => true,
             }) {
                 "  # pyright: ignore[reportIncompatibleMethodOverride]"
@@ -717,17 +721,22 @@ impl Module<'_> {
         if let Some((raw, attr, tag)) = key {
             let field = member_name(raw, self.occupied);
             let params = format!(", value: {attr} | {}, /", input(tag));
-            method(
-                "get",
-                &params,
+            for (verb, exact) in [("get", "False"), ("get_exact", "True")] {
+                if verb == "get_exact" && m.declaration().is_abstract() {
+                    continue;
+                }
                 // `_Pinned` mirrors the core's pin: the answer is rows, but
                 // the bound fields read one value each.
-                &format!("list[{name}], _Pinned"),
-                &format!(
-                    "_lookup(_cast('type[{binding}[list[{name}], _Pinned]]', {binding}), cls, {}, {attr}, value)",
-                    python_string(&field)?
-                ),
-            );
+                method(
+                    verb,
+                    &params,
+                    &format!("list[{name}], _Pinned"),
+                    &format!(
+                        "_lookup(_cast('type[{binding}[list[{name}], _Pinned]]', {binding}), cls, {}, {attr}, value, exact={exact})",
+                        python_string(&field)?
+                    ),
+                );
+            }
             self.use_name(attr);
         }
         if m.create().enabled() {
@@ -774,19 +783,17 @@ impl Module<'_> {
                     sig(&expressions)
                 )
                 .unwrap();
-                writeln!(
-                    model,
-                    "    put = insert{}",
-                    if restores_exact {
+                for verb in ["put", "put_exact"] {
+                    let hint = if restores_exact {
                         "  # pyright: ignore[reportAssignmentType]"
                     } else {
                         ""
-                    }
-                )
-                .unwrap();
+                    };
+                    writeln!(model, "    {verb} = insert{hint}").unwrap();
+                }
             } else if parent_write.is_none_or(|p| supports_list_write(p) != bulk) {
                 // Otherwise the inherited classmethods already dispatch on cls.
-                for (verb, put) in [("insert", "False"), ("put", "True")] {
+                for verb in ["insert", "put", "put_exact"] {
                     let (params, args) = if bulk && whole {
                         ("*rows: list[_Self] | _Self, ", ", *rows, bulk=True")
                     } else if bulk {
@@ -796,7 +803,7 @@ impl Module<'_> {
                     } else {
                         ("", "")
                     };
-                    writeln!(model, "    @classmethod\n    def {verb}(cls, {params}**values: object) -> _s.Plan[list[_Self]]:{override_hint}\n        return _create(cls, values{args}, put={put})").unwrap();
+                    writeln!(model, "    @classmethod\n    def {verb}(cls, {params}**values: object) -> _s.Plan[list[_Self]]:{override_hint}\n        return _create(cls, values{args}, verb='{verb}')").unwrap();
                 }
             }
         }
@@ -841,7 +848,14 @@ impl Module<'_> {
             if !p.declaration().is_abstract() && m.declaration().is_abstract() {
                 hide("insert");
                 hide("put");
+                hide("put_exact");
                 hide("exact");
+            }
+            if parent_key.is_some()
+                && !p.declaration().is_abstract()
+                && (key.is_none() || m.declaration().is_abstract())
+            {
+                hide("get_exact");
             }
             if key.is_none() && parent_key.is_some() {
                 hide("get");

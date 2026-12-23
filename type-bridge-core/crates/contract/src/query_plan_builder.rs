@@ -964,34 +964,19 @@ impl PlanBuilder {
         }
         let index = SchemaIndex::new(schema);
         let profile = plan_profile(semantics)?;
-        let mut types = BTreeMap::new();
-        let mut guards = BTreeSet::new();
-        for pattern in &self.patterns[..self.step_condition_count] {
-            match pattern {
+        let conditions = &self.patterns[..self.step_condition_count];
+        let types = Self::step_types(&index, conditions, stages)?;
+        let guards: BTreeSet<_> = conditions
+            .iter()
+            .filter_map(|pattern| match pattern {
                 Pattern::Read(QueryPattern::Has {
                     owner,
                     attribute_id,
                     ..
-                }) => {
-                    guards.insert((*owner, attribute_id));
-                }
-                Pattern::Read(
-                    p @ (QueryPattern::Isa { .. }
-                    | QueryPattern::Links { .. }
-                    | QueryPattern::Or { .. }),
-                ) => {
-                    index.pattern_types(p, &mut types)?;
-                }
-                _ => {}
-            }
-        }
-        for stage in stages.iter() {
-            if let Stage::Insert { things } | Stage::Put { things, .. } = stage {
-                for thing in things {
-                    types.insert(thing.binding, BTreeSet::from([thing.type_id.clone()]));
-                }
-            }
-        }
+                }) => Some((*owner, attribute_id)),
+                _ => None,
+            })
+            .collect();
         let field_guaranteed_present = |owner, attribute: &AttributeId| {
             guards.contains(&(owner, attribute))
                 || types.get(&owner).is_some_and(|candidates| {
@@ -1138,7 +1123,7 @@ impl PlanBuilder {
         self
     }
 
-    fn write_stage(&mut self, same: fn(&Stage) -> bool, fresh: Stage) -> &mut Stage {
+    fn write_stage(&mut self, same: impl FnOnce(&Stage) -> bool, fresh: Stage) -> &mut Stage {
         if (matches!(fresh, Stage::Delete { .. })
             && self
                 .fetch
@@ -1234,7 +1219,7 @@ impl PlanBuilder {
         self
     }
 
-    fn new_thing(&mut self, type_id: TypeId, put: bool) -> BindingId {
+    pub(crate) fn new_thing(&mut self, type_id: TypeId, mode: Creation) -> BindingId {
         let stem = variable_stem(type_id.label().as_str());
         let binding = self.fresh(&stem, Origin::Thing(stem.clone()));
         self.types.insert(binding, type_id.clone());
@@ -1244,18 +1229,22 @@ impl PlanBuilder {
             fields: vec![],
             players: vec![],
         };
-        let stage = if put {
-            self.write_stage(
-                |stage| matches!(stage, Stage::Put { .. }),
-                Stage::Put {
-                    things: vec![],
-                    include_subtypes: false,
-                },
-            )
-        } else {
+        let stage = if mode == Creation::Insert {
             self.write_stage(
                 |stage| matches!(stage, Stage::Insert { .. }),
                 Stage::Insert { things: vec![] },
+            )
+        } else {
+            let inclusive = mode == Creation::Put;
+            if inclusive {
+                self.subtyped.insert(binding);
+            }
+            self.write_stage(
+                |stage| matches!(stage, Stage::Put { include_subtypes, .. } if *include_subtypes == inclusive),
+                Stage::Put {
+                    things: vec![],
+                    include_subtypes: inclusive,
+                },
             )
         };
         if let Stage::Insert { things } | Stage::Put { things, .. } = stage {
@@ -1267,13 +1256,76 @@ impl PlanBuilder {
     /// Create a thing of `type_id`. Add its fields and players with
     /// [`Self::thing_field`] and [`Self::thing_player`].
     pub fn insert(&mut self, type_id: TypeId) -> BindingId {
-        self.new_thing(type_id, false)
+        self.new_thing(type_id, Creation::Insert)
     }
 
-    /// Match a thing of `type_id` with the given fields and players, or
-    /// create it.
+    /// Match `type_id` or a subtype with the given fields and players.
+    /// Create a thing of `type_id` when nothing matches (TypeQL `put ... isa`).
     pub fn put(&mut self, type_id: TypeId) -> BindingId {
-        self.new_thing(type_id, true)
+        self.new_thing(type_id, Creation::Put)
+    }
+
+    /// Match only `type_id` before creating it (TypeQL `put ... isa!`).
+    pub fn put_exact(&mut self, type_id: TypeId) -> BindingId {
+        self.new_thing(type_id, Creation::PutExact)
+    }
+
+    /// Models a step write can return, including subtype matches and
+    /// restrictions imposed by the caller before the write.
+    ///
+    /// # Errors
+    ///
+    /// Returns the diagnostic of an invalid type pattern.
+    pub fn step_model_types(
+        &self,
+        schema: &DeclaredSchema,
+        binding: BindingId,
+    ) -> Result<BTreeSet<TypeId>, Diagnostic> {
+        let index = SchemaIndex::new(schema);
+        let mut types = Self::step_types(&index, &self.patterns, &self.stages)?;
+        for stage in &self.stages {
+            if let Stage::Match { patterns } = stage {
+                for pattern in patterns {
+                    if let Pattern::Read(p) = pattern {
+                        index.pattern_types(p, &mut types)?;
+                    }
+                }
+            }
+        }
+        Ok(types.remove(&binding).unwrap_or_default())
+    }
+
+    fn step_types(
+        index: &SchemaIndex<'_>,
+        leading: &[Pattern],
+        stages: &[Stage],
+    ) -> Result<BTreeMap<BindingId, BTreeSet<TypeId>>, Diagnostic> {
+        let mut types = BTreeMap::new();
+        for pattern in leading {
+            if let Pattern::Read(
+                p @ (QueryPattern::Isa { .. }
+                | QueryPattern::Links { .. }
+                | QueryPattern::Or { .. }),
+            ) = pattern
+            {
+                index.pattern_types(p, &mut types)?;
+            }
+        }
+        for stage in stages {
+            if let Stage::Insert { things } | Stage::Put { things, .. } = stage {
+                let inclusive = matches!(
+                    stage,
+                    Stage::Put {
+                        include_subtypes: true,
+                        ..
+                    }
+                );
+                for thing in things {
+                    types.insert(thing.binding, index.candidates(&thing.type_id, inclusive));
+                }
+            }
+        }
+        Ok(types)
     }
 
     fn created(&mut self, thing: BindingId) -> Option<&mut InsertThing> {

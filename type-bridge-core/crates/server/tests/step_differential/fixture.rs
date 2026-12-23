@@ -223,6 +223,9 @@ pub fn model(
             stock: (!cell[5].is_null()).then(|| num(&cell[5])).transpose()?,
         },
         Some("note") => Model::Note(num(&cell[3])?),
+        Some("named-note") => {
+            Model::NamedNote(cell[4].as_str().ok_or_else(bad)?.to_owned(), num(&cell[3])?)
+        }
         Some("sale") => {
             let mut goods = cell[5]
                 .as_array()

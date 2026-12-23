@@ -54,6 +54,15 @@ use expression::{ExprWire, numeric, operand_type};
 mod builder;
 pub(crate) use builder::FieldRead;
 pub use builder::{BuildSelection, PlanBuilder, Site};
+
+/// How a newly bound thing is created or matched.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
+pub enum Creation {
+    Insert,
+    Put,
+    PutExact,
+}
 #[path = "query_plan_bulk.rs"]
 mod bulk;
 #[path = "query_plan_lint.rs"]

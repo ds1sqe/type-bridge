@@ -5,7 +5,7 @@
 
 pub use type_bridge_contract::query_steps::{
     Column, Condition, DEFAULT_ROWS, ResultColumn, Row, Step, StepResult, Thing, Value, cross,
-    insert, insert_many, plan, put, put_many, select,
+    insert, insert_many, plan, put, put_exact, put_exact_many, put_many, select,
 };
 pub use type_bridge_orm::step_program::{StagedStep, StepError, StepOutcome, StepProgram};
 
@@ -23,6 +23,16 @@ pub fn get(
     value: Value,
 ) -> Thing {
     Thing::get(model, key, value)
+}
+
+/// The thing with this key and exactly the named type.
+#[must_use]
+pub fn get_exact(
+    model: type_bridge_contract::id::TypeId,
+    key: type_bridge_contract::id::AttributeId,
+    value: Value,
+) -> Thing {
+    Thing::get_exact(model, key, value)
 }
 
 /// Build `step` under `S`'s generated package: its plans, and the

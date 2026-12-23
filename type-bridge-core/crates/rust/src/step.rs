@@ -55,7 +55,7 @@ pub use type_bridge_orm::execution_program::ExecutionProgramExplanation;
 use crate::__codegen::{
     CanonicalDouble, Date, DateTime, DateTimeTz, Decimal, Duration, EncodedScalar, FieldKind,
     FieldToken, Model, NominalUpcast, OrderedValued, Playing, QueryValued, RolePlayerBinding,
-    RoleToken, RoleWritePlayer, TextValued, ThingModel, ValidationPath,
+    RoleToken, RoleWritePlayer, SubtypeRootModel, TextValued, ThingModel, ValidationPath,
 };
 use crate::ErrorCode;
 use crate::error::ModelValidationPhase;
@@ -896,6 +896,22 @@ impl<M: Playing> Binding<M> {
         key: FieldToken<M::Root, A>,
         value: impl Arg<A::Domain, M::Schema, Card = One>,
     ) -> Self {
+        Self::lookup(key, value, true)
+    }
+
+    #[doc(hidden)]
+    pub fn __get_exact<A: QueryValued>(
+        key: FieldToken<M::Root, A>,
+        value: impl Arg<A::Domain, M::Schema, Card = One>,
+    ) -> Self {
+        Self::lookup(key, value, false)
+    }
+
+    fn lookup<A: QueryValued>(
+        key: FieldToken<M::Root, A>,
+        value: impl Arg<A::Domain, M::Schema, Card = One>,
+        subtypes: bool,
+    ) -> Self {
         let (type_id, fault) = type_of::<M>();
         let (owns, token_fault) = owns_of(key);
         let (value, value_fault) = value.__value();
@@ -903,7 +919,8 @@ impl<M: Playing> Binding<M> {
             .and(&token_fault)
             .and(&value_fault.of_field(owns.as_ref(), None));
         let thing = match owns {
-            Some(owns) => crate::__steps::get(type_id, owns.attribute().clone(), value),
+            Some(owns) if subtypes => Thing::get(type_id, owns.attribute().clone(), value),
+            Some(owns) => Thing::get_exact(type_id, owns.attribute().clone(), value),
             None => Thing::exact(type_id),
         };
         Self::from_thing(thing, fault)
@@ -931,6 +948,27 @@ impl<M: ThingModel> Binding<M> {
 }
 
 impl<M: Model> Binding<M> {
+    /// Test whether this binding is a `T` or a subtype (TypeQL `isa`).
+    #[must_use]
+    pub fn is<T: ThingModel<Schema = M::Schema>>(&self) -> Cond<Self> {
+        self.type_test::<T>(true)
+    }
+
+    /// Test whether this binding is exactly a `T` (TypeQL `isa!`).
+    #[must_use]
+    pub fn is_exact<T: ThingModel<Schema = M::Schema>>(&self) -> Cond<Self> {
+        self.type_test::<T>(false)
+    }
+
+    fn type_test<T: ThingModel<Schema = M::Schema>>(&self, subtypes: bool) -> Cond<Self> {
+        let (type_id, fault) = type_of::<T>();
+        let thing = self.thing.clone();
+        Cond::new(
+            move |_| thing.is(type_id.clone(), subtypes),
+            self.fault.clone().and(&fault),
+        )
+    }
+
     /// The same binding, also satisfying `condition`.
     #[must_use]
     pub fn where_<O>(self, condition: Cond<O>) -> Self
@@ -1525,22 +1563,37 @@ impl<M: Model> RowStage for Set<M> {
 /// An insert, TypeQL `insert`.
 #[derive(Debug)]
 pub struct New;
-/// An insert unless an equal thing exists, TypeQL `put`.
+/// Match the requested model and its subtypes before inserting (TypeQL `put ... isa`).
 #[derive(Debug)]
 pub struct Put;
+/// Match exactly the requested model before inserting (TypeQL `put ... isa!`).
+#[derive(Debug)]
+pub struct PutExact;
 
-/// The verb of an [`Insert`].
+#[doc(hidden)]
+pub use type_bridge_contract::query_plan::Creation;
+
+/// The verb of an [`Insert`] determines which model types it can return.
 pub trait Verb: sealed::Sealed {
     #[doc(hidden)]
-    const PUT: bool;
+    const MODE: Creation;
+    /// The family for a plain put, the named type for an exact put or insert.
+    type Row<M: SubtypeRootModel>;
 }
 impl sealed::Sealed for New {}
 impl sealed::Sealed for Put {}
+impl sealed::Sealed for PutExact {}
 impl Verb for New {
-    const PUT: bool = false;
+    const MODE: Creation = Creation::Insert;
+    type Row<M: SubtypeRootModel> = M;
 }
 impl Verb for Put {
-    const PUT: bool = true;
+    const MODE: Creation = Creation::Put;
+    type Row<M: SubtypeRootModel> = M::Subtypes;
+}
+impl Verb for PutExact {
+    const MODE: Creation = Creation::PutExact;
+    type Row<M: SubtypeRootModel> = M;
 }
 
 /// A required member a named insert has not set yet.
@@ -1563,7 +1616,7 @@ impl<T: Complete> Complete for (IsSet, T) {}
 
 /// An insert of `M`, answering the models it writes, one per row. `C` is
 /// [`One`] while its fields are literals (a bulk insert takes those);
-/// `V` is [`New`] or [`Put`]; `R` is the required members a named insert
+/// `V` is [`New`], [`Put`] or [`PutExact`]; `R` is the required members a named insert
 /// has set ([`Complete`]). Generated traits add a setter per field and
 /// role.
 pub struct Insert<M, C = One, V = New, R = ()> {
@@ -1669,10 +1722,10 @@ impl<M: ThingModel, V: Verb> Insert<M, One, V> {
     }
 }
 
-impl<M: ThingModel, V: Verb, R: Complete> Insert<M, One, V, R> {
+impl<M: SubtypeRootModel, V: Verb, R: Complete> Insert<M, One, V, R> {
     /// Build a standalone bulk write from the generated constructor's literal rows.
     #[doc(hidden)]
-    pub fn __many(rows: impl IntoIterator<Item = Self>) -> Plan<Vec<M>, Write, M::Schema> {
+    pub fn __many(rows: impl IntoIterator<Item = Self>) -> Plan<Vec<V::Row<M>>, Write, M::Schema> {
         let (type_id, mut fault) = type_of::<M>();
         let mut many = Vec::new();
         for row in rows {
@@ -1682,10 +1735,10 @@ impl<M: ThingModel, V: Verb, R: Complete> Insert<M, One, V, R> {
                 players: row.players,
             });
         }
-        let create = if V::PUT {
-            core_steps::put_many
-        } else {
-            core_steps::insert_many
+        let create = match V::MODE {
+            Creation::Insert => core_steps::insert_many,
+            Creation::Put => core_steps::put_many,
+            Creation::PutExact => core_steps::put_exact_many,
         };
         Plan::new(create(type_id, many), fault)
     }
@@ -1707,10 +1760,10 @@ impl<M: ThingModel, C, V: Verb, R> Insert<M, C, V, R> {
         // The created thing is fixed per value, so `select((&order, ..))`
         // names the thing this insert creates.
         let (type_id, _) = type_of::<M>();
-        let create = if V::PUT {
-            core_steps::put
-        } else {
-            core_steps::insert
+        let create = match V::MODE {
+            Creation::Insert => core_steps::insert,
+            Creation::Put => core_steps::put,
+            Creation::PutExact => core_steps::put_exact,
         };
         let created = create(type_id, fields.clone(), players.clone());
         Self {
@@ -1810,8 +1863,8 @@ impl<M: ThingModel, C, V, R: Complete> Stage for Insert<M, C, V, R> {
         (self.created.0.clone(), self.fault())
     }
 }
-impl<M: ThingModel, C, V, R: Complete> RowStage for Insert<M, C, V, R> {
-    type Row = M;
+impl<M: SubtypeRootModel, C, V: Verb, R: Complete> RowStage for Insert<M, C, V, R> {
+    type Row = V::Row<M>;
 }
 
 impl<T: Stage> Stage for &T {
@@ -1981,8 +2034,8 @@ impl<M: Model> Col for &Binding<M> {
     }
 }
 
-impl<M: ThingModel, C, V, R: Complete> Col for &Insert<M, C, V, R> {
-    type Out = M;
+impl<M: SubtypeRootModel, C, V: Verb, R: Complete> Col for &Insert<M, C, V, R> {
+    type Out = V::Row<M>;
     type NullableOut = Self::Out;
     type IfOptional<Nullable, Otherwise> = Otherwise;
     type Kind = sealed::NeedsPriorInsert;
@@ -2435,12 +2488,12 @@ where
 }
 
 impl<M, C, V, R> sealed::Sealed for Insert<M, C, V, R> {}
-impl<M: ThingModel, C, V: Verb, R: Complete> IntoPlan for Insert<M, C, V, R>
+impl<M: SubtypeRootModel, C, V: Verb, R: Complete> IntoPlan for Insert<M, C, V, R>
 where
     M::Schema: PlanSchema,
-    Vec<M>: Decode,
+    Vec<V::Row<M>>: Decode,
 {
-    type Out = Vec<M>;
+    type Out = Vec<V::Row<M>>;
     type Kind = Write;
     type Schema = M::Schema;
     fn __statement(&self) -> (Step, Fault) {

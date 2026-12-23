@@ -621,8 +621,13 @@ class PlanBuilder:
         return PlanNewThing(self, PlanThing(self, index, model))
 
     def put[M](self, model: type[M]) -> PlanNewThing[M]:
-        """Match a thing with the given fields and players, or create it."""
+        """Match the named model or a subtype, or create the named model."""
         index = self._native.put(_type_json(model))
+        return PlanNewThing(self, PlanThing(self, index, model))
+
+    def put_exact[M](self, model: type[M]) -> PlanNewThing[M]:
+        """Match only the named model, or create it."""
+        index = self._native.put(_type_json(model), exact=True)
         return PlanNewThing(self, PlanThing(self, index, model))
 
     def delete(self, thing: PlanThing) -> PlanBuilder:

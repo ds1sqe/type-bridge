@@ -193,6 +193,12 @@ fn render_model(
                     output,
                     "/// The `{name}` or subtype whose key `{key_name}` equals `{key_name}`, one per answer row.\npub fn get({key_name}: impl type_bridge::step::Arg<{ty}, crate::AppSchema, Card = type_bridge::step::One>) -> type_bridge::step::Binding<{row}> {{ type_bridge::step::Binding::__get(Self::{token}, {key_name}) }}"
                 );
+                if concrete {
+                    let _ = writeln!(
+                        output,
+                        "/// Match the key on exactly [`{name}`].\npub fn get_exact({key_name}: impl type_bridge::step::Arg<{ty}, crate::AppSchema, Card = type_bridge::step::One>) -> type_bridge::step::Binding<{name}> {{ type_bridge::step::Binding::__get_exact(Self::{token}, {key_name}) }}"
+                    );
+                }
             }
         }
         let _ = writeln!(
@@ -384,7 +390,12 @@ fn render_creates(
             )
         })
         .collect::<Vec<_>>();
-    for (method, verb) in [("insert", "New"), ("put", "Put")] {
+    let family = family(projection, model)?;
+    for (method, verb, answer) in [
+        ("insert", "New", "Self"),
+        ("put", "Put", family.as_deref().unwrap_or("Self")),
+        ("put_exact", "PutExact", "Self"),
+    ] {
         let mut generics = Vec::new();
         let mut params = Vec::new();
         let mut bounds = Vec::new();
@@ -461,7 +472,7 @@ fn render_creates(
         }
         let relation = model.id().kind() == TypeKind::Relation;
         if relation || crate::supports_scalar_plan_writes(model) {
-            let (action, answers) = match (method == "put", relation) {
+            let (action, answers) = match (method != "insert", relation) {
                 (true, _) => ("Put", "the models TypeDB answers for every row it puts"),
                 (false, false) => ("Insert", "one model per input row in order"),
                 (false, true) => (
@@ -472,7 +483,7 @@ fn render_creates(
             let complete = state_arg(&|_| "type_bridge::step::IsSet".to_owned());
             let _ = writeln!(
                 output,
-                "/// {action} rows built with [`Self::{method}`], literal fields and any players, as a standalone write, answering {answers}.\npub fn {method}_many(rows: impl IntoIterator<Item = type_bridge::step::Insert<Self, type_bridge::step::One, type_bridge::step::{verb}{complete}>>) -> type_bridge::step::Plan<Vec<Self>, type_bridge::step::Write, crate::AppSchema> {{ type_bridge::step::Insert::__many(rows) }}"
+                "/// {action} rows built with [`Self::{method}`], literal fields and any players, as a standalone write, answering {answers}.\npub fn {method}_many(rows: impl IntoIterator<Item = type_bridge::step::Insert<Self, type_bridge::step::One, type_bridge::step::{verb}{complete}>>) -> type_bridge::step::Plan<Vec<{answer}>, type_bridge::step::Write, crate::AppSchema> {{ type_bridge::step::Insert::__many(rows) }}"
             );
         }
     }

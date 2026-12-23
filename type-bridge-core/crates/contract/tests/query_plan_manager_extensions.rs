@@ -115,7 +115,7 @@ fn nested_iids_require_canonical_ids_and_positively_typed_things_in_their_scope(
 }
 
 #[test]
-fn subtype_put_is_opt_in_and_exact_put_bytes_omit_the_member() {
+fn subtype_put_has_a_capability_and_exact_put_bytes_omit_the_member() {
     let exact = QueryPlan::new(
         spec(
             vec![Stage::Put {

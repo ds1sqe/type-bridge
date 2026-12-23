@@ -143,10 +143,20 @@ impl NodeStepThing {
     /// Things whose field `key` equals `value`: one by a key, every match
     /// by any other field.
     #[napi]
-    pub fn get(type_json: String, key: String, value: &NodeStepValue) -> napi::Result<Self> {
+    pub fn get(
+        type_json: String,
+        key: String,
+        value: &NodeStepValue,
+        exact: Option<bool>,
+    ) -> napi::Result<Self> {
+        let get = if exact.unwrap_or(false) {
+            Thing::get_exact
+        } else {
+            Thing::get
+        };
         let type_id = type_id(&type_json)?;
         Ok(Self {
-            inner: Thing::get(type_id, attribute(&key)?, value.inner.clone()),
+            inner: get(type_id, attribute(&key)?, value.inner.clone()),
         })
     }
 
@@ -614,12 +624,16 @@ pub fn step_put_many(
     values: Vec<Vec<ClassInstance<'_, NodeStepValue>>>,
     roles: Vec<Vec<String>>,
     things: Vec<Vec<ClassInstance<'_, NodeStepThing>>>,
+    exact: Option<bool>,
 ) -> napi::Result<NodeStep> {
+    use type_bridge_contract::query_steps as steps;
+    let put = if exact.unwrap_or(false) {
+        steps::put_exact_many
+    } else {
+        steps::put_many
+    };
     Ok(NodeStep {
-        inner: type_bridge_contract::query_steps::put_many(
-            type_id(&type_json)?,
-            rows(owns, values, roles, things)?,
-        ),
+        inner: put(type_id(&type_json)?, rows(owns, values, roles, things)?),
     })
 }
 
@@ -655,8 +669,15 @@ pub fn step_put(
     values: Vec<ClassInstance<'_, NodeStepValue>>,
     roles: Vec<String>,
     things: Vec<ClassInstance<'_, NodeStepThing>>,
+    exact: Option<bool>,
 ) -> napi::Result<NodeStepCreated> {
-    Ok(created(type_bridge_contract::query_steps::put(
+    use type_bridge_contract::query_steps as steps;
+    let put = if exact.unwrap_or(false) {
+        steps::put_exact
+    } else {
+        steps::put
+    };
+    Ok(created(put(
         type_id(&type_json)?,
         fields(owns, values)?,
         players(roles, things)?,

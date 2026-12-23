@@ -20,6 +20,7 @@ pub enum Op {
     Set(Read),
     Insert(Read),
     Put(Read),
+    PutExact(Read),
     Delete,
     Link,
     Clear,
@@ -188,10 +189,13 @@ pub fn cases(n: usize) -> Vec<Case> {
         // are inserted; the named-note of 70 is a subtype, which the exact
         // put does not match. Fails if the put matches the named-note or
         // the first row's note (one note, or none).
-        Witness("B1", &[Put(Literal)], (All, All), Some(0), None, Models),
+        Witness("B1", &[PutExact(Literal)], (All, All), Some(0), None, Models),
+        // The same two rows match the stored named-note with an ordinary put.
+        Witness("B1-inclusive", &[Put(Literal)], (All, All), Some(0), None, Models),
+        Witness("B1-inclusive-count", &[Put(Literal)], (All, All), Some(0), None, Count),
         Witness("B2", &[Set(Literal)], (Key, All), Option::None, After, One),
         Witness("B2-keyed-select", &[Link], (All, All), Option::None, None, Select),
-        Witness("B1-count", &[Put(Literal)], (All, All), Some(0), None, Count),
+        Witness("B1-count", &[PutExact(Literal)], (All, All), Some(0), None, Count),
         Witness("pair-of-models", &[Insert(Own)], (All, All), Option::None, None, Pair),
         Witness("later-step-pin-misses", &[Set(Literal)], (All, Missing), Option::None, None, CountAfterBuyerStep),
         Witness("empty-filter", &[Insert(Literal)], (All, All), Some(500), None, Count),

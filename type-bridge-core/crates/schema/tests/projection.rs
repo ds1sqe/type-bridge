@@ -1236,6 +1236,10 @@ fn typescript_runtime_reserved_model_members_are_escaped() {
         let label = match *reserved {
             "toString" => "to-string",
             "groupBy" => "group-by",
+            "getExact" => "get-exact",
+            "is" => "Is",
+            "isExact" => "is-exact",
+            "putExact" => "put-exact",
             "iid" => "Iid",
             "plays" => "Plays",
             "links" => "Links",

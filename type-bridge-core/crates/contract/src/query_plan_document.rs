@@ -45,6 +45,14 @@ struct AttributeShape {
     list: bool,
 }
 
+impl RoleShape {
+    fn applies_to(&self, type_label: &str) -> bool {
+        self.owner
+            .as_ref()
+            .is_none_or(|owner| owner.types.contains(type_label))
+    }
+}
+
 impl FetchDocumentShape {
     pub(super) fn new(
         index: &SchemaIndex<'_>,
@@ -203,6 +211,19 @@ impl FetchDocumentShape {
             .map(|owner| owner.label.as_str())
     }
 
+    /// Count the fetched roles that belong to this concrete result type.
+    /// Subtype-only lists stay empty on other members of the family.
+    #[must_use]
+    pub fn role_count_for(&self, type_label: &str) -> usize {
+        if !self.types.contains_key(type_label) {
+            return 0;
+        }
+        self.roles
+            .iter()
+            .filter(|role| role.applies_to(type_label))
+            .count()
+    }
+
     /// Whether any possible root type has ordered related-role semantics.
     #[must_use]
     pub const fn has_ordered_roles(&self) -> bool {
@@ -277,17 +298,14 @@ impl FetchDocumentShape {
             document.get("attributes"),
             &self.types,
         )?;
+        let type_label = string(document.get("_type")).ok_or_else(|| document_error("type"))?;
         for (index, role) in self.roles.iter().enumerate() {
             let Some(RemoteFieldValue::Documents { documents }) =
                 document.get(&format!("_role_{index}_players"))
             else {
                 return Err(document_error("role"));
             };
-            if !documents.is_empty()
-                && role.owner.as_ref().is_some_and(|owner| {
-                    !string(document.get("_type")).is_some_and(|label| owner.types.contains(label))
-                })
-            {
+            if !documents.is_empty() && !role.applies_to(type_label) {
                 return Err(document_error("role"));
             }
             let mut iids = BTreeSet::new();

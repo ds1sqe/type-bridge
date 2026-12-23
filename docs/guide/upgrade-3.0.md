@@ -564,6 +564,46 @@ TypeScript has no managers: a step write answers its models directly (see
 A Rust insert answers `Vec<Item>`; `.one()` gives the model
 (`let item: Item = db.write(Item::insert(..).one()).await?`).
 
+## Match a type and its subtypes
+
+A plain `put` matches the stored pattern on the named model or any
+subtype. Suppose `Employee` extends `Person` and inherits its `code`
+key. If employee `E1` already exists, `Person.put(code="E1")` returns
+that employee with the same IID and its employee fields. It leaves
+the stored values alone. On a miss, the put creates a `Person`.
+
+Use the exact form for TypeQL `isa!`. In this example
+`Person.put_exact(code="E1")` attempts to insert a `Person` and the
+shared key refuses it. With no key, an exact put can create a separate
+parent alongside the child. Check the entire put pattern. A different
+value on a non-key field can also cause a miss and a key conflict.
+
+| Operation | Python | TypeScript | Rust | Generated C suffix |
+| --- | --- | --- | --- | --- |
+| Key lookup | `get` / `get_exact` | `get` / `getExact` | `get` / `get_exact` | `_get` / `_get_exact` |
+| Match before insert | `put` / `put_exact` | `put` / `putExact` | `put` / `put_exact` | `_put` / `_put_exact` |
+| Put a list | `put` / `put_exact` | `put` / `putExact` | `put_many` / `put_exact_many` | `_put_many` / `_put_exact_many` |
+| Type test on a binding | `is_` / `is_exact` | `is` / `isExact` | `is::<T>` / `is_exact::<T>` | `type_bridge_plan_step_is` with `subtypes` set to 1 / 0 |
+
+The first spelling includes subtypes. The second requires the concrete
+type. Use a keyed lookup only on a model with one eligible key. A
+`datetime-tz` field can compare equal across zones. Filter it with a
+field comparison on `all()` or `exact()` where available.
+
+Regenerate C packages even if you generated them from an earlier 3.0
+checkout. Old `models.h` files call the key lookup with one argument
+missing. Rebuild callers with the matching runtime and headers. If calling
+`type_bridge_plan_step_thing_key` directly, pass the match mode after
+the builder, as for `type_bridge_plan_step_thing`. Pass
+`TYPE_BRIDGE_PLAN_STEP_SUBTYPES` for `isa` or `TYPE_BRIDGE_PLAN_STEP_EXACT`
+for `isa!`. Generated `_get` and `_get_exact` pass the mode for you.
+
+Regenerate packages and check member names that collide with the new
+methods. A Rust parent `put` now returns the same family as `get`.
+Pattern-match the concrete variant, or choose `put_exact` for the
+parent row type. In a saved plan, a `put` without `include_subtypes`
+still matches exactly. New plain puts require `query.write.put-subtypes`.
+
 ## Keyless put
 
 A standalone Rust step `Model::put(..)` returns all matching models in a
@@ -1572,7 +1612,7 @@ TypeScript converts member labels to camel case and appends one underscore
 when the result is reserved. For example, `kind` becomes `kind_` and
 `to-string` becomes `toString_`. Generation reports each escape and fails
 if two members resolve to the same name. Reserved step names include
-`all`, `exact`, `get`, `sort` and `groupBy`. Other reserved names include
+`all`, `exact`, `get`, `getExact`, `is`, `isExact`, `putExact`, `sort` and `groupBy`. Other reserved names include
 
 `__proto__`, `byIid`, `completeRead`, `constructor`, `create`, `declaration`,
 `decodeAttribute`, `decodeCreate`, `decodeReference`, `decodeSnapshot`,

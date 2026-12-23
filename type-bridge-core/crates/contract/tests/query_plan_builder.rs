@@ -814,7 +814,57 @@ fn builder_put_and_links_build() {
     plan.thing_field(other, field("id"), string("account-b"));
     let built = plan.build(&schema(), semantics()).unwrap();
     assert_eq!(built.bindings()[2].variable().as_str(), "account_2");
-    assert!(matches!(built.pipeline()[1], Stage::Put { .. }));
+    assert!(matches!(
+        built.pipeline()[1],
+        Stage::Put {
+            include_subtypes: true,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn adjacent_puts_only_share_a_stage_when_their_type_match_agrees() {
+    use type_bridge_contract::query_plan::decode_query_plan;
+    let mut plan = PlanBuilder::new();
+    for (key, exact) in [("a", false), ("b", false), ("c", true), ("d", false)] {
+        let account = if exact {
+            plan.put_exact(entity("account"))
+        } else {
+            plan.put(entity("account"))
+        };
+        plan.thing_field(account, field("id"), string(key));
+    }
+    let built = plan.build(&schema(), semantics()).unwrap();
+    let modes = built
+        .pipeline()
+        .iter()
+        .map(|stage| match stage {
+            Stage::Put {
+                include_subtypes,
+                things,
+            } => (*include_subtypes, things.len()),
+            other => panic!("unexpected stage {other:?}"),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(modes, [(true, 2), (false, 1), (true, 1)]);
+    assert!(
+        built
+            .required_capabilities()
+            .iter()
+            .any(|capability| capability.as_str() == "query.write.put-subtypes")
+    );
+    let bytes = built.canonical_bytes().unwrap();
+    let wire: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(wire["pipeline"][0]["include_subtypes"], true);
+    assert!(wire["pipeline"][1].get("include_subtypes").is_none());
+    assert_eq!(
+        decode_query_plan(&bytes, &schema())
+            .unwrap()
+            .canonical_bytes()
+            .unwrap(),
+        bytes
+    );
 }
 
 #[test]

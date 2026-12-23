@@ -294,10 +294,11 @@ requires `query.pipeline.write-projection`.
 | attach | `items:[Attach,...]` |
 | fetch | `thing:B`, `roles:[R,...]` |
 
-Put may carry `include_subtypes:true`, requiring `query.write.put-subtypes`.
-It matches the declared type and its subtype domain while inserting the declared
-type on a miss. False is the default, omitted from canonical bytes, and retains
-exact `isa!` lookup semantics.
+Step and plan builders record a plain put with `include_subtypes:true`,
+requiring `query.write.put-subtypes`. It matches the declared type and
+its subtypes while inserting the declared type on a miss. An exact put
+matches `isa!`. On the wire the default remains false, omitted from
+canonical bytes, so recorded exact plans keep their meaning.
 
 A Thing has `binding`, `type_id`, `fields`, `players`. Fields are ordered pairs
 `[[ownership,operand],...]`; players are ordered pairs `[[role,binding],...]`.
@@ -1197,7 +1198,7 @@ given $price: integer;
 match $item isa! item; $item_2 isa! item; $item has price $item_price;
   $item_2 has price $item_2_price; $item_2 has price $item_2_price_2;
   $item_price > $item_2_price; $item_2_price_2 < $price;
-put $restock_note isa! restock-note, links (noted: $item);
+put $restock_note isa restock-note, links (noted: $item);
 reduce $PlanCount = count;
 ```
 
@@ -1344,11 +1345,13 @@ record through the plan builder, so a statement built from steps is a
 plan like any other:
 
 - A `Thing` is one TypeQL variable of one type. Its identity is its root
-  constructor: `Thing::exact`, `Thing::subtypes`, `Thing::get`, or
-  the thing `insert`/`put` creates. `Thing::get` matches the type and its
+  constructor. Use `Thing::exact`, `Thing::subtypes`, `Thing::get`,
+  `Thing::get_exact`, or the thing bound by `insert`, `put` or
+  `put_exact`. `Thing::get` matches the type and its
   subtypes where a field equals the supplied value, and answers every
   match, as TypeQL's `has` does: one thing by a key, each thing of that
-  value by any other field. Generated code names the key attribute.
+  value by any other field. `Thing::get_exact` excludes subtypes.
+  Generated code names the key attribute.
   `thing.and(condition)` is the same
   thing with one more condition, so every refinement a statement mentions
   adds its conditions to the one variable; two roots are two variables.
@@ -1438,7 +1441,8 @@ plan like any other:
   input in a `try`, so the listing requires its item's price
   (`item.has(price)`): without it the gift card's listing, with no price,
   would form a group whose minimum is absent and sorts first.
-- `insert_many(type, rows)` and `put_many(type, rows)` take rows of literal
+- `insert_many(type, rows)`, `put_many(type, rows)` and
+  `put_exact_many(type, rows)` take rows of literal
   fields and, for a relation, the players the single insert takes, any
   binding. A relation's rows are each recorded as that insert, and
   consecutive rows whose plans differ only in their given rows are one
@@ -1604,10 +1608,10 @@ shows each rule with a measured example.
    binds one row per value, so the write runs once per value (a set of
    one field from two tags runs twice and keeps the value of the last
    row).
-4. Like `insert`, a `put` writes exactly the named type, so a stored
-   subtype holding the same key causes a key conflict, while a put
-   through a keyless parent inserts a separate thing if only a subtype
-   matches its values. A put finds what was stored before its stage, so
+4. A `put` matches every existing instance of the named type or a
+   subtype with the supplied fields and players. `put_exact` matches
+   the named type alone. Both insert the named type on a miss.
+   A put finds what was stored before its stage, so
    two rows that put equal values insert twice. `set(stock=3,
    price=None)` sets stock and then clears price.
 5. A write answers one row per row that reaches its end, with the
@@ -1715,11 +1719,11 @@ of place (`query_plan_fetch_not_last`).
 
 A write's `select` answers what its rows bind, as TypeDB does: a model or
 a value column, where a thing or value the answer names first is matched
-after the write ([Stages run in order](#stages-run-in-order)). Returning
-models through an abstract relation, or fetching a relation whose subtype
-declares a role of its own and is included in the in-place fetch, is
+after the write ([Stages run in order](#stages-run-in-order)).
+A single model is fetched in place. The role lists cover the matching
+concrete relation types, including roles a child adds. Returning models
+through an abstract relation still fails with
 `plan_returning_models_after_write`.
-A single model is fetched in place.
 For several columns, each model column is hydrated by literal IID in the
 same transaction. This requires `query.stage.hydration-v1` over a proxy
 (`staged_proxy_unsupported`).
@@ -1991,7 +1995,7 @@ values. The forms below describe the shared Rust lowering.
 | iid | `$x iid 0x1e00000000000000000001;` |
 | arithmetic | Parenthesized `+`, `-`, `*`, `/`, `%`, `^` expressions |
 | builtins | Same names except length becomes `len($text)` |
-| insert / put | `insert $o isa order, has order-id $id;` / `put $o isa! order, has order-id $id;` (put matches the exact declared type) |
+| insert / put | `insert $o isa order, has order-id $id;` / `put $o isa order, has order-id $id;` (use `isa!` for `put_exact`) |
 | field / role update | `update $x has score == $next;` / `update $r links (member: $new);` |
 | attach | `insert $x has tag == $value;` / `insert $r links (member: $p);` over bound variables |
 | delete thing / ownership / link | `delete $x;` / `delete has $old_score of $x;` / `delete links (member: $old) of $r;` |

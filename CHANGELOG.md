@@ -10,6 +10,13 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 <!-- --8<-- [start:breaking-3-0] -->
 
+- Plain `put` on a step or plan builder now matches subtypes (TypeQL
+  `isa`). A matched subtype keeps its concrete type and IID. Use
+  `put_exact` (`putExact` in TypeScript) to match only the named type.
+  The same choice applies to keyed reads and type tests. Rust parent
+  puts now return the generated family. Regenerate model packages.
+  The C entry point `type_bridge_plan_step_thing_key` takes the match
+  mode after the builder. Rebuild C callers with the matching runtime.
 - Relation fetches preserve input rows and return a list of players for
   each requested role, including an empty list when no player is present.
   Pass role IDs or tokens directly to `fetch`. Replace `required` with

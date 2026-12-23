@@ -1814,7 +1814,52 @@ static int lane_resource_limits(step_live_t *live) {
 }
 
 /* Every typed query lane on `live`. */
+/* A stored manager answers a put through its parent, retaining its IID and note. */
+static int staff_type_matches(step_live_t *live) {
+  type_bridge_plan_builder_t *p = live->plan;
+  fixture_employee_handle_t h;
+  fixture_employee_values_t values = {0};
+  const fixture_employee_plan_view_t *staff = NULL;
+  tb_step_t step;
+  size_t count = 0u;
+  values.identifier = "query-manager";
+  values.party_name = "Query Manager";
+  values.rank = 5;
+  REQUIRE(fixture_employee_get_exact(p, values.identifier, &h) == TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(fixture_employee_rows(p, h, &step) == TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(fire(live, false, step, TYPE_BRIDGE_PLAN_STEP_ROWS) &&
+          answered_rows(live, &count) && count == 0u);
+  REQUIRE(fixture_employee_put(p, &values, &step, NULL) == TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(fire(live, true, step, TYPE_BRIDGE_PLAN_STEP_ONE));
+  REQUIRE(fixture_employee_at(live->rows, 0u, 0u, &staff, &live->diagnostics) ==
+              TYPE_BRIDGE_STATUS_OK &&
+          staff->kind == fixture_manager_model.ordinal &&
+          strcmp(staff->value.manager.iid, crud.manager.text) == 0 &&
+          strcmp(staff->value.manager.manager_note, "query lead") == 0);
+  REQUIRE(fixture_employee_put_many(p, &values, 1u, &step) == TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(fire(live, true, step, TYPE_BRIDGE_PLAN_STEP_ROWS) &&
+          answered_rows(live, &count) && count == 1u);
+  REQUIRE(fixture_employee_at(live->rows, 0u, 0u, &staff, &live->diagnostics) ==
+              TYPE_BRIDGE_STATUS_OK &&
+          staff->kind == fixture_manager_model.ordinal &&
+          strcmp(staff->value.manager.iid, crud.manager.text) == 0);
+  values.identifier = "query-employee";
+  values.party_name = "Query Employee";
+  values.rank = 3;
+  REQUIRE(fixture_employee_put_exact(p, &values, &step, NULL) == TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(fire(live, true, step, TYPE_BRIDGE_PLAN_STEP_ONE));
+  REQUIRE(fixture_employee_at(live->rows, 0u, 0u, &staff, &live->diagnostics) ==
+              TYPE_BRIDGE_STATUS_OK &&
+          staff->kind == fixture_employee_model.ordinal &&
+          strcmp(staff->value.employee.iid, crud.employee.text) == 0);
+  REQUIRE(fixture_employee_put_exact_many(p, &values, 1u, &step) == TYPE_BRIDGE_STATUS_OK);
+  REQUIRE(fire(live, true, step, TYPE_BRIDGE_PLAN_STEP_ROWS) &&
+          answered_rows(live, &count) && count == 1u);
+  return 1;
+}
+
 static int queries_on(step_live_t *live) {
+  REQUIRE(staff_type_matches(live));
   return lane_model_values(live) && lane_owner_iid_set(live) && lane_exact_subtypes(live) &&
          lane_scalar_boolean(live) && lane_roles(live) && lane_topology(live) &&
          lane_selection_shapes(live) && lane_terminals(live) && lane_grouped_reducer(live) &&

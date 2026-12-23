@@ -193,7 +193,7 @@ impl StepProgram {
             }
             Models::Written { thing, type_id } => {
                 let roles = crate::match_request::plan_fetch_stack::model_document_roles(
-                    &registry, &authority, &type_id,
+                    &registry, &authority, &type_id, &builder, thing,
                 )?;
                 let mut plan = build(BuildSelection::Model(&ThingDocument::new(thing, roles)))?;
                 // A fetch before the delete of its thing is a snapshot,
@@ -223,7 +223,7 @@ impl StepProgram {
             }
             Models::Rows { thing, type_id } => {
                 let roles = crate::match_request::plan_fetch_stack::model_document_roles(
-                    &registry, &authority, &type_id,
+                    &registry, &authority, &type_id, &builder, thing,
                 )?;
                 let mut plans = builder.build_step_row_models(
                     authority.declared(),

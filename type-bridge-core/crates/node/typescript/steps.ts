@@ -235,13 +235,18 @@ export interface WrittenMany<M> extends Plan<M[], "write"> {
   count(): Plan<bigint, "write">;
 }
 
-type BulkWrites<M, F> = Extract<F[keyof F], Many<unknown, unknown>> extends never ? {
+type BulkWrites<M, F, S> = Extract<F[keyof F], Many<unknown, unknown>> extends never ? {
   insert(rows: readonly LiteralInput<F>[]): WrittenMany<M>;
   put(rows: readonly LiteralInput<F>[]): WrittenMany<M>;
+  putExact(rows: readonly LiteralInput<F>[]): WrittenMany<S>;
 } : {};
 
 /** A binding returning rows of `M`; `S` is the exact model declaring its fields. */
 export type Binding<M, F, S> = {
+  /** Match the given model or one of its subtypes (`isa`). */
+  is(model: { all(): Thing<M> }): Pred<never>;
+  /** Match the given concrete type alone (`isa!`). */
+  isExact(model: { exact(): Thing<M> }): Pred<never>;
   where: (...conditions: Pred<S>[]) => Binding<M, F, S>;
   sort: (...keys: SortTerm<S>[]) => Binding<M, F, S>;
   offset(rows: number): Binding<M, F, S>;
@@ -274,13 +279,19 @@ export type Model<M, F, K extends keyof F | null, S, Concrete extends boolean> =
   where: (...conditions: Pred<S>[]) => Binding<M, F, S>;
   /** Every thing of this model (or a subtype). */
   all(): Binding<M, F, S>;
-} & (Concrete extends true ? BulkWrites<M, F> & {
-  exact(): Binding<M, F, S>;
+} & (Concrete extends true ? BulkWrites<M, F, S> & {
+  exact(): Binding<S, F, S>;
   /** Insert the named fields, or every field a loaded or read model of this exact type holds. */
   insert(values: AnyInput<F> | S): InsertedRows<M>;
-  /** Insert unless an equal thing exists (TypeQL `put`). */
+  /** Match this model or a subtype, creating this model if there is no match. */
   put(values: AnyInput<F> | S): InsertedRows<M>;
-} : {}) & ([K] extends [null] ? {} : { get(key: InputOf<F[K & keyof F]>): Binding<M, F, S> });
+  /** Match only this concrete type before inserting (`put ... isa!`). */
+  putExact(values: AnyInput<F> | S): InsertedRows<S>;
+} : {}) & ([K] extends [null] ? {} : {
+  get(key: InputOf<F[K & keyof F]>): Binding<M, F, S>;
+} & (Concrete extends true ? {
+  getExact(key: InputOf<F[K & keyof F]>): Binding<S, F, S>;
+} : {}));
 
 type AnyStage = Stage<Kind>;
 type KindsOf<S extends readonly unknown[]> = { [I in keyof S]: S[I] extends { readonly [kindOf]: infer K } ? K : never }[number];
@@ -744,6 +755,21 @@ class StepBinding extends StepRows {
     return `<binding ${this.model.label}>`;
   }
 
+  is(model: object): StepPred {
+    return this.typeTest(model, true);
+  }
+
+  isExact(model: object): StepPred {
+    return this.typeTest(model, false);
+  }
+
+  private typeTest(model: object, subtypes: boolean): StepPred {
+    const target = stepModels.get(model);
+    if (target === undefined) throw new TypeError("a type test requires a generated model");
+    const { spec } = inPackage(target, this.pkg);
+    return new StepPred(this.pkg, () => call(() => this.thing.is(spec.type, subtypes)));
+  }
+
   where(...conditions: readonly StepPred[]): StepBinding {
     const self = { model: this.model, thing: this.thing };
     for (const condition of conditions) {
@@ -900,12 +926,12 @@ class StepModel {
     return this.binding(call(() => native().NodeStepThing.subtypes(this.spec.type))).where(...conditions);
   }
 
-  get(key: unknown): StepBinding {
+  get(key: unknown, exact = false): StepBinding {
     const name = this.spec.key;
     if (name === null) throw tableError("internal_failure", "get is only defined on a model with one key");
     const field = this.field(name);
     const value = operand(this.pkg, field.kind, key, { spec: field, check: "attribute" })(null);
-    return this.binding(call(() => native().NodeStepThing.get(this.spec.type, field.attribute, value)));
+    return this.binding(call(() => native().NodeStepThing.get(this.spec.type, field.attribute, value, exact)));
   }
 
   private input(values: InputRow) {
@@ -953,7 +979,7 @@ class StepModel {
     return { owns, fieldValues, roles, things, matched };
   }
 
-  create(values: InputRow | InputRow[], put: boolean): StepPlan {
+  create(values: InputRow | InputRow[], verb: "insert" | "put" | "putExact"): StepPlan {
     const module = native();
     if (Array.isArray(values)) {
       const owns: string[][] = [];
@@ -968,11 +994,15 @@ class StepModel {
         roles.push(input.roles);
         players.push(input.things);
       }
-      const step = call(() => (put ? module.stepPutMany : module.stepInsertMany)(this.spec.type, owns, literals, roles, players));
+      const step = call(() => verb === "insert"
+        ? module.stepInsertMany(this.spec.type, owns, literals, roles, players)
+        : module.stepPutMany(this.spec.type, owns, literals, roles, players, verb === "putExact"));
       return new StepWrittenMany(this.pkg, step);
     }
     const { owns, fieldValues, roles, things } = this.input(values);
-    const created = call(() => (put ? module.stepPut : module.stepInsert)(this.spec.type, owns, fieldValues, roles, things));
+    const created = call(() => verb === "insert"
+      ? module.stepInsert(this.spec.type, owns, fieldValues, roles, things)
+      : module.stepPut(this.spec.type, owns, fieldValues, roles, things, verb === "putExact"));
     return new StepInsertedRows(this.pkg, created.step, created.thing);
   }
 }
@@ -1011,8 +1041,10 @@ export function defineModel<M, F, K extends keyof F | null, S, Concrete extends 
   };
   if (spec.concrete) {
     value["exact"] = () => model.binding(call(() => native().NodeStepThing.exact(spec.type)));
-    value["insert"] = (values: InputRow | InputRow[]) => model.create(values, false);
-    value["put"] = (values: InputRow | InputRow[]) => model.create(values, true);
+    for (const verb of ["insert", "put", "putExact"] as const) {
+      value[verb] = (values: InputRow | InputRow[]) => model.create(values, verb);
+    }
+    if (spec.key !== null) value["getExact"] = (key: unknown) => model.get(key, true);
   }
   if (spec.key !== null) value["get"] = (key: unknown) => model.get(key);
   for (const [name, field] of Object.entries(spec.fields)) value[name] = new StepField(pkg, field, model.receiver(name));

@@ -48,6 +48,12 @@ macro_rules! read_model {
                 ThingKind::$kind
             }
         }
+        impl type_bridge::__codegen::SubtypeRootModel for $name {
+            type Subtypes = Self;
+            fn __tb_dispatch_subtype(row: &HydratedRow, cap: &HydrationCapability) -> Result<Self, ValidationError> {
+                Self::materialize(row, cap)
+            }
+        }
         impl NominalUpcast<$name> for $name {}
         impl type_bridge::__codegen::Playing for $name {
             type Root = $name;

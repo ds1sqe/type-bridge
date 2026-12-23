@@ -30,7 +30,7 @@ from input_models.models import (
     sum_,
 )
 from pydantic import TypeAdapter
-from rv import Code, Employee, Meeting, N, SpecialDeal, Webinar
+from rv import Code, Employee, Meeting, N, Person, SpecialDeal, Webinar
 from type_bridge_core import QueryCancellation, QueryExecutionResourceLimits
 
 from type_bridge import ExecutionProgramExplanation, Iid
@@ -56,6 +56,14 @@ def result_types(db: StepConnection) -> None:
     assert_type(db.read(Item.where(Item.iid == iid).first()), Item | None)
     assert_type(db.read(Meeting.where(Meeting.zoned == "2026-01-01T00:00:00Z")), list[Meeting])
     assert_type(db.read(Employee.get("E")), list[Employee])
+    assert_type(db.read(Person.get_exact("P")), list[Person])
+    assert_type(db.read(Employee.get_exact("E").one()), Employee)
+    people = Person.all()
+    assert_type(db.read(people.where(people.is_(Employee))), list[Person])
+    assert_type(db.read(people.where(people.is_exact(Person))), list[Person])
+    assert_type(db.write(Person.put(code="P")), list[Person])
+    assert_type(db.write(Person.put_exact(code="P")), list[Person])
+    assert_type(db.write(Employee.put_exact(code="E").one()), Employee)
     assert_type(db.read(i.one()).iid, Iid | None)
     assert_type(db.read(select(a.iid)), list[tuple[Iid]])
     assert_type(db.read(i.group_by(i.iid).reduce(count())), list[tuple[Iid, tuple[int]]])
@@ -170,6 +178,8 @@ def rejected(db: StepConnection) -> None:
     stamp = "2026-01-01T00:00:00Z"
     Meeting.get(stamp)  # E: zoned_key:reportAttributeAccessIssue,reportUnknownMemberType
     Webinar.get(stamp)  # E: inherited_zoned_key:reportAttributeAccessIssue,reportUnknownMemberType
+    Meeting.get_exact(stamp)  # E: tz_exact:reportAttributeAccessIssue,reportUnknownMemberType
+    Webinar.get_exact(stamp)  # E: sub_tz:reportAttributeAccessIssue,reportUnknownMemberType
     i = Item.all()
     opt = optional(i)
     opt.stock  # E: optional_column_field:reportAttributeAccessIssue,reportUnknownMemberType

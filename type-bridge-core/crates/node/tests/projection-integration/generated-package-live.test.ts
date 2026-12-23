@@ -1870,6 +1870,20 @@ test("generated step models hydrate concrete subtypes and role players directly 
         assert.ok(hits[0].iid.equals(chief.iid));
       }
       assert.equal(await target.read(Staff.exact().where(Staff.iid.eq(chief.iid)).first()), null);
+      await t.test(`${route} plain put reuses the child with its own attributes`, async () => {
+        const input = { code, title: "old", weight: 42n, at };
+        const staff = Staff.get(code);
+        assert.deepEqual(await target.read(staff.where(staff.is(Staff))), [chief]);
+        assert.deepEqual(await target.read(staff.where(staff.isExact(Staff))), []);
+        assert.deepEqual(await target.read(staff.where(staff.isExact(Chief))), [chief]);
+        assert.equal(await target.read(Staff.getExact(code).first()), null);
+        const matched = await target.write(Staff.put(input).one());
+        assert.equal(matched.constructor, chief.constructor);
+        assert.equal(matched.badge.value, "boss");
+        assert.ok(matched.iid.equals(chief.iid));
+        await assert.rejects(target.write(Staff.putExact(input)), { code: "provider_operation_failed" });
+        assert.deepEqual(await target.read(Chief.getExact(code)), [chief]);
+      });
       // The chief and the vendor by IID, the chief named twice: raw
       // `{ $p iid CHIEF; } or { $p iid VENDOR; } or { $p iid CHIEF; }` answers
       // two parties. An empty set matches nothing and is not sent.

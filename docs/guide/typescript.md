@@ -143,6 +143,9 @@ Compare a row's `__typebridgeModel` with a concrete tag to narrow the row
 to that model and access its fields. The parent's snapshot codecs accept rows
 from its whole subtree and preserve their concrete types. Use `Item.exact()`
 to scan only the named type. Only concrete models expose this method.
+For an eligible key, `Item.getExact("pen")` excludes descendants.
+Given `const items = Item.all()`, `items.is(Item)` matches the whole
+family and `items.isExact(Item)` matches only the parent.
 
 A model exposes `get` when it declares or inherits exactly one key whose
 equality pins a single thing. A bare `db.read(Item.get(key))` returns an
@@ -275,8 +278,9 @@ each statement wrote, in TypeDB's order.
 Every insert answers a list with one model per row. An insert of one literal
 object answers a list of one; an insert that reads a binding, as a player or a
 field value, inserts once per match. Write `.one()` for the model, as in
-`Item.insert({ .. }).one()`. `put` returns the matching models, inserting one if none exists
-(TypeQL `put`). `set` writes the given fields on every matched thing and
+`Item.insert({ .. }).one()`. `put` matches this model and its subtypes.
+`putExact` matches only this model. Both return the matches or insert
+one instance of the named model on a miss. This also applies to lists. `set` writes the given fields on every matched thing and
 returns the updated models. Use `null` to clear an optional field. A mixed
 `set` writes the new values first, then clears the fields marked `null`.
 A clear must be the last write in the statement. The type checker refuses

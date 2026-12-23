@@ -2189,7 +2189,9 @@ fn build_single_fetch(
             }
             return Err(failure());
         }
-        if document.roles.len() != descriptor.roles().len() {
+        // A single fetch can include lists for several relation types.
+        // Each concrete model still needs exactly one list per effective role.
+        if shape.role_count_for(label) != descriptor.roles().len() {
             return Err(failure());
         }
     }
@@ -2209,12 +2211,14 @@ fn build_single_fetch(
     })
 }
 
-/// The document roles a complete fetch of `declared`'s own model names:
-/// the roles a written relation's model fetch must request.
+/// Fetch the declared roles plus the effective roles added by
+/// concrete subtypes still in scope when a step returns a relation.
 pub(crate) fn model_document_roles(
     registry: &DescriptorRegistry,
     authority: &MatchRequestAdapterAuthority,
     declared: &TypeId,
+    builder: &type_bridge_contract::query_plan::PlanBuilder,
+    binding: BindingId,
 ) -> Result<Vec<type_bridge_contract::id::RoleId>, Diagnostic> {
     let thing_kind = match declared.kind() {
         TypeKind::Entity => return Ok(Vec::new()),
@@ -2226,13 +2230,19 @@ pub(crate) fn model_document_roles(
             ));
         }
     };
+    let candidates = builder.step_model_types(authority.declared(), binding)?;
+    let include_subtypes = candidates.iter().any(|id| id != declared);
     let metadata = MatchRequest::v1(
         MatchPlan {
             bindings: vec![MatchBinding {
                 id: super::BindingId::new(0),
                 descriptor: crate::step_program::descriptor(declared),
                 thing_kind,
-                match_mode: MatchMode::Exact,
+                match_mode: if include_subtypes {
+                    MatchMode::Subtypes
+                } else {
+                    MatchMode::Exact
+                },
             }],
             predicate: None,
             allowed_cross_joins: BTreeSet::new(),
@@ -2248,17 +2258,37 @@ pub(crate) fn model_document_roles(
         },
     );
     let hydration = build_hydration(&metadata, registry, authority.context().resolved_schema())?;
-    let model = hydration
-        .descriptors()
-        .iter()
-        .find(|model| model.descriptor() == declared)
-        .ok_or_else(|| {
-            Diagnostic::new(
-                ErrorCode::PLAN_RETURNING_MODELS_AFTER_WRITE,
-                "a write through an abstract relation cannot return models",
-            )
-        })?;
-    super::descriptor_plan::document_roles(model, authority)
+    let descriptor = |id: &TypeId| {
+        hydration
+            .descriptors()
+            .iter()
+            .find(|model| model.descriptor() == id)
+            .ok_or_else(|| {
+                Diagnostic::new(
+                    ErrorCode::PLAN_RETURNING_MODELS_AFTER_WRITE,
+                    "a write through an abstract relation cannot return models",
+                )
+            })
+    };
+    let mut listed = super::descriptor_plan::document_roles(descriptor(declared)?, authority)?;
+    // The role subquery is scoped to its declaring type. A subtype can add
+    // a role or specialize an inherited one, which the parent token already reads.
+    for id in hydration.bindings()[0].concrete_descriptors() {
+        if id == declared || !candidates.contains(id) {
+            continue;
+        }
+        let model = descriptor(id)?;
+        let roles = super::descriptor_plan::document_roles(model, authority)?;
+        for (role, token) in model.roles().iter().zip(roles) {
+            if !listed
+                .iter()
+                .any(|actual| super::plan_hydration::answers_role(role, actual))
+            {
+                listed.push(token);
+            }
+        }
+    }
+    Ok(listed)
 }
 
 pub(crate) struct FetchPrefix<'a> {

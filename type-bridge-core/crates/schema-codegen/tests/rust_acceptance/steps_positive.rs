@@ -85,6 +85,15 @@ fn main() {
     let _: PhantomData<Vec<EmployeeFamily>> = out(&Employee::all());
     let _: PhantomData<Vec<EmployeeFamily>> = out(&Employee::where_(Employee::RANK.gt(1)));
     let _: PhantomData<Vec<EmployeeFamily>> = out(&Employee::get("E1"));
+    let _: PhantomData<Vec<Employee>> = out(&Employee::get_exact("E1"));
+    let parent = Employee::put().rank(3).identifier("E1").party_name("Ann");
+    let _: PhantomData<Vec<EmployeeFamily>> = out(&parent);
+    let _: PhantomData<Vec<(EmployeeFamily, Person)>> =
+        out(&plan((&parent, select((&parent, &person)))));
+    let _: PhantomData<Vec<EmployeeFamily>> = out(&Employee::put_many([parent]));
+    let exact = Employee::put_exact().rank(3).identifier("E1").party_name("Ann");
+    let _: PhantomData<Vec<Employee>> = out(&exact);
+    let _: PhantomData<Vec<Employee>> = out(&Employee::put_exact_many([exact]));
     let _: PhantomData<Vec<Employee>> = out(&Employee::exact().where_(Employee::RANK.gt(1)));
     let _: PhantomData<Vec<Person>> = out(&Person::all());
     assert!(Employee::all().explain().unwrap().text().contains(" isa employee"));

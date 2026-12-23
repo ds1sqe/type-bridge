@@ -177,14 +177,16 @@ impl ModelRegistry {
 
     /// Validate authored instances once and bind their canonical ownership values
     /// to the declaring fields of the bulk statement.
+    #[pyo3(signature = (model, instances, put, *, exact=false))]
     fn bulk_step(
         &self,
         py: Python<'_>,
         model: Py<PyType>,
         instances: &Bound<'_, PyList>,
         put: bool,
+        exact: bool,
     ) -> PyResult<crate::step_runtime::PyStep> {
-        use type_bridge_contract::query_steps::{Value, insert_many, put_many};
+        use type_bridge_contract::query_steps::{Value, insert_many, put_exact_many, put_many};
         let package = &self.codec.package;
         let id = package.model_id_for_class(py, &model)?;
         let fields = package.projection.projection().models()[&id]
@@ -219,7 +221,11 @@ impl ModelRegistry {
             }
             rows.push(row.into());
         }
-        let write = if put { put_many } else { insert_many };
+        let write = match (put, exact) {
+            (false, _) => insert_many,
+            (true, false) => put_many,
+            (true, true) => put_exact_many,
+        };
         Ok(crate::step_runtime::PyStep(write(id, rows)))
     }
 

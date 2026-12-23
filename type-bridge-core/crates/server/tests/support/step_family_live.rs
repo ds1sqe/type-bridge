@@ -1193,9 +1193,38 @@ async fn writes_through_an_abstract_parent_answer_concrete_models() {
     .await
 }
 
+#[test]
+fn one_relation_put_fetches_the_effective_roles_of_each_concrete_model() {
+    use type_bridge_contract::query_steps::{Value, put, put_exact};
+
+    let registry = projection(YAML).0.shared_match_registry().unwrap();
+    let membership = TypeId::new(TypeKind::Relation, "membership").unwrap();
+    let person = Thing::get(
+        ty("person"),
+        attr("code"),
+        Value::literal(super::text("A").unwrap()),
+    );
+    let players = vec![(RoleId::new("membership", "member").unwrap(), person)];
+    for exact in [false, true] {
+        let create = if exact { put_exact } else { put };
+        let step = create(membership.clone(), vec![], players.clone()).0;
+        let program = StepProgram::new(registry.clone(), step.record().unwrap()).unwrap();
+        let [plan] = program.plans() else {
+            panic!("the put must return models without replaying the write")
+        };
+        let shape = plan.fetch_document_shape().unwrap();
+        assert_eq!(shape.role_count_for("membership"), 1);
+        // The employment specializes member. A team adds leader.
+        assert_eq!(shape.role_count_for("employment"), usize::from(!exact));
+        for subtype in ["team", "volunteer-team"] {
+            assert_eq!(shape.role_count_for(subtype), if exact { 0 } else { 2 });
+        }
+    }
+}
+
 #[tokio::test]
 #[ignore = "requires a live TypeDB"]
-async fn step_relation_write_returns_models_when_subtypes_share_its_roles() {
+async fn step_relation_write_returns_subtype_models_with_their_own_roles() {
     use type_bridge_contract::{query_steps::Value, schema::OwnsFactId};
 
     each_route(async |r| {
@@ -1214,22 +1243,51 @@ async fn step_relation_write_returns_models_when_subtypes_share_its_roles() {
                 Value::literal(super::text("new").unwrap()),
             )])
         };
-        let error = StepProgram::new(
-            r.installed.shared_match_registry().unwrap(),
-            rename("membership").record().unwrap(),
-        )
-        .err()
-        .expect("the membership fetch omits the team leader");
-        assert_eq!(
-            r.run(rename("membership"), TransactionKind::Write).await.unwrap_err(),
-            "plan_returning_models_after_write"
-        );
-        assert_eq!(
-            error.message(),
-            "relation subtype 'team' has role 'leader' outside the fetch through 'membership'. Count the write or read the models in the next statement of the transaction"
-        );
         let stored = |name| format!(r#"match $m isa membership, has name "{name}"; select $m;"#);
         assert_eq!(super::row_count(r.db, &stored("old")).await, 2);
+
+        // Both concrete types add a leader to membership's member.
+        let membership = TypeId::new(TypeKind::Relation, "membership").unwrap();
+        let person = Thing::get(
+            ty("person"),
+            attr("code"),
+            Value::literal(super::text("A").unwrap()),
+        );
+        let (put, _) = type_bridge_contract::query_steps::put(
+            membership.clone(),
+            vec![(
+                OwnsFactId::new(membership, attr("name")).unwrap(),
+                Value::literal(super::text("old").unwrap()),
+            )],
+            vec![(RoleId::new("membership", "member").unwrap(), person)],
+        );
+        let models = |answer: &Json, name: &str| {
+            let mut seen = std::collections::BTreeMap::new();
+            for row in answer["rows"].as_array().unwrap() {
+                let cell = &row[0];
+                assert_eq!(cell[3], name);
+                assert_eq!(cell.as_array().unwrap().len(), 6);
+                assert_eq!(cell[4][2], "A");
+                assert_eq!(cell[5][2], "A");
+                assert!(
+                    seen.insert(cell[0].as_str().unwrap().to_owned(), cell[1].clone())
+                        .is_none()
+                );
+            }
+            assert_eq!(
+                seen.keys().map(String::as_str).collect::<Vec<_>>(),
+                ["team", "volunteer-team"]
+            );
+            seen
+        };
+        let before = models(&r.run(put, TransactionKind::Write).await.unwrap(), "old");
+        assert_eq!(super::row_count(r.db, &stored("old")).await, 2);
+        let changed = r
+            .run(rename("membership"), TransactionKind::Write)
+            .await
+            .unwrap();
+        assert_eq!(models(&changed, "new"), before);
+        assert_eq!(super::row_count(r.db, &stored("old")).await, 0);
 
         let answer = r.run(rename("team"), TransactionKind::Write).await.unwrap();
         let mut labels = Vec::new();
@@ -1287,8 +1345,7 @@ async fn step_relation_write_returns_models_through_a_specialized_role() {
             ]
         );
 
-        // The family also holds teams, whose leader a membership fetch
-        // leaves out; the type test leaves the employments.
+        // The type test excludes teams, so a fetch must omit their leader role.
         let membership = Thing::subtypes(relation("membership"));
         let employments = membership.and(membership.is(relation("employment"), true));
         let deleted = r
@@ -1392,6 +1449,11 @@ async fn step_get_finds_the_subtype_that_owns_the_parent_key() {
         let (duplicate, _) = insert(ty("contractor"), vec![(field, code.clone())], vec![]);
         r.assert_duplicate_key(duplicate).await;
 
+        let exact = Thing::get_exact(ty("person"), attr("code"), code.clone());
+        assert_eq!(
+            r.run(exact.step(), TransactionKind::Read).await.unwrap()["rows"],
+            json!([])
+        );
         let person = Thing::get(ty("person"), attr("code"), code);
         let answer = r.run(person.step(), TransactionKind::Read).await.unwrap();
         let rows = answer["rows"].as_array().unwrap();
@@ -1403,14 +1465,15 @@ async fn step_get_finds_the_subtype_that_owns_the_parent_key() {
 
 #[tokio::test]
 #[ignore = "requires a live TypeDB"]
-async fn step_put_matches_only_the_named_type() {
+async fn step_put_matches_subtypes_unless_exact() {
     use type_bridge_contract::{
-        query_steps::{Value, put},
+        query_steps::{Value, put, put_exact},
         schema::OwnsFactId,
     };
     each_route(async |r| {
         let write = TransactionKind::Write;
-        let put_field = |target, owner, field, value| {
+        let put_field = |target, owner, field, value, exact| {
+            let put = if exact { put_exact } else { put };
             let field = OwnsFactId::new(ty(owner), attr(field)).unwrap();
             let value = Value::literal(super::text(value).unwrap());
             put(ty(target), vec![(field, value)], vec![]).0
@@ -1420,8 +1483,9 @@ async fn step_put_matches_only_the_named_type() {
             .run(employee.clone(), TransactionKind::Read)
             .await
             .unwrap();
-        let keyed = put_field("person", "person", "code", "C");
-        r.assert_duplicate_key(keyed).await;
+        let keyed = |exact| put_field("person", "person", "code", "C", exact);
+        assert_eq!(r.run(keyed(false), write).await.unwrap(), before);
+        r.assert_duplicate_key(keyed(true)).await;
         assert_eq!(
             r.run(employee, TransactionKind::Read).await.unwrap(),
             before
@@ -1433,9 +1497,14 @@ async fn step_put_matches_only_the_named_type() {
         )
         .await
         .unwrap();
-        r.run(put_field("organisation", "party", "name", "K"), write)
-            .await
-            .unwrap();
+        let keyless = |exact| put_field("organisation", "party", "name", "K", exact);
+        let company = r.run(keyless(false), write).await.unwrap();
+        assert_eq!(company["rows"].as_array().unwrap().len(), 1);
+        assert_eq!(company["rows"][0][0][0], "company");
+        let parent = r.run(keyless(true), write).await.unwrap();
+        assert_eq!(parent["rows"][0][0][0], "organisation");
+        let both = r.run(keyless(false), write).await.unwrap();
+        assert_eq!(both["rows"].as_array().unwrap().len(), 2);
         for label in ["organisation", "company"] {
             let query = format!(r#"match $o isa! {label}, has name "K"; select $o;"#);
             assert_eq!(super::row_count(r.db, &query).await, 1);
@@ -2018,7 +2087,7 @@ async fn step_answer_reads_keep_fixed_rows() {
 #[ignore = "requires a live TypeDB"]
 async fn step_put_answers_what_each_row_matches_or_inserts() {
     use type_bridge_contract::{
-        query_steps::{Value, put, put_many},
+        query_steps::{Value, put, put_exact_many, put_many},
         schema::OwnsFactId,
     };
 
@@ -2100,14 +2169,30 @@ async fn step_put_answers_what_each_row_matches_or_inserts() {
         all.sort_unstable();
         assert_eq!(stored().await, all);
 
-        // The empty row and the B row are two statements, as two raw puts:
-        // the first answers every organisation and the second both Bs
-        // again, so the Bs are answered twice and nothing is written.
-        let overlapping = put_many(org.clone(), vec![vec![].into(), row(literal("B")).into()]);
+        // The first row matches every organisation, including the seeded
+        // company in plain mode. The second matches the two Bs again.
+        let overlapping = || vec![vec![].into(), row(literal("B")).into()];
         let mut twice = all.clone();
         twice.extend(dup);
         twice.sort_unstable();
-        assert_eq!(write(overlapping).await, twice);
+        assert_eq!(
+            write(put_exact_many(org.clone(), overlapping())).await,
+            twice
+        );
+
+        let companies = async || {
+            iids(
+                r.run(Thing::exact(ty("company")).step(), TransactionKind::Read)
+                    .await
+                    .unwrap(),
+            )
+        };
+        let seeded = companies().await;
+        assert_eq!(seeded.len(), 1);
+        twice.extend(seeded.clone());
+        twice.sort_unstable();
+        assert_eq!(write(put_many(org.clone(), overlapping())).await, twice);
+        assert_eq!(companies().await, seeded);
         assert_eq!(stored().await, all);
     })
     .await;

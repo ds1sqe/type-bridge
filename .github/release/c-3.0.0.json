@@ -416,7 +416,7 @@
       "type_bridge_staged_transaction_stage_step"
     ],
     "header": "type-bridge-core/crates/c/include/typebridge/type_bridge.h",
-    "header_sha256": "3c5df3f9f9c242a38009ee7b737bb47e8c73678a6cf476e09fbcd8143c9ef0b0"
+    "header_sha256": "e4a3c42241e1b869b42fa2e11af06d03c06e47ba7ed9feb754f90475f947e4bc"
   },
   "artifact_disposition": "unchanged; promotion is a separate signed record",
   "certificate_identity": "https://github.com/ds1sqe/type-bridge/.github/workflows/c-release.yml@refs/tags/v3.0.0",

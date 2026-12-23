@@ -108,6 +108,9 @@ pub(super) fn symbols(
         }
         if key(projection, model)?.is_some() {
             symbols.push(name(model, "get")?);
+            if !model.declaration().is_abstract() {
+                symbols.push(name(model, "get_exact")?);
+            }
         }
         if model.id().kind() == TypeKind::Entity {
             symbols.push(name(model, "view_to_json")?);
@@ -118,12 +121,13 @@ pub(super) fn symbols(
         if has_step_insert(model) {
             symbols.push(name(model, "insert")?);
             symbols.push(name(model, "put")?);
+            symbols.push(name(model, "put_exact")?);
             if !has_values(model) {
                 symbols.push(name(model, "values_t")?);
             }
         }
         if has_step_bulk(model) {
-            for suffix in ["insert_many", "put_many"] {
+            for suffix in ["insert_many", "put_many", "put_exact_many"] {
                 symbols.push(name(model, suffix)?);
             }
         }
@@ -315,7 +319,6 @@ return status;
 }}");
         }
         if let Some((index, field)) = key(projection, model)? {
-            let get = name(model, "get")?;
             let host = host_type(projection, field)?;
             let (fence, null_key) = if textual(projection, field)? {
                 (
@@ -328,7 +331,15 @@ return status;
             } else {
                 (String::new(), "")
             };
-            let _ = writeln!(output, "/* The {model} thing whose key is `key`: at most one. */
+            for (suffix, mode, scope) in [
+                ("get", "SUBTYPES", "including subtypes"),
+                ("get_exact", "EXACT", "exactly this type"),
+            ] {
+                if suffix == "get_exact" && model.declaration().is_abstract() {
+                    continue;
+                }
+                let get = name(model, suffix)?;
+                let _ = writeln!(output, "/* Look up `key` on {label}, {scope}. */
 static inline type_bridge_status_t {get}(type_bridge_plan_builder_t *p, {host} key, {handle} *out) {{
 type_bridge_generated_opaque_input_v1_t inputs[2]; size_t count = 0u; type_bridge_status_t status; uint32_t type = 0u, value = 0u; {handle} h;
 {add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_PLAN_BUILDER, p, 1u);
@@ -339,10 +350,11 @@ memset(&h, 0, sizeof(h)); h.recording = p; h.model_ordinal = {token}.ordinal;
 {opened}
 if (status != TYPE_BRIDGE_STATUS_OK) return status;
 {lowered} if (status != TYPE_BRIDGE_STATUS_OK) return status;
-status = type_bridge_plan_step_thing_key(p, type, type_bridge_plan_builder_model_field(p, h.model_ordinal, {index}u), value, &h.binding);
+status = type_bridge_plan_step_thing_key(p, TYPE_BRIDGE_PLAN_STEP_{mode}, type, type_bridge_plan_builder_model_field(p, h.model_ordinal, {index}u), value, &h.binding);
 memcpy(out, &h, sizeof(h));
 return status;
-}}", model = model.id().label().as_str(), lowered = lower(projection, field, "key", "&value")?);
+}}", lowered = lower(projection, field, "key", "&value")?);
+            }
         }
         let where_ = name(model, "where")?;
         let _ = writeln!(output, "/* Refine `h` in place: the same thing, also satisfying `condition`. */
@@ -434,7 +446,7 @@ static inline type_bridge_status_t {collect_at}(const type_bridge_rows_result_t 
             render_values_from_json(output, projection, model, prefix)?;
         }
         if has_step_insert(model) {
-            for put in [false, true] {
+            for put in [Create::Insert, Create::Put, Create::PutExact] {
                 render_create(output, projection, model, prefix, &opened, put)?;
                 if has_step_bulk(model) {
                     render_bulk(output, projection, model, prefix, &opened, put)?;
@@ -618,25 +630,44 @@ else {add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_BYTES, {row}{member}, str
     Ok(inputs)
 }
 
+#[derive(Clone, Copy)]
+enum Create {
+    Insert,
+    Put,
+    PutExact,
+}
+
+impl Create {
+    fn operation(self) -> (&'static str, u8) {
+        match self {
+            Self::Insert => ("insert", 0),
+            Self::Put => ("put", 1),
+            Self::PutExact => ("put_exact", 2),
+        }
+    }
+}
+
 fn render_create(
     output: &mut String,
     projection: &CProjection<'_>,
     model: &ModelProjection,
     prefix: &str,
     opened: &str,
-    put: bool,
+    put: Create,
 ) -> Result<(), Diagnostic> {
     let [add, preflight] = generated_alias_helper_symbols(prefix)?;
     let handle = name(model, "handle_t")?;
     let values = name(model, "values_t")?;
     let token = model_token_symbol(projection, model.id())?;
-    let function = name(model, if put { "put" } else { "insert" })?;
-    let comment = if put {
-        "Put: insert unless an equal thing exists."
-    } else {
-        "Insert one thing from `values`; `out_created`, when given, names it for later steps."
+    let comment = match put {
+        Create::Insert => {
+            "Insert one thing from `values`. Pass `out_created` to use it in later steps."
+        }
+        Create::Put => "Match this type or a subtype before inserting.",
+        Create::PutExact => "Match exactly this type before inserting.",
     };
-    let put = u8::from(put);
+    let (suffix, put) = put.operation();
+    let function = name(model, suffix)?;
     let fields = model.query_tokens().fields();
     let create_fields: Vec<_> = value_fields(model).collect();
     let create_roles = create_roles(model);
@@ -806,11 +837,11 @@ fn render_bulk(
     model: &ModelProjection,
     prefix: &str,
     opened: &str,
-    put: bool,
+    put: Create,
 ) -> Result<(), Diagnostic> {
     let [add, preflight] = generated_alias_helper_symbols(prefix)?;
-    let function = name(model, if put { "put_many" } else { "insert_many" })?;
-    let put = u8::from(put);
+    let (suffix, put) = put.operation();
+    let function = name(model, &format!("{suffix}_many"))?;
     let values = name(model, "values_t")?;
     let token = model_token_symbol(projection, model.id())?;
     let fields = model.query_tokens().fields();

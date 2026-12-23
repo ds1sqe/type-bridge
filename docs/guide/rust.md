@@ -151,7 +151,16 @@ several with `query_model_exactly_one`.
 `Party::all()` returns rows of `PartyFamily`, with one variant per concrete
 type. A concrete parent also has `exact()`, which returns its own
 model and accepts `where_(condition)`. Updates and deletes follow the
-binding's selection. With a `type_bridge::Iid`,
+binding's selection. For an eligible key, `get_exact(key)` restricts
+the lookup to the concrete type. Test a binding with `p.is::<Employee>()`
+or `p.is_exact::<Employee>()`.
+
+A parent `put` answers the same family as `get`. Use `put_exact` to
+match only the parent and return its own model. Both insert the named
+model on a miss. The corresponding list methods are `put_many` and
+`put_exact_many`, and whole entities use `put_from` and `put_exact_from`.
+
+With a `type_bridge::Iid`,
 `Item::all().where_iid(&iid)` keeps only the matching item. A subtype IID also
 matches a parent binding created with `all()`.
 

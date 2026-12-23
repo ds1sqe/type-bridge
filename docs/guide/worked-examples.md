@@ -1448,6 +1448,7 @@ OK(type_bridge_staged_step_rows(staged[1], &items, &diagnostics));
     },
     "pipeline": [
       {
+        "include_subtypes": true,
         "kind": "put",
         "things": [
           {
@@ -1488,7 +1489,8 @@ OK(type_bridge_staged_step_rows(staged[1], &items, &diagnostics));
       "query.output.rows",
       "query.plan",
       "query.plan.v3",
-      "query.write.put"
+      "query.write.put",
+      "query.write.put-subtypes"
     ]
   },
   {
@@ -1665,7 +1667,7 @@ OK(type_bridge_staged_step_rows(staged[1], &items, &diagnostics));
 
 <!-- walkthrough:put:typeql -->
 ```typeql
-given $sku: string; put $item isa! item, has sku == $sku; fetch { "_iid": iid($item), "_type": ( match $item isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), "attributes": {  $item.*}};
+given $sku: string; put $item isa item, has sku == $sku; fetch { "_iid": iid($item), "_type": ( match $item isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), "attributes": {  $item.*}};
 
 given $price: integer, $stock: integer, $sku: string; match $item isa item; $item has sku $item_sku; $item_sku == $sku; let $item_price = $price; let $item_stock = $stock; update $item has price == $item_price; $item has stock == $item_stock; fetch { "_iid": iid($item), "_type": ( match $item isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), "attributes": {  $item.*}};
 ```

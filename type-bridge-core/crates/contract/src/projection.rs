@@ -122,7 +122,12 @@ pub const TYPESCRIPT_MODEL_RESERVED_NAMES: &[&str] = &[
     "expected",
     "explain",
     "get",
+    "getExact",
     "groupBy",
+    "is",
+    "isExact",
+    "putExact",
+    "typeTest",
     "limit",
     "model",
     "offset",
@@ -506,13 +511,19 @@ pub const C_QUERY_COMPARISONS: &[&str] = &["eq", "ne", "lt", "le", "gt", "ge"];
 pub const C_PLAN_INSERT_SUFFIXES: &[&str] = &[
     "insert",
     "put",
+    "put_exact",
     "insert_t",
     "plan_create_handle",
     "plan_create_handle_checked",
 ];
 #[doc(hidden)]
-pub const C_PLAN_VALUES_SUFFIXES: &[&str] =
-    &["insert_many", "put_many", "values_t", "plan_bind_rows"];
+pub const C_PLAN_VALUES_SUFFIXES: &[&str] = &[
+    "insert_many",
+    "put_many",
+    "put_exact_many",
+    "values_t",
+    "plan_bind_rows",
+];
 #[doc(hidden)]
 pub const C_PLAN_ROLE_SUFFIXES: &[&str] = &["link_t", "unlink_t", "link", "unlink"];
 
@@ -741,6 +752,7 @@ pub fn c_model_suffixes(kind: TypeKind) -> impl Iterator<Item = String> {
                 "rows_model_at",
                 // The step layer.
                 "get",
+                "get_exact",
                 "all",
                 "rows",
                 "at",
@@ -1021,6 +1033,12 @@ pub const RUST_MODEL_RESERVED_NAMES: &[&str] = &[
     "binding_key",
     // Step-value class factories and binding, row and plan methods.
     "get",
+    "get_exact",
+    "is",
+    "is_exact",
+    "put_exact",
+    "put_exact_from",
+    "put_exact_many",
     "all",
     "sort",
     "reduce",

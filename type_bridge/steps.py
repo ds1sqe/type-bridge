@@ -12,7 +12,18 @@ from collections.abc import Callable, Iterable, Sequence
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from inspect import getattr_static
-from typing import TYPE_CHECKING, ClassVar, Generic, Never, Protocol, Self, TypeVar, cast, overload
+from typing import (
+    TYPE_CHECKING,
+    ClassVar,
+    Generic,
+    Literal,
+    Never,
+    Protocol,
+    Self,
+    TypeVar,
+    cast,
+    overload,
+)
 
 from type_bridge_core import (
     Iid,
@@ -277,11 +288,17 @@ class _Query(_PlanDisplay, _ReadOps[_M, _R], _ReadStage, _ReadColumn[_M], Generi
 
     @property
     def is_(self) -> Callable[[type[_M]], Condition]:
-        return self._is_type
+        """Match this model or a subtype (TypeQL `isa`)."""
+        return lambda model: self._is_type(model, subtypes=True)
 
-    def _is_type(self, model: type[mv.Model]) -> Condition:
+    @property
+    def is_exact(self) -> Callable[[type[_M]], Condition]:
+        """Match only this model (TypeQL `isa!`)."""
+        return lambda model: self._is_type(model, subtypes=False)
+
+    def _is_type(self, model: type[mv.Model], *, subtypes: bool) -> Condition:
         _package(self._model.__tb_registry__, model.__tb_registry__)
-        return Condition(lambda b: self._in(b).is_(model.__type_id__, False))
+        return Condition(lambda b: self._in(b).is_(model.__type_id__, subtypes))
 
     def _in(self, context: _Context) -> _StepThing:
         _package(self._model.__tb_registry__, context._model.__tb_registry__)
@@ -295,12 +312,16 @@ class _Write[M: mv.Model, R](_RowOps[M, R], _Stage, _Column[M]):
         super().__init__(_Query[mv.Model, object]._bind(model, thing, many=True), step)
 
 
+type _CreateVerb = Literal["insert", "put", "put_exact"]
+
+
 class WriteRows[M: mv.Model](_Write[M, list[M]]):
     """The models a write answers, one per row TypeDB answers."""
 
-    # An insert or put of named values: whether it puts, its fields and its
-    # players, as a row of a list write takes them.
-    _row: tuple[bool, list[tuple[str, _StepValue]], list[tuple[str, _StepThing]]] | None = None
+    # A list write takes rows built by the same operation on this model.
+    _row: tuple[_CreateVerb, list[tuple[str, _StepValue]], list[tuple[str, _StepThing]]] | None = (
+        None
+    )
 
 
 class _CreateScope:
@@ -373,12 +394,13 @@ def _create[M: mv.Model](  # pyright: ignore[reportUnusedFunction]
     model: type[M],
     values: dict[str, object],
     *rows: list[M] | M,
-    put: bool,
+    verb: _CreateVerb,
     bulk: bool = False,
 ) -> Plan[list[M]]:
     """Build a keyword write, a write of one whole model, or one standalone
     statement over authored rows."""
     scope = _CreateScope(model)
+    exact = verb == "put_exact"
     if rows:
         if len(rows) != 1 or values:
             raise TypeError("a write takes named fields, one model or one list of models")
@@ -391,7 +413,10 @@ def _create[M: mv.Model](  # pyright: ignore[reportUnusedFunction]
             items = cast(list[object], row)
             relation = issubclass(model, mv.Relation)
             if not relation and not any(isinstance(item, WriteRows) for item in items):
-                return WriteMany[M](scope, model.__tb_registry__.bulk_step(model, row, put))
+                return WriteMany[M](
+                    scope,
+                    model.__tb_registry__.bulk_step(model, row, verb != "insert", exact=exact),
+                )
             # Rows written as this model's own inserts or puts, players and all;
             # a relation's model writes its fields and players as its single
             # write does.
@@ -399,19 +424,22 @@ def _create[M: mv.Model](  # pyright: ignore[reportUnusedFunction]
             for item in items:
                 own = None
                 if relation and type(item) is model:
-                    item = _create(model, {}, item, put=put)
+                    item = _create(model, {}, item, verb=verb)
                 if isinstance(item, WriteRows):
                     write = cast("WriteRows[mv.Model]", item)
                     own = write._row if write._model is model else None
-                if own is None or own[0] != put:
-                    verb = "put" if put else "insert"
+                if own is None or own[0] != verb:
                     raise TypeError(
                         f"a list {verb} of {model.__name__} takes {model.__name__} models "
                         f"or {model.__name__}.{verb}(...) rows"
                     )
                 written.append((own[1], own[2]))
-            many = _step_put_many if put else _step_insert_many
-            return WriteMany[M](scope, many(model.__type_id__, written))
+            step = (
+                _step_insert_many(model.__type_id__, written)
+                if verb == "insert"
+                else _step_put_many(model.__type_id__, written, exact=exact)
+            )
+            return WriteMany[M](scope, step)
         if type(row) is not model:
             raise TypeError(f"{model.__name__} writes a whole model of its own type only")
         # A loaded or read model writes the fields it holds, as if they were named.
@@ -443,10 +471,13 @@ def _create[M: mv.Model](  # pyright: ignore[reportUnusedFunction]
                 fields.append((owns, _write_operand(scope, name, attr, owns, item)))
     if values.keys() - model.model_fields.keys():
         raise _error("unknown_field")
-    create = _step_put if put else _step_insert
-    step, thing = create(model.__type_id__, fields, players)
+    step, thing = (
+        _step_insert(model.__type_id__, fields, players)
+        if verb == "insert"
+        else _step_put(model.__type_id__, fields, players, exact=exact)
+    )
     write = WriteRows(model, thing, step)
-    write._row = (put, fields, players)
+    write._row = (verb, fields, players)
     return write
 
 
@@ -459,7 +490,7 @@ def _scan_root[B: _Bound](  # pyright: ignore[reportUnusedFunction]
 ) -> B:
     """A model root includes descendants unless the caller requests exact()."""
     if key is not None:
-        thing = _StepThing.get(model.__type_id__, *key)
+        thing = _StepThing.get(model.__type_id__, *key, exact=exact)
     else:
         scan = _StepThing.exact if exact else _StepThing.subtypes
         thing = scan(model.__type_id__)
@@ -467,7 +498,13 @@ def _scan_root[B: _Bound](  # pyright: ignore[reportUnusedFunction]
 
 
 def _lookup[B: _Bound](  # pyright: ignore[reportUnusedFunction]
-    binding: type[B], model: type[mv.Model], key: str, attribute: type[object], value: object
+    binding: type[B],
+    model: type[mv.Model],
+    key: str,
+    attribute: type[object],
+    value: object,
+    *,
+    exact: bool = False,
 ) -> B:
     if isinstance(value, mv.Attribute):
         _package(model.__tb_registry__, value.__tb_registry__)
@@ -483,7 +520,7 @@ def _lookup[B: _Bound](  # pyright: ignore[reportUnusedFunction]
             raise
     _, domain, label = model.__tb_step_members__[key]
     literal = _literal(model.__tb_registry__, domain, value)
-    return _scan_root(binding, model, key=(label, literal))
+    return _scan_root(binding, model, exact=exact, key=(label, literal))
 
 
 def _literal(
