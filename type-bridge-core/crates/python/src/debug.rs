@@ -40,15 +40,17 @@ pub(crate) fn install(module: &Bound<'_, PyModule>) -> PyResult<()> {
     }
     start();
     // The logging thread does not survive fork, so a child starts its own.
+    // Windows has no fork and no hook for it.
+    let os = module.py().import("os")?;
+    let Some(register) = os.getattr_opt("register_at_fork")? else {
+        return Ok(());
+    };
     let hooks = PyDict::new(module.py());
     hooks.set_item(
         "after_in_child",
         wrap_pyfunction!(_debug_restart_after_fork, module)?,
     )?;
-    module
-        .py()
-        .import("os")?
-        .call_method("register_at_fork", (), Some(&hooks))?;
+    register.call((), Some(&hooks))?;
     Ok(())
 }
 

@@ -465,6 +465,7 @@
     "Build wheel (aarch64-apple-darwin)": {
       "Build wheel": "success",
       "Checkout code": "success",
+      "Import the built wheel on Windows": "skipped",
       "Set up Python": "success",
       "Set up QEMU (Linux aarch64 cross-compilation)": "skipped",
       "Upload wheel artifact": "success"
@@ -472,6 +473,7 @@
     "Build wheel (aarch64-unknown-linux-gnu)": {
       "Build wheel": "success",
       "Checkout code": "success",
+      "Import the built wheel on Windows": "skipped",
       "Set up Python": "skipped",
       "Set up QEMU (Linux aarch64 cross-compilation)": "success",
       "Upload wheel artifact": "success"
@@ -479,6 +481,7 @@
     "Build wheel (x86_64-apple-darwin)": {
       "Build wheel": "success",
       "Checkout code": "success",
+      "Import the built wheel on Windows": "skipped",
       "Set up Python": "success",
       "Set up QEMU (Linux aarch64 cross-compilation)": "skipped",
       "Upload wheel artifact": "success"
@@ -486,6 +489,7 @@
     "Build wheel (x86_64-pc-windows-msvc)": {
       "Build wheel": "success",
       "Checkout code": "success",
+      "Import the built wheel on Windows": "success",
       "Set up Python": "success",
       "Set up QEMU (Linux aarch64 cross-compilation)": "skipped",
       "Upload wheel artifact": "success"
@@ -493,6 +497,7 @@
     "Build wheel (x86_64-unknown-linux-gnu)": {
       "Build wheel": "success",
       "Checkout code": "success",
+      "Import the built wheel on Windows": "skipped",
       "Set up Python": "skipped",
       "Set up QEMU (Linux aarch64 cross-compilation)": "skipped",
       "Upload wheel artifact": "success"
@@ -1200,7 +1205,7 @@
       "Wait for TypeDB server to be ready": "success"
     }
   },
-  "ci_workflow_sha256": "a4f18005c996122586f099fcca02362880b2fa2f5789f896ee760a8f5325f073",
+  "ci_workflow_sha256": "34c0db226c632301fa20004e24cb5f2d80b29954853e69e36b07eb23ac8cc619",
   "cosign_version": "3.0.6",
   "evidence": "type-bridge-c-evidence-3.0.0-rc0.tar.gz",
   "format": "typebridge.c-release-policy/v1",

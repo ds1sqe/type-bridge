@@ -205,3 +205,14 @@ finally:
 os._exit(0 if interrupted else 1)
 """
     subprocess.run([sys.executable, "-c", code], check=True, timeout=30)
+
+
+def test_import_works_where_the_platform_has_no_fork() -> None:
+    # Windows has neither function; the native module must load without them.
+    code = """
+import os
+for name in ("fork", "register_at_fork"):
+    vars(os).pop(name, None)
+import type_bridge
+"""
+    subprocess.run([sys.executable, "-c", code], check=True, timeout=60)
