@@ -170,6 +170,13 @@ using inputs available outside the body or bound earlier in it. A row where
 the body has no answer keeps an absent result. Either assignment inside
 `try` adds `query.pattern.optional-assignment` to the capabilities for the
 `try` and the assignment itself.
+
+A native `or` arm or `not` block may also bind a local expression
+with `let`. It reads outer bindings or inputs bound earlier in that
+branch. Only later patterns in the same branch and its children can
+read the result. This adds `query.pattern.branch-let` alongside
+`query.let` and the expression's own capabilities.
+
 A root string iid pattern names a canonical thing IID (`0x` followed by 1..256
 hexadecimal digits) and constrains a mandatory binding that positive patterns
 of the same match type only as entities or relations; it adds
@@ -636,7 +643,8 @@ read syntax also derives `query.plan`. New stages add `query.write.insert`,
 `query.write.attach` and `query.fetch.thing`. A deletion snapshot also requires
 `query.write.delete-snapshot`. Let adds `query.let`; an iid
 pattern adds `query.pattern.iid`. A `let` or scalar call inside `try` also adds
-`query.pattern.optional-assignment`. Expression operators and builtins add
+`query.pattern.optional-assignment`. An assignment inside a negation
+or an `or` arm adds `query.pattern.branch-let`. Expression operators and builtins add
 `query.expr.` plus their exact wire name, including `query.expr.length`.
 
 The retained read vocabulary is `query.pattern.isa`, `query.pattern.isa-subtypes`,
@@ -673,8 +681,9 @@ the same program gives the same canonical bytes in every language:
 - `not`, `optional` (TypeQL `try`) and `or`/`or_branch` open a nested
   conjunction that later patterns join until `end`; `isa`, `links_as`,
   `reachable` and `function_call` add the remaining patterns. Inside
-  `optional`, `let_` assigns its result in that body. A `field_value` first read inside a nested
-  conjunction (or one `or` branch) is reused only there.
+  `optional`, `let_` assigns its result in that body. Inside an `or`
+  arm or a negation the assignment stays in that block. A `field_value`
+  first read inside a nested conjunction is reused only there.
 - `links` reads the relation as its binding was matched: through a
   `subtypes` binding it also matches a relation of a subtype
   (`include_subtypes`). `links_as` reads exactly the type it names.

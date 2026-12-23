@@ -2667,6 +2667,12 @@ mod target_tests {
                             .unwrap();
                     assert_eq!(staged.plans().len(), 1);
                     assert_eq!(direct.plans.len(), 1);
+                    assert!(
+                        !direct.plans[0]
+                            .required_capabilities()
+                            .iter()
+                            .any(|cap| cap.as_str() == "query.pattern.branch-let")
+                    );
                     assert_eq!(
                         staged.plans()[0].plan().canonical_bytes().unwrap(),
                         direct.plans[0].canonical_bytes().unwrap()

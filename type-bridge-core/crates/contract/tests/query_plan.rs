@@ -623,6 +623,129 @@ fn wrong_typed_or_wrong_arity_builtins_are_value_free_errors() {
 }
 
 #[test]
+fn a_branch_assignment_cannot_escape_or_read_an_unbound_input() {
+    use type_bridge_contract::id::AttributeId;
+    use type_bridge_contract::migration_assertion::ValueComparator;
+    use type_bridge_contract::query_plan::{Expr, Pattern, QueryOperand, QueryPattern};
+    let field = QueryPattern::Has {
+        owner: id(0),
+        attribute: id(1),
+        attribute_id: AttributeId::new("score").unwrap(),
+    };
+    let assign = QueryPattern::Let {
+        binding: id(2),
+        expr: Expr::Operand(QueryOperand::Binding { binding: id(1) }),
+    };
+    let positive = QueryPattern::Value {
+        left: QueryOperand::Binding { binding: id(2) },
+        comparator: ValueComparator::Greater,
+        right: literal(0),
+    };
+    let build = |body, escape: bool, output| {
+        let mut patterns = vec![
+            pat(0, entity("account")),
+            Pattern::Read(QueryPattern::Not { patterns: body }),
+        ];
+        if escape {
+            patterns.push(Pattern::Read(positive.clone()));
+        }
+        QueryPlan::new(spec(vec![Stage::Match { patterns }], output), &schema())
+    };
+    let local = vec![field.clone(), assign.clone(), positive.clone()];
+    let valid = build(local.clone(), false, vec![0]).unwrap();
+    let wire = valid.canonical_bytes().unwrap();
+    assert_eq!(
+        decode_query_plan(&wire, &schema())
+            .unwrap()
+            .canonical_bytes()
+            .unwrap(),
+        wire
+    );
+    assert!(build(local.clone(), false, vec![0, 2]).is_err());
+    // A decoded plan has the same limits and local scope as a constructed one.
+    let mut limited = type_bridge_contract::limits::QueryLimits::CANONICAL;
+    assert_eq!(valid.predicate_nodes(), 7); // stage, five patterns and one operand
+    limited.structural.predicate_nodes = valid.predicate_nodes() - 1;
+    let error =
+        type_bridge_contract::query_plan::decode_query_plan_with_limits(&wire, &schema(), limited)
+            .unwrap_err();
+    assert_eq!(error.code().as_str(), "query_plan_expression_limit");
+    let mut reordered: Value = serde_json::from_slice(&wire).unwrap();
+    reordered["pipeline"][0]["patterns"][1]["patterns"]
+        .as_array_mut()
+        .unwrap()
+        .swap(0, 1);
+    let error = decode_query_plan(&to_canonical_json(&reordered).unwrap(), &schema()).unwrap_err();
+    assert_eq!(error.code().as_str(), "query_plan_expression_binding");
+    // The later child sees the outer let. A sibling or parent does not.
+    build(
+        vec![
+            field.clone(),
+            assign.clone(),
+            QueryPattern::Not {
+                patterns: vec![positive.clone()],
+            },
+        ],
+        false,
+        vec![0],
+    )
+    .unwrap();
+    for bad in [
+        build(local.clone(), true, vec![0]),
+        build(
+            vec![
+                QueryPattern::Or {
+                    branches: vec![local.clone()],
+                },
+                positive.clone(),
+            ],
+            false,
+            vec![0],
+        ),
+        build(
+            vec![assign.clone(), field.clone(), positive.clone()],
+            false,
+            vec![0],
+        ),
+        build(
+            vec![field.clone(), positive.clone(), assign.clone()],
+            false,
+            vec![0],
+        ),
+        build(
+            vec![QueryPattern::Or {
+                branches: vec![local.clone(), vec![field.clone(), positive.clone()]],
+            }],
+            false,
+            vec![0],
+        ),
+    ] {
+        assert_eq!(
+            bad.unwrap_err().code().as_str(),
+            "query_plan_expression_binding"
+        );
+    }
+    let mut later = valid.pipeline().to_vec();
+    later.push(Stage::Select {
+        bindings: vec![id(0)],
+    });
+    later.push(Stage::Match {
+        patterns: vec![Pattern::Read(positive.clone())],
+    });
+    let error = QueryPlan::new(spec(later, vec![0]), &schema()).unwrap_err();
+    assert_eq!(error.code().as_str(), "query_plan_expression_binding");
+    let duplicate = build(
+        vec![field, assign.clone(), assign, positive.clone()],
+        false,
+        vec![0],
+    );
+    assert_eq!(
+        duplicate.unwrap_err().code().as_str(),
+        "query_plan_let_binding_not_fresh"
+    );
+}
+
+#[test]
 fn optional_assignments_read_earlier_bindings_and_round_trip() {
     use type_bridge_contract::query_plan::{Expr, Pattern, QueryOperand};
     use type_bridge_contract::{id::AttributeId, query_plan::QueryPattern};

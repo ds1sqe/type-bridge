@@ -1765,7 +1765,7 @@ codes! {
     QUERY_PLAN_EMPTY_PIPELINE = "query_plan_empty_pipeline", InvalidPlan, "Query plan empty pipeline";
     QUERY_PLAN_EMPTY_STAGE_SET = "query_plan_empty_stage_set", InvalidPlan, "A plan stage names no bindings";
     QUERY_PLAN_EXPRESSION_ARITY = "query_plan_expression_arity", InvalidPlan, "builtin has the wrong argument count";
-    QUERY_PLAN_EXPRESSION_BINDING = "query_plan_expression_binding", InvalidPlan, "an expression needs a scalar bound in its scope. For arithmetic local to an or or not branch, compute it in a separate read";
+    QUERY_PLAN_EXPRESSION_BINDING = "query_plan_expression_binding", InvalidPlan, "an expression needs a scalar bound in its scope";
     QUERY_PLAN_EXPRESSION_LIMIT = "query_plan_expression_limit", ResourceLimit, "expression exceeds the structural ceiling";
     QUERY_PLAN_EXPRESSION_OPTIONAL_INPUT = "query_plan_expression_optional_input", InvalidPlan, "expression requires a present input";
     QUERY_PLAN_EXPRESSION_TYPE = "query_plan_expression_type", InvalidPlan, "Query plan expression type";

@@ -791,7 +791,8 @@ impl PlanBuilder {
         self
     }
 
-    /// Bind `name` to `expr` at the match root or directly in an optional body.
+    /// Bind `name` to `expr` in the current scope. A binding assigned
+    /// in a negation or a disjunction arm is local to that block.
     /// A binding assigned in an optional body can be absent outside it.
     pub fn let_(&mut self, name: &str, expr: Expr) -> BindingId {
         if self.names.contains(name) {
@@ -802,7 +803,7 @@ impl PlanBuilder {
             return Self::placeholder();
         }
         let binding = self.declare(name.to_owned(), Origin::Named);
-        if matches!(self.scopes.last().map(|s| s.kind), Some(ScopeKind::Try)) {
+        if !self.scopes.is_empty() {
             self.push_read(QueryPattern::Let { binding, expr });
         } else {
             self.push_root(Pattern::Let { binding, expr });

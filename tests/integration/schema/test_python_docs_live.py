@@ -138,7 +138,9 @@ def _seed(page: str, m: ModuleType, db: Any) -> None:
             db.write(m.Employee.insert(code=code))
         db.write(m.SpecialDeal.insert(seller=m.Employee.get("B"), n=4))
     elif page == "typed-queries.md":
-        db.write(m.Person.insert(name="Ada", age=36, score=42))
+        db.write(m.Person.insert(name="Ada", person_id="p2", age=36, score=42))
+        db.write(m.Person.insert(name="Ben", person_id="p1"))
+        db.write(m.Person.insert(name="Kim", person_id="p3", age=16))
         db.write(m.Employment.insert(employee=m.Person.get("Ada")))
     elif page == "queries.md":
         db.write(m.Person.insert(person_id="ada", age=36))
@@ -288,8 +290,14 @@ def test_python_task_examples_live(
                 _check_readme_checkout(scope["checkout"], m, client, direct)
             elif page == Path("docs/guide/upgrade-3.0.md"):
                 assert capsys.readouterr().out.splitlines()[-3:] == ["A 0", "B 1", "2"]
-            elif page.name in ("queries.md", "typed-queries.md", "quickstart.md", "relations.md"):
+            elif page.name in ("queries.md", "quickstart.md", "relations.md"):
                 assert len(scope["rows"]) == 1
+            elif page.name == "typed-queries.md":
+                scores = [score for (score,) in scope["rows"]]
+                assert [s.value for s in scores if s is not None] == [42]
+                assert sum(s is None for s in scores) == 2
+                assert sorted(p.person_id.value for p in scope["included"]) == ["p1", "p2"]
+                assert sorted(p.person_id.value for p in scope["remaining"]) == ["p1", "p3"]
             elif page.name == "abstract-types.md":
                 assert [type(p) for p in scope["people"]] == [m.Person]
                 assert {type(p) for p in scope["parties"]} == {m.Person, m.Company}

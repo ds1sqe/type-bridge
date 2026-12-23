@@ -739,9 +739,12 @@ fn inspect_pattern(
 ) -> Result<(), Diagnostic> {
     charge_pattern(depth, limits, nodes)?;
     match pattern {
+        QueryPattern::Let { binding, .. } if depth > 1 && native_optional_union => {
+            check_binding(*binding, binding_count)
+        }
         QueryPattern::Let { .. } => Err(Diagnostic::new(
             ErrorCode::QUERY_PLAN_TRY_BODY_UNSUPPORTED,
-            "nested let requires a try body",
+            "a nested let requires a native match block",
         )),
         QueryPattern::Isa { binding, .. } => check_binding(*binding, binding_count),
         QueryPattern::Iid { binding, iid } => {
@@ -1217,6 +1220,9 @@ fn collect_pattern_capabilities(
             insert_capability(capabilities, CAP_DISJUNCTION)?;
             for branch in branches {
                 for child in branch {
+                    if matches!(child, QueryPattern::Let { .. }) {
+                        insert_capability(capabilities, "query.pattern.branch-let")?;
+                    }
                     collect_pattern_capabilities(child, capabilities, negative)?;
                 }
             }
@@ -1241,6 +1247,9 @@ fn collect_pattern_capabilities(
         QueryPattern::Not { patterns } => {
             insert_capability(capabilities, CAP_NEGATION)?;
             for child in patterns {
+                if matches!(child, QueryPattern::Let { .. }) {
+                    insert_capability(capabilities, "query.pattern.branch-let")?;
+                }
                 collect_pattern_capabilities(child, capabilities, true)?;
             }
         }

@@ -30,6 +30,9 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 - Python, TypeScript, Rust and C can select handles and remove duplicate
   rows before a write. `distinct()` compares the handles in scope.
   The C entry point is `type_bridge_plan_step_distinct`.
+- Step comparisons inside a disjunction or negation can compute
+  a value from a field that is bound only in that branch. A row
+  missing the field can still match through another branch.
 - Relation fetches preserve input rows and return a list of players for
   each requested role, including an empty list when no player is present.
   Pass role IDs or tokens directly to `fetch`. Replace `required` with

@@ -3863,28 +3863,52 @@ fn a_lookup_by_any_field_answers_rows() {
 }
 
 #[test]
-fn branch_local_arithmetic_suggests_a_separate_read() {
-    // The stock is read in one branch only, so it is bound in that branch;
-    // read in both, it would be one top-level variable.
+fn a_computed_comparison_keeps_its_inputs_and_assignment_in_the_same_branch() {
+    use type_bridge_contract::query_plan::decode_query_plan;
     let p = Thing::subtypes(entity("item"));
-    let stock = p.field(attribute("stock"));
-    let plain = p
+    let price = p
         .field(attribute("price"))
         .compare(ValueComparator::Greater, &long(1));
-    let computed =
-        Value::arith(ArithOp::Add, stock, long(1)).compare(ValueComparator::Greater, &long(1));
+    let next = Value::arith(ArithOp::Add, p.field(attribute("stock")), long(1));
+    let computed = next.compare(ValueComparator::Greater, &long(1));
+    let repeated = Condition::all(vec![
+        computed.clone(),
+        next.compare(ValueComparator::Less, &long(10)),
+    ]);
     for branch in [
-        Condition::any(vec![plain, computed.clone()]),
-        computed.not(),
+        Condition::any(vec![price.clone(), computed.clone()]),
+        Condition::any(vec![Condition::any(vec![]), computed.clone()]),
+        computed.clone().not(),
+        Condition::any(vec![price, repeated]).not(),
     ] {
-        let step = p.and(branch).step();
-        let error = step
-            .record()
-            .and_then(|r| r.builder.build(&schema(), semantics()))
-            .unwrap_err();
-        assert_eq!(error.code().as_str(), "query_plan_expression_binding");
-        assert!(error.message().contains("separate read"), "{error}");
+        let plan = build(&p.and(branch).step());
+        let bytes = plan.canonical_bytes().unwrap();
+        let decoded = decode_query_plan(&bytes, &schema()).unwrap();
+        assert_eq!(decoded.fingerprint().unwrap(), plan.fingerprint().unwrap());
+        assert!(
+            plan.required_capabilities()
+                .iter()
+                .any(|cap| cap.as_str() == "query.pattern.branch-let")
+        );
+        let tree: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(tree.to_string().matches(r#""kind":"let""#).count(), 1);
+        assert!(
+            tree["pipeline"][0]["patterns"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|p| p["kind"] != "let")
+        );
     }
+    // Reusing that exact expression outside the arm binds it once, outside.
+    let shared = Condition::all(vec![computed.clone().not(), computed]);
+    let plan = build(&p.and(shared).step());
+    assert!(
+        !plan
+            .required_capabilities()
+            .iter()
+            .any(|cap| cap.as_str() == "query.pattern.branch-let")
+    );
 }
 
 #[test]

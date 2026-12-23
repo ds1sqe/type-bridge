@@ -203,6 +203,7 @@ pub fn query_plan_capability_vocabulary() -> CapabilitySet {
         "query.expr.iid",
         "query.pattern.nested-iid",
         "query.pattern.optional-assignment",
+        "query.pattern.branch-let",
         "query.write.put-subtypes",
         "query.write.optional-attach",
         "query.write.attach-key",
@@ -1404,6 +1405,8 @@ fn validate_stages(
     let mut read_tail = Vec::new();
     let mut reading = false;
     let mut reduced_dropped = BTreeSet::new();
+    // A branch assignment cannot supply operands to a later match.
+    let mut branch_locals = BTreeSet::new();
     let mut categories = BTreeMap::new();
     let mut fetched: Option<&ThingDocument> = None;
     let mut captured_environment = None;
@@ -1561,6 +1564,26 @@ fn validate_stages(
                         &carried,
                     )?;
                 }
+                // A later positive binding can introduce its own witness.
+                if !branch_locals.is_empty() {
+                    branch_locals.retain(|binding| !declared.contains(binding));
+                    if stage_has_operand(
+                        stage,
+                        &mut |operand| matches!(operand, QueryOperand::Binding { binding } if branch_locals.contains(binding)),
+                    ) {
+                        return Err(invalid(
+                            ErrorCode::QUERY_PLAN_EXPRESSION_BINDING,
+                            "a match cannot read a local expression from an earlier branch",
+                        ));
+                    }
+                }
+                let mut locals = BTreeSet::new();
+                collect_branch_lets(&reads, false, &mut locals)?;
+                // One nonempty arm may remain after an empty set was removed.
+                // Its local assignments still belong only to the branch.
+                if !locals.is_empty() {
+                    mandatory.retain(|binding| !locals.contains(binding));
+                }
                 // A top-level `let` reads an earlier stage's optional binding
                 // as present: TypeDB keeps only the rows where it is set.
                 let mut present = BTreeSet::new();
@@ -1634,13 +1657,26 @@ fn validate_stages(
                             .then_some(*binding)
                     })
                     .collect();
-                validate_comparisons(
-                    &reads,
-                    &scalar_types,
-                    &attribute_bindings,
-                    &spec.inputs,
-                    &index,
-                )?;
+                // Branch domains are only for the comparisons inside this match.
+                let mut comparisons;
+                let domains = if locals.is_empty() {
+                    &scalar_types
+                } else {
+                    comparisons = scalar_types.clone();
+                    index.check_branch_lets(
+                        &reads,
+                        &mandatory,
+                        &types,
+                        &mut comparisons,
+                        &locals,
+                        spec,
+                        limits,
+                        nodes,
+                    )?;
+                    &comparisons
+                };
+                validate_comparisons(&reads, domains, &attribute_bindings, &spec.inputs, &index)?;
+                branch_locals.extend(locals);
                 if reads.iter().any(contains_nested_iid) {
                     validate_nested_iids(
                         &reads,
@@ -2189,6 +2225,34 @@ fn validate_read_tail(
 /// Validate known comparison domains before provider execution, including
 /// branch-local ownerships. Numeric scalar domains may compare with each other.
 /// Duration ranges remain refused consistently across measured profiles.
+/// A nested `let` in an `or` arm or a negation owns one fresh name.
+/// Optional assignments have their own visibility rules.
+fn collect_branch_lets(
+    patterns: &[QueryPattern],
+    local: bool,
+    bindings: &mut BTreeSet<BindingId>,
+) -> Result<(), Diagnostic> {
+    for pattern in patterns {
+        match pattern {
+            QueryPattern::Or { branches } => {
+                for branch in branches {
+                    collect_branch_lets(branch, true, bindings)?;
+                }
+            }
+            QueryPattern::Not { patterns } => collect_branch_lets(patterns, true, bindings)?,
+            QueryPattern::Try { patterns } => collect_branch_lets(patterns, false, bindings)?,
+            QueryPattern::Let { binding, .. } if local && !bindings.insert(*binding) => {
+                return Err(invalid(
+                    ErrorCode::QUERY_PLAN_LET_BINDING_NOT_FRESH,
+                    "each branch assignment requires its own binding",
+                ));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 fn validate_comparisons(
     patterns: &[QueryPattern],
     scalar_types: &BTreeMap<BindingId, ValueTypeTag>,
@@ -3871,6 +3935,78 @@ impl SchemaIndex<'_> {
             }
         });
         expr.infer(&scalars, &spec.inputs, &things, limits, 1, nodes)
+    }
+
+    /// Infer each local expression with just the inputs visible in its arm.
+    /// Nested negations introduce witnesses that the outer types omit.
+    #[allow(clippy::too_many_arguments)]
+    fn check_branch_lets(
+        &self,
+        patterns: &[QueryPattern],
+        outer: &BTreeSet<BindingId>,
+        outer_types: &BTreeMap<BindingId, BTreeSet<TypeId>>,
+        domains: &mut BTreeMap<BindingId, ValueTypeTag>,
+        locals: &BTreeSet<BindingId>,
+        spec: &PlanSpec,
+        limits: QueryLimits,
+        nodes: &mut usize,
+    ) -> Result<(), Diagnostic> {
+        let mut visible = outer.clone();
+        let mut types = outer_types.clone();
+        for pattern in patterns {
+            self.pattern_types(pattern, &mut types)?;
+            match pattern {
+                QueryPattern::Or { branches } => {
+                    for branch in branches {
+                        self.check_branch_lets(
+                            branch, &visible, &types, domains, locals, spec, limits, nodes,
+                        )?;
+                    }
+                    // Even a single surviving arm cannot introduce its
+                    // assigned values into the enclosing conjunction.
+                    let mut shared = BTreeSet::new();
+                    collect_direct_positive_bindings(pattern, &mut shared);
+                    visible.extend(shared.difference(locals).copied());
+                }
+                QueryPattern::Not { patterns } | QueryPattern::Try { patterns } => {
+                    self.check_branch_lets(
+                        patterns, &visible, &types, domains, locals, spec, limits, nodes,
+                    )?;
+                }
+                QueryPattern::Let { binding, expr } if locals.contains(binding) => {
+                    if visible.contains(binding) || domains.contains_key(binding) {
+                        return Err(invalid(
+                            ErrorCode::QUERY_PLAN_LET_BINDING_NOT_FRESH,
+                            "an assignment requires a fresh binding",
+                        ));
+                    }
+                    let domain =
+                        self.expression_type(expr, &visible, &types, domains, spec, limits, nodes)?;
+                    domains.insert(*binding, domain);
+                    visible.insert(*binding);
+                }
+                _ => {
+                    let mut produced = BTreeSet::new();
+                    collect_direct_positive_bindings(pattern, &mut produced);
+                    if !locals.is_disjoint(&produced) {
+                        return Err(invalid(
+                            ErrorCode::QUERY_PLAN_LET_BINDING_NOT_FRESH,
+                            "a local expression needs its own binding",
+                        ));
+                    }
+                    let mut used = BTreeSet::new();
+                    collect_pattern_bindings(pattern, &mut used);
+                    if used.intersection(locals).any(|b| !visible.contains(b)) {
+                        return Err(invalid(
+                            ErrorCode::QUERY_PLAN_EXPRESSION_BINDING,
+                            "a local expression is visible only after its assignment in the same branch",
+                        ));
+                    }
+                    visible.extend(produced);
+                }
+            }
+        }
+        Ok(())
     }
 
     /// A try establishes its assignments in order. Only the body's scalar

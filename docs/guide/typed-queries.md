@@ -215,6 +215,25 @@ To sort on an optional product, put the sort on the selection.
 See [stores and their buyers](shop-queries.md#stores-and-their-buyers)
 for a store with no products and a product with no buyers.
 
+### Arithmetic inside a condition
+
+A comparison in one branch can read a field the other branch
+doesn't need. For example, a person with no recorded age can still
+match by ID. The calculation stays inside its branch.
+
+```python
+adult_next_year = Person.age + 1 >= 18
+included = db.read(Person.where((Person.person_id == "p1") | adult_next_year))
+remaining = db.read(Person.where(~adult_next_year))
+```
+
+The second query keeps a person with no recorded age. If both branches of
+the first match, both answers can be present. Select the person and
+use `distinct()` when each person should appear once. A step's `count()`
+asks TypeDB for `reduce count`. On 3.16.0-rc1, a match with overlapping
+branches can return five rows and count four. To count the rows
+you fetched, use `len(included)`.
+
 ### One write per drink
 
 A write runs once per input row. When the same product occurs

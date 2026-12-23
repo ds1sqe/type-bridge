@@ -7783,7 +7783,7 @@
     {
       "category": "invalid_plan",
       "code": "query_plan_expression_binding",
-      "message": "an expression needs a scalar bound in its scope. For arithmetic local to an or or not branch, compute it in a separate read"
+      "message": "an expression needs a scalar bound in its scope"
     },
     {
       "category": "resource_limit",

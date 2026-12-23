@@ -3285,6 +3285,42 @@ def test_generated_step_read_one_cardinality_live(
     pytest.fail("one() accepted two rows")
 
 
+def test_computed_comparisons_remain_in_their_match_branch_live(
+    inheritance_models: ModuleType, inheritance_connection: StepConnection
+) -> None:
+    m, db = inheritance_models, inheritance_connection
+    person = m.Person
+    db.write(person.insert(code="absent", big=1))
+    db.write(person.insert(code="small", n=1, tag=["a"]))
+    db.write(person.insert(code="mixed", n=4, tag=["a", "bb"]))
+    db.write(person.insert(code="both", n=5, big=1, tag=["ccc"]))
+    db.write(person.insert(code="huge", n=8, tag=["ccc", "dddd"]))
+
+    computed = person.n + 1
+    high = computed > 2
+    marked = person.big > 0
+    length = person.tag.length() + 1
+    # Native fetch and reduce count can differ for an OR with overlapping
+    # arms. Check both answers against the corresponding TypeQL on 3.16.
+    for condition, expected, count in [
+        (marked | high, ["absent", "both", "both", "huge", "mixed"], 4),
+        (~high, ["absent", "small"], 2),
+        (~(marked | high), ["small"], 1),
+        (marked | ((computed > 2) & (computed < 7)), ["absent", "both", "both", "mixed"], 3),
+        (marked | (length > 2), ["absent", "both", "both", "huge", "huge", "mixed"], 4),
+        (~(length > 2), ["absent", "small"], 2),
+        (high | (length > 2), ["both", "huge", "huge", "mixed"], 3),
+    ]:
+        query = person.where(condition)
+        assert sorted(row.code.value for row in db.read(query)) == expected
+        assert db.read(query.count()) == count
+    assert db.write(person.where(~high).set(flag=True).count()) == 2
+    assert sorted(row.code.value for row in db.read(person.where(person.flag.present()))) == [
+        "absent",
+        "small",
+    ]
+
+
 def test_generated_step_many_field_live(
     inheritance_models: ModuleType, inheritance_connection: StepConnection
 ) -> None:

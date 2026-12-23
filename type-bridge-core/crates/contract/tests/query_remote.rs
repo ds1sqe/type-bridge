@@ -88,6 +88,7 @@ fn advertisement() -> RemoteCapabilities {
                         | "query.pipeline.write-projection"
                         | "query.pattern.nested-iid"
                         | "query.pattern.optional-assignment"
+                        | "query.pattern.branch-let"
                         | "query.pattern.negated-given-iid"
                         | "query.write.put-subtypes"
                         | "query.write.optional-attach"
@@ -1281,6 +1282,35 @@ fn let_in_try_requires_the_optional_assignment_capability() {
         &support::schema(),
     )
     .unwrap();
+    check_assignment_capability(plan, "query.pattern.optional-assignment");
+}
+
+#[test]
+fn a_local_let_requires_the_branch_assignment_capability() {
+    use type_bridge_contract::query_plan::{Expr, QueryPattern, Stage};
+    let plan = QueryPlan::new(
+        support::spec(
+            vec![Stage::Match {
+                patterns: vec![
+                    support::isa(0, support::entity("account")).into(),
+                    QueryPattern::Not {
+                        patterns: vec![QueryPattern::Let {
+                            binding: support::id(1),
+                            expr: Expr::Operand(support::literal(1)),
+                        }],
+                    }
+                    .into(),
+                ],
+            }],
+            vec![0],
+        ),
+        &support::schema(),
+    )
+    .unwrap();
+    check_assignment_capability(plan, "query.pattern.branch-let");
+}
+
+fn check_assignment_capability(plan: QueryPlan, capability: &str) {
     let request = || StagedRequestSpec {
         plans: vec![entry(plan.clone())],
         ..spec()
@@ -1294,7 +1324,7 @@ fn let_in_try_requires_the_optional_assignment_capability() {
         "unsupported_required_capability"
     );
     let mut caps = old.capabilities().clone();
-    caps.insert(CapabilityId::new("query.pattern.optional-assignment").unwrap());
+    caps.insert(CapabilityId::new(capability).unwrap());
     let current = RemoteCapabilities::new(caps, old.executor().clone(), old.reply_key())
         .with_query_limits(old.query_limits())
         .unwrap();
@@ -1674,6 +1704,7 @@ fn current_vocabulary_only_adds_explicitly_named_capabilities_to_frozen_advertis
         "query.pipeline.write-projection",
         "query.pattern.nested-iid",
         "query.pattern.optional-assignment",
+        "query.pattern.branch-let",
         "query.pattern.negated-given-iid",
         "query.write.put-subtypes",
         "query.write.optional-attach",

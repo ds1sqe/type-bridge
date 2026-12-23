@@ -137,9 +137,9 @@ pub enum QueryOperand {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum QueryPattern {
-    /// Assign a fresh scalar inside an optional match.
+    /// Assign a fresh scalar inside a nested match block.
     Let {
-        /// Binding that is absent when the body has no answer.
+        /// A local binding, or an optional binding when assigned by a `try`.
         binding: BindingId,
         /// Expression over bindings available at this point in the body.
         expr: super::Expr,

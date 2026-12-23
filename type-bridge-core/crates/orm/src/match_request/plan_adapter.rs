@@ -69,6 +69,7 @@ impl<'a> Draft<'a> {
             );
         }
         if let Some(predicate) = &request.request().plan.predicate {
+            draft.bind_predicate_iids(predicate)?;
             draft.expression(predicate)?;
         }
         Ok(draft)
@@ -113,6 +114,25 @@ impl<'a> Draft<'a> {
             BindingId::new(field.binding.get())?,
             AttributeId::new(attribute.attr_name)?,
         ))
+    }
+
+    // Match requests introduce all their things at the root. An IID can
+    // serve multiple arms, a negation and the final ordering, so assign
+    // each once before opening any nested scope.
+    fn bind_predicate_iids(&mut self, predicate: &MatchExpr) -> Result<(), Diagnostic> {
+        match predicate {
+            MatchExpr::BindingIid { binding, .. } => {
+                self.iid(*binding)?;
+            }
+            MatchExpr::And { expressions } | MatchExpr::Or { expressions } => {
+                for child in expressions {
+                    self.bind_predicate_iids(child)?;
+                }
+            }
+            MatchExpr::Not { expression } => self.bind_predicate_iids(expression)?,
+            _ => {}
+        }
+        Ok(())
     }
 
     fn iid(&mut self, binding: super::BindingId) -> Result<BindingId, Diagnostic> {
