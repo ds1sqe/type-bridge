@@ -1345,13 +1345,7 @@ fn lower_inner(
                     for stage in &plan.pipeline()[index + 2..] {
                         captured.push(scope.window(stage)?);
                     }
-                    let mut complete = document.clone();
-                    // Do not let role expansion remove a root from the snapshot
-                    // while the deletion statement still selects that root.
-                    for role in &mut complete.roles {
-                        role.required = false;
-                    }
-                    scope.fetch(&complete, &mut captured)?;
+                    scope.fetch(document, &mut captured)?;
                     snapshot_value_bearing_inputs = literal_policy.inlined_inputs.borrow().clone();
                     snapshot = Some(tql::pipeline_with_functions(
                         lower_functions(inputs, plan.functions())?,
@@ -1708,24 +1702,9 @@ fn decode_document(
                         .map(|player| decode_document(player, plan, shape, Some(role)))
                         .collect::<Result<_, _>>()?,
                 }
-            } else if key == "attributes" || key.ends_with("_attributes") {
-                let role = if key == "attributes" {
-                    context_role
-                } else {
-                    Some(
-                        key.strip_prefix("_role_")
-                            .and_then(|s| s.strip_suffix("_attributes"))
-                            .and_then(|s| s.parse::<usize>().ok())
-                            .ok_or_else(staged_answer_shape)?,
-                    )
-                };
-                let type_key = if key == "attributes" {
-                    "_type".to_owned()
-                } else {
-                    format!("_role_{}_type", role.ok_or_else(staged_answer_shape)?)
-                };
+            } else if key == "attributes" {
                 let type_label = object
-                    .get(&type_key)
+                    .get("_type")
                     .and_then(serde_json::Value::as_str)
                     .ok_or_else(staged_answer_shape)?;
                 let fields = value
@@ -1734,7 +1713,7 @@ fn decode_document(
                     .iter()
                     .map(|(name, values)| {
                         let domain = shape
-                            .attribute_domain(role, type_label, name)
+                            .attribute_domain(context_role, type_label, name)
                             .ok_or_else(staged_answer_shape)?;
                         // A vector is itself an array of numbers; its list
                         // is an array of arrays.
@@ -2636,13 +2615,9 @@ impl Scope<'_> {
         }
     }
 
-    /// A thing document reads the exact type's label and each scalar in
-    /// the fetch entry, binds each listed role's player (optional roles
-    /// inside `try`) in one match, then fetches the fixed keys. A document
-    /// without roles has no match: a match sees equal rows once, so it
-    /// would merge rows the statement keeps. Generated names are
-    /// uppercase, so they cannot collide with validated lowercase plan
-    /// variables.
+    /// Read each role inside the fetch. An outer match would merge equal rows
+    /// after a select and multiply rows for roles with several players.
+    /// Generated names cannot collide with lowercase plan variables.
     fn fetch(
         &self,
         document: &ThingDocument,
@@ -2665,7 +2640,6 @@ impl Scope<'_> {
             ])],
             LABEL,
         ))?;
-        let mut patterns = vec![];
         let mut keys = vec![
             "_iid".to_owned(),
             "_type".to_owned(),
@@ -2721,7 +2695,7 @@ impl Scope<'_> {
                 ast(tql::thing(
                     thing,
                     vec![ast(tql::links(vec![(
-                        listed.role.label().as_str(),
+                        listed.label().as_str(),
                         player.as_str(),
                     )]))?],
                 ))?,
@@ -2740,66 +2714,24 @@ impl Scope<'_> {
                     ast(tql::thing(thing, vec![ast(tql::isa(owner, false))?]))?,
                 );
             }
-            if listed.collect {
-                if listed.required {
-                    patterns.push(tql::not(vec![tql::not(bound.clone())]));
-                }
-                keys.push(format!("_role_{index}_players"));
-                values.push(tql::fetch_subquery(vec![
-                    tql::match_stage(bound),
-                    ast(tql::fetch(vec![
-                        (
-                            "_iid",
-                            tql::fetch_expr(ast(tql::function(
-                                "iid",
-                                vec![ast(tql::var(&player))?],
-                            ))?),
-                        ),
-                        (
-                            "_type",
-                            tql::fetch_expr(ast(tql::function(
-                                "label",
-                                vec![ast(tql::var(&player_type))?],
-                            ))?),
-                        ),
-                        ("attributes", ast(tql::fetch_attributes(&player))?),
-                    ]))?,
-                ]));
-                continue;
-            }
-            let optional = !listed.required;
-            let (iid, iid_value) = ast(tql::fetch_function(
-                "iid",
-                &player,
-                optional,
-                &format!("{player}Iid"),
-            ))?;
-            let (label, label_value) = ast(tql::fetch_function(
-                "label",
-                &player_type,
-                optional,
-                &format!("{player}Label"),
-            ))?;
-            // The calls over an optional player are made in its `try`.
-            bound.extend(iid.into_iter().chain(label));
-            if listed.required {
-                patterns.extend(bound);
-            } else {
-                patterns.push(tql::optional(bound));
-            }
-            keys.extend([
-                format!("_role_{index}_iid"),
-                format!("_role_{index}_type"),
-                format!("_role_{index}_attributes"),
-            ]);
-            values.extend([
-                iid_value,
-                label_value,
-                ast(tql::fetch_read_attributes(&player, optional))?,
-            ]);
-        }
-        if !patterns.is_empty() {
-            stages.push(self.match_stage(patterns)?);
+            keys.push(format!("_role_{index}_players"));
+            values.push(tql::fetch_subquery(vec![
+                tql::match_stage(bound),
+                ast(tql::fetch(vec![
+                    (
+                        "_iid",
+                        tql::fetch_expr(ast(tql::function("iid", vec![ast(tql::var(&player))?]))?),
+                    ),
+                    (
+                        "_type",
+                        tql::fetch_expr(ast(tql::function(
+                            "label",
+                            vec![ast(tql::var(&player_type))?],
+                        ))?),
+                    ),
+                    ("attributes", ast(tql::fetch_attributes(&player))?),
+                ]))?,
+            ]));
         }
         stages.push(ast(tql::fetch(
             keys.iter().map(String::as_str).zip(values).collect(),
@@ -3608,34 +3540,28 @@ mod tests {
     }
 
     #[test]
-    fn deletion_snapshot_captures_required_roles_without_filtering_deleted_roots() {
+    fn deletion_snapshot_and_delete_filter_on_the_same_explicit_link() {
         let lowered = lower(&race::delete_purchases_returning(true)).unwrap();
+        let matched = "match $buyer isa! account; $purchase isa! purchase, links (buyer: $buyer);";
         assert_same_ast(
             &tql::render(&lowered.query).unwrap(),
-            "match $purchase isa! purchase; delete $purchase;",
+            &format!("{matched} delete $purchase;"),
         );
+        let fetch = r#"fetch {
+            "_iid": iid($purchase), "_type": ( match $purchase isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ),
+            "attributes": { $purchase.* },
+            "_role_0_players": [
+                match $purchase links (buyer: $PlanFetchRole0); $PlanFetchRole0 isa! $PlanFetchRole0Type;
+                fetch { "_iid": iid($PlanFetchRole0), "_type": label($PlanFetchRole0Type), "attributes": { $PlanFetchRole0.* } };
+            ],
+            "_role_1_players": [
+                match $purchase links (item: $PlanFetchRole1); $PlanFetchRole1 isa! $PlanFetchRole1Type;
+                fetch { "_iid": iid($PlanFetchRole1), "_type": label($PlanFetchRole1Type), "attributes": { $PlanFetchRole1.* } };
+            ]
+        };"#;
         assert_same_ast(
             &tql::render(&lowered.snapshot.unwrap()).unwrap(),
-            r#"match $purchase isa! purchase;
-               match
-                 try { $purchase links (buyer: $PlanFetchRole0);
-                       $PlanFetchRole0 isa! $PlanFetchRole0Type;
-                       let $PlanFetchRole0Iid = iid($PlanFetchRole0);
-                       let $PlanFetchRole0Label = label($PlanFetchRole0Type); };
-                 try { $purchase links (item: $PlanFetchRole1);
-                       $PlanFetchRole1 isa! $PlanFetchRole1Type;
-                       let $PlanFetchRole1Iid = iid($PlanFetchRole1);
-                       let $PlanFetchRole1Label = label($PlanFetchRole1Type); };
-               fetch {
-                 "_iid": iid($purchase), "_type": ( match $purchase isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ),
-                 "attributes": { $purchase.* },
-                 "_role_0_iid": $PlanFetchRole0Iid?,
-                 "_role_0_type": $PlanFetchRole0Label?,
-                 "_role_0_attributes": { $PlanFetchRole0?.* },
-                 "_role_1_iid": $PlanFetchRole1Iid?,
-                 "_role_1_type": $PlanFetchRole1Label?,
-                 "_role_1_attributes": { $PlanFetchRole1?.* }
-               };"#,
+            &format!("{matched} {fetch}"),
         );
     }
 

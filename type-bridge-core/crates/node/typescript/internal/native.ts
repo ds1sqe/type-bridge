@@ -488,13 +488,13 @@ export interface NativePlanBuilder {
   deletePlayer(relation: number, roleJson: string, player: number): void;
   row(columns: number[], literals: (number | null)[]): void;
   returning(columns: number[]): void;
-  fetch(thing: number, roles: string[], required: boolean[]): void;
-  fetchHeld(thing: number, roles: string[], required: boolean[]): void;
+  fetch(thing: number, roles: string[]): void;
+  fetchHeld(thing: number, roles: string[]): void;
   count(): void;
   exists(): void;
   build(authority: NativePlanAuthority, matched?: boolean, models?: boolean): NativePlan;
   buildStaged(authority: NativePlanAuthority, columns: number[][], rows: unknown[][], references: string): NativeStagedPlan;
-  buildSelected(authority: NativePlanAuthority, kind: string, thing: number | null, roles: string[], required: boolean[], columns: number[], projection?: NativeProjectionHandle | null, declared?: string | null, modelBindings?: number[] | null, modelTypes?: string[] | null): NativePlan;
+  buildSelected(authority: NativePlanAuthority, kind: string, thing: number | null, roles: string[], columns: number[], projection?: NativeProjectionHandle | null, declared?: string | null, modelBindings?: number[] | null, modelTypes?: string[] | null): NativePlan;
 }
 
 interface NativePlanBuilderModule {

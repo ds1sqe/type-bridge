@@ -225,8 +225,8 @@ pub fn read_back(
 ) -> type_bridge_contract::query_plan::QueryPlan {
     use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
     use type_bridge_contract::migration_assertion::ValueComparator;
+    use type_bridge_contract::query_plan::PlanBuilder;
     use type_bridge_contract::query_plan::QueryOperand;
-    use type_bridge_contract::query_plan::{DocumentRole, PlanBuilder};
     use type_bridge_contract::value::{CanonicalString, CanonicalValue, ValueTypeTag};
     let mut plan = PlanBuilder::new();
     let purchase = plan.exact(TypeId::new(TypeKind::Relation, "purchase").unwrap());
@@ -237,13 +237,15 @@ pub fn read_back(
         ValueComparator::Equal,
         QueryOperand::Input { column: order },
     );
-    plan.fetch(
-        purchase,
-        vec![
-            DocumentRole::new(RoleId::new("purchase", "buyer").unwrap(), true),
-            DocumentRole::new(RoleId::new("purchase", "item").unwrap(), item_required),
-        ],
-    );
+    let buyer = RoleId::new("purchase", "buyer").unwrap();
+    let item = RoleId::new("purchase", "item").unwrap();
+    let account = plan.exact(TypeId::new(TypeKind::Entity, "account").unwrap());
+    plan.links(purchase, buyer.clone(), account);
+    if item_required {
+        let product = plan.exact(TypeId::new(TypeKind::Entity, "item").unwrap());
+        plan.links(purchase, item.clone(), product);
+    }
+    plan.fetch(purchase, vec![buyer, item]);
     plan.row(vec![Some(CanonicalValue::String(
         CanonicalString::new("O1").unwrap(),
     ))]);

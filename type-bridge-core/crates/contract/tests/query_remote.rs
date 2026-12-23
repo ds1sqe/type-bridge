@@ -73,7 +73,7 @@ impl RemoteReplyVerifier for Keys {
     }
 }
 fn advertisement() -> RemoteCapabilities {
-    // Freeze the advertisement used by the released signed fixtures.
+    // Freeze the capability set used by the v3 signed fixtures.
     let mut caps: type_bridge_contract::capability::CapabilitySet =
         query_plan_capability_vocabulary()
             .into_iter()
@@ -85,7 +85,6 @@ fn advertisement() -> RemoteCapabilities {
                         | "query.expr.iid"
                         | "query.input.wide-strings"
                         | "query.fetch.scalar-fields"
-                        | "query.fetch.role-lists"
                         | "query.pipeline.write-projection"
                         | "query.pattern.nested-iid"
                         | "query.pattern.optional-assignment"
@@ -671,11 +670,13 @@ fn fetch_documents(relation: bool) -> (StagedRequest, Vec<BTreeMap<String, Remot
             "_iid": {"kind":"scalar","value":{"kind":"string","value":"0x02"}},
             "_type": {"kind":"scalar","value":{"kind":"string","value":"membership"}},
             "attributes": {"kind":"document","fields":{}},
-            "_role_0_iid": {"kind":"scalar","value":{"kind":"string","value":"0x01"}},
-            "_role_0_type": {"kind":"scalar","value":{"kind":"string","value":"account"}},
-            "_role_0_attributes": {"kind":"document","fields":{
-                "id":{"kind":"scalar","value":{"kind":"string","value":"alice"}}
-            }}
+            "_role_0_players": {"kind":"documents","documents":[{
+                "_iid": {"kind":"scalar","value":{"kind":"string","value":"0x01"}},
+                "_type": {"kind":"scalar","value":{"kind":"string","value":"account"}},
+                "attributes": {"kind":"document","fields":{
+                    "id":{"kind":"scalar","value":{"kind":"string","value":"alice"}}
+                }}
+            }]}
         })
     } else {
         json!({
@@ -688,6 +689,32 @@ fn fetch_documents(relation: bool) -> (StagedRequest, Vec<BTreeMap<String, Remot
         })
     };
     (request, vec![serde_json::from_value(document).unwrap()])
+}
+
+#[test]
+fn fetching_relation_players_requires_role_list_support() {
+    let caps = advertisement()
+        .capabilities()
+        .iter()
+        .filter(|cap| cap.as_str() != "query.fetch.role-lists")
+        .cloned()
+        .collect();
+    let old = RemoteCapabilities::new(
+        caps,
+        RemoteExecutorBinding::new("fixture-executor-0001", "fixture-epoch-0000001").unwrap(),
+        Keys::new().public_key(),
+    )
+    .with_query_limits(type_bridge_contract::limits::QueryLimits::CANONICAL)
+    .unwrap();
+    let mut spec = spec();
+    spec.plans = vec![entry(examples::fetch_written(true))];
+    assert_eq!(
+        StagedRequest::new(spec, &support::schema(), &old)
+            .unwrap_err()
+            .code()
+            .as_str(),
+        "unsupported_required_capability"
+    );
 }
 
 #[test]
@@ -710,15 +737,15 @@ fn fetch_documents_validate_before_signing_and_after_signature_verification() {
 }
 
 #[test]
-fn hydrated_role_documents_keep_all_player_rows_grouped_by_selected_root() {
-    use type_bridge_contract::query_plan::{DocumentRole, PlanBuilder};
+fn hydration_requires_one_complete_document_per_selected_identity() {
+    use type_bridge_contract::query_plan::PlanBuilder;
     let schema = support::schema();
     let mut source = PlanBuilder::new();
     let root = source.exact(support::relation());
     source.returning(vec![root]);
     let mut fetch = PlanBuilder::new();
     let root = fetch.exact(support::relation());
-    fetch.fetch(root, vec![DocumentRole::new(support::role(), true)]);
+    fetch.fetch(root, vec![support::role()]);
     let fetch = fetch.build(&schema, support::semantics()).unwrap();
     let dependency = StagedHydration {
         source_plan: 0,
@@ -752,16 +779,22 @@ fn hydrated_role_documents_keep_all_player_rows_grouped_by_selected_root() {
         serde_json::from_value(json!({"kind":"scalar","value":{"kind":"string","value":value}}))
             .unwrap()
     };
-    let mut another_player = first.clone();
-    another_player.insert("_role_0_iid".into(), scalar("0x10"));
+    let mut multiple = first.clone();
+    let Some(RemoteFieldValue::Documents { documents }) = multiple.get_mut("_role_0_players")
+    else {
+        panic!("role list")
+    };
+    let mut another_player = documents[0].clone();
+    another_player.insert("_iid".into(), scalar("0x10"));
+    documents.push(another_player);
     let mut second = first.clone();
     second.insert("_iid".into(), scalar("0x03"));
     for (documents, valid) in [
-        (
-            vec![first.clone(), another_player.clone(), second.clone()],
-            true,
-        ),
-        (vec![first, second, another_player], false),
+        (vec![multiple.clone(), second.clone()], true),
+        (vec![multiple.clone()], false),
+        (vec![second.clone(), multiple.clone()], false),
+        (vec![first.clone(), multiple.clone(), second.clone()], false),
+        (vec![first, second, multiple], false),
     ] {
         let reply = StagedReply::new(
             &request,
@@ -819,7 +852,7 @@ fn fetch_document_refusals_name_the_invalid_evidence() {
         );
     }
     let (request, mut documents) = fetch_documents(true);
-    documents[0].remove("_role_0_iid");
+    documents[0].remove("_role_0_players");
     let error = StagedReply::new(
         &request,
         StagedOutcome::Committed,
@@ -830,18 +863,15 @@ fn fetch_document_refusals_name_the_invalid_evidence() {
 }
 
 #[test]
-fn fetch_document_optional_roles_require_complete_evidence() {
-    use type_bridge_contract::query_plan::{DocumentRole, Stage, ThingDocument};
+fn fetch_documents_require_a_list_even_when_a_role_is_empty() {
+    use type_bridge_contract::query_plan::{Stage, ThingDocument};
     let plan = QueryPlan::new(
         support::spec(
             vec![
                 Stage::Match {
                     patterns: vec![support::isa(0, support::relation()).into()],
                 },
-                Stage::Fetch(ThingDocument::new(
-                    support::id(0),
-                    vec![DocumentRole::new(support::role(), false)],
-                )),
+                Stage::Fetch(ThingDocument::new(support::id(0), vec![support::role()])),
             ],
             vec![],
         ),
@@ -852,29 +882,26 @@ fn fetch_document_optional_roles_require_complete_evidence() {
     let (_, mut documents) = fetch_documents(true);
     let document = &mut documents[0];
     shape.validate(document).unwrap();
-    for suffix in ["iid", "type", "attributes"] {
-        document.remove(&format!("_role_0_{suffix}"));
-    }
+    let key = "_role_0_players";
+    document.remove(key);
+    assert_eq!(
+        shape.validate(document).unwrap_err().code().as_str(),
+        "query_remote_document_role"
+    );
+    document.insert(key.into(), RemoteFieldValue::Absent);
+    assert_eq!(
+        shape.validate(document).unwrap_err().code().as_str(),
+        "query_remote_document_role"
+    );
+    document.insert(
+        key.into(),
+        RemoteFieldValue::Documents { documents: vec![] },
+    );
     shape.validate(document).unwrap();
     document.insert("_role_0_iid".into(), RemoteFieldValue::Absent);
     assert_eq!(
         shape.validate(document).unwrap_err().code().as_str(),
-        "query_remote_document_role"
-    );
-    for suffix in ["iid", "type", "attributes"] {
-        document.insert(format!("_role_0_{suffix}"), RemoteFieldValue::Absent);
-    }
-    shape.validate(document).unwrap();
-    document.insert(
-        "_role_0_type".into(),
-        serde_json::from_value(json!({
-            "kind":"scalar", "value":{"kind":"string", "value":"account"}
-        }))
-        .unwrap(),
-    );
-    assert_eq!(
-        shape.validate(document).unwrap_err().code().as_str(),
-        "query_remote_document_role"
+        "query_remote_document_key"
     );
 }
 
@@ -1167,6 +1194,21 @@ fn signed_fetch_evidence_cannot_exceed_requested_semantic_dimensions() {
         }
         .resource_counts(),
         [2, 1, 2, 1]
+    );
+    // A second root that shares the same player adds just a root and an edge.
+    let mut shared = documents.clone();
+    let mut other = documents[0].clone();
+    other.insert(
+        "_iid".into(),
+        serde_json::from_value(json!({
+            "kind":"scalar","value":{"kind":"string","value":"0x03"}
+        }))
+        .unwrap(),
+    );
+    shared.push(other);
+    assert_eq!(
+        StagedAnswer::Documents { documents: shared }.resource_counts(),
+        [3, 1, 3, 2]
     );
     for index in 0..4 {
         let mut spec = spec();
@@ -1629,7 +1671,6 @@ fn current_vocabulary_only_adds_explicitly_named_capabilities_to_frozen_advertis
         "query.expr.iid",
         "query.input.wide-strings",
         "query.fetch.scalar-fields",
-        "query.fetch.role-lists",
         "query.pipeline.write-projection",
         "query.pattern.nested-iid",
         "query.pattern.optional-assignment",

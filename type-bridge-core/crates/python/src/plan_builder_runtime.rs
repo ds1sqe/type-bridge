@@ -16,8 +16,7 @@ use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{AttributeId, RoleId, TypeId};
 use type_bridge_contract::migration_assertion::BindingId;
 use type_bridge_contract::query_plan::{
-    ArithOp, BuildSelection, BuiltPlans, Builtin, DocumentRole, Expr, PlanBuilder, QueryPlan, Site,
-    ThingDocument,
+    ArithOp, BuildSelection, BuiltPlans, Builtin, Expr, PlanBuilder, QueryPlan, Site, ThingDocument,
 };
 use type_bridge_contract::query_plan::{InputColumn, InputColumnId, InputRow, QueryOperand};
 use type_bridge_contract::query_remote::{StagedPlan, StagedResultRef};
@@ -672,14 +671,11 @@ impl PyPlanBuilderCore {
     }
 
     /// Describe one thing and its listed role players.
-    fn fetch(&mut self, thing: u32, roles: Vec<(String, bool)>) {
+    fn fetch(&mut self, thing: u32, roles: Vec<String>) {
         let thing = self.binding(thing);
         let roles = roles
             .into_iter()
-            .map(|(role, required)| {
-                self.role_id(&role)
-                    .map(|role| DocumentRole::new(role, required))
-            })
+            .map(|role| self.role_id(&role))
             .collect::<Option<Vec<_>>>();
         if let Some(roles) = roles {
             self.core.fetch(thing, roles);
@@ -687,14 +683,11 @@ impl PyPlanBuilderCore {
     }
 
     /// Select a held deletion snapshot after its surrounding block is recorded.
-    fn fetch_held(&mut self, thing: u32, roles: Vec<(String, bool)>) {
+    fn fetch_held(&mut self, thing: u32, roles: Vec<String>) {
         let thing = self.binding(thing);
         let roles = roles
             .into_iter()
-            .map(|(role, required)| {
-                self.role_id(&role)
-                    .map(|role| DocumentRole::new(role, required))
-            })
+            .map(|role| self.role_id(&role))
             .collect::<Option<Vec<_>>>();
         if let Some(roles) = roles {
             self.core.fetch_held(thing, roles);
@@ -779,7 +772,7 @@ impl PyPlanBuilderCore {
         authority: PyRef<'_, PyPlanAuthority>,
         kind: &str,
         thing: Option<u32>,
-        roles: Vec<(String, bool)>,
+        roles: Vec<String>,
         columns: Vec<u32>,
         projection: Option<PyRef<'_, crate::runtime_projection::PyRuntimeProjection>>,
         declared: Option<&str>,
@@ -803,14 +796,12 @@ impl PyPlanBuilderCore {
                 binding(thing.ok_or_else(|| crate::errors::contract_error(&handle_error()))?)?;
             let roles = roles
                 .into_iter()
-                .map(|(role, required)| {
-                    serde_json::from_str(&role)
-                        .map(|role| DocumentRole::new(role, required))
-                        .map_err(|_| {
-                            crate::errors::contract_error(&identity_error(
-                                ErrorCode::INVALID_ROLE_IDENTITY,
-                            ))
-                        })
+                .map(|role| {
+                    serde_json::from_str(&role).map_err(|_| {
+                        crate::errors::contract_error(&identity_error(
+                            ErrorCode::INVALID_ROLE_IDENTITY,
+                        ))
+                    })
                 })
                 .collect::<PyResult<Vec<_>>>()?;
             Some(ThingDocument::new(thing, roles))

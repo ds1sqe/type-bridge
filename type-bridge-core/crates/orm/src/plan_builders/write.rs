@@ -6,8 +6,7 @@
 use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::id::{RoleId, TypeId};
 use type_bridge_contract::query_plan::{
-    AttachItem, DeleteItem, DocumentRole, InsertThing, Operation, Pattern, Stage, ThingDocument,
-    WriteReturns,
+    AttachItem, DeleteItem, InsertThing, Operation, Pattern, Stage, ThingDocument, WriteReturns,
 };
 use type_bridge_contract::query_plan::{QueryOutput, QueryPattern};
 use type_bridge_contract::schema::OwnsFactId;
@@ -74,7 +73,7 @@ pub(crate) struct ThingUpdate<'a> {
     pub(crate) fields: &'a [(OwnsFactId, CanonicalValue)],
     pub(crate) cleared_roles: &'a [RoleId],
     pub(crate) players: &'a [(RoleId, Reference<'a>)],
-    pub(crate) document_roles: Vec<DocumentRole>,
+    pub(crate) document_roles: Vec<RoleId>,
 }
 
 /// Build the update. Zero documents mean the thing (or a reference) did not
@@ -175,7 +174,7 @@ pub(crate) fn delete_by_iid_returning(
     authority: &PlanAuthority,
     type_id: &TypeId,
     iid: &str,
-    roles: Vec<DocumentRole>,
+    roles: Vec<RoleId>,
 ) -> Result<BuiltPlan, Diagnostic> {
     delete_plan(authority, type_id, iid, Some(roles))
 }
@@ -184,7 +183,7 @@ fn delete_plan(
     authority: &PlanAuthority,
     type_id: &TypeId,
     iid: &str,
-    roles: Option<Vec<DocumentRole>>,
+    roles: Option<Vec<RoleId>>,
 ) -> Result<BuiltPlan, Diagnostic> {
     let mut draft = authority.draft(ValueTransport::Literal);
     let thing = draft.bind("thing")?;

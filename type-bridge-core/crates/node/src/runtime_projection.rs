@@ -8853,10 +8853,7 @@ entities:
                                     });
                                     if kind == TypeKind::Relation {
                                         document["attributes"] = serde_json::json!({});
-                                        document["_role_0_iid"] = serde_json::json!("0xd1");
-                                        document["_role_0_type"] =
-                                            serde_json::json!("plain-activity");
-                                        document["_role_0_attributes"] = serde_json::json!({});
+                                        document["_role_0_players"] = serde_json::json!([{"_iid":"0xd1","_type":"plain-activity","attributes":{}}]);
                                     }
                                     document
                                 })

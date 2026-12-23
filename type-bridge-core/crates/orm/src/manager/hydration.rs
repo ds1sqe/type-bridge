@@ -258,15 +258,6 @@ pub fn hydrate_dynamic_relation(
     descriptor: &RelationDescriptor,
     doc: &serde_json::Value,
 ) -> Result<DynamicRelationRow> {
-    let mut row = hydrate_dynamic_relation_candidate(descriptor, doc)?;
-    finalize_relation_players(descriptor, &mut row)?;
-    Ok(row)
-}
-
-fn hydrate_dynamic_relation_candidate(
-    descriptor: &RelationDescriptor,
-    doc: &serde_json::Value,
-) -> Result<DynamicRelationRow> {
     let obj = doc.as_object().ok_or_else(|| OrmError::Hydration {
         type_name: descriptor.type_name.clone(),
         message: "Expected JSON object".into(),
@@ -281,56 +272,59 @@ fn hydrate_dynamic_relation_candidate(
     let role_players =
         normalize_candidate_players(descriptor, hydrate_dynamic_role_players(descriptor, obj)?)?;
 
-    Ok(DynamicRelationRow {
+    let mut row = DynamicRelationRow {
         iid,
         type_name,
         attributes,
         role_players,
-    })
+    };
+    finalize_relation_players(descriptor, &mut row)?;
+    Ok(row)
 }
 
-/// Coalesce Cartesian relation-document sightings into one logical row per IID.
-pub(crate) fn coalesce_dynamic_relations(
+/// Each row already has complete lists. Repeated IIDs must agree on the data.
+pub(crate) fn hydrate_dynamic_relations(
     descriptor: &RelationDescriptor,
     docs: &[serde_json::Value],
 ) -> Result<Vec<DynamicRelationRow>> {
-    let mut groups: Vec<DynamicRelationRow> = Vec::new();
-    for doc in docs {
-        let candidate = hydrate_dynamic_relation_candidate(descriptor, doc)?;
-        let iid = candidate.iid.as_deref().expect("validated relation IID");
-        let Some(existing) = groups
-            .iter_mut()
-            .find(|row| row.iid.as_deref() == Some(iid))
-        else {
-            groups.push(candidate);
+    let rows = docs
+        .iter()
+        .map(|doc| hydrate_dynamic_relation(descriptor, doc))
+        .collect::<Result<Vec<_>>>()?;
+    let mut seen = std::collections::BTreeMap::new();
+    for row in &rows {
+        let Some(previous) = seen.insert(&row.iid, row) else {
             continue;
         };
-        if existing.type_name != candidate.type_name {
-            return Err(relation_hydration_error(
-                &descriptor.type_name,
-                "contradictory relation type evidence",
-            ));
-        }
-        if existing.attributes != candidate.attributes {
-            return Err(relation_hydration_error(
-                &descriptor.type_name,
-                "contradictory relation attribute evidence",
-            ));
-        }
-        merge_relation_players(descriptor, existing, candidate.role_players)?;
+        let reason = if previous.type_name != row.type_name {
+            "contradictory relation type evidence"
+        } else if previous.attributes != row.attributes {
+            "contradictory relation attribute evidence"
+        } else if previous.role_players != row.role_players {
+            for player in &row.role_players {
+                if let Some(other) = previous
+                    .role_players
+                    .iter()
+                    .find(|other| other.player_iid == player.player_iid)
+                {
+                    validate_same_player(descriptor, other, player)?;
+                }
+            }
+            "contradictory relation role evidence"
+        } else {
+            continue;
+        };
+        return Err(relation_hydration_error(&descriptor.type_name, reason));
     }
-    for row in &mut groups {
-        finalize_relation_players(descriptor, row)?;
-    }
-    Ok(groups)
+    Ok(rows)
 }
 
-pub(crate) fn coalesce_dynamic_relation_by_iid(
+pub(crate) fn hydrate_dynamic_relation_by_iid(
     descriptor: &RelationDescriptor,
     docs: &[serde_json::Value],
     requested_iid: &str,
 ) -> Result<Vec<DynamicRelationRow>> {
-    let rows = coalesce_dynamic_relations(descriptor, docs)?;
+    let rows = hydrate_dynamic_relations(descriptor, docs)?;
     if rows.len() > 1 {
         return Err(relation_hydration_error(
             &descriptor.type_name,
@@ -742,22 +736,12 @@ fn hydrate_dynamic_role_players(
         let Some(rest) = key.strip_prefix("_role_") else {
             continue;
         };
-        let mut parts = rest.split('_');
-        let Some(index_text) = parts.next() else {
-            continue;
-        };
-        let Some(suffix) = parts.next() else {
+        let Some(index_text) = rest.strip_suffix("_players") else {
             return Err(relation_hydration_error(
                 &descriptor.type_name,
                 "malformed indexed relation role",
             ));
         };
-        if parts.next().is_some() || !matches!(suffix, "iid" | "type" | "attributes") {
-            return Err(relation_hydration_error(
-                &descriptor.type_name,
-                "malformed indexed relation role",
-            ));
-        }
         let Some(index) = index_text.parse::<usize>().ok() else {
             return Err(relation_hydration_error(
                 &descriptor.type_name,
@@ -824,65 +808,62 @@ fn hydrate_dynamic_role_players(
         }
     }
 
+    if !obj.keys().any(|key| key.starts_with("_role_")) {
+        return Ok(role_players);
+    }
     for (index, role) in descriptor.roles.iter().enumerate() {
-        let iid_key = format!("_role_{index}_iid");
-        let type_key = format!("_role_{index}_type");
-        let attrs_key = format!("_role_{index}_attributes");
-        let iid_present = obj.contains_key(&iid_key);
-        let type_present = obj.contains_key(&type_key);
-        let attrs_present = obj.contains_key(&attrs_key);
-        let iid = extract_scalar_string(obj, &iid_key);
-        let concrete_type = extract_scalar_string(obj, &type_key);
-        let indexed_attributes = obj.get(&attrs_key);
-        let any_indexed = iid_present || type_present || attrs_present;
-        if any_indexed && !(iid_present && type_present && attrs_present) {
-            return Err(relation_hydration_error(
-                &descriptor.type_name,
-                "partial indexed role evidence",
-            ));
-        }
-        let empty_optional_player = iid.is_none()
-            && concrete_type.is_none()
-            && indexed_attributes.is_some_and(|attributes| {
-                attributes.is_null()
-                    || attributes
-                        .as_object()
-                        .is_some_and(serde_json::Map::is_empty)
-            });
-        if empty_optional_player {
-            continue;
-        }
-        if any_indexed && (iid.is_none() || concrete_type.is_none()) {
-            return Err(relation_hydration_error(
-                &descriptor.type_name,
-                "indexed player IID/type must be strings",
-            ));
-        }
-        let Some(player_iid) = iid else {
-            continue;
-        };
-        validate_player_identity(
-            &descriptor.type_name,
-            &player_iid,
-            concrete_type.as_deref().unwrap(),
-        )?;
-        let attributes_object = indexed_attributes.unwrap().as_object().ok_or_else(|| {
-            relation_hydration_error(
-                &descriptor.type_name,
-                "indexed player attributes must be an object",
-            )
+        let value = obj.get(&format!("_role_{index}_players")).ok_or_else(|| {
+            relation_hydration_error(&descriptor.type_name, "missing indexed role list")
         })?;
-        let attributes = normalize_player_attributes(
-            &descriptor.type_name,
-            Some(&serde_json::Value::Object(attributes_object.clone())),
-            "indexed player attributes must be an object",
-        )?;
-        role_players.push(DynamicRolePlayer {
-            role_name: role.role_name.clone(),
-            player_iid: Some(player_iid),
-            player_type_name: concrete_type,
-            attributes,
-        });
+        let listed = value.as_array().ok_or_else(|| {
+            relation_hydration_error(&descriptor.type_name, "indexed players must be a list")
+        })?;
+        let mut ids = std::collections::BTreeSet::new();
+        for value in listed {
+            let player = value
+                .as_object()
+                .filter(|p| {
+                    p.len() == 3
+                        && p.contains_key("_iid")
+                        && p.contains_key("_type")
+                        && p.contains_key("attributes")
+                })
+                .ok_or_else(|| {
+                    relation_hydration_error(&descriptor.type_name, "partial indexed role evidence")
+                })?;
+            let player_iid = extract_scalar_string(player, "_iid");
+            let concrete_type = extract_scalar_string(player, "_type");
+            let (Some(iid), Some(kind)) = (player_iid, concrete_type) else {
+                return Err(relation_hydration_error(
+                    &descriptor.type_name,
+                    "indexed player IID/type must be strings",
+                ));
+            };
+            validate_player_identity(&descriptor.type_name, &iid, &kind)?;
+            if !ids.insert(iid.clone()) {
+                return Err(relation_hydration_error(
+                    &descriptor.type_name,
+                    "duplicate indexed player IID",
+                ));
+            }
+            if !player["attributes"].is_object() {
+                return Err(relation_hydration_error(
+                    &descriptor.type_name,
+                    "indexed player attributes must be an object",
+                ));
+            }
+            let attributes = normalize_player_attributes(
+                &descriptor.type_name,
+                Some(&player["attributes"]),
+                "indexed player attributes must be an object",
+            )?;
+            role_players.push(DynamicRolePlayer {
+                role_name: role.role_name.clone(),
+                player_iid: Some(iid),
+                player_type_name: Some(kind),
+                attributes,
+            });
+        }
     }
 
     Ok(role_players)
@@ -991,105 +972,53 @@ fn canonical_json(value: &mut serde_json::Value) {
     }
 }
 
+fn validate_same_player(
+    descriptor: &RelationDescriptor,
+    existing: &DynamicRolePlayer,
+    player: &DynamicRolePlayer,
+) -> Result<()> {
+    if existing.player_type_name != player.player_type_name {
+        return Err(relation_hydration_error(
+            &descriptor.type_name,
+            "contradictory player type evidence",
+        ));
+    }
+    if existing.attributes != player.attributes {
+        return Err(relation_hydration_error(
+            &descriptor.type_name,
+            "contradictory player attribute evidence",
+        ));
+    }
+    Ok(())
+}
+
 fn normalize_candidate_players(
     descriptor: &RelationDescriptor,
     players: Vec<DynamicRolePlayer>,
 ) -> Result<Vec<DynamicRolePlayer>> {
-    let mut normalized = Vec::new();
+    let mut normalized = Vec::<DynamicRolePlayer>::new();
+    let mut identities = std::collections::BTreeMap::new();
+    let mut edges = std::collections::BTreeSet::new();
     for player in players {
-        let iid = player.player_iid.as_deref().unwrap();
-        if let Some(existing) = normalized
-            .iter()
-            .find(|candidate: &&DynamicRolePlayer| candidate.player_iid.as_deref() == Some(iid))
-        {
-            if existing.player_type_name != player.player_type_name {
-                return Err(relation_hydration_error(
-                    &descriptor.type_name,
-                    "contradictory player type evidence",
-                ));
-            }
-            if existing.attributes != player.attributes {
-                return Err(relation_hydration_error(
-                    &descriptor.type_name,
-                    "contradictory player attribute evidence",
-                ));
-            }
+        let iid = player.player_iid.as_deref().expect("validated player");
+        let index = identities.entry(iid.to_owned()).or_insert(normalized.len());
+        if let Some(existing) = normalized.get(*index) {
+            validate_same_player(descriptor, existing, &player)?;
         }
-        if let Some(existing) = normalized.iter().find(|candidate| {
-            candidate.role_name == player.role_name && candidate.player_iid == player.player_iid
-        }) {
-            if existing.player_type_name != player.player_type_name {
-                return Err(relation_hydration_error(
-                    &descriptor.type_name,
-                    "contradictory player type evidence",
-                ));
-            }
-            if existing.attributes != player.attributes {
-                return Err(relation_hydration_error(
-                    &descriptor.type_name,
-                    "contradictory player attribute evidence",
-                ));
-            }
-            if !descriptor.role(&player.role_name).is_some_and(|role| {
+        if !edges.insert((player.role_name.clone(), iid.to_owned()))
+            && !descriptor.role(&player.role_name).is_some_and(|role| {
                 role.ordered
                     && role.distinct
                     && role
                         .cardinality
                         .is_some_and(|(_, maximum)| maximum.is_none_or(|maximum| maximum > 1))
-            }) {
-                continue;
-            }
+            })
+        {
+            continue;
         }
         normalized.push(player);
     }
     Ok(normalized)
-}
-
-fn merge_relation_players(
-    descriptor: &RelationDescriptor,
-    existing: &mut DynamicRelationRow,
-    incoming: Vec<DynamicRolePlayer>,
-) -> Result<()> {
-    for player in incoming {
-        let iid = player.player_iid.as_deref().unwrap();
-        if let Some(other) = existing
-            .role_players
-            .iter()
-            .find(|candidate| candidate.player_iid.as_deref() == Some(iid))
-        {
-            if other.player_type_name != player.player_type_name {
-                return Err(relation_hydration_error(
-                    &descriptor.type_name,
-                    "contradictory player type evidence",
-                ));
-            }
-            if other.attributes != player.attributes {
-                return Err(relation_hydration_error(
-                    &descriptor.type_name,
-                    "contradictory player attribute evidence",
-                ));
-            }
-        }
-        if let Some(other) = existing.role_players.iter().find(|candidate| {
-            candidate.role_name == player.role_name && candidate.player_iid == player.player_iid
-        }) {
-            if other.player_type_name != player.player_type_name {
-                return Err(relation_hydration_error(
-                    &descriptor.type_name,
-                    "contradictory player type evidence",
-                ));
-            }
-            if other.attributes != player.attributes {
-                return Err(relation_hydration_error(
-                    &descriptor.type_name,
-                    "contradictory player attribute evidence",
-                ));
-            }
-        } else {
-            existing.role_players.push(player);
-        }
-    }
-    Ok(())
 }
 
 fn finalize_relation_players(
@@ -1306,31 +1235,36 @@ mod tests {
         }
     }
 
-    fn cartesian_doc(employee: &str, employer: &str) -> serde_json::Value {
+    fn relation_doc(employee: &str, employer: &str) -> serde_json::Value {
         serde_json::json!({
             "_iid": "0xabc",
             "_type": "employment",
             "attributes": {"position": [{"value": "Engineer"}]},
-            "_role_0_iid": employee,
-            "_role_0_type": "person",
-            "_role_0_attributes": {"name": [{"value": "Alice"}]},
-            "_role_1_iid": employer,
-            "_role_1_type": "company",
-            "_role_1_attributes": {"name": [{"value": "Acme"}]}
+            "_role_0_players": [{"_iid": employee, "_type": "person", "attributes": {"name": [{"value": "Alice"}]}}],
+            "_role_1_players": [{"_iid": employer, "_type": "company", "attributes": {"name": [{"value": "Acme"}]}}]
         })
     }
 
+    fn many_players_doc() -> serde_json::Value {
+        let mut doc = relation_doc("0x102", "0x202");
+        let other = relation_doc("0x101", "0x201");
+        for key in ["_role_0_players", "_role_1_players"] {
+            doc[key].as_array_mut().unwrap().push(other[key][0].clone());
+        }
+        doc
+    }
+
     #[test]
-    fn relation_documents_coalesce_cartesian_sightings_in_role_order() {
+    fn relation_documents_keep_occurrences_and_sort_unordered_players() {
         let descriptor = relation_fixture();
-        let docs = vec![
-            cartesian_doc("0x102", "0x202"),
-            cartesian_doc("0x101", "0x202"),
-            cartesian_doc("0x102", "0x201"),
-            cartesian_doc("0x101", "0x201"),
-        ];
-        let rows = coalesce_dynamic_relations(&descriptor, &docs).unwrap();
-        assert_eq!(rows.len(), 1);
+        let mut reversed = many_players_doc();
+        reversed["_role_0_players"]
+            .as_array_mut()
+            .unwrap()
+            .reverse();
+        let rows = hydrate_dynamic_relations(&descriptor, &[many_players_doc(), reversed]).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0], rows[1]);
         assert_eq!(rows[0].iid.as_deref(), Some("0xabc"));
         assert_eq!(rows[0].role_players.len(), 4);
         assert_eq!(
@@ -1351,14 +1285,14 @@ mod tests {
     #[test]
     fn relation_documents_reject_contradictory_and_malformed_evidence() {
         let descriptor = relation_fixture();
-        let first = cartesian_doc("0x101", "0x201");
-        let mut contradictory = cartesian_doc("0x101", "0x201");
+        let first = relation_doc("0x101", "0x201");
+        let mut contradictory = relation_doc("0x101", "0x201");
         contradictory["_type"] = serde_json::json!("contract");
-        assert!(coalesce_dynamic_relations(&descriptor, &[first, contradictory]).is_err());
+        assert!(hydrate_dynamic_relations(&descriptor, &[first, contradictory]).is_err());
 
-        let mut malformed = cartesian_doc("0x101", "0x201");
-        malformed["_role_0_iid"] = serde_json::json!("person-1");
-        let error = coalesce_dynamic_relations(&descriptor, &[malformed]).unwrap_err();
+        let mut malformed = relation_doc("0x101", "0x201");
+        malformed["_role_0_players"][0]["_iid"] = serde_json::json!("person-1");
+        let error = hydrate_dynamic_relations(&descriptor, &[malformed]).unwrap_err();
         assert!(
             matches!(error, OrmError::Hydration { message, .. } if message.contains("canonical"))
         );
@@ -1367,33 +1301,35 @@ mod tests {
     #[test]
     fn relation_documents_reject_duplicate_scalar_and_partial_role_evidence() {
         let mut descriptor = relation_fixture();
-        let mut duplicate = cartesian_doc("0x101", "0x201");
+        let mut duplicate = relation_doc("0x101", "0x201");
         duplicate["attributes"]["position"] = serde_json::json!([
             {"value": "Engineer"},
             {"value": "Engineer"}
         ]);
-        assert!(coalesce_dynamic_relations(&descriptor, &[duplicate]).is_err());
+        assert!(hydrate_dynamic_relations(&descriptor, &[duplicate]).is_err());
 
         descriptor.roles[1].cardinality = Some((0, None));
-        let mut partial = cartesian_doc("0x101", "0x201");
-        partial.as_object_mut().unwrap().remove("_role_1_type");
-        assert!(coalesce_dynamic_relations(&descriptor, &[partial]).is_err());
+        let mut partial = relation_doc("0x101", "0x201");
+        partial["_role_1_players"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("_type");
+        assert!(hydrate_dynamic_relations(&descriptor, &[partial]).is_err());
     }
 
     #[test]
-    fn relation_by_iid_coalesces_cartesian_duplicates_and_rejects_multiple_iids() {
+    fn relation_by_iid_accepts_many_players_and_refuses_multiple_rows() {
         let descriptor = relation_fixture();
-        let docs = vec![
-            cartesian_doc("0x101", "0x201"),
-            cartesian_doc("0x102", "0x201"),
-        ];
-        let row = coalesce_dynamic_relation_by_iid(&descriptor, &docs, "0xabc").unwrap();
-        assert_eq!(row.len(), 1);
-        let mut other = cartesian_doc("0x101", "0x201");
+        let row =
+            hydrate_dynamic_relation_by_iid(&descriptor, &[many_players_doc()], "0xabc").unwrap();
+        assert_eq!(row[0].role_players.len(), 4);
+        let docs = [many_players_doc(), many_players_doc()];
+        assert!(hydrate_dynamic_relation_by_iid(&descriptor, &docs, "0xabc").is_err());
+        let mut other = relation_doc("0x101", "0x201");
         other["_iid"] = serde_json::json!("0xdef");
-        let error = coalesce_dynamic_relation_by_iid(
+        let error = hydrate_dynamic_relation_by_iid(
             &descriptor,
-            &[cartesian_doc("0x101", "0x201"), other],
+            &[relation_doc("0x101", "0x201"), other],
             "0xabc",
         )
         .unwrap_err();
@@ -1403,34 +1339,36 @@ mod tests {
     }
 
     #[test]
-    fn relation_role_minimum_is_checked_after_cartesian_grouping() {
+    fn relation_role_minimum_is_checked_per_document() {
         let mut descriptor = relation_fixture();
         descriptor.roles[0].cardinality = Some((2, None));
         descriptor.roles[1].cardinality = Some((2, None));
-        let rows = coalesce_dynamic_relations(
-            &descriptor,
-            &[
-                cartesian_doc("0x101", "0x201"),
-                cartesian_doc("0x102", "0x202"),
-            ],
-        )
-        .unwrap();
-        assert_eq!(rows.len(), 1);
+        let rows = hydrate_dynamic_relations(&descriptor, &[many_players_doc()]).unwrap();
         assert_eq!(rows[0].role_players.len(), 4);
+        assert!(
+            hydrate_dynamic_relations(
+                &descriptor,
+                &[
+                    relation_doc("0x101", "0x201"),
+                    relation_doc("0x102", "0x202"),
+                ]
+            )
+            .is_err()
+        );
     }
 
     #[test]
     fn single_relation_wrapper_finalizes_cardinality_and_order() {
         let descriptor = relation_fixture();
-        let row = hydrate_dynamic_relation(&descriptor, &cartesian_doc("0x101", "0x201")).unwrap();
+        let row = hydrate_dynamic_relation(&descriptor, &relation_doc("0x101", "0x201")).unwrap();
         assert_eq!(row.role_players.len(), 2);
         let mut ordered = descriptor.clone();
         ordered.roles[0].ordered = true;
         ordered.roles[0].cardinality = Some((0, None));
-        let mut second = cartesian_doc("0x102", "0x201");
+        let mut second = relation_doc("0x102", "0x201");
         second["_iid"] = serde_json::json!("0xdef");
         assert!(hydrate_dynamic_relation(&ordered, &second).is_ok());
-        let mut duplicate = cartesian_doc("0x101", "0x201");
+        let mut duplicate = relation_doc("0x101", "0x201");
         duplicate["role_players"] = serde_json::json!([
             {"role_name":"employee","player_iid":"0x101","player_type_name":"person","attributes":{"name":["B","A"]}},
             {"role_name":"employee","player_iid":"0x101","player_type_name":"person","attributes":{"name":["A","B"]}},
@@ -1441,7 +1379,7 @@ mod tests {
             .unwrap()
             .retain(|key, _| !key.starts_with("_role_"));
         assert!(hydrate_dynamic_relation(&descriptor, &duplicate).is_ok());
-        let mut many = cartesian_doc("0x101", "0x201");
+        let mut many = relation_doc("0x101", "0x201");
         many.as_object_mut()
             .unwrap()
             .retain(|key, _| !key.starts_with("_role_"));
@@ -1465,21 +1403,22 @@ mod tests {
     #[test]
     fn relation_player_type_and_attribute_conflicts_are_distinct() {
         let descriptor = relation_fixture();
-        let mut type_conflict = cartesian_doc("0x101", "0x201");
-        type_conflict["_role_0_type"] = serde_json::json!("company");
-        let err = coalesce_dynamic_relations(
+        let mut type_conflict = relation_doc("0x101", "0x201");
+        type_conflict["_role_0_players"][0]["_type"] = serde_json::json!("company");
+        let err = hydrate_dynamic_relations(
             &descriptor,
-            &[cartesian_doc("0x101", "0x201"), type_conflict],
+            &[relation_doc("0x101", "0x201"), type_conflict],
         )
         .unwrap_err();
         assert!(
             matches!(err, OrmError::Hydration { message, .. } if message == "contradictory player type evidence")
         );
-        let mut attr_conflict = cartesian_doc("0x101", "0x201");
-        attr_conflict["_role_0_attributes"]["name"] = serde_json::json!([{"value":"Bob"}]);
-        let err = coalesce_dynamic_relations(
+        let mut attr_conflict = relation_doc("0x101", "0x201");
+        attr_conflict["_role_0_players"][0]["attributes"]["name"] =
+            serde_json::json!([{"value":"Bob"}]);
+        let err = hydrate_dynamic_relations(
             &descriptor,
-            &[cartesian_doc("0x101", "0x201"), attr_conflict],
+            &[relation_doc("0x101", "0x201"), attr_conflict],
         )
         .unwrap_err();
         assert!(
@@ -1491,37 +1430,26 @@ mod tests {
     fn relation_indexed_presence_rejects_malformed_and_out_of_range_keys() {
         let descriptor = relation_fixture();
         for key in ["_role_0_bad", "_role_x_iid", "_role_2_iid"] {
-            let mut doc = cartesian_doc("0x101", "0x201");
+            let mut doc = relation_doc("0x101", "0x201");
             doc[key] = serde_json::json!("0x999");
-            let err = coalesce_dynamic_relations(&descriptor, &[doc]).unwrap_err();
+            let err = hydrate_dynamic_relations(&descriptor, &[doc]).unwrap_err();
             assert!(
                 matches!(err, OrmError::Hydration { message, .. } if message == "malformed indexed relation role" || message == "unknown indexed relation role")
             );
         }
-        let mut attrs_only = cartesian_doc("0x101", "0x201");
-        attrs_only.as_object_mut().unwrap().remove("_role_0_iid");
-        attrs_only.as_object_mut().unwrap().remove("_role_0_type");
-        let err = coalesce_dynamic_relations(&descriptor, &[attrs_only]).unwrap_err();
+        let mut duplicate = relation_doc("0x101", "0x201");
+        let player = duplicate["_role_0_players"][0].clone();
+        duplicate["_role_0_players"] = serde_json::json!([player, player]);
+        let err = hydrate_dynamic_relations(&descriptor, &[duplicate]).unwrap_err();
         assert!(
-            matches!(err, OrmError::Hydration { message, .. } if message == "partial indexed role evidence")
-        );
-        let mut wrong_shapes = cartesian_doc("0x101", "0x201");
-        wrong_shapes["_role_0_iid"] = serde_json::json!(42);
-        wrong_shapes["_role_0_type"] = serde_json::json!(42);
-        wrong_shapes
-            .as_object_mut()
-            .unwrap()
-            .remove("_role_0_attributes");
-        let err = coalesce_dynamic_relations(&descriptor, &[wrong_shapes]).unwrap_err();
-        assert!(
-            matches!(err, OrmError::Hydration { message, .. } if message == "partial indexed role evidence")
+            matches!(err, OrmError::Hydration {message,..} if message == "duplicate indexed player IID")
         );
     }
 
     #[test]
     fn relation_adversarial_identity_player_and_container_matrix_is_specific() {
         let descriptor = relation_fixture();
-        let valid = || cartesian_doc("0x101", "0x201");
+        let valid = || relation_doc("0x101", "0x201");
         let mut cases: Vec<(&str, serde_json::Value, &str)> = Vec::new();
         let mut doc = valid();
         doc["_iid"] = serde_json::Value::Null;
@@ -1552,20 +1480,20 @@ mod tests {
             "relation concrete type is missing or blank",
         ));
         let mut doc = valid();
-        doc["_role_0_iid"] = serde_json::json!(" ");
+        doc["_role_0_players"][0]["_iid"] = serde_json::json!(" ");
         cases.push(("blank player iid", doc, "player IID is not canonical"));
         let mut doc = valid();
-        doc["_role_0_iid"] = serde_json::json!("bad");
+        doc["_role_0_players"][0]["_iid"] = serde_json::json!("bad");
         cases.push((
             "noncanonical player iid",
             doc,
             "player IID is not canonical",
         ));
         let mut doc = valid();
-        doc["_role_0_type"] = serde_json::json!(" ");
+        doc["_role_0_players"][0]["_type"] = serde_json::json!(" ");
         cases.push(("blank player type", doc, "player concrete type is blank"));
         let mut doc = valid();
-        doc["_role_0_type"] = serde_json::json!(42);
+        doc["_role_0_players"][0]["_type"] = serde_json::json!(42);
         cases.push((
             "nonstring player type",
             doc,
@@ -1596,7 +1524,7 @@ mod tests {
             "generic player attributes must be an object",
         ));
         for (name, doc, reason) in cases {
-            let err = coalesce_dynamic_relations(&descriptor, &[doc]).unwrap_err();
+            let err = hydrate_dynamic_relations(&descriptor, &[doc]).unwrap_err();
             assert!(
                 matches!(&err, OrmError::Hydration { message, .. } if message == reason),
                 "{name}: {err:?}"
@@ -1609,7 +1537,7 @@ mod tests {
         let mut descriptor = relation_fixture();
         descriptor.owned_attributes[0].attr_name = "position-key".into();
         descriptor.owned_attributes[0].field_name = "position".into();
-        let mut first = cartesian_doc("0x101", "0x201");
+        let mut first = relation_doc("0x101", "0x201");
         first["attributes"] = serde_json::json!({
             "position-key": [{"value":"B"}],
             "position": [{"value":"field-alias"}],
@@ -1618,8 +1546,9 @@ mod tests {
         let mut second = first.clone();
         second["attributes"]["position-key"] = serde_json::json!([{"value":"B"}]);
         second["attributes"]["zeta"] = serde_json::json!([{"value":"1"},{"value":"2"}]);
-        let rows = coalesce_dynamic_relations(&descriptor, &[first, second]).unwrap();
-        assert_eq!(rows.len(), 1);
+        let rows = hydrate_dynamic_relations(&descriptor, &[first, second]).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].attributes, rows[1].attributes);
         let names = rows[0]
             .attributes
             .iter()
@@ -1634,12 +1563,12 @@ mod tests {
         let mut descriptor = relation_fixture();
         descriptor.owned_attributes[0].annotations = vec![Annotation::Card(0, None)];
         descriptor.owned_attributes[0].is_ordered = false;
-        let mut first = cartesian_doc("0x101", "0x201");
+        let mut first = relation_doc("0x101", "0x201");
         first["attributes"]["position"] = serde_json::json!([{"value":"B"},{"value":"A"}]);
         let mut second = first.clone();
         second["attributes"]["position"] = serde_json::json!([{"value":"A"},{"value":"B"}]);
         let rows =
-            coalesce_dynamic_relations(&descriptor, &[first.clone(), second.clone()]).unwrap();
+            hydrate_dynamic_relations(&descriptor, &[first.clone(), second.clone()]).unwrap();
         assert_eq!(
             rows[0]
                 .attributes
@@ -1664,7 +1593,7 @@ mod tests {
                 &AttributeValue::String("A".into())
             ]
         );
-        let err = coalesce_dynamic_relations(&descriptor, &[first, second]).unwrap_err();
+        let err = hydrate_dynamic_relations(&descriptor, &[first, second]).unwrap_err();
         assert!(
             matches!(&err, OrmError::Hydration { type_name, message } if type_name == "employment" && message == "contradictory relation attribute evidence")
         );
@@ -1673,17 +1602,17 @@ mod tests {
     #[test]
     fn relation_generic_aliases_require_agreement_and_match_indexed_normalization() {
         let descriptor = relation_fixture();
-        let mut generic = cartesian_doc("0x101", "0x201");
+        let mut generic = relation_doc("0x101", "0x201");
         generic["role_players"] = serde_json::json!([
             {"role":"employee","iid":"0x101","type_name":"person","attributes":{"name":[{"value":"Alice"}]}},
             {"role":"employer","iid":"0x201","type_name":"company","attributes":{"name":["Acme"]}}
         ]);
-        generic["_role_0_iid"] = serde_json::json!("0x101");
-        generic["_role_0_type"] = serde_json::json!("person");
-        generic["_role_0_attributes"] = serde_json::json!({"name":["Alice"]});
-        generic["_role_1_iid"] = serde_json::json!("0x201");
-        generic["_role_1_type"] = serde_json::json!("company");
-        generic["_role_1_attributes"] = serde_json::json!({"name":["Acme"]});
+        generic["_role_0_players"][0]["_iid"] = serde_json::json!("0x101");
+        generic["_role_0_players"][0]["_type"] = serde_json::json!("person");
+        generic["_role_0_players"][0]["attributes"] = serde_json::json!({"name":["Alice"]});
+        generic["_role_1_players"][0]["_iid"] = serde_json::json!("0x201");
+        generic["_role_1_players"][0]["_type"] = serde_json::json!("company");
+        generic["_role_1_players"][0]["attributes"] = serde_json::json!({"name":["Acme"]});
         let row = hydrate_dynamic_relation(&descriptor, &generic).unwrap();
         assert_eq!(row.role_players.len(), 2);
         assert_eq!(row.role_players[0].role_name, "employee");
@@ -1714,7 +1643,7 @@ mod tests {
     fn relation_generic_shape_alias_and_player_identity_matrix_is_exact() {
         let descriptor = relation_fixture();
         let base = || {
-            let mut doc = cartesian_doc("0x101", "0x201");
+            let mut doc = relation_doc("0x101", "0x201");
             doc.as_object_mut()
                 .unwrap()
                 .retain(|key, _| !key.starts_with("_role_"));
@@ -1817,19 +1746,17 @@ mod tests {
     }
 
     #[test]
-    fn relation_groups_preserve_first_seen_iid_order_and_optional_roles() {
+    fn relation_rows_preserve_iid_order_and_optional_roles() {
         let mut descriptor = relation_fixture();
         descriptor.roles[1].cardinality = Some((0, None));
         let mut docs = Vec::new();
         for iid in ["0x20", "0x10", "0x30"] {
-            let mut doc = cartesian_doc("0x101", "0x201");
+            let mut doc = relation_doc("0x101", "0x201");
             doc["_iid"] = serde_json::json!(iid);
-            doc.as_object_mut().unwrap().retain(|key, _| {
-                key != "_role_1_iid" && key != "_role_1_type" && key != "_role_1_attributes"
-            });
+            doc["_role_1_players"] = serde_json::json!([]);
             docs.push(doc);
         }
-        let rows = coalesce_dynamic_relations(&descriptor, &docs).unwrap();
+        let rows = hydrate_dynamic_relations(&descriptor, &docs).unwrap();
         assert_eq!(
             rows.iter()
                 .map(|row| row.iid.as_deref())
@@ -1846,21 +1773,21 @@ mod tests {
     #[test]
     fn relation_owned_type_and_attribute_conflicts_are_specific() {
         let descriptor = relation_fixture();
-        let mut type_conflict = cartesian_doc("0x101", "0x201");
+        let mut type_conflict = relation_doc("0x101", "0x201");
         type_conflict["_type"] = serde_json::json!("other");
-        let err = coalesce_dynamic_relations(
+        let err = hydrate_dynamic_relations(
             &descriptor,
-            &[cartesian_doc("0x101", "0x201"), type_conflict],
+            &[relation_doc("0x101", "0x201"), type_conflict],
         )
         .unwrap_err();
         assert!(
             matches!(&err, OrmError::Hydration { type_name, message } if type_name == "employment" && message == "contradictory relation type evidence")
         );
-        let mut attr_conflict = cartesian_doc("0x101", "0x201");
+        let mut attr_conflict = relation_doc("0x101", "0x201");
         attr_conflict["attributes"]["position"] = serde_json::json!([{"value":"Other"}]);
-        let err = coalesce_dynamic_relations(
+        let err = hydrate_dynamic_relations(
             &descriptor,
-            &[cartesian_doc("0x101", "0x201"), attr_conflict],
+            &[relation_doc("0x101", "0x201"), attr_conflict],
         )
         .unwrap_err();
         assert!(
@@ -1872,17 +1799,17 @@ mod tests {
     fn relation_ownership_cardinality_matrix_is_authoritative() {
         let mut descriptor = relation_fixture();
         descriptor.owned_attributes[0].annotations = vec![Annotation::Card(0, Some(2))];
-        let mut absent = cartesian_doc("0x101", "0x201");
+        let mut absent = relation_doc("0x101", "0x201");
         absent["attributes"] = serde_json::json!({});
         assert!(hydrate_dynamic_relation(&descriptor, &absent).is_ok());
         descriptor.owned_attributes[0].annotations = vec![Annotation::Card(2, Some(2))];
         let err =
-            hydrate_dynamic_relation(&descriptor, &cartesian_doc("0x101", "0x201")).unwrap_err();
+            hydrate_dynamic_relation(&descriptor, &relation_doc("0x101", "0x201")).unwrap_err();
         assert!(
             matches!(&err, OrmError::Hydration { type_name, message } if type_name == "employment" && message == "missing attribute 'position'")
         );
         descriptor.owned_attributes[0].annotations = vec![Annotation::Card(0, Some(1))];
-        let mut too_many = cartesian_doc("0x101", "0x201");
+        let mut too_many = relation_doc("0x101", "0x201");
         too_many["attributes"]["position"] = serde_json::json!([{"value":"A"},{"value":"B"}]);
         let err = hydrate_dynamic_relation(&descriptor, &too_many).unwrap_err();
         assert!(
@@ -1898,7 +1825,7 @@ mod tests {
         assert!(
             matches!(&err, OrmError::Hydration { type_name, message } if type_name == "employment" && message == "missing attribute 'position'")
         );
-        let mut duplicate = cartesian_doc("0x101", "0x201");
+        let mut duplicate = relation_doc("0x101", "0x201");
         duplicate["attributes"]["position"] = serde_json::json!([{"value":"A"},{"value":"A"}]);
         let err = hydrate_dynamic_relation(&required, &duplicate).unwrap_err();
         assert!(
@@ -1907,22 +1834,19 @@ mod tests {
     }
 
     #[test]
-    fn relation_role_minimum_and_maximum_fail_after_dedup() {
+    fn relation_role_limits_apply_to_each_complete_list() {
         let mut descriptor = relation_fixture();
         descriptor.roles[0].cardinality = Some((2, Some(2)));
         let docs = vec![
-            cartesian_doc("0x101", "0x201"),
-            cartesian_doc("0x101", "0x201"),
+            relation_doc("0x101", "0x201"),
+            relation_doc("0x101", "0x201"),
         ];
-        let err = coalesce_dynamic_relations(&descriptor, &docs).unwrap_err();
+        let err = hydrate_dynamic_relations(&descriptor, &docs).unwrap_err();
         assert!(
             matches!(&err, OrmError::Hydration { type_name, message } if type_name == "employment" && message == "relation role violates cardinality")
         );
         descriptor.roles[0].cardinality = Some((0, Some(1)));
-        let second = cartesian_doc("0x102", "0x201");
-        let err =
-            coalesce_dynamic_relations(&descriptor, &[cartesian_doc("0x101", "0x201"), second])
-                .unwrap_err();
+        let err = hydrate_dynamic_relations(&descriptor, &[many_players_doc()]).unwrap_err();
         assert!(
             matches!(&err, OrmError::Hydration { type_name, message } if type_name == "employment" && message == "relation role violates cardinality")
         );
@@ -2023,8 +1947,8 @@ mod tests {
 
     #[test]
     fn relation_public_dto_serialization_is_stable() {
-        let row = hydrate_dynamic_relation(&relation_fixture(), &cartesian_doc("0x101", "0x201"))
-            .unwrap();
+        let row =
+            hydrate_dynamic_relation(&relation_fixture(), &relation_doc("0x101", "0x201")).unwrap();
         assert_eq!(
             serde_json::to_value(row).unwrap(),
             serde_json::json!({
@@ -2043,29 +1967,29 @@ mod tests {
     fn relation_identity_matrix_has_exact_raw_shape_reasons() {
         let descriptor = relation_fixture();
         let mut cases = Vec::new();
-        let mut d = cartesian_doc("0x101", "0x201");
+        let mut d = relation_doc("0x101", "0x201");
         d.as_object_mut().unwrap().remove("_iid");
         cases.push((d, "relation IID is missing or blank"));
-        let mut d = cartesian_doc("0x101", "0x201");
+        let mut d = relation_doc("0x101", "0x201");
         d["_iid"] = serde_json::json!("");
         cases.push((d, "relation IID is missing or blank"));
-        let mut d = cartesian_doc("0x101", "0x201");
+        let mut d = relation_doc("0x101", "0x201");
         d["_iid"] = serde_json::json!(42);
         cases.push((d, "relation IID is missing or blank"));
-        let mut d = cartesian_doc("0x101", "0x201");
+        let mut d = relation_doc("0x101", "0x201");
         d["_iid"] = serde_json::json!("bad");
         cases.push((d, "relation IID is not canonical"));
-        let mut d = cartesian_doc("0x101", "0x201");
+        let mut d = relation_doc("0x101", "0x201");
         d.as_object_mut().unwrap().remove("_type");
         cases.push((d, "relation concrete type is missing or blank"));
-        let mut d = cartesian_doc("0x101", "0x201");
+        let mut d = relation_doc("0x101", "0x201");
         d["_type"] = serde_json::json!("");
         cases.push((d, "relation concrete type is missing or blank"));
-        let mut d = cartesian_doc("0x101", "0x201");
+        let mut d = relation_doc("0x101", "0x201");
         d["_type"] = serde_json::json!(42);
         cases.push((d, "relation concrete type is missing or blank"));
         for (doc, reason) in cases {
-            let err = coalesce_dynamic_relations(&descriptor, &[doc]).unwrap_err();
+            let err = hydrate_dynamic_relations(&descriptor, &[doc]).unwrap_err();
             assert!(
                 matches!(&err, OrmError::Hydration { type_name, message } if type_name == "employment" && message == reason)
             );
@@ -2073,93 +1997,62 @@ mod tests {
     }
 
     #[test]
-    fn relation_indexed_presence_matrix_has_exact_reasons() {
-        let descriptor = relation_fixture();
-        for attributes in [serde_json::Value::Null, serde_json::json!({})] {
-            let mut optional_descriptor = descriptor.clone();
-            optional_descriptor.roles[0].cardinality = Some((0, Some(1)));
-            let mut doc = cartesian_doc("0x101", "0x201");
-            doc["_role_0_iid"] = serde_json::Value::Null;
-            doc["_role_0_type"] = serde_json::Value::Null;
-            doc["_role_0_attributes"] = attributes;
-            let rows = coalesce_dynamic_relations(&optional_descriptor, &[doc]).unwrap();
-            assert_eq!(rows[0].role_players.len(), 1);
-            assert_eq!(rows[0].role_players[0].role_name, "employer");
-        }
-        for key in ["_role_0_iid", "_role_0_type", "_role_0_attributes"] {
-            let mut doc = cartesian_doc("0x101", "0x201");
-            doc.as_object_mut().unwrap().remove("_role_0_iid");
-            doc.as_object_mut().unwrap().remove("_role_0_type");
-            doc.as_object_mut().unwrap().remove("_role_0_attributes");
-            doc[key] = serde_json::json!("0x101");
-            let err = coalesce_dynamic_relations(&descriptor, &[doc]).unwrap_err();
+    fn relation_role_lists_validate_presence_shape_and_keys() {
+        let mut descriptor = relation_fixture();
+        descriptor.roles[0].cardinality = Some((0, Some(1)));
+        let valid = || relation_doc("0x101", "0x201");
+        let mut empty = valid();
+        empty["_role_0_players"] = serde_json::json!([]);
+        assert!(hydrate_dynamic_relation(&descriptor, &empty).is_ok());
+        let reject = |doc, reason| {
+            let err = hydrate_dynamic_relations(&descriptor, &[doc]).unwrap_err();
             assert!(
-                matches!(&err, OrmError::Hydration { type_name, message } if type_name == "employment" && message == "partial indexed role evidence")
+                matches!(&err, OrmError::Hydration { type_name, message } if type_name == "employment" && message == reason),
+                "{err:?}"
             );
+        };
+        empty.as_object_mut().unwrap().remove("_role_0_players");
+        reject(empty, "missing indexed role list");
+        for value in [
+            serde_json::Value::Null,
+            serde_json::json!({}),
+            serde_json::json!(42),
+        ] {
+            let mut doc = valid();
+            doc["_role_0_players"] = value;
+            reject(doc, "indexed players must be a list");
         }
         for (key, reason) in [
-            ("_role_0_iid", "indexed player IID/type must be strings"),
-            ("_role_0_type", "indexed player IID/type must be strings"),
-            (
-                "_role_0_attributes",
-                "indexed player attributes must be an object",
-            ),
+            ("_iid", "indexed player IID/type must be strings"),
+            ("_type", "indexed player IID/type must be strings"),
+            ("attributes", "indexed player attributes must be an object"),
         ] {
-            let mut doc = cartesian_doc("0x101", "0x201");
-            doc[key] = serde_json::json!(42);
-            let err = coalesce_dynamic_relations(&descriptor, &[doc]).unwrap_err();
-            assert!(
-                matches!(&err, OrmError::Hydration { type_name, message } if type_name == "employment" && message == reason)
-            );
+            let mut doc = valid();
+            doc["_role_0_players"][0][key] = serde_json::json!(42);
+            reject(doc.clone(), reason);
+            doc["_role_0_players"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove(key);
+            reject(doc, "partial indexed role evidence");
         }
-        for key in ["_role_x_iid", "_role_0_bad", "_role_2_iid"] {
-            let mut doc = cartesian_doc("0x101", "0x201");
-            doc[key] = serde_json::json!("0x101");
-            let err = coalesce_dynamic_relations(&descriptor, &[doc]).unwrap_err();
-            let reason = if key == "_role_2_iid" {
+        for key in [
+            "_role_x_players",
+            "_role_0_bad",
+            "_role_0_iid",
+            "_role_00_players",
+            "_role_2_players",
+        ] {
+            let reason = if key == "_role_2_players" {
                 "unknown indexed relation role"
             } else {
                 "malformed indexed relation role"
             };
-            assert!(
-                matches!(&err, OrmError::Hydration { type_name, message } if type_name == "employment" && message == reason)
-            );
+            let mut doc = valid();
+            doc[key] = serde_json::json!([]);
+            reject(doc.clone(), reason);
+            doc.as_object_mut().unwrap().remove("_role_0_players");
+            reject(doc, reason);
         }
-    }
-
-    #[test]
-    fn relation_indexed_noncanonical_numeric_keys_are_rejected_exactly() {
-        let descriptor = relation_fixture();
-        let mut complete = cartesian_doc("0x101", "0x201");
-        for key in ["_role_0_iid", "_role_0_type", "_role_0_attributes"] {
-            let value = complete.as_object_mut().unwrap().remove(key).unwrap();
-            complete[key.replace("_role_0", "_role_00")] = value;
-        }
-        let err = coalesce_dynamic_relations(&descriptor, &[complete]).unwrap_err();
-        assert!(
-            matches!(&err, OrmError::Hydration { type_name, message } if type_name == "employment" && message == "malformed indexed relation role")
-        );
-
-        let mut partial = cartesian_doc("0x101", "0x201");
-        let value = partial
-            .as_object_mut()
-            .unwrap()
-            .remove("_role_0_iid")
-            .unwrap();
-        partial["_role_00_iid"] = value;
-        let err = coalesce_dynamic_relations(&descriptor, &[partial]).unwrap_err();
-        assert!(
-            matches!(&err, OrmError::Hydration { type_name, message } if type_name == "employment" && message == "malformed indexed relation role")
-        );
-
-        let mut mixed = cartesian_doc("0x101", "0x201");
-        mixed["_role_00_iid"] = serde_json::json!("0x102");
-        let err = coalesce_dynamic_relations(&descriptor, &[mixed]).unwrap_err();
-        assert!(
-            matches!(&err, OrmError::Hydration { type_name, message } if type_name == "employment" && message == "malformed indexed relation role")
-        );
-
-        let canonical = cartesian_doc("0x101", "0x201");
-        assert!(hydrate_dynamic_relation(&descriptor, &canonical).is_ok());
     }
 }

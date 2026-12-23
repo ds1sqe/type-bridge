@@ -4,7 +4,7 @@ use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::id::{RoleId, TypeId};
 use type_bridge_contract::query_plan::QueryOutput;
 use type_bridge_contract::query_plan::{
-    DocumentRole, InsertThing, Operation, Stage, ThingDocument, WriteReturns,
+    InsertThing, Operation, Stage, ThingDocument, WriteReturns,
 };
 use type_bridge_contract::schema::OwnsFactId;
 use type_bridge_contract::value::CanonicalValue;
@@ -23,7 +23,7 @@ pub(crate) fn relation_insert(
     relation: &TypeId,
     fields: &[(OwnsFactId, CanonicalValue)],
     players: &[(RoleId, Reference<'_>)],
-    document_roles: Vec<DocumentRole>,
+    document_roles: Vec<RoleId>,
 ) -> Result<BuiltPlan, Diagnostic> {
     let mut draft = authority.draft(transport);
     // Declared first, so the relation column is always `relation0`.

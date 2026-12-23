@@ -85,7 +85,7 @@ class ModelBase:
     __runtime_projection__: PyRuntimeProjection
     __type_id__: str
     __model_form__: str
-    __plan_roles__: ClassVar[Sequence[tuple[object, bool]]]
+    __plan_roles__: ClassVar[Sequence[object]]
     @property
     def iid(self) -> Iid | None: ...
     @property

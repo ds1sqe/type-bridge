@@ -24,7 +24,7 @@ use crate::session::context::ensure_transaction_can_execute;
 use crate::session::{Database, TransactionContext};
 
 use super::hydration::{
-    coalesce_dynamic_relation_by_iid, coalesce_dynamic_relations, hydrate_dynamic_entity,
+    hydrate_dynamic_entity, hydrate_dynamic_relation_by_iid, hydrate_dynamic_relations,
 };
 
 /// CRUD manager for an entity described at runtime.
@@ -1227,7 +1227,7 @@ impl<'db> DynamicRelationManager<'db> {
                         .zip(items)
                         .map(|(documents, (iid, _, players))| {
                             let rows =
-                                coalesce_dynamic_relation_by_iid(&self.descriptor, documents, iid)?;
+                                hydrate_dynamic_relation_by_iid(&self.descriptor, documents, iid)?;
                             let [row] = rows.as_slice() else {
                                 return Err(snapshot_error(&self.descriptor.type_name));
                             };
@@ -1701,7 +1701,7 @@ impl<'db> DynamicRelationManager<'db> {
                     .iter()
                     .zip(items)
                     .map(|(documents, (_, players))| {
-                        let rows = coalesce_dynamic_relations(&self.descriptor, documents)?;
+                        let rows = hydrate_dynamic_relations(&self.descriptor, documents)?;
                         let [row] = rows.as_slice() else {
                             return Err(snapshot_error(&self.descriptor.type_name));
                         };

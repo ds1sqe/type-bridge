@@ -292,7 +292,7 @@ requires `query.pipeline.write-projection`.
 | update | `sets:[Set,...]` |
 | delete | `items:[Delete,...]` |
 | attach | `items:[Attach,...]` |
-| fetch | `thing:B`, `roles:[{"role":R,"required":boolean},...]` |
+| fetch | `thing:B`, `roles:[R,...]` |
 
 Put may carry `include_subtypes:true`, requiring `query.write.put-subtypes`.
 It matches the declared type and its subtype domain while inserting the declared
@@ -367,8 +367,7 @@ direct execution and proxy execution use the same form.
 
 Each match block that reads optional bindings starts with `isset $a, $b;`.
 A presence check is `isset $in;` and a fetch reads an optional value as
-`$a?`. For an optional role player, a `let` in its `try` computes the IID
-or label. For a binding from an earlier stage, the fetch entry uses
+`$a?`. For a binding from an earlier stage, the fetch entry uses
 `( match isset $x; let $v = iid($x); return first $v; )`, which answers
 null where `$x` is absent.
 
@@ -395,21 +394,25 @@ Coke's listing gets its price; the gift card's listing has no price and keeps
 its stock. Without `optional` the plan fails with
 `query_plan_write_optional_operand`.
 
-A fetch is `{"kind":"fetch","thing":B,"roles":[{"required":true,"role":R},...]}`
-and is normally the last stage. It answers one hydration document per row for a
-present (mandatory, not optional) binding typed only as entities or
-relations, so the operation is `rows` or `write` returning `rows`, and the
-declared output is `{"kind":"rows","columns":[]}`. Each listed role must be
-declared, every possible type of the thing must descend from the role's
-declaring relation, and a role is listed once. Document keys are fixed:
-`_iid`, `_type` (the exact type label), `attributes` (every owned attribute),
-and for the role at position `N`: `_role_N_iid`, `_role_N_type`,
-`_role_N_attributes`. A required role must be filled (an unfilled one drops
-the row); an optional role's keys are absent when it is unfilled; several
-players of a role give one document per player combination. The `_type`
-entry and every scalar are read inside the fetch, so a document without
-roles is one per row, equal rows included; listed roles are bound in a
-match before the fetch, which sees equal rows once. A fetch adds `query.fetch.thing`.
+A fetch is `{"kind":"fetch","thing":B,"roles":[R,...]}`. It is normally
+the last stage. The binding must be present and typed as an entity or
+relation. The operation is `rows` or `write` returning `rows`, with
+`{"kind":"rows","columns":[]}` as its output. Fetch requires
+`query.fetch.thing`. A nonempty role list also requires `query.fetch.role-lists`.
+
+Each incoming row produces one document with `_iid`, `_type` (the exact
+type label) and `attributes` (all owned attributes). For each listed role
+at position `N`, `_role_N_players` contains a list of complete player
+documents with `_iid`, `_type` and `attributes`. Each role ID must occur
+once and be declared on at least one possible type or its ancestor. If
+a role has no player or does not apply to the concrete type, the list is
+empty. Fetch preserves the order and multiplicity of the incoming rows,
+even if several rows select the same relation.
+
+To require a player, include a `links` pattern in the calling match.
+Each matching player can contribute a row. The fetch on each row
+includes all players of that role. Use `select` and `distinct` explicitly
+to collapse equal selections.
 
 A fetch may include `scalars:[{"key":"ordinal","binding":B},...]` under
 `query.fetch.scalar-fields`. A binding may be a present typed scalar or a
@@ -421,15 +424,12 @@ bindings are refused. Keys are unique, cannot start with `_`, and cannot be
 `attributes`. Empty `scalars` is omitted. Missing required or incorrectly
 typed scalar evidence is refused.
 
-A listed unordered role may carry `collect:true` under `query.fetch.role-lists`.
-Its output key is `_role_N_players`, a list of complete documents with `_iid`,
-`_type` and `attributes`. The list is present even when empty. This avoids
-Cartesian expansion across roles. False is the default and is omitted. Ordered
-roles are refused. The verifier rejects missing or extra lists, duplicate player
-IIDs within a list and types outside that role's player domain. Every nested
-player document counts toward the item budget, and all nested bytes count toward
-the byte budget; over-budget evidence is refused without truncation. Direct and
-staged execution use the same decoder and schema-derived verifier.
+The verifier rejects missing or extra lists, duplicate player IIDs in a
+list and players outside the declared domain. Nested documents count
+toward the item and byte budgets. Excess evidence fails the request.
+Direct and staged execution use the same decoder and schema-derived
+verifier. Model hydration rejects populated ordered roles because this
+document shape carries no player ordinals.
 
 An opt-in deletion snapshot permits a fetch immediately before the last
 write, a `delete`, with `write` returning `rows` and empty output columns
@@ -773,8 +773,8 @@ configured binding ceiling), `query_plan_builder_scope` (an unbalanced
 `exact`/`subtypes`), `query_plan_builder_not_created` (fields and players on
 a thing that was not inserted or put) and `query_plan_builder_write_operation`
 (a write plan that asked for exists). `fetch(thing, roles)` returns the thing's IID, exact type, all attributes,
-and listed role players as documents, with empty output columns. Roles use
-`DocumentRole { role, required }`; optional absent players omit their keys.
+and listed role players as documents, with empty output columns. Pass a `Vec<RoleId>`
+in document order. Use `links` to require a player.
 A fetch before `delete(thing)` returns a deletion snapshot. Fetch is allowed
 once (`query_plan_builder_fetch_once`) and cannot be combined with
 `returning`, `count` or `exists` in either order
@@ -1999,7 +1999,7 @@ values. The forms below describe the shared Rust lowering.
 | delete players | `try { $r links (member: $p); };` then `delete if { isset $p; } then { links (member: $p) of $r; };` |
 | optional write item | `if { isset $a; ... } then { ... };` over the optional bindings it reads, the plain statement when it reads none |
 | select / require / distinct | `select $x;` / `require $x;` / `distinct;`; a pipeline ending in `select $x; distinct;` gets no repeated output `select` |
-| fetch | `match $x isa! $T; $x links (member: $P0); $P0 isa! $P0T;` (optional roles inside `try`), then `fetch { "_iid": iid($x), "_type": label($T), "attributes": { $x.* }, "_role_0_iid": iid($P0), "_role_0_type": label($P0T), "_role_0_attributes": { $P0.* } };`; an optional role adds `let $P0Iid = iid($P0); let $P0Label = label($P0T);` to its `try` and is read as `"_role_0_iid": $P0Iid?, "_role_0_type": $P0Label?, "_role_0_attributes": { $P0?.* }` |
+| fetch | Each role adds a list subquery to the fetch object, such as `"_role_0_players": [ match $x links (member: $P0); $P0 isa! $P0T; fetch { "_iid": iid($P0), "_type": label($P0T), "attributes": { $P0.* } }; ]`. |
 | optional read | A match block that reads an optional binding or input column starts with `isset $a, $b;`, and a presence check is `isset $in;` |
 | reduce | `reduce $n = count($x) groupby $group;` |
 | sort / offset / limit | `sort $x asc;` / `offset 10;` / `limit 10;`; a step sort ends in IID terms only where the tie-break step is written. A typed-query stable window adds `iid()` tie-breakers only for selected bindings not already ordered by one of their present unique fields of a string, integer, boolean, date, datetime or decimal type; the authority's `@key`/`@unique` is trusted, so duplicates in the data make that order arbitrary |
@@ -2119,7 +2119,7 @@ Once the outcome is known, the observe-only `Interceptor::on_commit` sees
 `committed`, the diagnostic code, the commit certainty and the typed provider
 failure (such as an `STC2` conflict). Staged replies carry fetch documents with the same
 shape as direct answers. Rust validates exact types, inherited ownership,
-attribute value domains and cardinalities, and required/optional role evidence
+attribute value domains and cardinalities, and the complete role lists
 before commit and again when verifying the signed reply. Unknown keys, types,
 attributes, values and roles fail with `query_remote_document_key`,
 `query_remote_document_type`, `query_remote_document_attribute`,

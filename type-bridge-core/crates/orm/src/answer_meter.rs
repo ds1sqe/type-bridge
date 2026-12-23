@@ -188,8 +188,11 @@ mod plan_tests {
         let answer: StagedAnswer = serde_json::from_value(json!({"kind":"documents", "documents":[{
             "_iid":{"kind":"scalar", "value":{"kind":"string", "value":"0x01"}},
             "attributes":{"kind":"document", "fields":{"name":{"kind":"list", "values":[{"kind":"string", "value":"Ada"}, {"kind":"string", "value":"Grace"}]}}},
-            "_role_0_iid":{"kind":"scalar", "value":{"kind":"string", "value":"0x02"}},
-            "_role_0_attributes":{"kind":"document", "fields":{"name":{"kind":"scalar", "value":{"kind":"string", "value":"Lin"}}}}
+            "_role_0_players":{"kind":"documents","documents":[{
+                "_iid":{"kind":"scalar", "value":{"kind":"string", "value":"0x02"}},
+                "_type":{"kind":"scalar", "value":{"kind":"string", "value":"person"}},
+                "attributes":{"kind":"document", "fields":{"name":{"kind":"scalar", "value":{"kind":"string", "value":"Lin"}}}}
+            }]}
         }]})).unwrap();
         for index in 0..4 {
             let mut meter = PlanMeter::new(&AnswerLimits::default());

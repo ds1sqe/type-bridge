@@ -2112,6 +2112,41 @@ def test_generated_step_composition_live(clean_db: Database, generated_models: M
 
 
 @pytest.mark.parametrize("transport", ["direct", "proxy"])
+def test_generated_step_explicit_role_rows_live(
+    clean_db: Database, generated_models: ModuleType, tmp_path: Path, transport: str
+) -> None:
+    m = generated_models
+    for name in ("A", "B"):
+        clean_db.write(m.Person.insert(_make_generated_person(m, name, 1)))
+    start, end = m.Person.get("A"), m.Person.get("B")
+    with ExitStack() as stack:
+        db: StepConnection = clean_db
+        if transport == "proxy":
+            endpoint = stack.enter_context(
+                _generated_proxy_server(clean_db, m, tmp_path, tmp_path / "requests.jsonl")
+            )
+            db = m.connect_proxy(endpoint)
+
+        (written,) = db.write(
+            m.NetworkLink.insert(
+                identifier="link", origin=start, destination=end, participant=[start, end]
+            )
+        )
+        (fetched,) = db.read(m.NetworkLink.all())
+        player = m.Person.all()
+        link = m.NetworkLink.where(m.NetworkLink.participant == player)
+        assert [row.iid for row in db.read(link)] == [written.iid, written.iid]
+        with pytest.raises(TypeBridgeError) as refused:
+            db.read(link.one())
+        assert refused.value.code == "query_model_exactly_one"
+        rows = db.read(m.select(link, player))
+        assert sorted(person.identifier.value for _, person in rows) == ["A", "B"]
+        for relation in (written, fetched, *(row[0] for row in rows)):
+            assert relation.iid == written.iid
+            assert sorted(person.identifier.value for person in relation.participant) == ["A", "B"]
+
+
+@pytest.mark.parametrize("transport", ["direct", "proxy"])
 def test_generated_step_firing_live(
     clean_db: Database,
     generated_models: ModuleType,
@@ -3263,6 +3298,42 @@ def test_generated_step_purchase_live(
                 await adb.close()
 
     asyncio.run(check())
+
+
+def test_generated_step_repeated_relation_rows_live(
+    shop_connections: tuple[
+        ModuleType, StepConnection, Callable[[], Awaitable[AsyncStepConnection]]
+    ],
+) -> None:
+    m, db, _ = shop_connections
+    db.write(m.Account.insert(account_id="A"))
+    for sku in ("book", "pen"):
+        db.write(m.Item.insert(sku=sku))
+    buyer = m.Account.get("A")
+    db.write(m.OrderLine.insert(order_id="N1", buyer=buyer, item=m.Item.get("pen")))
+    db.write(m.OrderLine.insert(order_id="N2", item=m.Item.get("book")))
+    db.write(m.OrderLine.insert(order_id="N3", buyer=buyer))
+
+    # Dropping the item column leaves each line twice. Fetching its players
+    # must preserve both occurrences, including a line with a missing role.
+    lines, items = m.OrderLine.all(), m.Item.all()
+    pairs = m.cross(lines, items).sort(lines.order_id, items.sku)
+    selected = m.select(lines)
+    before = [line for (line,) in db.read(m.plan(pairs, selected))]
+    assert [line.order_id.value for line in before] == ["N1", "N1", "N2", "N2", "N3", "N3"]
+    assert db.write(m.plan(pairs, selected, lines.set(quantity=1)).count()) == 6
+    written = db.write(m.plan(pairs, selected, lines.set(quantity=2)))
+    assert [line.iid for line in written] == [line.iid for line in before]
+    assert all(line.quantity.value == 2 for line in written)
+    assert [
+        (
+            line.buyer.account_id.value if line.buyer else None,
+            line.item.sku.value if line.item else None,
+        )
+        for line in written
+    ] == [("A", "pen")] * 2 + [(None, "book")] * 2 + [("A", None)] * 2
+    with_buyer = m.OrderLine.where(m.OrderLine.buyer == buyer)
+    assert db.read(with_buyer.count()) == 2
 
 
 def test_generated_step_joined_sort_live(

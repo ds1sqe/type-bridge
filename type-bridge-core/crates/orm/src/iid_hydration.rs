@@ -323,9 +323,7 @@ async fn execute(
                 "hydration requires a document result",
             )));
         };
-        let with_players =
-            matches!(plan.pipeline().last(), Some(Stage::Fetch(fetch)) if !fetch.roles.is_empty());
-        let mut by_id = std::collections::BTreeMap::<_, Vec<_>>::new();
+        let mut by_id = std::collections::BTreeMap::new();
         for document in chunk {
             let id = document
                 .get("_iid")
@@ -334,16 +332,14 @@ async fn execute(
                     plan_diagnostic_error(evidence_error("hydration document requires a root IID"))
                 })?
                 .to_owned();
-            let rows = by_id.entry(id).or_default();
-            if !with_players && !rows.is_empty() {
+            if by_id.insert(id, document).is_some() {
                 return Err(plan_diagnostic_error(evidence_error(
                     "hydration returned a repeated root IID",
                 )));
             }
-            rows.push(document);
         }
         for iid in &remaining[..take] {
-            documents.extend(by_id.remove(iid.as_str()).ok_or_else(|| {
+            documents.push(by_id.remove(iid.as_str()).ok_or_else(|| {
                 plan_diagnostic_error(evidence_error("hydration missed a selected root IID"))
             })?);
         }

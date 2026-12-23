@@ -332,7 +332,13 @@ so total is absent unless requested.
 
 ## Identity, Multiplicity, and Hydration
 
-These identities are deliberately different:
+Native step fetches preserve every input row, including repeated selected
+IIDs. Each listed role is a list subquery inside `fetch`. Only an explicit
+`links` match can require a player. A rematch by IID fetches one complete
+document per distinct identity, then materializes the selected rows in
+their original order. The graph shares identical nodes across those rows.
+
+The match-request terminals below define identity at selection time.
 
 | Concept | Used for | Rule |
 | --- | --- | --- |

@@ -1880,7 +1880,7 @@ fn insert_partitioned_plan_documents(
     binding: u16,
     partitions: &[(&type_bridge_contract::query_plan::QueryPlan, &[JsonValue])],
 ) -> ExecResult<Vec<String>> {
-    use type_bridge_contract::query_plan::{DocumentRole, Stage, ThingDocument};
+    use type_bridge_contract::query_plan::{Stage, ThingDocument};
     let conflict = || {
         evidence_error(
             ErrorCode::QUERY_PLAN_HYDRATION_CONFLICT,
@@ -1890,7 +1890,8 @@ fn insert_partitioned_plan_documents(
     let mut roles = Vec::new();
     let mut seen_roles = BTreeSet::new();
     let mut roots: BTreeMap<String, JsonValue> = BTreeMap::new();
-    let mut players: BTreeMap<(String, usize), BTreeMap<String, JsonValue>> = BTreeMap::new();
+    // These are independent lookups of selected IIDs. The selection owns
+    // tuple order and repetition. Each lookup supplies complete role lists.
     let mut expected = None;
     for (plan, documents) in partitions {
         let document = plan
@@ -1903,10 +1904,10 @@ fn insert_partitioned_plan_documents(
             .ok_or_else(conflict)?;
         let offset = roles.len();
         for role in &document.roles {
-            if !seen_roles.insert(role.role.clone()) {
+            if !seen_roles.insert(role.clone()) {
                 return Err(conflict());
             }
-            roles.push(DocumentRole::collected(role.role.clone()));
+            roles.push(role.clone());
         }
         let mut actual = BTreeSet::new();
         for value in *documents {
@@ -1914,48 +1915,20 @@ fn insert_partitioned_plan_documents(
                 .get("_iid")
                 .and_then(json_string)
                 .ok_or_else(conflict)?;
-            actual.insert(iid.to_owned());
-            // The unchanged thing-document wire format repeats root attributes in every subset.
-            let root = serde_json::json!({"_iid": iid, "_type": value["_type"], "attributes": value["attributes"]});
-            if let Some(previous) = roots.get(iid) {
-                if previous != &root {
-                    return Err(conflict());
-                }
-            } else {
-                roots.insert(iid.to_owned(), root);
+            if !actual.insert(iid) {
+                return Err(conflict());
             }
-            for (index, role) in document.roles.iter().enumerate() {
-                let listed = if role.collect {
-                    value
-                        .get(format!("_role_{index}_players"))
-                        .and_then(JsonValue::as_array)
-                        .ok_or_else(conflict)?
-                        .clone()
-                } else if let Some(player) = value
-                    .get(format!("_role_{index}_iid"))
-                    .and_then(json_string)
-                {
-                    vec![
-                        serde_json::json!({"_iid": player, "_type": value[format!("_role_{index}_type")], "attributes": value[format!("_role_{index}_attributes")]}),
-                    ]
-                } else {
-                    vec![]
-                };
-                for player in listed {
-                    let player_iid = player
-                        .get("_iid")
-                        .and_then(json_string)
-                        .ok_or_else(conflict)?
-                        .to_owned();
-                    let role_players = players.entry((iid.to_owned(), offset + index)).or_default();
-                    if let Some(previous) = role_players.get(&player_iid) {
-                        if previous != &player {
-                            return Err(conflict());
-                        }
-                    } else {
-                        role_players.insert(player_iid, player);
-                    }
-                }
+            let root = roots.entry(iid.to_owned()).or_insert_with(||
+                serde_json::json!({"_iid": iid, "_type": value["_type"], "attributes": value["attributes"]}));
+            if root["_type"] != value["_type"] || root["attributes"] != value["attributes"] {
+                return Err(conflict());
+            }
+            for index in 0..document.roles.len() {
+                let players = value
+                    .get(format!("_role_{index}_players"))
+                    .filter(|players| players.is_array())
+                    .ok_or_else(conflict)?;
+                root[format!("_role_{}_players", offset + index)] = players.clone();
             }
         }
         if expected
@@ -1966,19 +1939,7 @@ fn insert_partitioned_plan_documents(
         }
         expected = Some(actual);
     }
-    let mut documents = Vec::with_capacity(roots.len());
-    for (iid, mut root) in roots {
-        for index in 0..roles.len() {
-            root[format!("_role_{index}_players")] = JsonValue::Array(
-                players
-                    .remove(&(iid.clone(), index))
-                    .unwrap_or_default()
-                    .into_values()
-                    .collect(),
-            );
-        }
-        documents.push(root);
-    }
+    let documents = roots.into_values().collect::<Vec<_>>();
     insert_thing_documents(
         graph,
         authority,
@@ -2019,11 +1980,8 @@ fn insert_thing_documents(
     document: &type_bridge_contract::query_plan::ThingDocument,
     documents: &[JsonValue],
 ) -> ExecResult<Vec<String>> {
-    // TypeDB 3 unordered roles are sets of player IIDs: repeated links add no occurrence.
-    // Coalesce Cartesian fan-out across other roles, keeping each role index separate.
-    type PlayerDocuments = BTreeMap<(usize, String), JsonValue>;
-    let mut grouped: BTreeMap<String, (JsonValue, PlayerDocuments)> = BTreeMap::new();
-    let mut order = Vec::new();
+    // The graph shares identical nodes, but every incoming document is a row.
+    let mut order = Vec::with_capacity(documents.len());
     for value in documents {
         let iid = value.get("_iid").and_then(json_string).ok_or_else(|| {
             evidence_error(
@@ -2042,57 +2000,25 @@ fn insert_thing_documents(
             !document
                 .roles
                 .iter()
-                .any(|listed| answers_role(role, &listed.role))
+                .any(|listed| answers_role(role, listed))
         }) {
             return Err(evidence_error(
                 ErrorCode::QUERY_PLAN_HYDRATION_ROLES,
                 "model fetch omits an effective relation role",
             ));
         }
-        let root = serde_json::json!({"binding":binding,"concept_id":iid,"concrete_type":concrete,"attributes":value["attributes"]});
-        if !grouped.contains_key(iid) {
-            order.push(iid.to_owned());
-        }
-        let (stored, players) = grouped
-            .entry(iid.to_owned())
-            .or_insert_with(|| (root.clone(), BTreeMap::new()));
-        if *stored != root {
-            return Err(evidence_error(
-                ErrorCode::QUERY_PLAN_HYDRATION_CONFLICT,
-                "one IID has contradictory fetch evidence",
-            ));
-        }
+        let mut players = Vec::new();
         for (index, listed) in document.roles.iter().enumerate() {
-            let role_name = format!(
-                "{}:{}",
-                listed.role.declaring_relation(),
-                listed.role.label()
-            );
-            let collected;
-            let triples;
-            let player_documents = if listed.collect {
-                collected = value
-                    .get(format!("_role_{index}_players"))
-                    .and_then(JsonValue::as_array)
-                    .ok_or_else(|| {
-                        evidence_error(
-                            ErrorCode::QUERY_PLAN_HYDRATION_ROLES,
-                            "collected role list is missing",
-                        )
-                    })?;
-                collected.as_slice()
-            } else {
-                let Some(player) = value
-                    .get(format!("_role_{index}_iid"))
-                    .and_then(json_string)
-                else {
-                    continue;
-                };
-                triples = [
-                    serde_json::json!({"_iid": player, "_type": value[format!("_role_{index}_type")], "attributes": value[format!("_role_{index}_attributes")]}),
-                ];
-                triples.as_slice()
-            };
+            let role_name = format!("{}:{}", listed.declaring_relation(), listed.label());
+            let player_documents = value
+                .get(format!("_role_{index}_players"))
+                .and_then(JsonValue::as_array)
+                .ok_or_else(|| {
+                    evidence_error(
+                        ErrorCode::QUERY_PLAN_HYDRATION_ROLES,
+                        "role player list is missing",
+                    )
+                })?;
             if !player_documents.is_empty() && projected_role(descriptor, &role_name)?.ordered() {
                 return Err(evidence_error(
                     ErrorCode::QUERY_PLAN_HYDRATION_ORDERED_ROLE,
@@ -2106,21 +2032,22 @@ fn insert_thing_documents(
                         "player document omits its IID",
                     )
                 })?;
-                let key = (index, iid.to_owned());
-                let player = serde_json::json!({ "role": role_name, "player_concept_id": iid, "player_concrete_type": player["_type"], "attributes": player["attributes"] });
-                if let Some(previous) = players.insert(key, player.clone())
-                    && previous != player
-                {
-                    return Err(evidence_error(
-                        ErrorCode::QUERY_PLAN_HYDRATION_CONFLICT,
-                        "one player IID has contradictory fetch evidence",
-                    ));
-                }
+                players.push(serde_json::json!({
+                    "role": role_name,
+                    "player_concept_id": iid,
+                    "player_concrete_type": player["_type"],
+                    "attributes": player["attributes"],
+                }));
             }
         }
-    }
-    for (_, (mut value, players)) in grouped {
-        value["roles"] = JsonValue::Array(players.into_values().collect());
+        order.push(iid.to_owned());
+        let value = serde_json::json!({
+            "binding": binding,
+            "concept_id": iid,
+            "concrete_type": concrete,
+            "attributes": value["attributes"],
+            "roles": players,
+        });
         let decoded = decode_hydrated_document(value, Some(binding), authority)?;
         for nested in decoded.nested {
             graph.insert(nested)?;

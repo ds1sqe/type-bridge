@@ -275,7 +275,7 @@ pub fn double() -> QueryOperand {
 
 /// Write a thing and fetch its hydration document in the same pipeline.
 pub fn fetch_written(relation_players: bool) -> QueryPlan {
-    use type_bridge_contract::query_plan::{DocumentRole, ThingDocument};
+    use type_bridge_contract::query_plan::ThingDocument;
     let mut pipeline = Vec::new();
     let document = if relation_players {
         pipeline.push(Stage::Match {
@@ -289,7 +289,7 @@ pub fn fetch_written(relation_players: bool) -> QueryPlan {
                 players: vec![(role(), id(0))],
             }],
         });
-        ThingDocument::new(id(1), vec![DocumentRole::new(role(), true)])
+        ThingDocument::new(id(1), vec![role()])
     } else {
         pipeline.push(Stage::Insert {
             things: vec![thing(0)],
@@ -439,14 +439,14 @@ pub fn plans() -> BTreeMap<&'static str, QueryPlan> {
 
 /// Capture an existing entity or relation immediately before deleting it.
 pub fn delete_returning(relation_players: bool) -> QueryPlan {
-    use type_bridge_contract::query_plan::{DocumentRole, ThingDocument};
+    use type_bridge_contract::query_plan::ThingDocument;
     let root = if relation_players {
         relation()
     } else {
         entity("account")
     };
     let roles = if relation_players {
-        vec![DocumentRole::new(role(), false)]
+        vec![role()]
     } else {
         vec![]
     };
@@ -473,7 +473,7 @@ pub fn delete_returning(relation_players: bool) -> QueryPlan {
 
 /// Purchase hydration through the public builder, shared by all wrappers.
 pub fn purchase_read_back() -> QueryPlan {
-    use type_bridge_contract::query_plan::{DocumentRole, PlanBuilder};
+    use type_bridge_contract::query_plan::PlanBuilder;
     let mut plan = PlanBuilder::new();
     let purchase = plan.exact(TypeId::new(TypeKind::Relation, "purchase").unwrap());
     let key = plan.field(purchase, AttributeId::new("purchase-id").unwrap());
@@ -486,8 +486,8 @@ pub fn purchase_read_back() -> QueryPlan {
     plan.fetch(
         purchase,
         vec![
-            DocumentRole::new(RoleId::new("purchase", "buyer").unwrap(), true),
-            DocumentRole::new(RoleId::new("purchase", "item").unwrap(), true),
+            RoleId::new("purchase", "buyer").unwrap(),
+            RoleId::new("purchase", "item").unwrap(),
         ],
     );
     plan.row(vec![Some(CanonicalValue::String(

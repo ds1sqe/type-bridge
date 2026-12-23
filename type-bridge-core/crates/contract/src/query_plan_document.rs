@@ -27,9 +27,8 @@ struct ScalarShape {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct RoleShape {
-    required: bool,
     players: Types,
-    collect: bool,
+    ordered: bool,
     owner: Option<std::sync::Arc<RoleOwner>>,
 }
 
@@ -73,26 +72,31 @@ impl FetchDocumentShape {
                             .facts()
                             .any(|fact| {
                                 matches!(fact, SchemaFact::Plays(fact)
-                    if fact.id().role() == &listed.role && ancestors.contains(fact.id().player()))
+                    if fact.id().role() == listed && ancestors.contains(fact.id().player()))
                             })
                             .then(|| fact.id().clone())
                     })
                     .collect();
                 let candidates = &bindings[&document.thing];
+                let relation =
+                    TypeId::new(TypeKind::Relation, listed.declaring_relation().as_str())
+                        .expect("validated role owner");
+                let relates = RelatesFactId::new(relation.clone(), listed.clone())
+                    .expect("validated relation role");
+                let ordered = matches!(
+                    index.schema.fact(&SchemaFactId::Relates(relates)),
+                    Some(SchemaFact::Relates(role)) if !role.collection_mode().is_unordered()
+                );
                 let owner = if candidates.len() == 1 {
                     None
                 } else {
-                    let owner = TypeId::new(
-                        TypeKind::Relation,
-                        listed.role.declaring_relation().as_str(),
-                    )
-                    .expect("validated role owner");
-                    let belongs = |candidate: &TypeId| index.ancestors(candidate).contains(&owner);
+                    let belongs =
+                        |candidate: &TypeId| index.ancestors(candidate).contains(&relation);
                     if candidates.iter().all(belongs) {
                         None
                     } else {
                         Some(std::sync::Arc::new(RoleOwner {
-                            label: owner.label().as_str().to_owned(),
+                            label: relation.label().as_str().to_owned(),
                             types: candidates
                                 .iter()
                                 .filter(|candidate| belongs(candidate))
@@ -102,9 +106,8 @@ impl FetchDocumentShape {
                     }
                 };
                 RoleShape {
-                    required: listed.required,
                     players: index.document_types(&players, profile),
-                    collect: listed.collect,
+                    ordered,
                     owner,
                 }
             })
@@ -148,7 +151,7 @@ impl FetchDocumentShape {
                     covered = parent(current);
                     Some(current)
                 })
-                .any(|role| document.roles.iter().any(|listed| &listed.role == role));
+                .any(|role| document.roles.contains(role));
             }
         }
         Self {
@@ -184,7 +187,13 @@ impl FetchDocumentShape {
         }
     }
 
-    /// Declaring relation for an optional role that only some fetched types have.
+    /// Populated ordered roles need provider ordinals for model projection.
+    #[must_use]
+    pub fn role_is_ordered(&self, position: usize) -> bool {
+        self.roles.get(position).is_some_and(|role| role.ordered)
+    }
+
+    /// Declaring relation for a role that only some fetched types have.
     #[must_use]
     pub fn restricted_role_owner(&self, position: usize) -> Option<&str> {
         self.roles
@@ -235,7 +244,7 @@ impl FetchDocumentShape {
     }
 
     /// Verify complete typed fetch evidence before materializing host objects.
-    /// Optional players are either absent triples or three explicit absences.
+    /// Every requested role supplies a player list, even if empty.
     pub fn validate(&self, document: &Fields) -> Result<(), Diagnostic> {
         let mut allowed = BTreeSet::from([
             "_iid".to_owned(),
@@ -258,15 +267,7 @@ impl FetchDocumentShape {
                 return Err(document_error("value"));
             }
         }
-        for (index, RoleShape { collect, .. }) in self.roles.iter().enumerate() {
-            if *collect {
-                allowed.insert(format!("_role_{index}_players"));
-                continue;
-            }
-            for suffix in ["iid", "type", "attributes"] {
-                allowed.insert(format!("_role_{index}_{suffix}"));
-            }
-        }
+        allowed.extend((0..self.roles.len()).map(|index| format!("_role_{index}_players")));
         if document.keys().any(|key| !allowed.contains(key)) {
             return Err(document_error("key"));
         }
@@ -276,70 +277,35 @@ impl FetchDocumentShape {
             document.get("attributes"),
             &self.types,
         )?;
-        for (
-            index,
-            RoleShape {
-                required,
-                players: types,
-                collect,
-                owner,
-            },
-        ) in self.roles.iter().enumerate()
-        {
-            let applicable = owner.as_ref().is_none_or(|owner| {
-                string(document.get("_type")).is_some_and(|label| owner.types.contains(label))
-            });
-            if *collect {
-                let Some(RemoteFieldValue::Documents { documents }) =
-                    document.get(&format!("_role_{index}_players"))
-                else {
-                    return Err(document_error("role"));
-                };
-                if (*required && documents.is_empty()) || (!applicable && !documents.is_empty()) {
-                    return Err(document_error("role"));
-                }
-                let mut iids = BTreeSet::new();
-                for player in documents {
-                    if player.len() != 3
-                        || !iids.insert(
-                            string(player.get("_iid")).ok_or_else(|| document_error("role"))?,
-                        )
-                    {
-                        return Err(document_error("role"));
-                    }
-                    validate_thing(
-                        player.get("_iid"),
-                        player.get("_type"),
-                        player.get("attributes"),
-                        types,
-                    )
-                    .map_err(|_| document_error("role"))?;
-                }
-                continue;
-            }
-            let values = ["iid", "type", "attributes"]
-                .map(|suffix| document.get(&format!("_role_{index}_{suffix}")));
-            if values.iter().all(Option::is_none)
-                || values
-                    .iter()
-                    .all(|value| matches!(value, Some(RemoteFieldValue::Absent)))
-            {
-                if *required {
-                    return Err(document_error("role"));
-                }
-                continue;
-            }
-            if values
-                .iter()
-                .any(|value| value.is_none() || matches!(value, Some(RemoteFieldValue::Absent)))
+        for (index, role) in self.roles.iter().enumerate() {
+            let Some(RemoteFieldValue::Documents { documents }) =
+                document.get(&format!("_role_{index}_players"))
+            else {
+                return Err(document_error("role"));
+            };
+            if !documents.is_empty()
+                && role.owner.as_ref().is_some_and(|owner| {
+                    !string(document.get("_type")).is_some_and(|label| owner.types.contains(label))
+                })
             {
                 return Err(document_error("role"));
             }
-            if !applicable {
-                return Err(document_error("role"));
-            }
-            validate_thing(values[0], values[1], values[2], types)
+            let mut iids = BTreeSet::new();
+            for player in documents {
+                if player.len() != 3
+                    || !iids
+                        .insert(string(player.get("_iid")).ok_or_else(|| document_error("role"))?)
+                {
+                    return Err(document_error("role"));
+                }
+                validate_thing(
+                    player.get("_iid"),
+                    player.get("_type"),
+                    player.get("attributes"),
+                    &role.players,
+                )
                 .map_err(|_| document_error("role"))?;
+            }
         }
         Ok(())
     }

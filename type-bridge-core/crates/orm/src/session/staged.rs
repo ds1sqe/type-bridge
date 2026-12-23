@@ -4311,16 +4311,14 @@ mod tests {
             state.row_values = Some(vec![serde_json::json!({"purchase":
                 type_bridge_contract::query_remote::RemoteValue::Thing { iid: "0x01".into(), type_id: purchase }
             })]);
-            state.snapshot_documents = Some(
-                ["0x10", "0x20"]
-                    .map(|iid| {
-                        serde_json::json!({
-                            "_iid":"0x01","_type":"purchase","attributes":{},
-                            "_role_0_iid":iid,"_role_0_type":"account","_role_0_attributes":{}
-                        })
-                    })
-                    .into(),
-            );
+            state.snapshot_documents = Some(vec![serde_json::json!({
+                "_iid":"0x01","_type":"purchase","attributes":{},
+                "_role_0_players":[
+                    {"_iid":"0x10", "_type":"account", "attributes":{}},
+                    {"_iid":"0x20", "_type":"account", "attributes":{}}
+                ],
+                "_role_1_players":[],
+            })]);
         }
         let pending = tx.stage_plan_stack(entries, schema).unwrap();
         tx.commit().await.unwrap();
@@ -4328,9 +4326,9 @@ mod tests {
         let PlanAnswer::Documents(documents) = result.as_ref() else {
             panic!("expected documents")
         };
-        assert_eq!(documents.len(), 2);
-        assert_eq!(documents[0]["_role_0_iid"], "0x10");
-        assert_eq!(documents[1]["_role_0_iid"], "0x20");
+        assert_eq!(documents.len(), 1);
+        assert_eq!(documents[0]["_role_0_players"][0]["_iid"], "0x10");
+        assert_eq!(documents[0]["_role_0_players"][1]["_iid"], "0x20");
     }
 
     #[tokio::test]
@@ -4944,8 +4942,8 @@ mod tests {
         use crate::_descriptor::{OwnedAttributeDescriptor, RoleDescriptor, TypeDescriptor};
         use crate::match_request::{DescriptorId, MatchResult, SlotValue};
         use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
+        use type_bridge_contract::query_plan::PlanBuilder;
         use type_bridge_contract::query_plan::QueryOperand;
-        use type_bridge_contract::query_plan::{DocumentRole, PlanBuilder};
         use type_bridge_contract::schema::OwnsFactId;
         use type_bridge_contract::value::CanonicalValue;
         for ordered in [false, true] {
@@ -4996,9 +4994,7 @@ mod tests {
                     thing,
                     ["anchor", "worker"]
                         .into_iter()
-                        .map(|name| {
-                            DocumentRole::new(RoleId::new("employment", name).unwrap(), false)
-                        })
+                        .map(|name| RoleId::new("employment", name).unwrap())
                         .collect(),
                 );
                 let plan = builder
@@ -5027,13 +5023,13 @@ mod tests {
                 state.lock().unwrap().given = true;
                 let mut document = serde_json::json!({
                     "_iid":"0x20", "_type":"employment", "attributes":{"status":2},
-                    "_role_0_iid":"0x01", "_role_0_type":"person", "_role_0_attributes":{"person-name":"Alice"},
-                    "_role_1_iid":null, "_role_1_type":null, "_role_1_attributes":null,
+                    "_role_0_players":[{"_iid":"0x01", "_type":"person", "attributes":{"person-name":"Alice"}}],
+                    "_role_1_players":[],
                 });
                 if populated {
-                    document["_role_1_iid"] = serde_json::json!("0x02");
-                    document["_role_1_type"] = serde_json::json!("person");
-                    document["_role_1_attributes"] = serde_json::json!({"person-name":"Bob"});
+                    document["_role_1_players"] = serde_json::json!([{
+                        "_iid":"0x02", "_type":"person", "attributes":{"person-name":"Bob"}
+                    }]);
                 }
                 state.lock().unwrap().snapshot_documents = Some(vec![document]);
                 let earlier = tx.stage(StagedQuery::new("earlier-write", true)).unwrap();

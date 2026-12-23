@@ -237,7 +237,7 @@ pub(crate) fn native_stack_answers(
             return PlanAnswer::Documents(vec![if document.thing.get() == 0 {
                 serde_json::json!({"_iid":"0x01","_type":"person","attributes":{"person-name":"Alice"}})
             } else {
-                serde_json::json!({"_iid":"0x02","_type":"employment","attributes":{},"_role_0_iid":"0x01","_role_0_type":"person","_role_0_attributes":{"person-name":"Alice"}})
+                serde_json::json!({"_iid":"0x02","_type":"employment","attributes":{},"_role_0_players":[{"_iid":"0x01", "_type":"person", "attributes":{"person-name":"Alice"}}]})
             }]);
         }
         if plan.operation() == Operation::Exists { return PlanAnswer::Exists(true); }
@@ -1402,23 +1402,14 @@ fn wide_relation_fetch_and_grouped_reduction_equal_raised_limits() {
             assert_eq!(fetches, if budget == 256 { 2 } else { 1 });
             let answers = stack.plans.iter().map(|plan| {
                 if let Some(Stage::Fetch(fetch)) = plan.pipeline().last() {
-                    let documents = [("0x10", "Alice"), ("0x11", "Bob")].into_iter().map(|(iid, name)| {
                     let mut document = json!({"_iid":"0x20", "_type":"wide-relation", "attributes":{}});
-                    for (index, role) in fetch.roles.iter().enumerate() {
-                        if role.collect {
-                            document[format!("_role_{index}_players")] = json!([
-                                {"_iid":"0x10", "_type":"person", "attributes":{"person-name":"Alice"}},
-                                {"_iid":"0x11", "_type":"person", "attributes":{"person-name":"Bob"}}
-                            ]);
-                        } else {
-                            document[format!("_role_{index}_iid")] = json!(iid);
-                            document[format!("_role_{index}_type")] = json!("person");
-                            document[format!("_role_{index}_attributes")] = json!({"person-name":name});
-                        }
+                    for index in 0..fetch.roles.len() {
+                        document[format!("_role_{index}_players")] = json!([
+                            {"_iid":"0x10", "_type":"person", "attributes":{"person-name":"Alice"}},
+                            {"_iid":"0x11", "_type":"person", "attributes":{"person-name":"Bob"}}
+                        ]);
                     }
-                    document
-                    }).collect();
-                    PlanAnswer::Documents(documents)
+                    PlanAnswer::Documents(vec![document])
                 } else {
                     let QueryOutput::Rows { columns } = plan.output() else { panic!("rows") };
                     let row = columns.iter().map(|column| {
@@ -2251,8 +2242,7 @@ fn collected_members_resolve_beside_each_row_only_when_named() {
                     jobs.iter()
                         .map(|(job, worker)| {
                             serde_json::json!({"_iid": job, "_type": "employment", "attributes": {},
-                                "_role_0_iid": worker, "_role_0_type": "person",
-                                "_role_0_attributes": {"person-name": name_of(worker)}})
+                                "_role_0_players":[{"_iid":worker, "_type":"person", "attributes":{"person-name": name_of(worker)}}]})
                         })
                         .collect()
                 } else {
@@ -2531,8 +2521,7 @@ fn collected_members_join_rows_of_values_by_their_cells() {
                     jobs.iter()
                         .map(|(job, worker, name)| {
                             serde_json::json!({"_iid": job, "_type": "employment", "attributes": {},
-                                "_role_0_iid": worker, "_role_0_type": "person",
-                                "_role_0_attributes": {"person-name": name}})
+                                "_role_0_players":[{"_iid":worker, "_type":"person", "attributes":{"person-name": name}}]})
                         })
                         .collect(),
                 );

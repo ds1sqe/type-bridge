@@ -659,18 +659,14 @@ class PlanBuilder:
         self._native.returning([self._own(column)._index for column in columns])
         return self
 
-    def fetch(
-        self, thing: PlanThing, roles: Iterable[_RoleToken | tuple[_RoleToken, bool]] = ()
-    ) -> PlanBuilder:
+    def fetch(self, thing: PlanThing, roles: Iterable[_RoleToken] = ()) -> PlanBuilder:
         """Answer documents for ``thing`` and its listed role players.
 
-        Bare roles are required; ``(role, False)`` permits an absent player.
-        Call before ``delete(thing)`` to return a deletion snapshot.
+        Each listed role adds a list of players, empty when nobody fills it.
+        Use ``links`` before ``fetch`` to match a player. Calling ``fetch``
+        before ``delete(thing)`` returns a deletion snapshot.
         """
-        lowered = [
-            (_role_json(role[0]), role[1]) if isinstance(role, tuple) else (_role_json(role), True)
-            for role in roles
-        ]
+        lowered = [_role_json(role) for role in roles]
         self._native.fetch(self._own(thing)._index, lowered)
         return self
 
@@ -921,10 +917,7 @@ class Plan[R](_Plan):
             held = [result for reference in self._results if (result := reference()) is not None]
             for result in [self, *held]:
                 roles = (
-                    tuple(
-                        (_role_json(role), required)
-                        for role, required in result._thing.model.__plan_roles__
-                    )
+                    tuple(_role_json(role) for role in result._thing.model.__plan_roles__)
                     if result._thing is not None
                     else ()
                 )

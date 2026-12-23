@@ -11,8 +11,8 @@ use type_bridge_contract::migration_assertion::{
     AssertionBinding, BindingId, QueryVariable, ValueComparator,
 };
 use type_bridge_contract::query_plan::{
-    ArithOp, AttachItem, DeleteItem, DocumentRole, Expr, InsertThing, Operation, Pattern,
-    PlanBuilder, PlanSpec, QueryPlan, Set, Site, Stage, ThingDocument, WriteReturns,
+    ArithOp, AttachItem, DeleteItem, Expr, InsertThing, Operation, Pattern, PlanBuilder, PlanSpec,
+    QueryPlan, Set, Site, Stage, ThingDocument, WriteReturns,
 };
 use type_bridge_contract::query_plan::{
     InputColumn, InputColumnId, InputRow, QueryOperand, QueryOutput, QueryPattern,
@@ -542,7 +542,7 @@ pub fn touch_fetch() -> QueryPlan {
     QueryPlan::new(plan, &schema()).unwrap()
 }
 
-/// Every purchase with its buyer (required) and item (optional) documents.
+/// Every purchase, including those missing a buyer or an item.
 pub fn purchase_fetch() -> QueryPlan {
     QueryPlan::new(
         spec(
@@ -551,13 +551,7 @@ pub fn purchase_fetch() -> QueryPlan {
                 Stage::Match {
                     patterns: vec![isa(0, purchase_type())],
                 },
-                Stage::Fetch(ThingDocument::new(
-                    id(0),
-                    vec![
-                        DocumentRole::new(role("buyer"), true),
-                        DocumentRole::new(role("item"), false),
-                    ],
-                )),
+                Stage::Fetch(ThingDocument::new(id(0), vec![role("buyer"), role("item")])),
             ],
             Operation::Rows,
             vec![],
@@ -567,22 +561,19 @@ pub fn purchase_fetch() -> QueryPlan {
     .unwrap()
 }
 
-/// What `purchase_fetch` lowers to: the released read-back shape, spelled
-/// for TypeDB 3.16 (the optional item's `iid` and `label` are
-/// computed in its `try`, and the fetch reads them with `?`).
+/// A purchase with one list per role and no additional outer match.
 pub const PURCHASE_FETCH_TYPEQL: &str = r#"match
   $purchase isa! purchase;
-match
-  $purchase links (buyer: $PlanFetchRole0); $PlanFetchRole0 isa! $PlanFetchRole0Type;
-  try { $purchase links (item: $PlanFetchRole1); $PlanFetchRole1 isa! $PlanFetchRole1Type;
-        let $PlanFetchRole1Iid = iid($PlanFetchRole1);
-        let $PlanFetchRole1Label = label($PlanFetchRole1Type); };
 fetch {
   "_iid": iid($purchase), "_type": ( match $purchase isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), "attributes": { $purchase.* },
-  "_role_0_iid": iid($PlanFetchRole0), "_role_0_type": label($PlanFetchRole0Type),
-  "_role_0_attributes": { $PlanFetchRole0.* },
-  "_role_1_iid": $PlanFetchRole1Iid?, "_role_1_type": $PlanFetchRole1Label?,
-  "_role_1_attributes": { $PlanFetchRole1?.* }
+  "_role_0_players": [
+    match $purchase links (buyer: $PlanFetchRole0); $PlanFetchRole0 isa! $PlanFetchRole0Type;
+    fetch { "_iid": iid($PlanFetchRole0), "_type": label($PlanFetchRole0Type), "attributes": { $PlanFetchRole0.* } };
+  ],
+  "_role_1_players": [
+    match $purchase links (item: $PlanFetchRole1); $PlanFetchRole1 isa! $PlanFetchRole1Type;
+    fetch { "_iid": iid($PlanFetchRole1), "_type": label($PlanFetchRole1Type), "attributes": { $PlanFetchRole1.* } };
+  ]
 };"#;
 
 /// Delete the price of item `I1`.
@@ -838,20 +829,28 @@ fn delete_doctors_plan(returning: bool) -> QueryPlan {
 
 /// Delete purchases, retaining both role slots and optionally requiring a buyer.
 pub fn delete_purchases_returning(require_buyer: bool) -> QueryPlan {
+    use type_bridge_contract::migration_assertion::AssertionRolePlayer;
+    let mut names = vec!["purchase"];
+    let mut patterns = vec![isa(0, purchase_type())];
+    if require_buyer {
+        names.push("buyer");
+        patterns.push(isa(1, entity("account")));
+        patterns.push(
+            QueryPattern::Links {
+                relation: id(0),
+                relation_id: purchase_type(),
+                include_subtypes: false,
+                players: vec![AssertionRolePlayer::new(role("buyer"), id(1))],
+            }
+            .into(),
+        );
+    }
     QueryPlan::new(
         spec(
-            &["purchase"],
+            &names,
             vec![
-                Stage::Match {
-                    patterns: vec![isa(0, purchase_type())],
-                },
-                Stage::Fetch(ThingDocument::new(
-                    id(0),
-                    vec![
-                        DocumentRole::new(role("buyer"), require_buyer),
-                        DocumentRole::new(role("item"), false),
-                    ],
-                )),
+                Stage::Match { patterns },
+                Stage::Fetch(ThingDocument::new(id(0), vec![role("buyer"), role("item")])),
                 Stage::Delete {
                     items: vec![DeleteItem::Thing {
                         optional: false,
@@ -1068,13 +1067,7 @@ pub fn purchase_read() -> QueryPlan {
                 Stage::Match {
                     patterns: vec![isa(0, purchase_type())],
                 },
-                Stage::Fetch(ThingDocument::new(
-                    id(0),
-                    vec![
-                        DocumentRole::new(role("buyer"), false),
-                        DocumentRole::new(role("item"), false),
-                    ],
-                )),
+                Stage::Fetch(ThingDocument::new(id(0), vec![role("buyer"), role("item")])),
             ],
             Operation::Rows,
             vec![],

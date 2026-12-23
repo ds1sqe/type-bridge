@@ -10,7 +10,7 @@ use crate::session::backend::QueryResult;
 use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::query_plan::QueryPattern;
-use type_bridge_contract::query_plan::{DeleteItem, DocumentRole, Stage};
+use type_bridge_contract::query_plan::{DeleteItem, Stage};
 use type_bridge_contract::query_remote::RemoteValue;
 
 fn diagnostic(error: Diagnostic) -> SdkExecutionDiagnostic {
@@ -144,19 +144,13 @@ impl BatchPlan<'_> {
             .filter(|(_, projection)| projection.multiplicity().collection_mode().is_unordered())
             .map(|(role, _)| role.clone())
             .collect::<Vec<_>>();
-        let document_roles: Vec<DocumentRole> = self
+        let document_roles = self
             .model
             .complete_read()
             .roles()
-            .iter()
-            .map(|(role, projection)| {
-                if projection.multiplicity().collection_mode().is_unordered() {
-                    DocumentRole::collected(role.clone())
-                } else {
-                    DocumentRole::new(role.clone(), false)
-                }
-            })
-            .collect();
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>();
         if self.operation == ProjectedBatchOperation::Put && keys.is_empty() {
             // Keyless rows are TypeQL puts with the answers of sequential
             // single-row puts, in one transaction.
@@ -1539,21 +1533,6 @@ impl<R: FnMut(&AnswerItem) + Send> Consumer<'_, R> {
                     .expect("fetch shape");
                 let mut players = Vec::new();
                 for (index, role) in fetched.roles.iter().enumerate() {
-                    // Batch fetches leave only ordered roles uncollected.
-                    if !role.collect {
-                        let object = document.as_object_mut().expect("validated object");
-                        let iid = object.remove(&format!("_role_{index}_iid"));
-                        object.remove(&format!("_role_{index}_type"));
-                        object.remove(&format!("_role_{index}_attributes"));
-                        if iid.is_some_and(|value| !value.is_null()) {
-                            return Err(crate::match_request::MatchError::new(
-                                ErrorCode::QUERY_PLAN_HYDRATION_ORDERED_ROLE,
-                                "populated ordered roles require provider fetch ordinals",
-                            )
-                            .into());
-                        }
-                        continue;
-                    }
                     let list = document
                         .as_object_mut()
                         .expect("validated object")
@@ -1562,8 +1541,21 @@ impl<R: FnMut(&AnswerItem) + Send> Consumer<'_, R> {
                     let Value::Array(list) = list else {
                         unreachable!("validated list")
                     };
+                    if !list.is_empty()
+                        && self
+                            .plan
+                            .fetch_document_shape()
+                            .expect("validated role list")
+                            .role_is_ordered(index)
+                    {
+                        return Err(crate::match_request::MatchError::new(
+                            ErrorCode::QUERY_PLAN_HYDRATION_ORDERED_ROLE,
+                            "populated ordered roles require provider fetch ordinals",
+                        )
+                        .into());
+                    }
                     for player in list {
-                        players.push(serde_json::json!({"role": format!("{}:{}", role.role.declaring_relation(), role.role.label()), "iid": player["_iid"], "type_name": player["_type"], "attributes": player["attributes"]}));
+                        players.push(serde_json::json!({"role": format!("{}:{}", role.declaring_relation(), role.label()), "iid": player["_iid"], "type_name": player["_type"], "attributes": player["attributes"]}));
                     }
                 }
                 if !fetched.roles.is_empty() {

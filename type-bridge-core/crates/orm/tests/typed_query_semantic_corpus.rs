@@ -248,9 +248,7 @@ fn native_document(fixture: &IdentityFixture, logical: &str) -> Value {
             .unwrap();
         for (index, binding) in ["person", "company"].into_iter().enumerate() {
             let player = &solution.bindings[binding];
-            document[format!("_role_{index}_iid")] = json!(provider_iid(player));
-            document[format!("_role_{index}_type")] = json!(player.split_once(':').unwrap().0);
-            document[format!("_role_{index}_attributes")] = json!({"name":display_value(player)});
+            document[format!("_role_{index}_players")] = json!([{"_iid":provider_iid(player),"_type":player.split_once(':').unwrap().0,"attributes":{"name":display_value(player)}}]);
         }
     }
     document

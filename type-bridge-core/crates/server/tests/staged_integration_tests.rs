@@ -1719,9 +1719,17 @@ async fn deletion_snapshots_preserve_subtypes_and_players_across_routes() {
             ],
         ),
     ] {
+        let RemoteFieldValue::Documents { documents: players } =
+            &documents[0][&format!("_role_{index}_players")]
+        else {
+            panic!("expected a player list")
+        };
+        let [player] = players.as_slice() else {
+            panic!("expected one player")
+        };
         let RemoteFieldValue::Scalar {
             value: CanonicalValue::String(iid),
-        } = &documents[0][&format!("_role_{index}_iid")]
+        } = &player["_iid"]
         else {
             panic!("expected a present player IID")
         };
@@ -1729,14 +1737,12 @@ async fn deletion_snapshots_preserve_subtypes_and_players_across_routes() {
             iid.as_str()
         ));
         assert_eq!(
-            documents[0][&format!("_role_{index}_type")],
+            player["_type"],
             RemoteFieldValue::Scalar {
                 value: text(label).unwrap()
             }
         );
-        let RemoteFieldValue::Document { fields } =
-            &documents[0][&format!("_role_{index}_attributes")]
-        else {
+        let RemoteFieldValue::Document { fields } = &player["attributes"] else {
             panic!("expected stored player attributes")
         };
         for (name, expected) in attributes {

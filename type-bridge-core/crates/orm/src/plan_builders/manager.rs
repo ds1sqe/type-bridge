@@ -7,8 +7,8 @@ use type_bridge_contract::diagnostic::Diagnostic;
 use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
 use type_bridge_contract::migration_assertion::{AssertionRolePlayer, BindingId, ValueComparator};
 use type_bridge_contract::query_plan::{
-    AttachItem, DeleteItem, DocumentRole, Expr, InsertThing, Operation, Pattern, Stage,
-    ThingDocument, WriteReturns,
+    AttachItem, DeleteItem, Expr, InsertThing, Operation, Pattern, Stage, ThingDocument,
+    WriteReturns,
 };
 use type_bridge_contract::query_plan::{
     OrderDirection, OrderTerm, QueryOperand, QueryOutput, QueryPattern, ReduceAssignment, Reducer,
@@ -200,7 +200,7 @@ impl ManagerPlans {
             })
     }
 
-    pub(crate) fn document_roles(&self, type_id: &TypeId) -> Result<Vec<DocumentRole>> {
+    pub(crate) fn document_roles(&self, type_id: &TypeId) -> Result<Vec<RoleId>> {
         let installed = self
             .registry
             .installed_schema_authority()
@@ -211,12 +211,7 @@ impl ManagerPlans {
                 "The manager type is absent from schema authority",
             )
         })?;
-        Ok(model
-            .relates()
-            .keys()
-            .cloned()
-            .map(|role| DocumentRole::new(role, false))
-            .collect())
+        Ok(model.relates().keys().cloned().collect())
     }
 
     fn fields(
@@ -927,11 +922,7 @@ impl ManagerPlans {
                 ))
             })
             .collect::<Result<Vec<_>>>()?;
-        let roles = self
-            .document_roles(&type_id)?
-            .into_iter()
-            .map(|role| role.role)
-            .collect::<Vec<_>>();
+        let roles = self.document_roles(&type_id)?;
         super::put::keyed_relation_put(
             self.authority()?,
             self.transport,
@@ -1300,7 +1291,7 @@ impl ManagerPlans {
                 deleted.extend(self.document_roles(&type_id)?.into_iter().map(|role| {
                     DeleteItem::Players {
                         relation: root,
-                        role: role.role,
+                        role,
                     }
                 }));
             }
@@ -1474,7 +1465,7 @@ impl ManagerPlans {
         self.identity_batch(name, iids, exact, returning, true)
     }
 
-    fn returning_roles(&self, type_id: &TypeId, exact: bool) -> Result<Vec<DocumentRole>> {
+    fn returning_roles(&self, type_id: &TypeId, exact: bool) -> Result<Vec<RoleId>> {
         let resolved = self
             .registry
             .installed_schema_authority()
@@ -1492,16 +1483,7 @@ impl ManagerPlans {
                 roles.extend(resolved.types()[child].relates().clone());
             }
         }
-        Ok(roles
-            .into_iter()
-            .map(|(role, projection)| {
-                if projection.collection_mode().is_unordered() {
-                    DocumentRole::collected(role)
-                } else {
-                    DocumentRole::new(role, false)
-                }
-            })
-            .collect())
+        Ok(roles.into_keys().collect())
     }
 
     pub(crate) fn write_many(
@@ -1721,10 +1703,7 @@ impl ManagerPlans {
         } else {
             self.document_roles(&type_id)?
         };
-        let cleared_roles = document_roles
-            .iter()
-            .map(|role| role.role.clone())
-            .collect::<Vec<_>>();
+        let cleared_roles = document_roles.clone();
         super::bulk_write::write_many(
             self.authority()?,
             kind,

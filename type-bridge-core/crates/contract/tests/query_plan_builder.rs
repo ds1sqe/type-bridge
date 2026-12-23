@@ -859,11 +859,10 @@ fn recording_query_policy_reaches_plan_validation_without_entering_wire_bytes() 
 
 #[test]
 fn ordered_and_unordered_roles_allow_complete_authored_write_model_fetches() {
-    use type_bridge_contract::query_plan::DocumentRole;
     for schema in [schema(), schema_with_ordered_role()] {
         let mut read = PlanBuilder::new();
         let membership = read.exact(relation());
-        read.fetch_held(membership, vec![DocumentRole::new(role(), false)]);
+        read.fetch_held(membership, vec![role()]);
         read.build_plans(
             &schema,
             semantics(),
@@ -884,7 +883,7 @@ fn ordered_and_unordered_roles_allow_complete_authored_write_model_fetches() {
                 type_bridge_contract::split::SplitLimits::CANONICAL,
             )
             .unwrap();
-        write.fetch_held(membership, vec![DocumentRole::new(role(), false)]);
+        write.fetch_held(membership, vec![role()]);
         write
             .build_plans(
                 &schema,
@@ -900,18 +899,14 @@ fn ordered_and_unordered_roles_allow_complete_authored_write_model_fetches() {
 
 #[test]
 fn authored_write_model_fetch_checks_ordinary_roles_after_an_ordered_role() {
-    use type_bridge_contract::query_plan::DocumentRole;
     let schema = schema_with_ordered_and_unordered_roles();
     for complete in [false, true] {
         let mut write = PlanBuilder::new();
         let membership = write.exact(relation());
         write.delete(membership);
-        let mut roles = vec![DocumentRole::new(role(), false)];
+        let mut roles = vec![role()];
         if complete {
-            roles.push(DocumentRole::new(
-                RoleId::new("membership", "z-tail").unwrap(),
-                false,
-            ));
+            roles.push(RoleId::new("membership", "z-tail").unwrap());
         }
         write.fetch_held(membership, roles);
         let built = write
@@ -983,12 +978,11 @@ fn links_of_a_subtypes_relation_match_its_subtypes() {
 
 #[test]
 fn model_writes_refuse_missing_subtype_roles_before_staging() {
-    use type_bridge_contract::query_plan::DocumentRole;
     let schema = schema_with_subtype_role();
     let mut plan = PlanBuilder::new();
     let membership = plan.subtypes(relation());
     plan.delete(membership);
-    plan.fetch_held(membership, vec![DocumentRole::new(role(), false)]);
+    plan.fetch_held(membership, vec![role()]);
     let build = |plan: &PlanBuilder| {
         plan.build_plans(
             &schema,
@@ -1011,10 +1005,7 @@ fn model_writes_refuse_missing_subtype_roles_before_staging() {
     complete.delete(child);
     complete.fetch_held(
         child,
-        vec![
-            DocumentRole::new(role(), false),
-            DocumentRole::new(RoleId::new("child-membership", "extra").unwrap(), false),
-        ],
+        vec![role(), RoleId::new("child-membership", "extra").unwrap()],
     );
     build(&complete).validate_model_projection().unwrap();
 }
@@ -1135,7 +1126,7 @@ fn a_vector_is_refused_a_sort_qua20_a_reducer_qua15_and_a_let_cex21() {
 
 #[test]
 fn builder_fetch_matches_validated_document_plans() {
-    use type_bridge_contract::query_plan::{DocumentRole, ThingDocument};
+    use type_bridge_contract::query_plan::ThingDocument;
     for inserted in [false, true] {
         let mut plan = PlanBuilder::new();
         let account = if inserted {
@@ -1204,8 +1195,8 @@ fn builder_fetch_matches_validated_document_plans() {
     let mut plan = PlanBuilder::new();
     let purchase = plan.exact(purchase_type());
     let roles = vec![
-        DocumentRole::new(RoleId::new("purchase", "buyer").unwrap(), true),
-        DocumentRole::new(RoleId::new("purchase", "item").unwrap(), false),
+        RoleId::new("purchase", "buyer").unwrap(),
+        RoleId::new("purchase", "item").unwrap(),
     ];
     plan.fetch(purchase, roles.clone());
     assert_eq!(

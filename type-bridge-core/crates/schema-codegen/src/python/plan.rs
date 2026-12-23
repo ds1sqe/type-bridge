@@ -384,10 +384,9 @@ pub(super) fn roles(output: &mut String, model: &ModelProjection) {
         .keys()
         .map(|id| {
             format!(
-                "(getattr({}, {:?}), {})",
+                "getattr({}, {:?})",
                 model.target_name().as_str(),
-                model.query_tokens().roles()[id].target_name().as_str(),
-                "False"
+                model.query_tokens().roles()[id].target_name().as_str()
             )
         })
         .collect::<Vec<_>>()

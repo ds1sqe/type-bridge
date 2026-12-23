@@ -7,8 +7,8 @@ use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{AttributeId, RoleId, TypeId, TypeKind};
 use type_bridge_contract::migration_assertion::ValueComparator;
 use type_bridge_contract::query_plan::{
-    AttachItem, DeleteItem, DocumentRole, Expr, InsertThing, Operation, Pattern, Stage,
-    ThingDocument, WriteReturns,
+    AttachItem, DeleteItem, Expr, InsertThing, Operation, Pattern, Stage, ThingDocument,
+    WriteReturns,
 };
 use type_bridge_contract::query_plan::{
     InputRow, QueryOperand, QueryOutput, QueryPattern, ReduceAssignment, Reducer,
@@ -85,7 +85,7 @@ pub(crate) struct WriteShape<'a> {
     pub(crate) keys: &'a [OwnsFactId],
     pub(crate) cleared_fields: &'a [OwnsFactId],
     pub(crate) cleared_roles: &'a [RoleId],
-    pub(crate) document_roles: Vec<DocumentRole>,
+    pub(crate) document_roles: Vec<RoleId>,
     pub(crate) include_subtypes: bool,
     pub(crate) return_documents: bool,
     /// Generic managers resolve players after earlier rows; explicit batches resolve at call start.
@@ -703,7 +703,7 @@ fn build_many_shape(
             shape
                 .document_roles
                 .iter()
-                .position(|listed| listed.role == route.role)
+                .position(|listed| *listed == route.role)
                 .expect("declared role")
         });
         for slot in 0..*width {

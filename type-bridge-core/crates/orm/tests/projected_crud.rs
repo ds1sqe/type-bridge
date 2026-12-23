@@ -495,12 +495,10 @@ fn membership_document(iid: &str) -> serde_json::Value {
         "_iid": iid,
         "_type": "membership",
         "attributes": {},
-        "_role_0_iid": "0x10",
-        "_role_0_type": "person",
-        "_role_0_attributes": {
+        "_role_0_players":[{"_iid":"0x10", "_type":"person", "attributes":{
             "identifier": "ada",
             "email": "ada@example.test"
-        }
+        }}]
     })
 }
 
@@ -509,12 +507,10 @@ fn membership_with_relation_player_document(iid: &str) -> serde_json::Value {
         "_iid": iid,
         "_type": "membership",
         "attributes": {},
-        "_role_0_iid": "0x11",
-        "_role_0_type": "event",
-        "_role_0_attributes": {
+        "_role_0_players":[{"_iid":"0x11", "_type":"event", "attributes":{
             "identifier": "event-key",
             "email": "event@example.test"
-        }
+        }}]
     })
 }
 
@@ -536,8 +532,7 @@ fn documents(values: Vec<serde_json::Value>) -> RecordingResponse {
 fn ordered_collaboration_document(iids: &[&str]) -> serde_json::Value {
     serde_json::json!({
         "_iid": "0x20", "_type": "collaboration", "attributes": {},
-        "_role_0_iid": iids[0], "_role_0_type": "person",
-        "_role_0_attributes": {"identifier": "person-key"}
+        "_role_0_players":[{"_iid":iids[0], "_type":"person", "attributes":{"identifier": "person-key"}}]
     })
 }
 
@@ -700,8 +695,8 @@ async fn empty_ordered_role_insert_update_and_read_use_native_plans() {
     )
     .unwrap();
     let document = serde_json::json!({"_iid": "0x20", "_type": "collaboration", "attributes": {},
-        "_role_0_iid": "0x10", "_role_0_type": "person", "_role_0_attributes": {"identifier": "ada"},
-        "_role_1_iid": null, "_role_1_type": null, "_role_1_attributes": null});
+        "_role_0_players":[{"_iid":"0x10", "_type":"person", "attributes":{"identifier": "ada"}}],
+        "_role_1_players":[]});
     let (backend, state) = RecordingBackend::new(
         vec![
             documents(vec![document.clone()]),
@@ -777,8 +772,8 @@ async fn single_relation_writes_refuse_stale_ordered_players_and_preserve_transa
     .unwrap();
     let document = serde_json::json!({
         "_iid": "0x20", "_type": "collaboration", "attributes": {"identifier": "team"},
-        "_role_0_iid": "0x10", "_role_0_type": "person", "_role_0_attributes": {"identifier": "ada"},
-        "_role_1_iid": "0x11", "_role_1_type": "person", "_role_1_attributes": {"identifier": "bob"}
+        "_role_0_players":[{"_iid":"0x10", "_type":"person", "attributes":{"identifier": "ada"}}],
+        "_role_1_players":[{"_iid":"0x11", "_type":"person", "attributes":{"identifier": "bob"}}]
     });
     for operation in [
         "update",
@@ -1915,15 +1910,17 @@ async fn dynamic_returning_relation_enforces_cumulative_snapshot_limits() {
         "collection_members",
         "role_players",
     ] {
+        // Two roots with different players. Each snapshot fits, their union exceeds the limit.
+        let mut second = membership_document("0x21");
+        second["_role_0_players"][0] = serde_json::json!({
+            "_iid":"0x11", "_type":"person",
+            "attributes":{"identifier":"bob","email":"bob@example.test"}
+        });
         let (mut backend, state) = RecordingBackend::new(
-            vec![documents(vec![
-                membership_document("0x20"),
-                membership_document("0x21"),
-            ])],
+            vec![documents(vec![membership_document("0x20"), second])],
             CommitBehavior::Success,
         );
         let mut limits = type_bridge_orm::QueryExecutionResourceLimits::default();
-        // Each snapshot fits by itself; the second root must exceed the batch ceiling.
         match dimension {
             "graph_nodes" => limits.graph_nodes = 3,
             "attribute_values" => limits.attribute_values = 3,
@@ -1986,8 +1983,18 @@ async fn dynamic_returning_delete_does_not_publish_on_commit_failure() {
     }
 }
 
+fn membership_with_two_players() -> serde_json::Value {
+    serde_json::json!({
+        "_iid":"0x20", "_type":"membership", "attributes":{},
+        "_role_0_players":[
+            {"_iid":"0x10","_type":"person","attributes":{"identifier":"ada"}},
+            {"_iid":"0x11","_type":"company","attributes":{"identifier":"acme"}}
+        ]
+    })
+}
+
 #[tokio::test]
-async fn dynamic_returning_relation_coalesces_all_player_documents() {
+async fn dynamic_returning_relation_snapshots_all_players() {
     let installed = installed_polymorphic();
     let descriptor = Arc::new(
         installed
@@ -1995,18 +2002,9 @@ async fn dynamic_returning_relation_coalesces_all_player_documents() {
             .unwrap()
             .clone(),
     );
-    let document = |iid: &str, label: &str, key: &str| {
-        serde_json::json!({
-            "_iid":"0x20", "_type":"membership", "attributes":{},
-            "_role_0_players":[{"_iid":iid,"_type":label,"attributes":{"identifier":key}}]
-        })
-    };
     let (mut backend, state) = RecordingBackend::new(
         vec![
-            documents(vec![
-                document("0x10", "person", "ada"),
-                document("0x11", "company", "acme"),
-            ]),
+            documents(vec![membership_with_two_players()]),
             RecordingResponse::Result(QueryResult::Ok),
         ],
         CommitBehavior::Success,
@@ -2446,7 +2444,7 @@ async fn a_reference_matching_several_things_returns_every_root_in_answer_order(
             ["0x20", "0x21"]
                 .map(|iid| {
                     let mut document = membership_document(iid);
-                    document["_role_0_attributes"]
+                    document["_role_0_players"][0]["attributes"]
                         .as_object_mut()
                         .unwrap()
                         .remove("email");
@@ -2516,9 +2514,7 @@ async fn two_references_resolving_to_one_player_follow_typeql_semantics() {
             "_iid": "0x20",
             "_type": "membership",
             "attributes": {},
-            "_role_0_iid": "0x10",
-            "_role_0_type": "person",
-            "_role_0_attributes": {"identifier": "ada"}
+            "_role_0_players":[{"_iid":"0x10", "_type":"person", "attributes":{"identifier": "ada"}}]
         })])],
         CommitBehavior::Success,
     );
@@ -2541,7 +2537,7 @@ async fn two_references_resolving_to_one_player_follow_typeql_semantics() {
     );
     let queries = state.lock().unwrap().queries.clone();
     assert_eq!(queries.len(), 1);
-    assert!(queries[0].contains("_role_0_iid"), "{}", queries[0]);
+    assert!(queries[0].contains("_role_0_players"), "{}", queries[0]);
     transaction.commit_classified().await.unwrap();
     assert_eq!(state.lock().unwrap().commits, 1);
     assert_eq!(state.lock().unwrap().rollbacks, 0);
@@ -2576,7 +2572,7 @@ async fn a_failed_hydration_after_a_put_poisons_the_borrowed_transaction() {
 }
 
 #[tokio::test]
-async fn two_distinct_players_in_one_role_hydrate_from_several_documents() {
+async fn two_distinct_players_in_one_role_hydrate_from_one_document() {
     let installed = installed_polymorphic();
     let party = type_id(TypeKind::Entity, "party");
     let by_iid =
@@ -2600,21 +2596,8 @@ async fn two_distinct_players_in_one_role_hydrate_from_several_documents() {
         vec![(member.clone(), vec![by_iid, by_key])],
     )
     .unwrap();
-    let document = |player: &str, player_type: &str, key: &str| {
-        serde_json::json!({
-            "_iid": "0x20",
-            "_type": "membership",
-            "attributes": {},
-            "_role_0_iid": player,
-            "_role_0_type": player_type,
-            "_role_0_attributes": {"identifier": key}
-        })
-    };
     let (backend, state) = RecordingBackend::new(
-        vec![documents(vec![
-            document("0x10", "person", "ada"),
-            document("0x11", "company", "acme"),
-        ])],
+        vec![documents(vec![membership_with_two_players()])],
         CommitBehavior::Success,
     );
     let database = Database::with_backend(Box::new(backend), "test");
@@ -3284,7 +3267,7 @@ async fn registry_manager_single_and_bulk_commits_keep_certainty_and_redact_prov
                         };
                         document["ordinal"] = serde_json::json!(index);
                         if relation {
-                            document["_role_0_iid"] = serde_json::json!("0x01");
+                            document["_role_0_players"][0]["_iid"] = serde_json::json!("0x01");
                         }
                         document
                     })

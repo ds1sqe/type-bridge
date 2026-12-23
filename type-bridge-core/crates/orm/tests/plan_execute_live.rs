@@ -201,7 +201,13 @@ async fn raw_relation_rows(
     excluded_player: &str,
 ) -> Vec<type_bridge_orm::_dynamic::DynamicRelationRow> {
     let query = format!(
-        "match $r isa! $t; $t sub membership; $r links (member: $p); $p isa! $pt; not {{ $r links (member: $excluded); iid($excluded) == \"{excluded_player}\"; }}; fetch {{ \"_iid\": iid($r), \"_type\": label($t), \"attributes\": {{ $r.* }}, \"_role_0_iid\": iid($p), \"_role_0_type\": label($pt), \"_role_0_attributes\": {{ $p.* }} }};"
+        r#"match $r isa! $t; $t sub membership;
+            not {{ $r links (member: $excluded); iid($excluded) == "{excluded_player}"; }};
+            fetch {{ "_iid": iid($r), "_type": label($t), "attributes": {{ $r.* }},
+                "_role_0_players": [ match $r links (member: $p); $p isa! $pt;
+                    fetch {{ "_iid": iid($p), "_type": label($pt), "attributes": {{ $p.* }} }};
+                ]
+            }};"#
     );
     let QueryResult::Documents(documents) = db.execute_raw(&query, TxType::Read).await.unwrap()
     else {
@@ -2234,7 +2240,7 @@ async fn deletion_snapshots_return_pre_images_and_rollback_with_the_stack() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn deletion_snapshots_preserve_optional_roles_and_refuse_missing_required_evidence() {
+async fn deletion_snapshots_list_absent_players_and_respect_explicit_links() {
     let Some(db) = live_database("tb_delete_snapshot_roles").await else {
         return;
     };
@@ -2243,10 +2249,14 @@ async fn deletion_snapshots_preserve_optional_roles_and_refuse_missing_required_
         .unwrap();
     db.execute_raw("insert $i isa item, has item-id \"I1\", has stock 1; $p isa purchase, links (item: $i), has order-id \"O1\";", TxType::Write).await.unwrap();
     let mut required = db.transaction(TransactionOptions::default());
-    required
+    let skipped = required
         .stage_plan(&race::delete_purchases_returning(true))
         .unwrap();
-    assert!(required.commit().await.is_err());
+    required.commit().await.unwrap();
+    assert_eq!(
+        skipped.get().unwrap().as_ref(),
+        &PlanAnswer::Documents(vec![])
+    );
     assert_eq!(
         rows(
             &db.execute_raw("match $p isa purchase; select $p;", TxType::Read)
@@ -2267,13 +2277,12 @@ async fn deletion_snapshots_preserve_optional_roles_and_refuse_missing_required_
     assert_eq!(documents.len(), 1);
     assert_eq!(documents[0]["_type"], "purchase");
     assert_eq!(documents[0]["attributes"]["order-id"], "O1");
-    assert!(
-        documents[0]
-            .get("_role_0_iid")
-            .is_none_or(serde_json::Value::is_null)
+    assert_eq!(documents[0]["_role_0_players"], serde_json::json!([]));
+    assert_eq!(documents[0]["_role_1_players"][0]["_type"], "item");
+    assert_eq!(
+        documents[0]["_role_1_players"][0]["attributes"]["item-id"],
+        "I1"
     );
-    assert_eq!(documents[0]["_role_1_type"], "item");
-    assert_eq!(documents[0]["_role_1_attributes"]["item-id"], "I1");
     assert_eq!(
         rows(
             &db.execute_raw("match $p isa purchase; select $p;", TxType::Read)
@@ -2342,7 +2351,7 @@ fn native_batch_projection() -> InstalledRuntimeProjection {
 async fn native_batches_keep_key_identity_replace_players_and_collect_without_cartesian_rows() {
     use type_bridge_contract::migration_assertion::{AssertionBinding, BindingId, QueryVariable};
     use type_bridge_contract::query_plan::{
-        DocumentRole, DocumentScalar, Expr, Pattern, PlanSpec, QueryPlan, Stage, ThingDocument,
+        DocumentScalar, Expr, Pattern, PlanSpec, QueryPlan, Stage, ThingDocument,
     };
     use type_bridge_contract::query_plan::{QueryOutput, QueryPattern};
     use type_bridge_orm::{
@@ -2463,13 +2472,7 @@ async fn native_batches_keep_key_identity_replace_players_and_collect_without_ca
     // The same terminal shape used by the batch emits one root and charges six player documents.
     let root = BindingId::new(0).unwrap();
     let ordinal = BindingId::new(1).unwrap();
-    let mut document = ThingDocument::new(
-        root,
-        vec![
-            DocumentRole::collected(left.clone()),
-            DocumentRole::collected(right.clone()),
-        ],
-    );
+    let mut document = ThingDocument::new(root, vec![left.clone(), right.clone()]);
     document.scalars.push(DocumentScalar {
         key: QueryVariable::new("ordinal").unwrap(),
         binding: ordinal,

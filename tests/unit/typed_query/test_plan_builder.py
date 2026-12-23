@@ -226,10 +226,21 @@ def test_fetch_bytes_equal_the_core_builder(required: bool) -> None:
     purchase = plan.exact(Purchase)
     key = plan.field(purchase, ORDER_ID)
     order = plan.input("order_id", "string")
-    plan.where(key.eq(order)).fetch(purchase, [BUYER, (ITEM, required)])
+    plan.where(key.eq(order)).links(purchase, BUYER, plan.exact(Account))
+    if required:
+        plan.links(purchase, ITEM, plan.exact(Item))
+    plan.fetch(purchase, [BUYER, ITEM])
     plan.row([order.value("O1")])
     expected = FIXTURE["read_back_hex" if required else "read_back_optional_hex"]
     assert plan.build(_authority()).canonical_bytes().hex() == expected
+
+
+@pytest.mark.parametrize("required", [False, True])
+def test_fetch_refuses_a_legacy_role_flag(required: bool) -> None:
+    plan = Plan.builder()
+    purchase = plan.exact(Purchase)
+    with pytest.raises(TypeError, match="generated role tokens"):
+        plan.fetch(purchase, [(ITEM, required)])  # pyright: ignore[reportArgumentType]
 
 
 @pytest.mark.parametrize("terminal", ["returning", "count", "exists", "fetch"])

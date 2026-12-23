@@ -2204,8 +2204,8 @@ mod tests {
             AssertionBinding, BindingId as PlanBinding, QueryVariable,
         };
         use type_bridge_contract::query_plan::{
-            DeleteItem, DocumentRole, Operation, Pattern, PlanSpec, QueryOutput, QueryPattern,
-            QueryPlan, Stage, ThingDocument, WriteReturns,
+            DeleteItem, Operation, Pattern, PlanSpec, QueryOutput, QueryPattern, QueryPlan, Stage,
+            ThingDocument, WriteReturns,
         };
         let authority = MatchRequestAdapterAuthority::from_registry(registry).unwrap();
         let kind = if label == "employment" {
@@ -2228,10 +2228,7 @@ mod tests {
                     vec!["employee", "distinct_employee"]
                         .into_iter()
                         .map(|role| {
-                            DocumentRole::new(
-                                type_bridge_contract::id::RoleId::new("employment", role).unwrap(),
-                                false,
-                            )
+                            type_bridge_contract::id::RoleId::new("employment", role).unwrap()
                         })
                         .collect()
                 } else {
@@ -2295,12 +2292,14 @@ mod tests {
             let MatchResult::Rows { rows } = result.for_request(&request).unwrap() else {
                 panic!("rows");
             };
-            assert_eq!(rows.len(), 1);
-            let SlotValue::One(thing) = &rows[0].slots()[0] else {
-                panic!("one");
-            };
-            assert_eq!(thing.is_deleted(), deleted);
-            assert_eq!(thing.concept_id().as_str(), "0x01");
+            assert_eq!(rows.len(), 2);
+            for row in rows {
+                let SlotValue::One(thing) = &row.slots()[0] else {
+                    panic!("one");
+                };
+                assert_eq!(thing.is_deleted(), deleted);
+                assert_eq!(thing.concept_id().as_str(), "0x01");
+            }
             let stack = super::super::build_plan_fetch_stack(
                 &registry,
                 &plan,
@@ -2427,7 +2426,7 @@ mod tests {
     }
 
     #[test]
-    fn model_fetch_dispatches_subtypes_and_coalesces_unordered_player_combinations() {
+    fn model_fetch_dispatches_subtypes_and_preserves_repeated_relation_rows() {
         let registry = model_fetch_registry(false);
         let policy = crate::QueryExecutionResourceLimits::default();
         let plan = fetched_model_plan(&registry, "person", false);
@@ -2459,17 +2458,20 @@ mod tests {
         );
 
         let plan = fetched_model_plan(&registry, "employment", false);
-        let player = |iid, name| {
-            serde_json::json!({
-                "_iid":"0x03", "_type":"employment", "attributes":{"code":"C1"},
-                "_role_0_iid":iid, "_role_0_type":"person", "_role_0_attributes":{"name":name},
-            })
-        };
-        let documents = vec![
-            player("0x01", "Alice"),
-            player("0x02", "Bob"),
-            player("0x01", "Alice"),
-        ];
+        let document = serde_json::json!({
+            "_iid":"0x03", "_type":"employment", "attributes":{"code":"C1"},
+            "_role_0_players":[
+                {"_iid":"0x01", "_type":"person", "attributes":{"name":"Alice"}},
+                {"_iid":"0x02", "_type":"person", "attributes":{"name":"Bob"}},
+            ],
+            "_role_1_players":[],
+        });
+        let mut reversed = document.clone();
+        reversed["_role_0_players"]
+            .as_array_mut()
+            .unwrap()
+            .reverse();
+        let documents = [document.clone(), reversed, document.clone()];
         let (request, result) = validated_match_result_from_plan(
             &registry,
             &plan,
@@ -2481,7 +2483,8 @@ mod tests {
         let MatchResult::Rows { rows } = result.for_request(&request).unwrap() else {
             panic!("rows");
         };
-        assert_eq!(rows.len(), 1);
+        assert_eq!(rows.len(), documents.len());
+        assert!(rows.iter().all(|row| row == &rows[0]));
         let SlotValue::One(thing) = &rows[0].slots()[0] else {
             panic!("one");
         };
@@ -2494,6 +2497,18 @@ mod tests {
                 .players()
                 .len(),
             2
+        );
+        let mut conflicting = document.clone();
+        conflicting["_role_0_players"].as_array_mut().unwrap().pop();
+        assert!(
+            validated_match_result_from_plan(
+                &registry,
+                &plan,
+                &[document, conflicting],
+                &DescriptorId::new("relation:employment"),
+                policy
+            )
+            .is_err()
         );
         let policy = crate::QueryExecutionResourceLimits {
             role_players: 1,
@@ -2518,8 +2533,7 @@ mod tests {
     fn model_fetch_allows_empty_ordered_roles_and_refuses_populated_roles() {
         let registry = model_fetch_registry(true);
         let plan = fetched_model_plan(&registry, "employment", false);
-        let empty =
-            serde_json::json!({"_iid":"0x03", "_type":"employment", "attributes":{"code":"C1"}});
+        let empty = serde_json::json!({"_iid":"0x03", "_type":"employment", "attributes":{"code":"C1"}, "_role_0_players":[], "_role_1_players":[]});
         let policy = crate::QueryExecutionResourceLimits::default();
         validated_match_result_from_plan(
             &registry,
@@ -2530,9 +2544,9 @@ mod tests {
         )
         .unwrap();
         let mut populated = empty;
-        populated["_role_0_iid"] = serde_json::json!("0x01");
-        populated["_role_0_type"] = serde_json::json!("person");
-        populated["_role_0_attributes"] = serde_json::json!({"name":"Alice"});
+        populated["_role_0_players"] = serde_json::json!([{
+            "_iid":"0x01", "_type":"person", "attributes":{"name":"Alice"}
+        }]);
         let error = validated_match_result_from_plan(
             &registry,
             &plan,

@@ -1039,13 +1039,7 @@ mod tests {
                         keys: std::slice::from_ref(&key),
                         cleared_fields: std::slice::from_ref(&key),
                         cleared_roles: &roles,
-                        document_roles: roles
-                            .iter()
-                            .cloned()
-                            .map(|role| {
-                                type_bridge_contract::query_plan::DocumentRole::new(role, false)
-                            })
-                            .collect(),
+                        document_roles: roles.to_vec(),
                         include_subtypes: false,
                         return_documents: true,
                     },
@@ -1803,7 +1797,7 @@ fetch { \"_iid\": iid($relation0), \"_type\": ( match $relation0 isa! $PlanFetch
     #[test]
     fn keyed_relation_put_matches_only_its_key_before_replacing_roles() {
         use super::put::{RelationPut, keyed_relation_put};
-        use type_bridge_contract::query_plan::{DocumentRole, Stage};
+        use type_bridge_contract::query_plan::Stage;
         let authority = PlanAuthority::new(
             type_bridge_schema_compat::typeql_to_declared(
                 type_bridge_contract::schema::DocumentId::new("keyed-relation-put.typeql").unwrap(),
@@ -1869,11 +1863,7 @@ fetch { \"_iid\": iid($relation0), \"_type\": ( match $relation0 isa! $PlanFetch
                     RelationPut {
                         players: supplied,
                         cleared_roles: &roles,
-                        document_roles: roles
-                            .iter()
-                            .cloned()
-                            .map(|role| DocumentRole::new(role, true))
-                            .collect(),
+                        document_roles: roles.to_vec(),
                     },
                 );
                 if supplied.is_empty() {

@@ -9966,10 +9966,14 @@ plays:
                     serde_json::json!({"_iid":self.iid,"_type":"person","attributes":{"tag":["query-tag"]}})
                 }
                 QueryOriginKind::Gathering => {
-                    serde_json::json!({"_iid":self.iid,"_type":"gathering","attributes":{}})
+                    assert!(typeql.contains("_role_0_players"));
+                    serde_json::json!({
+                        "_iid": self.iid, "_type": "gathering", "attributes": {},
+                        "_role_0_players": [],
+                    })
                 }
                 QueryOriginKind::GatheringPopulated => {
-                    serde_json::json!({"_iid":self.iid,"_type":"gathering","attributes":{},"_role_0_iid":"0xa6","_role_0_type":"person","_role_0_attributes":{"tag":["nested-query-tag"]}})
+                    serde_json::json!({"_iid":self.iid,"_type":"gathering","attributes":{},"_role_0_players":[{"_iid":"0xa6", "_type":"person", "attributes":{"tag":["nested-query-tag"]}}]})
                 }
             };
             Box::pin(async move { Ok(QueryResult::Documents(vec![document])) })
@@ -11239,15 +11243,14 @@ class StructBase:
     fn origin_gathering_fetch_document(iid: &str, player_iid: &str) -> serde_json::Value {
         serde_json::json!({
             "_iid": iid, "_type": "gathering", "attributes": {},
-            "_role_0_iid": player_iid, "_role_0_type": "person",
-            "_role_0_attributes": {"tag": ["source-tag"]},
+            "_role_0_players":[{"_iid":player_iid, "_type":"person", "attributes":{"tag": ["source-tag"]}}],
         })
     }
 
     fn origin_container_document(iid: &str, player_iid: &str) -> serde_json::Value {
         serde_json::json!({
             "_iid": iid, "_type": "container", "attributes": {},
-            "_role_0_iid": player_iid, "_role_0_type": "gathering", "_role_0_attributes": {},
+            "_role_0_players":[{"_iid":player_iid, "_type":"gathering", "attributes":{}}],
         })
     }
 
@@ -15703,8 +15706,7 @@ def public_state(value):
                                     serde_json::json!({
                                         "_iid": format!("0x2{index}"), "_type": label,
                                         "attributes":{"identifier":"membership-0"},
-                                        "_role_0_iid":"0x10", "_role_0_type":"person",
-                                        "_role_0_attributes":{"identifier":"player-0", "tag":["player-tag"]}
+                                        "_role_0_players":[{"_iid":"0x10", "_type":"person", "attributes":{"identifier":"player-0", "tag":["player-tag"]}}]
                                     })
                                 }
                             })

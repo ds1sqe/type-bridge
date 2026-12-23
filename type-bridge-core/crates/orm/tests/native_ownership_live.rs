@@ -227,7 +227,6 @@ async fn optional_bindings_answer_absent_when_their_pattern_does_not_match() {
 #[ignore = "requires TYPE_BRIDGE_OWNERSHIP_LIVE_DATABASE and TYPEDB_ADDRESS"]
 async fn a_subtyped_relation_reached_through_links_matches_its_subtypes() {
     use type_bridge_contract::id::RoleId;
-    use type_bridge_contract::query_plan::DocumentRole;
     use type_bridge_contract::query_steps::{Thing, plan};
     use type_bridge_orm::step_program::StepProgram;
     let db = database("_subtyped_links").await;
@@ -338,7 +337,7 @@ async fn a_subtyped_relation_reached_through_links_matches_its_subtypes() {
             let purchase = builder.subtypes(purchase_t.clone());
             builder
                 .links(purchase, buyer.clone(), account)
-                .fetch(purchase, vec![DocumentRole::collected(buyer.clone())]);
+                .fetch(purchase, vec![buyer.clone()]);
             let PlanAnswer::Documents(documents) = run(builder).await else {
                 panic!("documents");
             };

@@ -330,42 +330,6 @@ pub enum AttachItem {
     },
 }
 
-/// One role whose players a thing document lists.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-#[non_exhaustive]
-pub struct DocumentRole {
-    /// Collect unordered players in one list instead of expanding rows.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub collect: bool,
-    /// Declared role.
-    pub role: RoleId,
-    /// Whether the role must be filled; an unfilled required role drops
-    /// the row, an unfilled optional one omits its keys.
-    pub required: bool,
-}
-
-impl DocumentRole {
-    /// One listed role.
-    #[must_use]
-    pub const fn new(role: RoleId, required: bool) -> Self {
-        Self {
-            role,
-            required,
-            collect: false,
-        }
-    }
-
-    /// List unordered players as complete documents without Cartesian expansion.
-    #[must_use]
-    pub const fn collected(role: RoleId) -> Self {
-        Self {
-            role,
-            required: false,
-            collect: true,
-        }
-    }
-}
-
 /// One present typed scalar included in a thing document.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct DocumentScalar {
@@ -379,10 +343,10 @@ pub struct DocumentScalar {
 /// The hydration document of one thing: its IID, exact type label, every
 /// owned attribute and, for a relation, the players of the listed roles.
 ///
-/// The document keys are fixed: `_iid`, `_type`, `attributes`, and for the
-/// role at position `N` of `roles`: `_role_N_iid`, `_role_N_type` and
-/// `_role_N_attributes`. A role with several players yields one document per
-/// player combination.
+/// Each incoming row yields one document with `_iid`, `_type` and `attributes`.
+/// The role at position `N` adds `_role_N_players`, a list of documents with
+/// those same three keys. An unfilled role adds an empty list. Use an explicit
+/// links pattern in the match to require a player.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[non_exhaustive]
 pub struct ThingDocument {
@@ -392,13 +356,13 @@ pub struct ThingDocument {
     /// Entity or relation binding to describe.
     pub thing: BindingId,
     /// Listed roles, in key order.
-    pub roles: Vec<DocumentRole>,
+    pub roles: Vec<RoleId>,
 }
 
 impl ThingDocument {
     /// Describe one thing and the players of `roles`.
     #[must_use]
-    pub const fn new(thing: BindingId, roles: Vec<DocumentRole>) -> Self {
+    pub const fn new(thing: BindingId, roles: Vec<RoleId>) -> Self {
         Self {
             thing,
             roles,
@@ -929,7 +893,7 @@ impl QueryPlan {
                     if !document.scalars.is_empty() {
                         insert_capability(&mut required_capabilities, "query.fetch.scalar-fields")?;
                     }
-                    if document.roles.iter().any(|role| role.collect) {
+                    if !document.roles.is_empty() {
                         insert_capability(&mut required_capabilities, "query.fetch.role-lists")?;
                     }
                     "query.fetch.thing"
@@ -2084,10 +2048,7 @@ fn validate_stages(
                     }
                 }
                 for (index, role) in document.roles.iter().enumerate() {
-                    if document.roles[..index]
-                        .iter()
-                        .any(|earlier| earlier.role == role.role)
-                    {
+                    if document.roles[..index].contains(role) {
                         return Err(invalid(
                             ErrorCode::QUERY_PLAN_FETCH_DUPLICATE_ROLE,
                             "a thing fetch lists each role once",
@@ -3157,19 +3118,8 @@ impl<'a> SchemaIndex<'a> {
                 )
             })?;
         for listed in &document.roles {
-            let owner = TypeId::new(
-                TypeKind::Relation,
-                listed.role.declaring_relation().as_str(),
-            )?;
-            let relates = RelatesFactId::new(owner.clone(), listed.role.clone())?;
-            if listed.collect
-                && matches!(self.schema.fact(&SchemaFactId::Relates(relates.clone())), Some(SchemaFact::Relates(fact)) if fact.collection_mode() == crate::schema::CollectionMode::OrderedList)
-            {
-                return Err(invalid(
-                    ErrorCode::QUERY_PLAN_FETCH_ORDERED_ROLE,
-                    "collected role documents require unordered roles",
-                ));
-            }
+            let owner = TypeId::new(TypeKind::Relation, listed.declaring_relation().as_str())?;
+            let relates = RelatesFactId::new(owner.clone(), listed.clone())?;
             if self.schema.fact(&SchemaFactId::Relates(relates)).is_none() {
                 return Err(invalid(
                     ErrorCode::QUERY_PLAN_UNDECLARED_RELATES,
@@ -3177,9 +3127,7 @@ impl<'a> SchemaIndex<'a> {
                 ));
             }
             let belongs = |id: &TypeId| self.ancestors(id).contains(&owner);
-            if (listed.required && !candidates.iter().all(belongs))
-                || !candidates.iter().any(belongs)
-            {
+            if !candidates.iter().any(belongs) {
                 return Err(invalid(
                     ErrorCode::QUERY_PLAN_WRONG_ROLE_OWNER,
                     "role does not belong to the relation type",
@@ -3615,14 +3563,6 @@ fn decode_stage(
     if value.get("kind").and_then(serde_json::Value::as_str) == Some("fetch") {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
-        struct RoleWire {
-            #[serde(default)]
-            collect: bool,
-            required: bool,
-            role: RoleIdWire,
-        }
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
         struct ScalarWire {
             key: String,
             binding: u16,
@@ -3633,7 +3573,7 @@ fn decode_stage(
             #[serde(default)]
             scalars: Vec<ScalarWire>,
             kind: String,
-            roles: Vec<RoleWire>,
+            roles: Vec<RoleIdWire>,
             thing: u16,
         }
         let wire: FetchWire = serde_json::from_value(value)
@@ -3643,11 +3583,7 @@ fn decode_stage(
             BindingId::new(wire.thing)?,
             wire.roles
                 .into_iter()
-                .map(|role| {
-                    let mut listed = DocumentRole::new(role.role.rebuild()?, role.required);
-                    listed.collect = role.collect;
-                    Ok(listed)
-                })
+                .map(RoleIdWire::rebuild)
                 .collect::<Result<_, Diagnostic>>()?,
         );
         document.scalars = wire

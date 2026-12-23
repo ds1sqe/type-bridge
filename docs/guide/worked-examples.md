@@ -513,18 +513,12 @@ OK(type_bridge_database_write(database, p, steps, 4, TYPE_BRIDGE_PLAN_STEP_ROWS,
         "kind": "fetch",
         "roles": [
           {
-            "required": false,
-            "role": {
-              "declaring_relation": "order-line",
-              "label": "buyer"
-            }
+            "declaring_relation": "order-line",
+            "label": "buyer"
           },
           {
-            "required": false,
-            "role": {
-              "declaring_relation": "order-line",
-              "label": "item"
-            }
+            "declaring_relation": "order-line",
+            "label": "item"
           }
         ],
         "thing": 12
@@ -532,6 +526,7 @@ OK(type_bridge_database_write(database, p, steps, 4, TYPE_BRIDGE_PLAN_STEP_ROWS,
     ],
     "required_capabilities": [
       "query.expr.sub",
+      "query.fetch.role-lists",
       "query.fetch.thing",
       "query.input.columns",
       "query.input.given-rows",
@@ -555,15 +550,7 @@ OK(type_bridge_database_write(database, p, steps, 4, TYPE_BRIDGE_PLAN_STEP_ROWS,
 
 <!-- walkthrough:purchase:typeql -->
 ```typeql
-given $stock: integer, $account_id: string, $sku: string, $stock_2: integer, $order_id: string, $quantity: integer; match $account isa account; $item isa item; $account has account-id $account_account_id; $account has balance $account_balance; $item has price $item_price; $item has sku $item_sku; $item has stock $item_stock; $item has stock $item_stock_2; $account_account_id == $account_id; $item_sku == $sku; $item_stock_2 > $stock_2; $account_balance >= $item_price; let $item_stock_3 = ($item_stock - $stock); update $item has stock == $item_stock_3; match $account has balance $account_balance_2; $item has price $item_price_2; let $account_balance_3 = ($account_balance_2 - $item_price_2); update $account has balance == $account_balance_3; insert $order_line isa order-line, links (buyer: $account, item: $item), has order-id == $order_id, has quantity == $quantity; match try { $order_line links (buyer: $PlanFetchRole0); 
- $PlanFetchRole0 isa! $PlanFetchRole0Type; 
- let $PlanFetchRole0Iid = iid($PlanFetchRole0); 
- let $PlanFetchRole0Label = label($PlanFetchRole0Type); 
-}; try { $order_line links (item: $PlanFetchRole1); 
- $PlanFetchRole1 isa! $PlanFetchRole1Type; 
- let $PlanFetchRole1Iid = iid($PlanFetchRole1); 
- let $PlanFetchRole1Label = label($PlanFetchRole1Type); 
-}; fetch { "_iid": iid($order_line), "_type": ( match $order_line isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), "attributes": {  $order_line.*}, "_role_0_iid": $PlanFetchRole0Iid?, "_role_0_type": $PlanFetchRole0Label?, "_role_0_attributes": {  $PlanFetchRole0?.*}, "_role_1_iid": $PlanFetchRole1Iid?, "_role_1_type": $PlanFetchRole1Label?, "_role_1_attributes": {  $PlanFetchRole1?.*}};
+given $stock: integer, $account_id: string, $sku: string, $stock_2: integer, $order_id: string, $quantity: integer; match $account isa account; $item isa item; $account has account-id $account_account_id; $account has balance $account_balance; $item has price $item_price; $item has sku $item_sku; $item has stock $item_stock; $item has stock $item_stock_2; $account_account_id == $account_id; $item_sku == $sku; $item_stock_2 > $stock_2; $account_balance >= $item_price; let $item_stock_3 = ($item_stock - $stock); update $item has stock == $item_stock_3; match $account has balance $account_balance_2; $item has price $item_price_2; let $account_balance_3 = ($account_balance_2 - $item_price_2); update $account has balance == $account_balance_3; insert $order_line isa order-line, links (buyer: $account, item: $item), has order-id == $order_id, has quantity == $quantity; fetch { "_iid": iid($order_line), "_type": ( match $order_line isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), "attributes": {  $order_line.*}, "_role_0_players": [ match $order_line links (buyer: $PlanFetchRole0); $PlanFetchRole0 isa! $PlanFetchRole0Type;fetch { "_iid": iid($PlanFetchRole0), "_type": label($PlanFetchRole0Type), "attributes": {  $PlanFetchRole0.*}};], "_role_1_players": [ match $order_line links (item: $PlanFetchRole1); $PlanFetchRole1 isa! $PlanFetchRole1Type;fetch { "_iid": iid($PlanFetchRole1), "_type": label($PlanFetchRole1Type), "attributes": {  $PlanFetchRole1.*}};]};
 ```
 
 ### Typed result
@@ -2562,24 +2549,19 @@ OK(type_bridge_database_write(database, p, &step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS,
         "kind": "fetch",
         "roles": [
           {
-            "required": false,
-            "role": {
-              "declaring_relation": "order-line",
-              "label": "buyer"
-            }
+            "declaring_relation": "order-line",
+            "label": "buyer"
           },
           {
-            "required": false,
-            "role": {
-              "declaring_relation": "order-line",
-              "label": "item"
-            }
+            "declaring_relation": "order-line",
+            "label": "item"
           }
         ],
         "thing": 6
       }
     ],
     "required_capabilities": [
+      "query.fetch.role-lists",
       "query.fetch.thing",
       "query.input.columns",
       "query.input.given-rows",
@@ -2601,15 +2583,7 @@ OK(type_bridge_database_write(database, p, &step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS,
 
 <!-- walkthrough:insert_many:typeql -->
 ```typeql
-given $order_id: string, $quantity: integer, $account_id: string, $sku: string; match $account isa account; $item isa item; $account has account-id $account_account_id; $item has sku $item_sku; $account_account_id == $account_id; $item_sku == $sku; let $account_order_id = $order_id; let $account_quantity = $quantity; insert $order_line isa order-line, links (buyer: $account, item: $item), has order-id == $account_order_id, has quantity == $account_quantity; match try { $order_line links (buyer: $PlanFetchRole0); 
- $PlanFetchRole0 isa! $PlanFetchRole0Type; 
- let $PlanFetchRole0Iid = iid($PlanFetchRole0); 
- let $PlanFetchRole0Label = label($PlanFetchRole0Type); 
-}; try { $order_line links (item: $PlanFetchRole1); 
- $PlanFetchRole1 isa! $PlanFetchRole1Type; 
- let $PlanFetchRole1Iid = iid($PlanFetchRole1); 
- let $PlanFetchRole1Label = label($PlanFetchRole1Type); 
-}; fetch { "_iid": iid($order_line), "_type": ( match $order_line isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), "attributes": {  $order_line.*}, "_role_0_iid": $PlanFetchRole0Iid?, "_role_0_type": $PlanFetchRole0Label?, "_role_0_attributes": {  $PlanFetchRole0?.*}, "_role_1_iid": $PlanFetchRole1Iid?, "_role_1_type": $PlanFetchRole1Label?, "_role_1_attributes": {  $PlanFetchRole1?.*}};
+given $order_id: string, $quantity: integer, $account_id: string, $sku: string; match $account isa account; $item isa item; $account has account-id $account_account_id; $item has sku $item_sku; $account_account_id == $account_id; $item_sku == $sku; let $account_order_id = $order_id; let $account_quantity = $quantity; insert $order_line isa order-line, links (buyer: $account, item: $item), has order-id == $account_order_id, has quantity == $account_quantity; fetch { "_iid": iid($order_line), "_type": ( match $order_line isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), "attributes": {  $order_line.*}, "_role_0_players": [ match $order_line links (buyer: $PlanFetchRole0); $PlanFetchRole0 isa! $PlanFetchRole0Type;fetch { "_iid": iid($PlanFetchRole0), "_type": label($PlanFetchRole0Type), "attributes": {  $PlanFetchRole0.*}};], "_role_1_players": [ match $order_line links (item: $PlanFetchRole1); $PlanFetchRole1 isa! $PlanFetchRole1Type;fetch { "_iid": iid($PlanFetchRole1), "_type": label($PlanFetchRole1Type), "attributes": {  $PlanFetchRole1.*}};]};
 ```
 
 ### Typed result
@@ -3278,24 +3252,19 @@ for (size_t i = 0; i < 3; ++i)
         "kind": "fetch",
         "roles": [
           {
-            "required": false,
-            "role": {
-              "declaring_relation": "order-line",
-              "label": "buyer"
-            }
+            "declaring_relation": "order-line",
+            "label": "buyer"
           },
           {
-            "required": false,
-            "role": {
-              "declaring_relation": "order-line",
-              "label": "item"
-            }
+            "declaring_relation": "order-line",
+            "label": "item"
           }
         ],
         "thing": 6
       }
     ],
     "required_capabilities": [
+      "query.fetch.role-lists",
       "query.fetch.thing",
       "query.input.columns",
       "query.input.given-rows",
@@ -3321,15 +3290,7 @@ given $account_id: string, $balance: integer; insert $account isa account, has a
 
 given $price: integer, $sku: string, $stock: integer; insert $item isa item, has price == $price, has sku == $sku, has stock == $stock; fetch { "_iid": iid($item), "_type": ( match $item isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), "attributes": {  $item.*}};
 
-given $order_id: string, $quantity: integer, $account_id: string, $sku: string; match $account isa account; $item isa item; $account has account-id $account_account_id; $item has sku $item_sku; $account_account_id == $account_id; $item_sku == $sku; let $account_order_id = $order_id; let $account_quantity = $quantity; insert $order_line isa order-line, links (buyer: $account, item: $item), has order-id == $account_order_id, has quantity == $account_quantity; match try { $order_line links (buyer: $PlanFetchRole0); 
- $PlanFetchRole0 isa! $PlanFetchRole0Type; 
- let $PlanFetchRole0Iid = iid($PlanFetchRole0); 
- let $PlanFetchRole0Label = label($PlanFetchRole0Type); 
-}; try { $order_line links (item: $PlanFetchRole1); 
- $PlanFetchRole1 isa! $PlanFetchRole1Type; 
- let $PlanFetchRole1Iid = iid($PlanFetchRole1); 
- let $PlanFetchRole1Label = label($PlanFetchRole1Type); 
-}; fetch { "_iid": iid($order_line), "_type": ( match $order_line isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), "attributes": {  $order_line.*}, "_role_0_iid": $PlanFetchRole0Iid?, "_role_0_type": $PlanFetchRole0Label?, "_role_0_attributes": {  $PlanFetchRole0?.*}, "_role_1_iid": $PlanFetchRole1Iid?, "_role_1_type": $PlanFetchRole1Label?, "_role_1_attributes": {  $PlanFetchRole1?.*}};
+given $order_id: string, $quantity: integer, $account_id: string, $sku: string; match $account isa account; $item isa item; $account has account-id $account_account_id; $item has sku $item_sku; $account_account_id == $account_id; $item_sku == $sku; let $account_order_id = $order_id; let $account_quantity = $quantity; insert $order_line isa order-line, links (buyer: $account, item: $item), has order-id == $account_order_id, has quantity == $account_quantity; fetch { "_iid": iid($order_line), "_type": ( match $order_line isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), "attributes": {  $order_line.*}, "_role_0_players": [ match $order_line links (buyer: $PlanFetchRole0); $PlanFetchRole0 isa! $PlanFetchRole0Type;fetch { "_iid": iid($PlanFetchRole0), "_type": label($PlanFetchRole0Type), "attributes": {  $PlanFetchRole0.*}};], "_role_1_players": [ match $order_line links (item: $PlanFetchRole1); $PlanFetchRole1 isa! $PlanFetchRole1Type;fetch { "_iid": iid($PlanFetchRole1), "_type": label($PlanFetchRole1Type), "attributes": {  $PlanFetchRole1.*}};]};
 ```
 
 ### Typed result

@@ -744,16 +744,10 @@ pub fn fetch_expr(value: Expr) -> FetchValue {
     }
 }
 pub fn fetch_attributes(name: &str) -> Result<FetchValue, TqlError> {
-    fetch_read_attributes(name, false)
-}
-
-/// `{ $name.* }` over a variable that may be absent in the row
-/// (`optional`): see [`fetch_read`].
-pub fn fetch_read_attributes(name: &str, optional: bool) -> Result<FetchValue, TqlError> {
     Ok(FetchValue {
         inner: fetch::FetchSome::Object(fetch::FetchObject::new(
             None,
-            fetch::FetchObjectBody::AttributesAll(fetched(name, optional)?),
+            fetch::FetchObjectBody::AttributesAll(variable(name)?),
         )),
     })
 }
@@ -766,26 +760,6 @@ pub fn fetch_read(name: &str, optional: bool) -> Result<FetchValue, TqlError> {
             fetched(name, optional)?,
         ))),
     })
-}
-
-/// A fetch entry `function($name)` (`iid`, `label`). Over a variable that
-/// may be absent, compute it in the block that binds `name` and read the
-/// result as `$value?`. TypeDB 3.16 warns even on `function($name?)`.
-pub fn fetch_function(
-    function: &str,
-    name: &str,
-    optional: bool,
-    value: &str,
-) -> Result<(Option<Pattern>, FetchValue), TqlError> {
-    let call = self::function(function, vec![var(name)?])?;
-    if optional {
-        Ok((
-            Some(let_value(&[value], call, false)?),
-            fetch_read(value, true)?,
-        ))
-    } else {
-        Ok((None, fetch_expr(call)))
-    }
 }
 
 fn fetched(name: &str, optional: bool) -> Result<Variable, TqlError> {

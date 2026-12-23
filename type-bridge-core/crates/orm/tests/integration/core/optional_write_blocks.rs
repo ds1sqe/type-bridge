@@ -8,8 +8,8 @@ use type_bridge_contract::migration_assertion::{
 };
 use type_bridge_contract::projection::{BindingTarget, ProjectionConfig, ProjectionHandler};
 use type_bridge_contract::query_plan::{
-    DeleteItem, DocumentRole, DocumentScalar, Operation, Pattern, PlanSpec, QueryOperand,
-    QueryOutput, QueryPattern, QueryPlan, Stage, ThingDocument, WriteReturns,
+    DeleteItem, DocumentScalar, Operation, Pattern, PlanSpec, QueryOperand, QueryOutput,
+    QueryPattern, QueryPlan, Stage, ThingDocument, WriteReturns,
 };
 use type_bridge_contract::schema::DocumentId;
 use type_bridge_contract::value::{CanonicalString, CanonicalValue};
@@ -438,7 +438,7 @@ insert $l isa listing, links (product: $pen), has stock 4;"#,
 
 /// B-bay lists Coke with stock 5 and keeps an empty shelf. Each listing is
 /// read back as a document with its seller and its product: the empty
-/// shelf's product keys are null, Coke's listing has Coke. The fetch reads the optional product with `?`.
+/// shelf lists no products and Coke's listing has exactly one.
 #[tokio::test]
 #[ignore = "requires a live TypeDB server"]
 async fn bays_listings_read_back_with_and_without_a_product_live() {
@@ -453,13 +453,9 @@ $l2 isa listing, links (seller: $bay);"#,
     let declared = shop::declared();
     let mut builder = type_bridge_contract::query_plan::PlanBuilder::new();
     let listing = builder.exact(shop::listing_type());
-    builder.fetch(
-        listing,
-        vec![
-            DocumentRole::new(shop::role("seller"), true),
-            DocumentRole::new(shop::role("product"), false),
-        ],
-    );
+    let seller = builder.exact(shop::entity("store"));
+    builder.links(listing, shop::role("seller"), seller);
+    builder.fetch(listing, vec![shop::role("seller"), shop::role("product")]);
     let plan = builder
         .build(&declared, shop::semantics(&declared))
         .unwrap();
@@ -475,38 +471,35 @@ $l2 isa listing, links (seller: $bay);"#,
     let statements = log.lock().unwrap().statements.clone();
     assert_eq!(statements.len(), 1, "{statements:?}");
     let statement = &statements[0];
-    assert!(statement.contains("$PlanFetchRole1?.*"), "{statement}");
-    assert!(
-        statement.contains("\"_role_1_iid\": $PlanFetchRole1Iid?"),
-        "{statement}"
-    );
-    // The IIDs differ per run: each one read is "<iid>", an absent one null.
+    assert!(statement.contains("\"_role_1_players\""), "{statement}");
+    // Compare the stored data, independent of provider-assigned IIDs.
     let mut read: Vec<serde_json::Value> = documents
         .into_iter()
         .map(|mut document| {
-            for (key, value) in document.as_object_mut().unwrap() {
-                if key.ends_with("_iid") && value.is_string() {
-                    *value = serde_json::json!("<iid>");
+            document["_iid"] = serde_json::json!("<iid>");
+            for key in ["_role_0_players", "_role_1_players"] {
+                for player in document[key].as_array_mut().unwrap() {
+                    assert!(player["_iid"].is_string());
+                    player["_iid"] = serde_json::json!("<iid>");
                 }
             }
             document
         })
         .collect();
-    read.sort_by_key(|document| document.to_string());
+    read.sort_by_key(|document| document["_role_1_players"].as_array().unwrap().len());
     let bay = serde_json::json!({"name": "B-bay"});
     assert_eq!(
         read,
         vec![
             serde_json::json!({
                 "_iid": "<iid>", "_type": "listing", "attributes": {},
-                "_role_0_iid": "<iid>", "_role_0_type": "store", "_role_0_attributes": bay,
-                "_role_1_iid": null, "_role_1_type": null, "_role_1_attributes": null,
+                "_role_0_players":[{"_iid":"<iid>", "_type":"store", "attributes":bay}],
+                "_role_1_players":[],
             }),
             serde_json::json!({
                 "_iid": "<iid>", "_type": "listing", "attributes": {"stock": 5},
-                "_role_0_iid": "<iid>", "_role_0_type": "store", "_role_0_attributes": bay,
-                "_role_1_iid": "<iid>", "_role_1_type": "item",
-                "_role_1_attributes": {"name": "Coke", "price": 19},
+                "_role_0_players":[{"_iid":"<iid>", "_type":"store", "attributes":bay}],
+                "_role_1_players":[{"_iid":"<iid>", "_type":"item", "attributes":{"name": "Coke", "price": 19}}],
             }),
         ]
     );

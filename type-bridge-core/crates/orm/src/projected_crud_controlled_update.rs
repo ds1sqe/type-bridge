@@ -1356,7 +1356,7 @@ mod tests {
                             for scalar in &fetch.scalars {
                                 document[scalar.key.as_str()] = serde_json::json!(input_index);
                             }
-                            for (index, role) in fetch.roles.iter().enumerate() {
+                            for index in 0..fetch.roles.len() {
                                 let mut player = if self_player {
                                     serde_json::json!({"_iid":"0x20", "_type":self.model.label().as_str(), "attributes":{"item-key":"key"}})
                                 } else {
@@ -1366,16 +1366,8 @@ mod tests {
                                     player["attributes"]["item-tag"] =
                                         serde_json::json!(["player-tag"]);
                                 }
-                                if role.collect {
-                                    document[format!("_role_{index}_players")] =
-                                        serde_json::json!([player]);
-                                } else {
-                                    document[format!("_role_{index}_iid")] = player["_iid"].clone();
-                                    document[format!("_role_{index}_type")] =
-                                        player["_type"].clone();
-                                    document[format!("_role_{index}_attributes")] =
-                                        player["attributes"].clone();
-                                }
+                                document[format!("_role_{index}_players")] =
+                                    serde_json::json!([player]);
                             }
                             documents.push(
                                 crate::query_plan_exec::remote_document(&document, &plan).unwrap(),
@@ -3811,7 +3803,7 @@ mod tests {
                 if kind == TypeKind::Entity {
                     "2a37300e6b848335825eb98ae80a38d7d2c3ae536335ede95e4d95e83d2b8ab3"
                 } else {
-                    "02af9a5869968f713d26d1af2b98d8ceee7c3d70e551163c64d68b2001f92f84"
+                    "95082e995ce1229834fdab6bd6575cb5e836805db7bb1331f3126940e5a1d731"
                 },
             );
             let insert_batch = executor

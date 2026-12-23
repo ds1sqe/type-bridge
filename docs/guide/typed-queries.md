@@ -362,8 +362,7 @@ inputs and the exact match are omitted:
 ```
 
 Such a plan requires `query.write.delete-snapshot`. A relation capture includes
-its declared roles; hydration combines player evidence into one snapshot per
-root. A subtype-inclusive plan retains each root's concrete `_type`. Manager
+a player list for every declared role in each snapshot. A subtype-inclusive plan retains each root's concrete `_type`. Manager
 calls above select their exact type; they do not implicitly delete subtypes.
 
 #### 3. TypeQL
@@ -504,29 +503,30 @@ $item has price $item_price_2;
 let $account_balance_3 = ($account_balance_2 - $item_price_2);
 update $account has balance == $account_balance_3;
 insert $purchase isa purchase, links (buyer: $account, item: $item), has order-id == $order_id;
-match
-try {
-  $purchase links (buyer: $PlanFetchRole0);
-  $PlanFetchRole0 isa! $PlanFetchRole0Type;
-  let $PlanFetchRole0Iid = iid($PlanFetchRole0);
-  let $PlanFetchRole0Label = label($PlanFetchRole0Type);
-};
-try {
-  $purchase links (item: $PlanFetchRole1);
-  $PlanFetchRole1 isa! $PlanFetchRole1Type;
-  let $PlanFetchRole1Iid = iid($PlanFetchRole1);
-  let $PlanFetchRole1Label = label($PlanFetchRole1Type);
-};
 fetch {
   "_iid": iid($purchase),
   "_type": ( match $purchase isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ),
   "attributes": {  $purchase.*},
-  "_role_0_iid": $PlanFetchRole0Iid?,
-  "_role_0_type": $PlanFetchRole0Label?,
-  "_role_0_attributes": {  $PlanFetchRole0?.*},
-  "_role_1_iid": $PlanFetchRole1Iid?,
-  "_role_1_type": $PlanFetchRole1Label?,
-  "_role_1_attributes": {  $PlanFetchRole1?.*}
+  "_role_0_players": [
+    match
+      $purchase links (buyer: $PlanFetchRole0);
+      $PlanFetchRole0 isa! $PlanFetchRole0Type;
+    fetch {
+      "_iid": iid($PlanFetchRole0),
+      "_type": label($PlanFetchRole0Type),
+      "attributes": {  $PlanFetchRole0.*}
+    };
+  ],
+  "_role_1_players": [
+    match
+      $purchase links (item: $PlanFetchRole1);
+      $PlanFetchRole1 isa! $PlanFetchRole1Type;
+    fetch {
+      "_iid": iid($PlanFetchRole1),
+      "_type": label($PlanFetchRole1Type),
+      "attributes": {  $PlanFetchRole1.*}
+    };
+  ]
 };
 ```
 
@@ -700,26 +700,33 @@ the fetch keeps a purchase even when a player is absent.
 
 ```json
 {"kind":"fetch","thing":0,"roles":[
-  {"role":{"declaring_relation":"purchase","label":"buyer"},"required":false},
-  {"role":{"declaring_relation":"purchase","label":"item"},"required":false}
+  {"declaring_relation":"purchase","label":"buyer"},
+  {"declaring_relation":"purchase","label":"item"}
 ]}
 ```
 
 #### 3. TypeQL
 
-The first plan matches `R1` using a typed input. The second uses the same
-optional role matches as the [purchase write](#purchase-typeql). For
-example, this fragment binds the buyer's identity and type when present.
+The first plan matches `R1` using a typed input. The second fetches
+both lists as in the [purchase write](#purchase-typeql). The buyer
+field in the fetch object is
 
 ```typeql
-match
-  try {
-    $purchase links (buyer: $PlanFetchRole0);
-    $PlanFetchRole0 isa! $PlanFetchRole0Type;
-    let $PlanFetchRole0Iid = iid($PlanFetchRole0);
-    let $PlanFetchRole0Label = label($PlanFetchRole0Type);
-  };
+  "_role_0_players": [
+    match
+      $purchase links (buyer: $PlanFetchRole0);
+      $PlanFetchRole0 isa! $PlanFetchRole0Type;
+    fetch {
+      "_iid": iid($PlanFetchRole0),
+      "_type": label($PlanFetchRole0Type),
+      "attributes": {  $PlanFetchRole0.*}
+    };
+  ]
 ```
+
+The purchase stays in the result even if its buyer list is empty.
+To select only purchases with a buyer, add `$purchase links (buyer: $account);`
+in the first plan's match. Each matching buyer can produce a row.
 
 #### 4. Result
 

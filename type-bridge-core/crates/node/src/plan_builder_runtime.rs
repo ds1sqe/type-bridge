@@ -17,8 +17,7 @@ use type_bridge_contract::error_code::ErrorCode;
 use type_bridge_contract::id::{AttributeId, RoleId, TypeId};
 use type_bridge_contract::migration_assertion::BindingId;
 use type_bridge_contract::query_plan::{
-    ArithOp, BuildSelection, BuiltPlans, Builtin, DocumentRole, Expr, PlanBuilder, QueryPlan, Site,
-    ThingDocument,
+    ArithOp, BuildSelection, BuiltPlans, Builtin, Expr, PlanBuilder, QueryPlan, Site, ThingDocument,
 };
 use type_bridge_contract::query_plan::{InputColumn, InputColumnId, InputRow, QueryOperand};
 use type_bridge_contract::query_remote::{StagedPlan, StagedResultRef};
@@ -724,22 +723,11 @@ impl NodePlanBuilder {
 
     /// Describe one thing and its listed role players.
     #[napi]
-    pub fn fetch(&mut self, thing: u32, roles: Vec<String>, required: Vec<bool>) {
-        if roles.len() != required.len() {
-            self.check::<()>(Err(Diagnostic::new(
-                ErrorCode::PLAN_FETCH_ROLES_INVALID,
-                "each role needs its required flag",
-            )));
-            return;
-        }
+    pub fn fetch(&mut self, thing: u32, roles: Vec<String>) {
         let thing = self.binding(thing);
         let roles = roles
             .into_iter()
-            .zip(required)
-            .map(|(role, required)| {
-                self.role_id(&role)
-                    .map(|role| DocumentRole::new(role, required))
-            })
+            .map(|role| self.role_id(&role))
             .collect::<Option<Vec<_>>>();
         if let Some(roles) = roles {
             self.core.fetch(thing, roles);
@@ -748,22 +736,11 @@ impl NodePlanBuilder {
 
     /// Select a held model result after the complete recording is known.
     #[napi(js_name = "fetchHeld")]
-    pub fn fetch_held(&mut self, thing: u32, roles: Vec<String>, required: Vec<bool>) {
-        if roles.len() != required.len() {
-            self.check::<()>(Err(Diagnostic::new(
-                ErrorCode::PLAN_FETCH_ROLES_INVALID,
-                "each role needs its required flag",
-            )));
-            return;
-        }
+    pub fn fetch_held(&mut self, thing: u32, roles: Vec<String>) {
         let thing = self.binding(thing);
         let roles = roles
             .into_iter()
-            .zip(required)
-            .map(|(role, required)| {
-                self.role_id(&role)
-                    .map(|role| DocumentRole::new(role, required))
-            })
+            .map(|role| self.role_id(&role))
             .collect::<Option<Vec<_>>>();
         if let Some(roles) = roles {
             self.core.fetch_held(thing, roles);
@@ -847,7 +824,6 @@ impl NodePlanBuilder {
         kind: String,
         thing: Option<u32>,
         roles: Vec<String>,
-        required: Vec<bool>,
         columns: Vec<u32>,
         projection: Option<&crate::runtime_projection::NodeRuntimeProjection>,
         declared: Option<String>,
@@ -869,15 +845,10 @@ impl NodePlanBuilder {
             .collect::<napi::Result<Vec<_>>>()?;
         let document = if kind == "models" {
             let thing = binding(thing.ok_or_else(|| napi_error(&handle_error()))?)?;
-            if roles.len() != required.len() {
-                return Err(napi_error(&handle_error()));
-            }
             let roles = roles
                 .into_iter()
-                .zip(required)
-                .map(|(role, required)| {
+                .map(|role| {
                     from_canonical_json(role.as_bytes())
-                        .map(|role| DocumentRole::new(role, required))
                         .map_err(|_| napi_error(&identity_error(ErrorCode::INVALID_ROLE_IDENTITY)))
                 })
                 .collect::<napi::Result<Vec<_>>>()?;

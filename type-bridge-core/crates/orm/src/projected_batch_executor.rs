@@ -3445,7 +3445,7 @@ plays:
     }
 
     #[test]
-    fn single_write_hydration_keeps_all_unique_roots_in_provider_order() {
+    fn single_write_hydration_keeps_every_row_in_provider_order() {
         let installed = allocation_installed();
         for kind in [TypeKind::Entity, TypeKind::Relation] {
             for count in 0..=2 {
@@ -3494,9 +3494,7 @@ plays:
                         "_iid": iid,
                         "_type": model.label().as_str(),
                         "attributes": {"identifier": "key"},
-                        "_role_0_iid": "0x10",
-                        "_role_0_type": "person",
-                        "_role_0_attributes": {"identifier": "key"}
+                        "_role_0_players":[{"_iid":"0x10", "_type":"person", "attributes":{"identifier": "key"}}]
                     });
                     if kind == TypeKind::Entity {
                         document
@@ -3515,6 +3513,9 @@ plays:
                         .map(ProjectedThing::iid)
                         .collect::<Vec<_>>(),
                     expected[..count]
+                        .iter()
+                        .flat_map(|&iid| [iid, iid])
+                        .collect::<Vec<_>>()
                 );
                 for thing in roots.items() {
                     validate_written_role_identities(&installed, &plan, thing, 0, None).unwrap();
@@ -3788,9 +3789,8 @@ plays:
                     .unwrap();
                 let mut document = json!({"_iid":"0x20","_type":model.label().as_str(),"attributes":{"identifier":"key"}});
                 if kind == TypeKind::Relation {
-                    document["_role_0_iid"] = json!("0x10");
-                    document["_role_0_type"] = json!("person");
-                    document["_role_0_attributes"] = json!({"identifier":"key"});
+                    document["_role_0_players"] =
+                        json!([{"_iid":"0x10","_type":"person","attributes":{"identifier":"key"}}]);
                 }
                 let state = Arc::new(Mutex::new(AllocationState {
                     answers: VecDeque::from([vec![document]]),

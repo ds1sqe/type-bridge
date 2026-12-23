@@ -1035,7 +1035,7 @@ pub(crate) fn adapt_reducers(
 pub(crate) fn document_roles(
     descriptor: &type_bridge_contract::query_plan::HydrationDescriptor,
     authority: &MatchRequestAdapterAuthority,
-) -> Result<Vec<type_bridge_contract::query_plan::DocumentRole>, Diagnostic> {
+) -> Result<Vec<RoleId>, Diagnostic> {
     use type_bridge_contract::schema::{RelatesFactId, SchemaFactId};
     descriptor
         .roles()
@@ -1064,10 +1064,7 @@ pub(crate) fn document_roles(
                         "effective role has no declared schema token",
                     )
                 })?;
-            Ok(type_bridge_contract::query_plan::DocumentRole::new(
-                declared.clone(),
-                false,
-            ))
+            Ok(declared.clone())
         })
         .collect()
 }

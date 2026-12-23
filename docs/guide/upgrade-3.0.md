@@ -654,6 +654,56 @@ put/update forms and returning deletes. Generic results contain hydrated models;
 dynamic results contain hydrated rows. The many-result methods retain their
 list contracts.
 
+## Fetching relation players in a plan
+
+Earlier 3.0 previews accepted `(role, required)` in Python and
+`DocumentRole` in Rust. Pass the roles directly. To require a buyer while
+keeping purchases that have no item, match the buyer before the fetch.
+With the purchase schema's model and role tokens, the Python builder reads
+
+```python
+from type_bridge.plan import Plan
+
+plan = Plan.builder()
+purchase = plan.exact(Purchase)
+buyer = plan.exact(Account)
+plan.links(purchase, BUYER, buyer)
+plan.fetch(purchase, [BUYER, ITEM])
+```
+
+In the Rust core, pass a `Vec<RoleId>` to `PlanBuilder::fetch`.
+
+```rust
+use type_bridge_contract::id::{RoleId, TypeId, TypeKind};
+use type_bridge_contract::query_plan::PlanBuilder;
+
+let mut plan = PlanBuilder::new();
+let purchase = plan.exact(TypeId::new(TypeKind::Relation, "purchase")?);
+let buyer = plan.exact(TypeId::new(TypeKind::Entity, "account")?);
+let buyer_role = RoleId::new("purchase", "buyer")?;
+let item_role = RoleId::new("purchase", "item")?;
+plan.links(purchase, buyer_role.clone(), buyer);
+plan.fetch(purchase, vec![buyer_role, item_role]);
+```
+
+Omit `links` to keep purchases without a buyer. An explicit match can
+produce one row per matching player. If two buyers match, each row
+contains the complete list of buyers. Use an explicit `select` and
+`distinct` when you want one result per purchase. In a conditional
+write, match any required players before the mutation.
+
+Raw documents now contain `_role_0_players` and `_role_1_players` in
+this example. Each entry has `_iid`, `_type` and `attributes`. A missing
+item gives `"_role_1_players": []`. Replace reads of `_role_N_iid`,
+`_role_N_type` and `_role_N_attributes` with iteration over the list.
+Generated models keep their declared role fields. Repeated input rows
+now yield repeated models in the same order.
+
+Rebuild saved plans and regenerate schema packages. Upgrade clients and
+proxies together. Fetching roles requires `query.fetch.role-lists`.
+The wire format takes role IDs directly and rejects the former `required`
+and `collect` wrappers.
+
 ## Native plan execution replaces V1/V2
 
 | Removed surface | Replacement |

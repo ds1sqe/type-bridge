@@ -192,40 +192,6 @@ impl<'a> FixtureSource<'a> {
                 .remove("ordinal");
         }
         if source.contains("fetch") {
-            if source.contains("\"_role_0_players\"")
-                && document.get("role_players").is_none()
-                && document.get("_role_0_iid").is_some()
-            {
-                let mut players = Vec::new();
-                for index in 0..32 {
-                    let Some(iid) = document
-                        .as_object_mut()
-                        .unwrap()
-                        .remove(&format!("_role_{index}_iid"))
-                    else {
-                        break;
-                    };
-                    let kind = document
-                        .as_object_mut()
-                        .unwrap()
-                        .remove(&format!("_role_{index}_type"))
-                        .unwrap_or(Value::Null);
-                    let attributes = document
-                        .as_object_mut()
-                        .unwrap()
-                        .remove(&format!("_role_{index}_attributes"))
-                        .unwrap_or(json!({}));
-                    let variable = format!("PlanFetchRole{index}");
-                    let marker = format!(": ${variable})");
-                    let role = source.before(&marker).rsplit('(').next().unwrap().trim();
-                    if !iid.is_null() {
-                        players.push(
-                            json!({"role":role,"iid":iid,"type_name":kind,"attributes":attributes}),
-                        );
-                    }
-                }
-                document["role_players"] = players.into();
-            }
             let players = document
                 .as_object_mut()
                 .and_then(|object| object.remove("role_players"));
@@ -254,9 +220,7 @@ impl<'a> FixtureSource<'a> {
                 }
                 for index in 0..32 {
                     let key = format!("_role_{index}_players");
-                    let iid_key = format!("_role_{index}_iid");
-                    let collected = source.contains(&format!("\"{key}\""));
-                    if !collected && !source.contains(&format!("\"{iid_key}\"")) {
+                    if !source.contains(&format!("\"{key}\"")) {
                         break;
                     }
                     let variable = format!("PlanFetchRole{index}");
@@ -271,26 +235,11 @@ impl<'a> FixtureSource<'a> {
                                 .is_some_and(|name| name.rsplit(':').next() == Some(role))
                         })
                         .collect::<Vec<_>>();
-                    if collected {
-                        document[&key] = selected.into_iter().map(|player| {
-                        let mut attributes_value = player["attributes"].clone(); attributes(&mut attributes_value);
+                    document[&key] = selected.into_iter().map(|player| {
+                        let mut attributes_value = player["attributes"].clone();
+                        attributes(&mut attributes_value);
                         json!({"_iid":player["iid"], "_type":player["type_name"], "attributes":attributes_value})
                     }).collect::<Vec<_>>().into();
-                    } else {
-                        assert!(
-                            selected.len() <= 1,
-                            "uncollected role fixtures expand in separate documents"
-                        );
-                        let player = selected.first().copied();
-                        document[&iid_key] =
-                            player.map_or(Value::Null, |player| player["iid"].clone());
-                        document[format!("_role_{index}_type")] =
-                            player.map_or(Value::Null, |player| player["type_name"].clone());
-                        let mut attributes_value =
-                            player.map_or(Value::Null, |player| player["attributes"].clone());
-                        attributes(&mut attributes_value);
-                        document[format!("_role_{index}_attributes")] = attributes_value;
-                    }
                 }
             }
             if let Some(values) = document.get_mut("attributes") {

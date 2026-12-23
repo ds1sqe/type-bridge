@@ -308,14 +308,8 @@
       "fetch": {
         "thing": "purchase",
         "roles": [
-          {
-            "role": "buyer",
-            "required": true
-          },
-          {
-            "role": "item",
-            "required": true
-          }
+          "buyer",
+          "item"
         ]
       }
     }

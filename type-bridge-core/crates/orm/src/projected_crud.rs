@@ -24,7 +24,7 @@ use crate::_descriptor::{EntityDescriptor, RelationDescriptor, RoleDescriptor};
 use crate::_dynamic::{
     DynamicAttributeMap, DynamicEntityRow, DynamicRelationRow, DynamicRolePlayer,
 };
-use crate::_manager::hydration::{coalesce_dynamic_relations, hydrate_dynamic_entity};
+use crate::_manager::hydration::{hydrate_dynamic_entity, hydrate_dynamic_relations};
 use crate::_manager::{DynamicEntityManager, DynamicRelationManager};
 use crate::_registry::DescriptorRegistry;
 use crate::WriteResult;
@@ -60,7 +60,6 @@ use crate::session::database::DatabaseExecutionIdentity;
 use crate::session::{Database, TransactionContext, TxType};
 use crate::value::AttributeValue;
 use crate::{ClassifiedCommitError, OrmError};
-use type_bridge_contract::query_plan::DocumentRole;
 
 #[path = "projected_crud_controlled_update.rs"]
 mod controlled_update;
@@ -4383,7 +4382,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
     fn document_roles(
         &self,
         prepared: &PreparedRelationCreate,
-    ) -> Result<Vec<DocumentRole>, SdkExecutionDiagnostic> {
+    ) -> Result<Vec<RoleId>, SdkExecutionDiagnostic> {
         self.document_roles_for(&prepared.type_id, &prepared.descriptor)
     }
 
@@ -4391,7 +4390,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
         &self,
         type_id: &TypeId,
         descriptor: &RelationDescriptor,
-    ) -> Result<Vec<DocumentRole>, SdkExecutionDiagnostic> {
+    ) -> Result<Vec<RoleId>, SdkExecutionDiagnostic> {
         let model = self.model_integrity(type_id)?;
         descriptor
             .roles
@@ -4406,7 +4405,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
                     .keys()
                     .find(|role| role.label().as_str() == descriptor_role.role_name)
                     .ok_or_else(|| write_plan_invalid(type_id))?;
-                Ok(DocumentRole::new(role.clone(), false))
+                Ok(role.clone())
             })
             .collect()
     }
@@ -4456,7 +4455,6 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
         documents: &[serde_json::Value],
         mode: ExecutionMode<'_>,
     ) -> Result<WriteResult<ProjectedThing>, SdkExecutionDiagnostic> {
-        let mut seen = BTreeSet::new();
         let mut items = Vec::new();
         for document in documents {
             let iid = document_iid(document, "_iid", type_id)?.ok_or_else(|| {
@@ -4466,12 +4464,9 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
                     type_id,
                 )
             })?;
-            if seen.insert(iid.clone()) {
-                let row = hydrate_dynamic_entity(descriptor, document).map_err(|error| {
-                    mode.orm_at_type(error, SdkProviderOperation::Read, type_id)
-                })?;
-                items.push(self.hydrate_entity(row, type_id, &iid, identity, mode)?);
-            }
+            let row = hydrate_dynamic_entity(descriptor, document)
+                .map_err(|error| mode.orm_at_type(error, SdkProviderOperation::Read, type_id))?;
+            items.push(self.hydrate_entity(row, type_id, &iid, identity, mode)?);
         }
         Ok(WriteResult::new(items))
     }
@@ -4484,7 +4479,7 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
         documents: &[serde_json::Value],
         mode: ExecutionMode<'_>,
     ) -> Result<WriteResult<ProjectedThing>, SdkExecutionDiagnostic> {
-        let rows = coalesce_dynamic_relations(descriptor, documents)
+        let rows = hydrate_dynamic_relations(descriptor, documents)
             .map_err(|error| mode.orm_at_type(error, SdkProviderOperation::Read, type_id))?;
         rows.into_iter()
             .map(|row| {
@@ -5953,7 +5948,7 @@ async fn execute_delete_plan(
     authority: &PlanAuthority,
     type_id: &TypeId,
     iid: &str,
-    returning_roles: Option<Vec<DocumentRole>>,
+    returning_roles: Option<Vec<RoleId>>,
     mode: ExecutionMode<'_>,
 ) -> Result<Vec<serde_json::Value>, SdkExecutionDiagnostic> {
     if let Some(roles) = returning_roles {
@@ -6385,15 +6380,14 @@ mod tests {
                 Stage::Fetch(document) => Some(document), _ => None,
             });
             let items = if let Some(fetch) = fetch {
-                (0..2).map(|player| {
-                    let mut document = json!({"_iid":"0x20", "_type":"membership", "attributes":{"note":"wide"}});
-                    for (index, _) in fetch.roles.iter().enumerate() {
-                        document[format!("_role_{index}_iid")] = json!(if player == 0 { "0x10" } else { "0x11" });
-                        document[format!("_role_{index}_type")] = json!("person");
-                        document[format!("_role_{index}_attributes")] = json!({});
-                    }
-                    AnswerItem::Document(document)
-                }).collect()
+                let mut document = json!({"_iid":"0x20", "_type":"membership", "attributes":{"note":"wide"}});
+                for (index, _) in fetch.roles.iter().enumerate() {
+                    document[format!("_role_{index}_players")] = json!([
+                        {"_iid":"0x10","_type":"person","attributes":{}},
+                        {"_iid":"0x11","_type":"person","attributes":{}}
+                    ]);
+                }
+                vec![AnswerItem::Document(document)]
             } else {
                 vec![AnswerItem::Row(json!({"root0":{"kind":"thing","iid":"0x20","type_id":{"kind":"relation","label":"membership"}}}))]
             };
@@ -6538,8 +6532,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(original.plans().len(), 1);
-        // Captured from the original 8e5122f9 sources with this same schema and IID,
-        // then relabelled from the retired 3.12.1 profile to 3.13.6.
+        // Same schema and IID as 8e5122f9, with the 3.13.6 profile and v3 role lists.
         assert_eq!(
             original.plans()[0].canonical_bytes().unwrap(),
             include_bytes!("../tests/fixtures/exact-read-in-budget-8e5122f9.json").as_slice(),
@@ -6596,7 +6589,7 @@ mod tests {
                 QueryExecutionResourceLimits::default().bytes,
             )
             .unwrap();
-        for case in 0..4 {
+        for case in 0..5 {
             let mut responses = wide_read_responses(&program);
             let ControlledProviderResponse::Items(last) = responses.last_mut().unwrap() else {
                 unreachable!()
@@ -6610,13 +6603,19 @@ mod tests {
                 }
             } else if case == 1 {
                 last.clear();
+            } else if case == 4 {
+                let AnswerItem::Document(document) = &last[0] else {
+                    unreachable!()
+                };
+                last.push(AnswerItem::Document(document.clone()));
             }
             if case == 3 {
                 for item in last {
                     let AnswerItem::Document(document) = item else {
                         unreachable!()
                     };
-                    document["_role_0_attributes"] = json!({"note":"conflicting player"});
+                    document["_role_0_players"][0]["attributes"] =
+                        json!({"note":"conflicting player"});
                 }
             }
             let (database, state) = controlled_database(responses);
@@ -6684,9 +6683,7 @@ mod tests {
                         let mut document = json!({"_iid":iid,"_type":label,"attributes":{"note":"wide"}});
                         if label == "special-membership" { document["attributes"]["extra"] = json!("subtype"); }
                         for (index, _) in fetch.roles.iter().enumerate() {
-                            document[format!("_role_{index}_iid")] = json!("0x10");
-                            document[format!("_role_{index}_type")] = json!("person");
-                            document[format!("_role_{index}_attributes")] = json!({});
+                            document[format!("_role_{index}_players")] = json!([{"_iid":"0x10","_type":"person","attributes":{}}]);
                         }
                         document
                     }).collect();
@@ -7153,9 +7150,8 @@ plays:
             json!({"_iid": "0x30", "_type": "membership", "attributes": {"identifier": "key"}})
         };
         if kind == TypeKind::Relation {
-            document["_role_0_iid"] = json!("0x10");
-            document["_role_0_type"] = json!("person");
-            document["_role_0_attributes"] = json!({"identifier": "player-key"});
+            document["_role_0_players"] =
+                json!([{"_iid":"0x10","_type":"person","attributes":{"identifier": "player-key"}}]);
         }
         vec![ControlledProviderResponse::Items(vec![
             AnswerItem::Document(document),
@@ -7535,12 +7531,8 @@ plays:
                         "attributes":{"identifier":"key"}
                     });
                     if kind == TypeKind::Relation {
-                        document["_role_0_iid"] = json!(null);
-                        document["_role_0_type"] = json!(null);
-                        document["_role_0_attributes"] = json!(null);
-                        document["_role_1_iid"] = json!(null);
-                        document["_role_1_type"] = json!(null);
-                        document["_role_1_attributes"] = json!(null);
+                        document["_role_0_players"] = json!([]);
+                        document["_role_1_players"] = json!([]);
                     }
                     let (database, state) = controlled_database(vec![
                         ControlledProviderResponse::Items(vec![AnswerItem::Document(document)]),
@@ -7693,9 +7685,8 @@ plays:
         for borrowed in [false, true] {
             let populated = json!({
                 "_iid":"0x20", "_type":"membership", "attributes":{"identifier":"key"},
-                "_role_0_iid":null, "_role_0_type":null, "_role_0_attributes":null,
-                "_role_1_iid":"0x10", "_role_1_type":"person",
-                "_role_1_attributes":{"identifier":"player"}
+                "_role_0_players":[],
+                "_role_1_players":[{"_iid":"0x10", "_type":"person", "attributes":{"identifier":"player"}}]
             });
             let (database, state) = controlled_database(vec![
                 ControlledProviderResponse::Items(vec![AnswerItem::Document(populated)]),
@@ -7819,6 +7810,7 @@ plays:
             ControlledProviderResponse::Items(vec![AnswerItem::Document(json!({
                 "_iid": "0x30",
                 "_type": "membership",
+                "_role_0_players": [],
                 "attributes": {"identifier": [{"value": "key"}]}
             }))]),
             ControlledProviderResponse::Items(vec![AnswerItem::Row(

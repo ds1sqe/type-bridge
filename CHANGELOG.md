@@ -10,6 +10,11 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 <!-- --8<-- [start:breaking-3-0] -->
 
+- Relation fetches preserve input rows and return a list of players for
+  each requested role, including an empty list when no player is present.
+  Pass role IDs or tokens directly to `fetch`. Replace `required` with
+  an explicit `links` match and remove `collect`. Rebuild saved plans
+  and upgrade the proxy for `query.fetch.role-lists`.
 - TypeBridge 3.0 embeds typedb-driver 3.16.0-rc0 (protocol 8.3) and
   supports TypeDB 3.16 only, from 3.16.0-rc0; a TypeDB 3.14 or 3.15
   server is refused at connect with a typed version error. CI and SDK

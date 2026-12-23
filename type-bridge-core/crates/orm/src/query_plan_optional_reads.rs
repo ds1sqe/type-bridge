@@ -14,8 +14,8 @@ use type_bridge_contract::migration_assertion::{
     AssertionBinding, AssertionRolePlayer, BindingId, QueryVariable,
 };
 use type_bridge_contract::query_plan::{
-    DeleteItem, DocumentRole, DocumentScalar, Operation, PlanBuilder, PlanSpec, QueryOutput,
-    QueryPattern, QueryPlan, Reducer, Stage, ThingDocument,
+    DeleteItem, DocumentScalar, Operation, PlanBuilder, PlanSpec, QueryOutput, QueryPattern,
+    QueryPlan, Reducer, Stage, ThingDocument,
 };
 
 const COKE: &str = "0x1e00000000000000000001";
@@ -216,8 +216,7 @@ fn bay_lists_coke_and_an_empty_shelf() -> QueryPlan {
 fn a_listing_insert_reads_its_product_column_only_where_the_row_has_one() {
     // The product's `try`, and the `or` branch that requires it to exist,
     // start with `isset $player_0_0`; the absence branch is
-    // `not { isset $player_0_0; }`. The document read back reads its
-    // roles, both bound in a `try`, with `?`.
+    // `not { isset $player_0_0; }`. Each role is read inside its own fetch list.
     spelled_exactly(
         &bay_lists_coke_and_an_empty_shelf(),
         "given $ordinal_input: integer, $player_0_0: string?, $player_1_0: string; \
@@ -228,14 +227,12 @@ fn a_listing_insert_reads_its_product_column_only_where_the_row_has_one() {
         insert $root0 isa listing; insert if { isset $optional_player4; \
         } then { $root0 links (product: $optional_player4); }; \
         $root0 links (seller: $player6); select $root0, $ordinal1; distinct; \
-        match \
-        try { $root0 links (product: $PlanFetchRole0); \n $PlanFetchRole0 isa! $PlanFetchRole0Type; \n \
-        let $PlanFetchRole0Iid = iid($PlanFetchRole0); \n let $PlanFetchRole0Label = label($PlanFetchRole0Type); \n}; \
-        try { $root0 links (seller: $PlanFetchRole1); \n $PlanFetchRole1 isa! $PlanFetchRole1Type; \n \
-        let $PlanFetchRole1Iid = iid($PlanFetchRole1); \n let $PlanFetchRole1Label = label($PlanFetchRole1Type); \n}; \
-        fetch { \"_iid\": iid($root0), \"_type\": ( match $root0 isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), \"attributes\": {  $root0.*}, \"ordinal\": $ordinal1, \
-        \"_role_0_iid\": $PlanFetchRole0Iid?, \"_role_0_type\": $PlanFetchRole0Label?, \"_role_0_attributes\": {  $PlanFetchRole0?.*}, \
-        \"_role_1_iid\": $PlanFetchRole1Iid?, \"_role_1_type\": $PlanFetchRole1Label?, \"_role_1_attributes\": {  $PlanFetchRole1?.*}};",
+        fetch { \"_iid\": iid($root0), \
+        \"_type\": ( match $root0 isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), \
+        \"attributes\": {  $root0.*}, \
+        \"ordinal\": $ordinal1, \
+        \"_role_0_players\": [ match $root0 links (product: $PlanFetchRole0); $PlanFetchRole0 isa! $PlanFetchRole0Type;fetch { \"_iid\": iid($PlanFetchRole0), \"_type\": label($PlanFetchRole0Type), \"attributes\": {  $PlanFetchRole0.*}};], \
+        \"_role_1_players\": [ match $root0 links (seller: $PlanFetchRole1); $PlanFetchRole1 isa! $PlanFetchRole1Type;fetch { \"_iid\": iid($PlanFetchRole1), \"_type\": label($PlanFetchRole1Type), \"attributes\": {  $PlanFetchRole1.*}};]};",
     );
 }
 
@@ -309,36 +306,29 @@ fn listings_with_their_products() -> QueryPlan {
     let declared = shop::declared();
     let mut plan = PlanBuilder::new();
     let listing = plan.exact(shop::listing_type());
-    plan.fetch(
-        listing,
-        vec![
-            DocumentRole::new(shop::role("seller"), true),
-            DocumentRole::new(shop::role("product"), false),
-        ],
-    );
+    let seller = plan.exact(shop::entity("store"));
+    plan.links(listing, shop::role("seller"), seller);
+    plan.fetch(listing, vec![shop::role("seller"), shop::role("product")]);
     plan.build(&declared, shop::semantics(&declared)).unwrap()
 }
 
 #[test]
-fn a_listing_document_reads_its_absent_product_with_a_question_mark() {
-    // The product's IID and type label are computed in its `try`
-    // and every product entry reads `?`; the required seller is read bare.
+fn a_listing_requires_its_seller_and_lists_the_available_products() {
     spelled_exactly(
         &listings_with_their_products(),
-        "match $listing isa! listing; match \
-        $listing links (seller: $PlanFetchRole0); $PlanFetchRole0 isa! $PlanFetchRole0Type; \
-        try { $listing links (product: $PlanFetchRole1); \
-        \n $PlanFetchRole1 isa! $PlanFetchRole1Type; \
-        \n let $PlanFetchRole1Iid = iid($PlanFetchRole1); \
-        \n let $PlanFetchRole1Label = label($PlanFetchRole1Type); \n}; \
-        fetch { \"_iid\": iid($listing), \"_type\": ( match $listing isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), \"attributes\": {  $listing.*}, \"_role_0_iid\": iid($PlanFetchRole0), \"_role_0_type\": label($PlanFetchRole0Type), \"_role_0_attributes\": {  $PlanFetchRole0.*}, \"_role_1_iid\": $PlanFetchRole1Iid?, \"_role_1_type\": $PlanFetchRole1Label?, \"_role_1_attributes\": {  $PlanFetchRole1?.*}};",
+        "match $store isa! store; $listing isa! listing, links (seller: $store); \
+        fetch { \"_iid\": iid($listing), \
+        \"_type\": ( match $listing isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), \
+        \"attributes\": {  $listing.*}, \
+        \"_role_0_players\": [ match $listing links (seller: $PlanFetchRole0); $PlanFetchRole0 isa! $PlanFetchRole0Type;fetch { \"_iid\": iid($PlanFetchRole0), \"_type\": label($PlanFetchRole0Type), \"attributes\": {  $PlanFetchRole0.*}};], \
+        \"_role_1_players\": [ match $listing links (product: $PlanFetchRole1); $PlanFetchRole1 isa! $PlanFetchRole1Type;fetch { \"_iid\": iid($PlanFetchRole1), \"_type\": label($PlanFetchRole1Type), \"attributes\": {  $PlanFetchRole1.*}};]};",
     );
 }
 
 #[test]
-fn deleting_a_listing_snapshots_its_absent_product_with_a_question_mark() {
+fn deleting_a_listing_snapshots_both_player_lists() {
     // `delete(.., returning)`: the snapshot fetched before the delete
-    // lists every role as optional, the seller too.
+    // reads both roles without filtering the deleted rows.
     let plan = plans()
         .delete("listing", COKE_LISTING, true, true)
         .unwrap()
@@ -348,15 +338,11 @@ fn deleting_a_listing_snapshots_its_absent_product_with_a_question_mark() {
     assert_eq!(
         tql::render(&snapshot).unwrap(),
         "match $root0 isa! listing; $root0 iid 0x1e00000000000000000003; \
-        match try { $root0 links (product: $PlanFetchRole0); \
-        \n $PlanFetchRole0 isa! $PlanFetchRole0Type; \
-        \n let $PlanFetchRole0Iid = iid($PlanFetchRole0); \
-        \n let $PlanFetchRole0Label = label($PlanFetchRole0Type); \n}; \
-        try { $root0 links (seller: $PlanFetchRole1); \
-        \n $PlanFetchRole1 isa! $PlanFetchRole1Type; \
-        \n let $PlanFetchRole1Iid = iid($PlanFetchRole1); \
-        \n let $PlanFetchRole1Label = label($PlanFetchRole1Type); \n}; \
-        fetch { \"_iid\": iid($root0), \"_type\": ( match $root0 isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), \"attributes\": {  $root0.*}, \"_role_0_iid\": $PlanFetchRole0Iid?, \"_role_0_type\": $PlanFetchRole0Label?, \"_role_0_attributes\": {  $PlanFetchRole0?.*}, \"_role_1_iid\": $PlanFetchRole1Iid?, \"_role_1_type\": $PlanFetchRole1Label?, \"_role_1_attributes\": {  $PlanFetchRole1?.*}};"
+        fetch { \"_iid\": iid($root0), \
+        \"_type\": ( match $root0 isa! $PlanFetchType; let $PlanFetchLabel = label($PlanFetchType); return first $PlanFetchLabel; ), \
+        \"attributes\": {  $root0.*}, \
+        \"_role_0_players\": [ match $root0 links (product: $PlanFetchRole0); $PlanFetchRole0 isa! $PlanFetchRole0Type;fetch { \"_iid\": iid($PlanFetchRole0), \"_type\": label($PlanFetchRole0Type), \"attributes\": {  $PlanFetchRole0.*}};], \
+        \"_role_1_players\": [ match $root0 links (seller: $PlanFetchRole1); $PlanFetchRole1 isa! $PlanFetchRole1Type;fetch { \"_iid\": iid($PlanFetchRole1), \"_type\": label($PlanFetchRole1Type), \"attributes\": {  $PlanFetchRole1.*}};]};"
     );
 }
 

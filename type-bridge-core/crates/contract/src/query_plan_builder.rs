@@ -1405,8 +1405,9 @@ impl PlanBuilder {
     }
 
     /// Answer documents describing `thing` and the players of the listed roles.
+    /// A role lists all its players, including none. Call `links` to match a player.
     /// A subsequent delete snapshots the thing before deleting it.
-    pub fn fetch(&mut self, thing: BindingId, roles: Vec<DocumentRole>) -> &mut Self {
+    pub fn fetch(&mut self, thing: BindingId, roles: Vec<RoleId>) -> &mut Self {
         if self.fetch.is_some() {
             self.fail(builder_error(
                 ErrorCode::QUERY_PLAN_BUILDER_FETCH_ONCE,
@@ -1425,7 +1426,7 @@ impl PlanBuilder {
 
     /// Select a held write's documents after the surrounding program is
     /// recorded. A later deletion snapshots this binding before removing it.
-    pub fn fetch_held(&mut self, thing: BindingId, roles: Vec<DocumentRole>) -> &mut Self {
+    pub fn fetch_held(&mut self, thing: BindingId, roles: Vec<RoleId>) -> &mut Self {
         if self.fetch.is_some() || self.returning_called || self.read.is_some() {
             return self.fetch(thing, roles);
         }
@@ -1781,7 +1782,7 @@ impl PlanBuilder {
         schema: &DeclaredSchema,
         semantics: ManagedSemanticSchemaFingerprint,
         thing: BindingId,
-        roles: Vec<DocumentRole>,
+        roles: Vec<RoleId>,
     ) -> Result<BuiltPlans, Diagnostic> {
         self.split_plans(
             schema,

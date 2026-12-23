@@ -59,22 +59,13 @@ fn a_purchase_with_no_player_is_inserted_and_put_as_typedb_runs_it() {
 }
 
 #[test]
-fn optional_fetch_roles_may_belong_to_a_subset_of_candidates() {
+fn fetch_roles_may_belong_to_a_subset_of_candidates() {
     use type_bridge_contract::id::RoleId;
-    use type_bridge_contract::query_plan::{DocumentRole, ThingDocument};
+    use type_bridge_contract::query_plan::ThingDocument;
     let schema = schema_with_subtype_role();
-    for (role, required, accepted) in [
-        (
-            RoleId::new("child-membership", "extra").unwrap(),
-            false,
-            true,
-        ),
-        (
-            RoleId::new("child-membership", "extra").unwrap(),
-            true,
-            false,
-        ),
-        (RoleId::new("purchase", "buyer").unwrap(), false, false),
+    for (role, accepted) in [
+        (RoleId::new("child-membership", "extra").unwrap(), true),
+        (RoleId::new("purchase", "buyer").unwrap(), false),
     ] {
         let stages = vec![
             Stage::Match {
@@ -87,10 +78,7 @@ fn optional_fetch_roles_may_belong_to_a_subset_of_candidates() {
                     .into(),
                 ],
             },
-            Stage::Fetch(ThingDocument::new(
-                id(0),
-                vec![DocumentRole::new(role, required)],
-            )),
+            Stage::Fetch(ThingDocument::new(id(0), vec![role])),
         ];
         let plan = QueryPlan::new(spec(stages, vec![]), &schema);
         if accepted {
@@ -1045,9 +1033,7 @@ fn shared_plan_fixtures() {
     );
     let mut plans = stage_plans();
     plans.extend(examples::plans());
-    // Hydration fetches are shared per-file fixtures only: the aggregate
-    // stage and expression goldens stay byte-identical, and the capability
-    // they derive is not advertised by proxies yet.
+    // Keep hydration fetches in their own shared fixtures.
     plans.insert("purchase-read-back", examples::purchase_read_back());
     plans.insert("fetch_entity", examples::fetch_written(false));
     plans.insert("fetch_relation", examples::fetch_written(true));
@@ -1282,22 +1268,28 @@ fn iid_patterns_refuse_attribute_and_optional_or_negated_bindings() {
 
 #[test]
 fn thing_fetch_is_terminal_typed_and_lists_declared_roles_once() {
-    use type_bridge_contract::query_plan::{DocumentRole, Operation, ThingDocument, WriteReturns};
+    use type_bridge_contract::query_plan::{Operation, ThingDocument, WriteReturns};
     let plan = examples::fetch_written(true);
     let bytes = plan.canonical_bytes().unwrap();
     let text = std::str::from_utf8(&bytes).unwrap();
     assert!(text.contains(
-        r#"{"kind":"fetch","roles":[{"required":true,"role":{"declaring_relation":"membership","label":"member"}}],"thing":1}"#
+        r#"{"kind":"fetch","roles":[{"declaring_relation":"membership","label":"member"}],"thing":1}"#
     ), "{text}");
     assert!(
         plan.required_capabilities()
             .iter()
             .any(|capability| capability.as_str() == "query.fetch.thing")
     );
+    assert!(
+        plan.required_capabilities()
+            .iter()
+            .any(|capability| capability.as_str() == "query.fetch.role-lists")
+    );
     assert_eq!(decode_query_plan(&bytes, &schema()).unwrap(), plan);
 
-    let fetch =
-        |thing: u16, roles: Vec<DocumentRole>| Stage::Fetch(ThingDocument::new(id(thing), roles));
+    let fetch = |thing: u16, roles: Vec<type_bridge_contract::id::RoleId>| {
+        Stage::Fetch(ThingDocument::new(id(thing), roles))
+    };
     let rows = Operation::Write {
         returns: WriteReturns::Rows,
     };
@@ -1341,7 +1333,7 @@ fn thing_fetch_is_terminal_typed_and_lists_declared_roles_once() {
         ),
         // An entity does not relate the role.
         (
-            vec![matched(), fetch(0, vec![DocumentRole::new(role(), true)])],
+            vec![matched(), fetch(0, vec![role()])],
             Operation::Rows,
             vec![],
             "query_plan_wrong_role_owner",
@@ -1352,13 +1344,7 @@ fn thing_fetch_is_terminal_typed_and_lists_declared_roles_once() {
                 Stage::Match {
                     patterns: vec![pat(1, relation())],
                 },
-                fetch(
-                    1,
-                    vec![
-                        DocumentRole::new(role(), true),
-                        DocumentRole::new(role(), false),
-                    ],
-                ),
+                fetch(1, vec![role(), role()]),
             ],
             Operation::Rows,
             vec![],

@@ -307,8 +307,8 @@ async fn caller_semantic_limits_and_expired_deadlines_are_enforced() {
 async fn relation_role_player_limits_are_independent_of_graph_limits() {
     let (db, state) = fixture(vec![QueryResult::Documents(vec![json!({
         "_iid":"0x03", "_type":"purchase", "attributes":{"order-id":"O1"},
-        "_role_0_iid":"0x01", "_role_0_type":"account", "_role_0_attributes":{"account-id":"A1"},
-        "_role_1_iid":null, "_role_1_type":null, "_role_1_attributes":null,
+        "_role_0_players":[{"_iid":"0x01", "_type":"account", "attributes":{"account-id":"A1"}}],
+        "_role_1_players":[],
     })])]);
     let policy = QueryExecutionResourceLimits {
         role_players: 0,

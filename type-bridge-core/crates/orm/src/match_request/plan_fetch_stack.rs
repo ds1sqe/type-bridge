@@ -1442,19 +1442,7 @@ impl PlanFetchStack {
         let super::MatchResult::Rows { rows } = result.for_request(&request)? else {
             unreachable!("single fetch model result")
         };
-        // Assign model ordinals in document order: a thing answered in
-        // several rows is one model.
-        let mut first = BTreeMap::new();
-        let model_rows = documents
-            .iter()
-            .map(|document| {
-                let next = first.len();
-                *first
-                    .entry(document["_iid"].as_str().unwrap_or_default())
-                    .or_insert(next)
-            })
-            .collect();
-        if first.len() != rows.len() {
+        if documents.len() != rows.len() {
             return Err(super::MatchError::new(
                 ErrorCode::QUERY_PLAN_RESULT_DOCUMENTS,
                 "single model fetch documents do not match their models",
@@ -1465,7 +1453,7 @@ impl PlanFetchStack {
             request,
             result,
             model_bindings: vec![self.model_slots[0].0],
-            model_rows,
+            model_rows: (0..documents.len()).collect(),
             collections: Vec::new(),
             optionals: Vec::new(),
             #[cfg(test)]
@@ -2127,7 +2115,7 @@ fn build_single_fetch(
             _ => None,
         })
         .ok_or_else(failure)?;
-    if document.thing != *binding || document.roles.iter().any(|role| role.required) {
+    if document.thing != *binding {
         return Err(failure());
     }
     let declared = descriptor_id_type(descriptor.as_str())?;
@@ -2182,7 +2170,7 @@ fn build_single_fetch(
             !document
                 .roles
                 .iter()
-                .any(|actual| super::plan_hydration::answers_role(role, &actual.role))
+                .any(|actual| super::plan_hydration::answers_role(role, actual))
         }) {
             if plan.writes()
                 && !role
@@ -2227,7 +2215,7 @@ pub(crate) fn model_document_roles(
     registry: &DescriptorRegistry,
     authority: &MatchRequestAdapterAuthority,
     declared: &TypeId,
-) -> Result<Vec<type_bridge_contract::query_plan::DocumentRole>, Diagnostic> {
+) -> Result<Vec<type_bridge_contract::id::RoleId>, Diagnostic> {
     let thing_kind = match declared.kind() {
         TypeKind::Entity => return Ok(Vec::new()),
         TypeKind::Relation => ThingKind::Relation,
@@ -2270,13 +2258,7 @@ pub(crate) fn model_document_roles(
                 "a write through an abstract relation cannot return models",
             )
         })?;
-    let mut roles = super::descriptor_plan::document_roles(model, authority)?;
-    // A role with multiple players belongs inside the root document. An
-    // outer role match would turn each player into another model occurrence.
-    for (document, role) in roles.iter_mut().zip(model.roles()) {
-        document.collect = !role.ordered() && role.cardinality().max().is_none_or(|n| n > 1);
-    }
-    Ok(roles)
+    super::descriptor_plan::document_roles(model, authority)
 }
 
 pub(crate) struct FetchPrefix<'a> {
@@ -2361,7 +2343,7 @@ pub(crate) fn append_hydration_partitions(
         let mut groups: Vec<(
             Vec<TypeId>,
             &type_bridge_contract::query_plan::HydrationDescriptor,
-            Vec<type_bridge_contract::query_plan::DocumentRole>,
+            Vec<type_bridge_contract::id::RoleId>,
         )> = Vec::new();
         for concrete in binding.concrete_descriptors() {
             if prefix
@@ -2429,7 +2411,7 @@ pub(crate) fn append_hydration_partitions(
             } else {
                 prefix.source.bindings().to_vec()
             };
-            let build = |roles: &[type_bridge_contract::query_plan::DocumentRole]| {
+            let build = |roles: &[type_bridge_contract::id::RoleId]| {
                 let mut stages = pipeline.clone();
                 stages.push(Stage::Fetch(ThingDocument::new(
                     binding.binding(),

@@ -431,8 +431,8 @@ fn native_employment_document(iid: &str) -> serde_json::Value {
 
 fn native_employment_scalar_document(iid: &str) -> serde_json::Value {
     serde_json::json!({"_iid":iid,"_type":"employment","attributes":{"position":"Engineer"},
-        "_role_0_iid":"0x02","_role_0_type":"person","_role_0_attributes":{"name":"Alice","age":30},
-        "_role_1_iid":"0x03","_role_1_type":"company","_role_1_attributes":{"name":"Acme"}})
+        "_role_0_players":[{"_iid":"0x02", "_type":"person", "attributes":{"name":"Alice","age":30}}],
+        "_role_1_players":[{"_iid":"0x03", "_type":"company", "attributes":{"name":"Acme"}}]})
 }
 
 fn native_role_players() -> Vec<DynamicRolePlayerInput> {
@@ -1082,13 +1082,8 @@ async fn native_many_results_preserve_input_order_atomicity_and_borrowed_ownersh
                             doc.as_object_mut()
                                 .unwrap()
                                 .retain(|key, _| !key.starts_with("_role_"));
-                            doc["_role_0_iid"] = serde_json::json!("0x02");
-                            doc["_role_0_type"] = serde_json::json!("person");
-                            doc["_role_0_attributes"] =
-                                serde_json::json!({"name":"Alice","age":30});
-                            doc["_role_1_iid"] = serde_json::json!("0x03");
-                            doc["_role_1_type"] = serde_json::json!("company");
-                            doc["_role_1_attributes"] = serde_json::json!({"name":"Acme"});
+                            doc["_role_0_players"] = serde_json::json!([{"_iid":"0x02","_type":"person","attributes":{"name":"Alice","age":30}}]);
+                            doc["_role_1_players"] = serde_json::json!([{"_iid":"0x03","_type":"company","attributes":{"name":"Acme"}}]);
                         }
                         doc
                     })
@@ -1376,17 +1371,21 @@ async fn native_identity_discovery_rejects_malformed_typed_evidence() {
 }
 
 #[tokio::test]
-async fn native_by_iid_reads_refuse_foreign_roots_and_coalesce_players() {
+async fn native_by_iid_reads_check_identity_and_preserve_relation_rows() {
     for relation in [false, true] {
         for exact in [false, true] {
-            for wrong in [false, true] {
+            for (wrong, duplicate) in [(false, false), (true, false), (false, true)] {
                 let document = if relation {
                     native_employment_scalar_document(if wrong { "0x12" } else { "0x11" })
                 } else {
                     native_person_document(if wrong { "0x12" } else { "0x11" })
                 };
                 let (backend, state) = RecordingBackend::new(vec![RecordingResponse::Result(
-                    QueryResult::Documents(vec![document.clone(), document]),
+                    QueryResult::Documents(if duplicate {
+                        vec![document.clone(), document]
+                    } else {
+                        vec![document]
+                    }),
                 )]);
                 let db = Database::with_backend(Box::new(backend), "testdb");
                 let result = if relation {
@@ -1397,8 +1396,8 @@ async fn native_by_iid_reads_refuse_foreign_roots_and_coalesce_players() {
                         manager.get_by_iid("0x11").await
                     };
                     result.map(|rows| {
-                        assert_eq!(rows.len(), 1);
-                        assert_eq!(rows[0].role_players.len(), 2);
+                        assert_eq!(rows.len(), if duplicate { 2 } else { 1 });
+                        assert!(rows.iter().all(|row| row.role_players.len() == 2));
                     })
                 } else {
                     let manager = native_people(&db);
@@ -1411,7 +1410,11 @@ async fn native_by_iid_reads_refuse_foreign_roots_and_coalesce_players() {
                         assert_eq!(row.unwrap().iid.as_deref(), Some("0x11"));
                     })
                 };
-                assert_eq!(result.is_err(), wrong);
+                assert_eq!(
+                    result.is_err(),
+                    wrong || (!relation && duplicate),
+                    "relation={relation}, exact={exact}, wrong={wrong}, duplicate={duplicate}"
+                );
                 assert_canonical_mode_and_counts(&state, &[TxType::Read], 0, 0, 1);
             }
         }

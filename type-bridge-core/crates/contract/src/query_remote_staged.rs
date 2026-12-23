@@ -1022,63 +1022,34 @@ impl StagedAnswer {
                         _ => None,
                     }
                 }
-                // Role Cartesian products repeat complete nodes; charge logical
-                // nodes and edges once, as the projected materializer does.
+                // A repeated row or shared player still refers to one graph node.
                 let mut nodes = std::collections::BTreeSet::new();
                 let mut edges = std::collections::BTreeSet::new();
                 for document in documents {
                     let root = iid(document.get("_iid"));
-                    for (key, field) in document {
-                        if let RemoteFieldValue::Documents { documents: players } = field {
-                            for player in players {
-                                if let Some(player_iid) = iid(player.get("_iid")) {
-                                    if edges.insert((root, key, player_iid)) {
-                                        counts[3] = counts[3].saturating_add(1);
-                                        counts[2] = counts[2].saturating_add(1);
-                                    }
-                                    if nodes.insert(player_iid) {
-                                        counts[0] = counts[0].saturating_add(1);
-                                        if let Some(RemoteFieldValue::Document { fields }) =
-                                            player.get("attributes")
-                                        {
-                                            for field in fields.values() {
-                                                let count = match field {
-                                                    RemoteFieldValue::Scalar { .. } => 1,
-                                                    RemoteFieldValue::List { values } => {
-                                                        values.len() as u64
-                                                    }
-                                                    _ => 0,
-                                                };
-                                                counts[1] = counts[1].saturating_add(count);
-                                                counts[2] = counts[2].saturating_add(count);
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        if key.starts_with("_role_")
-                            && key.ends_with("_iid")
-                            && let Some(player) = iid(Some(field))
-                            && edges.insert((root, key, player))
+                    let players = document.iter().flat_map(|(key, field)| {
+                        let documents = match field {
+                            RemoteFieldValue::Documents { documents } => documents.as_slice(),
+                            _ => &[],
+                        };
+                        documents.iter().map(move |player| (Some(key), player))
+                    });
+                    for (role, node) in std::iter::once((None, document)).chain(players) {
+                        let Some(id) = iid(node.get("_iid")) else {
+                            continue;
+                        };
+                        if let Some(role) = role
+                            && edges.insert((root, role, id))
                         {
                             counts[3] = counts[3].saturating_add(1);
                             counts[2] = counts[2].saturating_add(1);
                         }
-                        if (key == "attributes" || key.ends_with("_attributes"))
-                            && let RemoteFieldValue::Document { fields } = field
+                        if !nodes.insert(id) {
+                            continue;
+                        }
+                        counts[0] = counts[0].saturating_add(1);
+                        if let Some(RemoteFieldValue::Document { fields }) = node.get("attributes")
                         {
-                            let owner_key = if key == "attributes" {
-                                "_iid".to_owned()
-                            } else {
-                                key.replace("_attributes", "_iid")
-                            };
-                            if let Some(owner) = iid(document.get(&owner_key))
-                                && !nodes.insert(owner)
-                            {
-                                continue;
-                            }
-                            counts[0] = counts[0].saturating_add(1);
                             for field in fields.values() {
                                 let count = match field {
                                     RemoteFieldValue::Scalar { .. } => 1,
@@ -1795,16 +1766,9 @@ fn validate_reply(
                 }) => Some(iid.as_str()),
                 _ => None,
             });
-            // One relation root may produce multiple role-player rows.
-            // Keep each root's rows contiguous in first-selected order.
-            let with_players = matches!(entry.plan().pipeline().last(), Some(Stage::Fetch(fetch)) if !fetch.roles.is_empty());
-            let mut previous = None;
-            let roots = document_iids.filter(|iid| {
-                let repeated = with_players && previous.is_some() && previous == *iid;
-                previous = *iid;
-                !repeated
-            });
-            if !roots.eq(iids.iter().map(|id| Some(id.as_str()))) {
+            // A hydration lookup asks once per unique identity. Repeated
+            // selection rows reuse that complete document in the caller.
+            if !document_iids.eq(iids.iter().map(|id| Some(id.as_str()))) {
                 return Err(invalid(
                     ErrorCode::QUERY_STAGE_HYDRATION_ANSWER,
                     "hydration documents must match the selected partition identities in first-selected order",

@@ -19,8 +19,8 @@ use type_bridge_contract::id::{RoleId, TypeId};
 use type_bridge_contract::migration_assertion::QueryVariable;
 use type_bridge_contract::query_plan::QueryOutput;
 use type_bridge_contract::query_plan::{
-    AttachItem, DeleteItem, DocumentRole, DocumentScalar, Expr, InputRow, InsertThing, Operation,
-    Pattern, QueryPattern, Set, Stage, ThingDocument, WriteReturns,
+    AttachItem, DeleteItem, DocumentScalar, Expr, InputRow, InsertThing, Operation, Pattern,
+    QueryPattern, Set, Stage, ThingDocument, WriteReturns,
 };
 use type_bridge_contract::schema::OwnsFactId;
 use type_bridge_contract::value::CanonicalValue;
@@ -43,7 +43,7 @@ pub(crate) fn keyless_put(
     type_id: &TypeId,
     fields: &[(OwnsFactId, CanonicalValue)],
     players: &[(RoleId, Reference<'_>)],
-    document_roles: Vec<DocumentRole>,
+    document_roles: Vec<RoleId>,
     ordinal: Option<usize>,
 ) -> Result<BuiltPlan, Diagnostic> {
     let mut draft = authority.draft(transport);
@@ -117,7 +117,7 @@ pub(crate) fn keyless_put_many(
     authority: &PlanAuthority,
     type_id: &TypeId,
     rows: &[KeylessRow<'_>],
-    document_roles: &[DocumentRole],
+    document_roles: &[RoleId],
 ) -> Result<Vec<BuiltPlan>, Diagnostic> {
     let plans = placement::place(rows);
     let mut built = Vec::with_capacity(plans.len());
@@ -137,7 +137,7 @@ fn keyless_put_group(
     authority: &PlanAuthority,
     type_id: &TypeId,
     rows: &[&KeylessRow<'_>],
-    document_roles: &[DocumentRole],
+    document_roles: &[RoleId],
     built: &mut Vec<BuiltPlan>,
 ) -> Result<(), Diagnostic> {
     if let [row] = rows {
@@ -178,7 +178,7 @@ fn keyless_put_rows(
     authority: &PlanAuthority,
     type_id: &TypeId,
     rows: &[&KeylessRow<'_>],
-    document_roles: Vec<DocumentRole>,
+    document_roles: Vec<RoleId>,
 ) -> Result<BuiltPlan, Diagnostic> {
     use super::bulk_write::{player_value, reference_patterns};
     let mut draft = authority.draft(ValueTransport::Given);
@@ -342,7 +342,7 @@ pub(crate) fn keyed_entity_put(
 pub(crate) struct RelationPut<'a> {
     pub(crate) players: &'a [(RoleId, Reference<'a>)],
     pub(crate) cleared_roles: &'a [RoleId],
-    pub(crate) document_roles: Vec<DocumentRole>,
+    pub(crate) document_roles: Vec<RoleId>,
 }
 
 pub(crate) fn keyed_relation_put(

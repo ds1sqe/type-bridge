@@ -164,15 +164,13 @@ fn subtype_put_is_opt_in_and_exact_put_bytes_omit_the_member() {
 }
 
 #[test]
-fn collected_roles_and_scalar_fields_are_default_preserving_and_fail_closed() {
+fn fetch_roles_and_scalars_require_complete_lists_and_reject_obsolete_flags() {
     use std::collections::BTreeMap;
     use type_bridge_contract::migration_assertion::QueryVariable;
-    use type_bridge_contract::query_plan::{
-        DocumentRole, DocumentScalar, Expr, Operation, ThingDocument,
-    };
+    use type_bridge_contract::query_plan::{DocumentScalar, Expr, Operation, ThingDocument};
     use type_bridge_contract::query_remote::RemoteFieldValue;
     use type_bridge_contract::query_remote::StagedAnswer;
-    let mut document = ThingDocument::new(id(0), vec![DocumentRole::collected(role())]);
+    let mut document = ThingDocument::new(id(0), vec![role()]);
     document.scalars.push(DocumentScalar {
         key: QueryVariable::new("ordinal").unwrap(),
         binding: id(2),
@@ -296,10 +294,29 @@ fn collected_roles_and_scalar_fields_are_default_preserving_and_fail_closed() {
         answer(bad).validate_for(&plan).unwrap_err().code().as_str(),
         "query_remote_document_role"
     );
-    let old = ThingDocument::new(id(0), vec![DocumentRole::new(role(), false)]);
-    let old = serde_json::to_value(old).unwrap();
-    assert!(old.get("scalars").is_none());
-    assert!(old["roles"][0].get("collect").is_none());
+    let bare = serde_json::to_value(ThingDocument::new(id(0), vec![role()])).unwrap();
+    assert!(bare.get("scalars").is_none());
+    assert_eq!(bare["roles"][0], serde_json::to_value(role()).unwrap());
+    for flag in [false, true] {
+        let id = &bare["roles"][0];
+        for obsolete in [
+            serde_json::json!({"role": id, "required": flag}),
+            serde_json::json!({"role": id, "required": false, "collect": flag}),
+            serde_json::json!({"declaring_relation": id["declaring_relation"], "label": id["label"], "required": flag}),
+            serde_json::json!({"declaring_relation": id["declaring_relation"], "label": id["label"], "collect": flag}),
+        ] {
+            let mut wire: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            let fetch = wire["pipeline"].as_array_mut().unwrap().last_mut().unwrap();
+            fetch["roles"][0] = obsolete;
+            assert_eq!(
+                decode_query_plan(&serde_json::to_vec(&wire).unwrap(), &schema())
+                    .unwrap_err()
+                    .code()
+                    .as_str(),
+                "invalid_canonical_value"
+            );
+        }
+    }
 }
 
 #[test]

@@ -250,9 +250,7 @@ fn friendship_doc(since: &str) -> serde_json::Value {
     serde_json::json!({
         "_iid": format!("0x{:x}", since.bytes().map(u64::from).sum::<u64>()),
         "_type": "friendship",
-        "_role_0_iid": "0x01",
-        "_role_0_type": "person",
-        "_role_0_attributes": {"name":"Alice","age":35},
+        "_role_0_players":[{"_iid":"0x01", "_type":"person", "attributes":{"name":"Alice","age":35}}],
         "attributes": {
             "since": since
         }
