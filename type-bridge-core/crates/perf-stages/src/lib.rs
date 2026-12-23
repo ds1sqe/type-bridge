@@ -15,7 +15,11 @@
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock};
+#[cfg(not(test))]
 use std::time::Instant;
+// Use the runtime's controllable monotonic clock in unit tests.
+#[cfg(test)]
+use tokio::time::Instant;
 
 use tracing::span::{Attributes, Id};
 use tracing::{Metadata, Subscriber};
@@ -205,74 +209,49 @@ mod tests {
         (tracing_subscriber::registry().with(layer.filtered()), times)
     }
 
-    fn spin(duration: Duration) {
-        let started = Instant::now();
-        while started.elapsed() < duration {
-            std::hint::spin_loop();
-        }
-    }
-
-    #[test]
-    fn nested_stages_count_their_exclusive_time_once() {
-        let (subscriber, times) = recorder();
-        tracing::subscriber::with_default(subscriber, || {
-            let stages = || {
-                let _outer = tracing::info_span!("tb.orm.plan").entered();
-                spin(Duration::from_millis(2));
-                {
-                    let _inner = tracing::info_span!("tb.query.compile").entered();
-                    spin(Duration::from_millis(3));
-                }
-                // A non-stage span between them is transparent.
-                let _other = tracing::info_span!("unrelated").entered();
-                let _inner = tracing::info_span!("tb.query.compile").entered();
-                spin(Duration::from_millis(1));
-            };
-            // The first pass registers the span callsites, which a fresh
-            // process (one test per process under nextest) would otherwise
-            // charge to the outer stage.
-            stages();
-            times.take();
-            let started = Instant::now();
-            stages();
-            let wall = u64::try_from(started.elapsed().as_nanos()).unwrap();
-            let stages = times.take();
-            assert_eq!(
-                stages.keys().copied().collect::<Vec<_>>(),
-                ["tb.orm.plan", "tb.query.compile"]
-            );
-            let compile = stages["tb.query.compile"];
-            let plan = stages["tb.orm.plan"];
-            assert!(compile >= 4_000_000, "{stages:?}");
-            assert!((2_000_000..3_000_000).contains(&plan), "{stages:?}");
-            assert!(plan + compile <= wall, "{stages:?} > {wall}");
-            assert!(times.take().is_empty(), "take resets the totals");
-        });
-    }
-
-    #[test]
-    fn an_instrumented_future_counts_its_idle_wait() {
+    #[tokio::test(start_paused = true)]
+    async fn nested_stages_count_their_exclusive_time_once() {
         let (subscriber, times) = recorder();
         let _default = tracing::subscriber::set_default(subscriber);
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_time()
-            .build()
-            .unwrap();
-        let started = Instant::now();
-        runtime.block_on(
+        async {
+            tokio::time::advance(Duration::from_millis(2)).await;
+            tokio::time::advance(Duration::from_millis(3))
+                .instrument(tracing::info_span!("tb.query.compile"))
+                .await;
+            // A non-stage span between the two stages is transparent.
             async {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-                let _decode = tracing::info_span!("tb.decode").entered();
-                spin(Duration::from_millis(1));
+                tokio::time::advance(Duration::from_millis(1))
+                    .instrument(tracing::info_span!("tb.query.compile"))
+                    .await;
             }
-            .instrument(tracing::info_span!("tb.runtime.execute")),
+            .instrument(tracing::info_span!("unrelated"))
+            .await;
+        }
+        .instrument(tracing::info_span!("tb.orm.plan"))
+        .await;
+        assert_eq!(
+            times.take(),
+            BTreeMap::from([("tb.orm.plan", 2_000_000), ("tb.query.compile", 4_000_000),])
         );
-        let wall = u64::try_from(started.elapsed().as_nanos()).unwrap();
-        let stages = times.take();
-        let (execute, decode) = (stages["tb.runtime.execute"], stages["tb.decode"]);
-        assert!(execute >= 5_000_000, "{stages:?}");
-        assert!(decode >= 1_000_000, "{stages:?}");
-        assert!(execute + decode <= wall, "{stages:?} > {wall}");
+        assert!(times.take().is_empty(), "take resets the totals");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_instrumented_future_counts_its_idle_wait() {
+        let (subscriber, times) = recorder();
+        let _default = tracing::subscriber::set_default(subscriber);
+        async {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            tokio::time::advance(Duration::from_millis(1))
+                .instrument(tracing::info_span!("tb.decode"))
+                .await;
+        }
+        .instrument(tracing::info_span!("tb.runtime.execute"))
+        .await;
+        assert_eq!(
+            times.take(),
+            BTreeMap::from([("tb.runtime.execute", 5_000_000), ("tb.decode", 1_000_000),])
+        );
     }
 
     #[test]
