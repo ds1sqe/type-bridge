@@ -215,22 +215,18 @@ pub(crate) fn check_statement_size(
     Ok(())
 }
 
-/// Aggregate traffic of each selection and statement count for the transaction.
+/// Aggregate traffic of each selection. The caller passes the transaction's
+/// running count because staged model programs can use distinct selections.
 pub(crate) struct HydrationBudget {
     policy: crate::QueryExecutionResourceLimits,
     selections: std::collections::BTreeMap<usize, crate::projected_batch_executor::ExecutionLedger>,
-    statements: usize,
 }
 
 impl HydrationBudget {
-    pub(crate) fn new(
-        policy: crate::QueryExecutionResourceLimits,
-        static_statements: usize,
-    ) -> Self {
+    pub(crate) fn new(policy: crate::QueryExecutionResourceLimits) -> Self {
         Self {
             policy,
             selections: Default::default(),
-            statements: static_statements,
         }
     }
 
@@ -241,6 +237,7 @@ impl HydrationBudget {
         selection: &type_bridge_contract::query_remote::StagedAnswer,
         provider: &mut dyn TransactionOps,
         limits: AnswerLimits,
+        statements: &mut usize,
     ) -> Result<QueryResult, OrmError> {
         let dependency = entry.hydration().expect("hydration entry");
         let ledger = self.selections.entry(source_index).or_insert_with(|| {
@@ -253,15 +250,7 @@ impl HydrationBudget {
             };
             crate::projected_batch_executor::ExecutionLedger::new(policy, 0)
         });
-        execute(
-            entry,
-            selection,
-            provider,
-            limits,
-            ledger,
-            &mut self.statements,
-        )
-        .await
+        execute(entry, selection, provider, limits, ledger, statements).await
     }
 }
 

@@ -95,7 +95,6 @@ pub(crate) struct StepPolicy {
     pub(crate) limits: QueryExecutionResourceLimits,
     pub(crate) deadline: QueryExecutionDeadline,
     pub(crate) cancellation: Arc<AnswerCancellation>,
-    statements: std::sync::atomic::AtomicUsize,
 }
 
 impl StepPolicy {
@@ -112,7 +111,6 @@ impl StepPolicy {
             limits,
             deadline,
             cancellation,
-            statements: Default::default(),
         })
     }
 
@@ -185,45 +183,16 @@ impl PyStagedTransaction {
         &self,
         program: &type_bridge_orm::step_program::StepProgram,
     ) -> PyResult<type_bridge_orm::step_program::StagedStep> {
-        use std::sync::atomic::Ordering;
         self.with(|transaction| {
-            let limits = self.step_limits();
-            // Model groups enforce their own ceiling. Count the whole step block,
-            // including raw count/reduction plans, under the same transaction lock.
-            let mut count = None;
             if let Some(policy) = &self.step_policy {
                 policy
                     .deadline
                     .check(&policy.cancellation)
                     .map_err(py_sdk_diagnostic)?;
-                if let Some(cap) = limits.statements {
-                    let total = program.plans().iter().fold(
-                        policy.statements.load(Ordering::Relaxed),
-                        |n, p| {
-                            let (read, write) = p.statement_counts();
-                            n.saturating_add(read + write)
-                        },
-                    );
-                    if total > cap as usize {
-                        return Err(crate::errors::contract_error(
-                            &type_bridge_contract::execution_limits::diagnostic(
-                                type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT,
-                                type_bridge_contract::execution_limits::scope::STAGED_MODEL_STACK,
-                                total as u64,
-                                u64::from(cap),
-                            ),
-                        ));
-                    }
-                    count = Some((&policy.statements, total));
-                }
             }
-            let pending = program
-                .stage(transaction, limits)
-                .map_err(|e| pending_error(&e))?;
-            if let Some((counter, total)) = count {
-                counter.store(total, Ordering::Relaxed);
-            }
-            Ok(pending)
+            program
+                .stage(transaction, self.step_limits())
+                .map_err(|e| pending_error(&e))
         })
     }
 

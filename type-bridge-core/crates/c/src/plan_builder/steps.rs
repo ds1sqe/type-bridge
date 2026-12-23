@@ -2385,11 +2385,8 @@ plays:
         (b, rows)
     }
 
-    /// The default limits initializer leaves the statement ceiling unset, as
-    /// an omitted one is in the other SDKs: a handle derived with it reads
-    /// an employment with its two players, four statements. An explicit
-    /// ceiling of three refuses that read when it is staged, and zero stays
-    /// a zero ceiling; neither sends anything.
+    /// A relation with two players has four plans, but an empty selection
+    /// spends a single statement. Zero still refuses before dispatch.
     #[test]
     fn the_default_descriptor_reads_a_relation_with_its_players_and_zero_still_refuses() {
         use crate::policy::QUERY_STATEMENTS_UNSET;
@@ -2411,21 +2408,16 @@ plays:
         };
         for (statements, refused) in [
             (QUERY_STATEMENTS_UNSET, false),
-            (type_bridge_orm::DEFAULT_DIRECT_QUERY_STATEMENTS, true),
+            (type_bridge_orm::DEFAULT_DIRECT_QUERY_STATEMENTS, false),
+            (1, false),
             (0, true),
         ] {
-            // No employment matches; the fetches answer nothing.
-            let none = || crate::test_support::documents(vec![]);
+            // No employment matches, so none of the fetches may run.
             let fixture = crate::test_support::fixture_from_source(
                 EMPLOYMENT,
-                vec![
-                    crate::test_support::Response::Result(
-                        type_bridge_orm::session::backend::QueryResult::Rows(vec![]),
-                    ),
-                    none(),
-                    none(),
-                    none(),
-                ],
+                vec![crate::test_support::Response::Result(
+                    type_bridge_orm::session::backend::QueryResult::Rows(vec![]),
+                )],
                 COMMIT_SUCCESS,
             );
             let (mut builder, rows) = employments_with_players(&fixture.package);
@@ -2509,8 +2501,8 @@ plays:
                 );
             }
             assert_eq!(
-                fixture.state.query_count() == 0,
-                refused,
+                fixture.state.query_count(),
+                usize::from(!refused),
                 "{statements}: {:?}",
                 fixture.state.query_texts()
             );

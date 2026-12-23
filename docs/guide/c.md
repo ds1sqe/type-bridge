@@ -516,8 +516,10 @@ used as is. Limit values are kept or refused, never clamped.
 and leaves the statement ceiling unset: its `statements` is
 `TYPE_BRIDGE_QUERY_STATEMENTS_UNSET`, so each statement of steps may send
 the provider statements its program needs, as in the other SDKs. A
-`statements` of 3 refuses a read of a relation with two players (four
-statements); zero refuses every statement.
+`statements` limit of 3 refuses a read that needs four statements to
+fetch a relation and its players. An empty selection costs just one
+statement. All steps in the transaction share the ceiling. A limit of
+zero refuses every provider call.
 
 For tighter limits on some statements, derive a handle over the same
 connection with `type_bridge_database_with_limits(db, &limits, &derived,

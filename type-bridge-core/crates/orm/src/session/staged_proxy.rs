@@ -273,6 +273,11 @@ impl ProxyStaging {
         let deadline_ms = crate::QueryTimeout::from_milliseconds(deadline_ms.unwrap_or(0))
             .constrained_by(self.match_limits()?.timeout_milliseconds)
             .milliseconds();
+        // The wire has separate read and write ceilings. Fixed statements
+        // have already been admitted against the aggregate SDK limit. Leave
+        // the remaining allowance to reads, including deferred hydration.
+        // A write-only request must still encode a positive read ceiling.
+        let writes = plans.iter().filter(|entry| entry.plan().writes()).count();
         StagedRequest::new_with_limits(
             StagedRequestSpec {
                 nonce,
@@ -301,7 +306,10 @@ impl ProxyStaging {
                         max_attribute_values: Some(policy.attribute_values),
                         max_collection_members: Some(policy.collection_members),
                         max_role_players: Some(policy.role_players),
-                        max_read_statements: policy.statement_limit(),
+                        max_read_statements: policy
+                            .statement_limit()
+                            .saturating_sub(u32::try_from(writes).unwrap_or(u32::MAX))
+                            .max(1),
                         max_write_statements: policy.statement_limit(),
                         ..Default::default()
                     },

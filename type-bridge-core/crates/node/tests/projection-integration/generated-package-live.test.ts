@@ -1807,6 +1807,19 @@ test("generated step values read, write and stage directly and over the proxy", 
       await assert.rejects(loose.read(ours), itemLimit);
       assert.equal((await target.read(ours)).length, 2, "the parent keeps its own limits");
 
+      const oneCall = target.withLimits(new generated.QueryExecutionResourceLimits({ statements: 1n }));
+      const twoCalls = target.withLimits(new generated.QueryExecutionResourceLimits({ statements: 2n }));
+      const missingPerson = Person.where(Person.identifier.eq(`absent-${suffix}`));
+      const overBudget = { code: "statement_count_limit" };
+      assert.deepEqual(await oneCall.read(missingPerson), []);
+      await assert.rejects(oneCall.read(ours), overBudget);
+      await assert.rejects(oneCall.read((tx: any) => [tx.stage(ours.count()), tx.stage(ours.count())]), overBudget);
+      await twoCalls.read((tx: any) => [tx.stage(ours.count()), tx.stage(missingPerson)]);
+      await assert.rejects(twoCalls.write((tx: any) => [
+        tx.stage(ours.set({ nickname: "refused" }).count()), tx.stage(ours),
+      ]), overBudget);
+      assert.deepEqual((await target.read(ours)).map((model: any) => model.nickname.value), ["seen", "seen"]);
+
       const large = 9_007_199_254_740_993n;
       assert.deepEqual(await target.read(select(right.score.div(2n).add(0.25), right.valDecimal.mod("2"), right.score.mod(2n))),
         [[3.75, 1.5, 1n]]);

@@ -1906,7 +1906,7 @@ mod native_input_tests {
     #[test]
     fn mutation_preparation_does_not_duplicate_state_across_await() {
         // Rust 1.94.1, x86_64-unknown-linux-gnu, test profile, write/delete/filtered/batch:
-        // 6176/5112/11928/10928B. The rounded budgets above them absorb small layout changes.
+        // 5896/4832/11904/10904B. The rounded budgets above them absorb small layout changes.
         fn future_size<Args, F, R>(_: F) -> usize
         where
             F: FnOnce(Args) -> R,

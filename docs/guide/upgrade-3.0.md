@@ -1179,8 +1179,9 @@ In TypeScript pass limits to `withLimits` and rename `deadlineMs` to
 `QueryExecutionResourceLimits(timeout_milliseconds=...)` to `db.with_limits(...)`.
 
 
-For model reads with deferred hydration, an explicit statement budget counts
-actual provider statements. With a budget of one, an empty selection returns
+An explicit statement budget counts actual TypeDB statements across all
+steps in the transaction. This includes plain counts, writes and each
+fetch required to return models. Refusal rolls the whole transaction back. With a budget of one, an empty selection returns
 an empty result. If the selected models require another statement, the read
 fails with `statement_count_limit` after selection and before hydration.
 When IID membership would exceed `predicate_nodes` or `predicate_depth`,

@@ -370,29 +370,215 @@ async fn step_connection_ceiling_refuses_reads_and_rolls_back_writes() {
             (statements(1), default, 2, "statement_count_limit"),
         ] {
             for operation in [person.step(), write.clone()] {
-                let operation = if connection.statements.is_some() {
-                    operation
+                let operations = if connection.statements.is_some() {
+                    vec![operation.clone().count(), operation]
                 } else {
-                    operation.count()
+                    vec![operation.count()]
                 };
-                let program =
-                    StepProgram::new(registry.clone(), operation.record().unwrap()).unwrap();
-                let mut tx = r.transaction_with_ceiling(connection).await;
-                let pending = (0..repetitions)
-                    .map(|_| program.stage(&mut tx, step).unwrap())
-                    .collect::<Vec<_>>();
-                let error = tx.commit().await.unwrap_err().diagnostic();
-                assert_eq!(error.code().as_str(), expected);
+                for operation in operations {
+                    let program =
+                        StepProgram::new(registry.clone(), operation.record().unwrap()).unwrap();
+                    let mut tx = r.transaction_with_ceiling(connection).await;
+                    let pending = (0..repetitions)
+                        .map(|_| program.stage(&mut tx, step).unwrap())
+                        .collect::<Vec<_>>();
+                    let error = tx.commit().await.unwrap_err().diagnostic();
+                    assert_eq!(error.code().as_str(), expected);
+                    for handle in pending {
+                        let Err(StepError::Pending(error)) = handle.outcome() else {
+                            panic!("expected a failed pending handle");
+                        };
+                        assert_eq!(error.diagnostic().unwrap().code().as_str(), expected);
+                    }
+                    assert_eq!(
+                        super::row_count(r.db, "match $p isa person, has score 773; select $p;")
+                            .await,
+                        0
+                    );
+                }
+            }
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn step_connection_statement_limit_counts_only_dispatched_hydration() {
+    use type_bridge_contract::{query_steps::Value, schema::OwnsFactId, value::CanonicalValue};
+    use type_bridge_orm::QueryExecutionResourceLimits as Limits;
+
+    each_route(async |r| {
+        let registry = r.installed.shared_match_registry().unwrap();
+        let compile = |s: Step| StepProgram::new(registry.clone(), s.record().unwrap()).unwrap();
+        let by_code = |code| {
+            Thing::get(
+                ty("person"),
+                attr("code"),
+                Value::literal(super::text(code).unwrap()),
+            )
+        };
+        let person = by_code("B");
+        let write = compile(
+            person
+                .set(vec![(
+                    OwnsFactId::new(ty("person"), attr("score")).unwrap(),
+                    Value::literal(CanonicalValue::Long(773)),
+                )])
+                .count(),
+        );
+        let count = compile(person.step().count());
+        let found = compile(person.step());
+        let missing = compile(by_code("missing").step());
+        let limit = |n| Limits {
+            statements: Some(n),
+            ..Default::default()
+        };
+        let changed = "match $p isa person, has score 773; select $p;";
+        // Exercise a connection cap and the same cap supplied only by the
+        // plan program. A refused call cannot publish any earlier answer.
+        for (program_cap, cap, programs, fits) in [
+            (false, 1, vec![&missing], true),
+            (false, 1, vec![&found], false),
+            (false, 2, vec![&found], true),
+            (false, 2, vec![&count, &missing], true),
+            (false, 2, vec![&count, &found], false),
+            (false, 3, vec![&found, &found], false),
+            (false, 4, vec![&found, &found], true),
+            (true, 1, vec![&count, &count], false),
+            (true, 1, vec![&missing], true),
+            (true, 1, vec![&found], false),
+            (true, 2, vec![&write, &found], false),
+            (false, 2, vec![&write, &found], false),
+            (false, 2, vec![&write, &missing], true),
+        ] {
+            let (connection, step) = if program_cap {
+                (Limits::default(), limit(cap))
+            } else {
+                (limit(cap), Limits::default())
+            };
+            let mut tx = r.transaction_with_ceiling(connection).await;
+            let pending = programs
+                .iter()
+                .map(|p| p.stage(&mut tx, step).unwrap())
+                .collect::<Vec<_>>();
+            let result = tx.commit().await;
+            if fits {
+                result.unwrap();
+                for handle in pending {
+                    handle.outcome().unwrap();
+                }
+            } else {
+                let error = result.unwrap_err().diagnostic();
+                assert_eq!(error.code().as_str(), "statement_count_limit", "{error:?}");
+                let body = serde_json::to_value(error.error_json()).unwrap();
+                let details = &body["details"];
+                assert_eq!(details["limit"]["value"], "statements", "{error:?}");
+                assert_eq!(details["source"]["value"], "configured");
+                assert_eq!(details["maximum"]["value"], cap.to_string());
+                assert_eq!(details["actual"]["value"], (cap + 1).to_string());
+                assert_eq!(
+                    details["limit_scope"]["value"],
+                    if program_cap { "program" } else { "connection" }
+                );
                 for handle in pending {
                     let Err(StepError::Pending(error)) = handle.outcome() else {
-                        panic!("expected a failed pending handle");
+                        panic!("a partial answer escaped the refused commit");
                     };
-                    assert_eq!(error.diagnostic().unwrap().code().as_str(), expected);
+                    assert_eq!(
+                        error.diagnostic().unwrap().code().as_str(),
+                        "statement_count_limit"
+                    );
                 }
+            }
+            let committed = fits && programs[0].writes();
+            assert_eq!(
+                super::row_count(r.db, changed).await,
+                usize::from(committed)
+            );
+        }
+
+        // A returning delete first captures the model, then mutates it.
+        // Both calls are fixed, even though they belong to one plan.
+        let delete = compile(person.delete());
+        for cap in [1, 2] {
+            let mut tx = r.transaction_with_ceiling(limit(cap)).await;
+            let handle = delete.stage(&mut tx, Limits::default()).unwrap();
+            if cap == 1 {
                 assert_eq!(
-                    super::row_count(r.db, "match $p isa person, has score 773; select $p;").await,
-                    0
+                    tx.commit().await.unwrap_err().diagnostic().code().as_str(),
+                    "statement_count_limit"
                 );
+                assert!(matches!(handle.outcome(), Err(StepError::Pending(_))));
+                assert_eq!(super::row_count(r.db, changed).await, 1);
+            } else {
+                tx.commit().await.unwrap();
+                assert_eq!(handle.outcome().unwrap().to_json()["rows"], 1);
+                assert_eq!(super::row_count(r.db, changed).await, 0);
+            }
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires a live TypeDB"]
+async fn step_connection_statement_limit_charges_each_iid_chunk() {
+    use type_bridge_contract::{
+        limits::MAX_BOOLEAN_TERMS,
+        query_steps::{Row, Value, insert_many},
+        schema::OwnsFactId,
+    };
+    use type_bridge_orm::QueryExecutionResourceLimits as Limits;
+    each_route(async |r| {
+        // Company K is already present in the seed. Fill one full
+        // chunk and one more identity, with a single counted write.
+        let code = OwnsFactId::new(ty("company"), attr("cid")).unwrap();
+        let extra = (1..=MAX_BOOLEAN_TERMS)
+            .map(|i| {
+                Row::from(vec![(
+                    code.clone(),
+                    Value::literal(super::text(&format!("company-{i}")).unwrap()),
+                )])
+            })
+            .collect();
+        let inserted = r
+            .run(
+                insert_many(ty("company"), extra).count(),
+                TransactionKind::Write,
+            )
+            .await
+            .unwrap();
+        assert_eq!(inserted["value"], MAX_BOOLEAN_TERMS);
+
+        let chunk = MAX_BOOLEAN_TERMS;
+        for (rows, cap, fits) in [
+            (chunk, 2, true),
+            (chunk + 1, 2, false),
+            (chunk + 1, 3, true),
+        ] {
+            let step = Thing::exact(ty("company")).step().limit(rows as u64);
+            let program = StepProgram::new(
+                r.installed.shared_match_registry().unwrap(),
+                step.record().unwrap(),
+            )
+            .unwrap();
+            let mut tx = r
+                .transaction_with_ceiling(Limits {
+                    statements: Some(cap),
+                    ..Default::default()
+                })
+                .await;
+            let handle = program.stage(&mut tx, Limits::default()).unwrap();
+            if fits {
+                tx.commit().await.unwrap();
+                assert_eq!(handle.outcome().unwrap().to_json()["rows"], rows);
+            } else {
+                assert_eq!(
+                    tx.commit().await.unwrap_err().diagnostic().code().as_str(),
+                    "statement_count_limit"
+                );
+                assert!(matches!(handle.outcome(), Err(StepError::Pending(_))));
             }
         }
     })

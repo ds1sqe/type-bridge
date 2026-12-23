@@ -1,11 +1,11 @@
 //! End-to-end selected-row execution over bounded typed provider statements.
 
+use crate::query_plan_exec::StagedBudget;
 use std::future::Future;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::task::Poll;
 use std::time::{Duration, Instant};
 use type_bridge_contract::error_code::ErrorCode;
-use type_bridge_contract::query_remote::StagedReplyBudget;
 
 use type_bridge_contract::diagnostic::{Diagnostic, DiagnosticDetailValue};
 
@@ -402,7 +402,7 @@ impl<'a> SelectedResultExecutor<'a> {
         transaction: &mut Transaction,
         validated: &ValidatedMatchRequest,
         adapted: &AdaptedMatchRequest,
-        reply_budget: &mut StagedReplyBudget,
+        reply_budget: &mut StagedBudget,
     ) -> Result<ValidatedMatchResult, OrmError> {
         let result = async {
             self.check_lifecycle_budget()?;
@@ -620,7 +620,7 @@ impl<'a> SelectedResultExecutor<'a> {
         released: &ValidatedMatchRequest,
         adapted: &AdaptedMatchRequest,
         deadline: Option<Instant>,
-        reply_budget: Option<&mut StagedReplyBudget>,
+        reply_budget: Option<&mut StagedBudget>,
     ) -> Result<ValidatedMatchResult, OrmError> {
         let policy = self
             .limits

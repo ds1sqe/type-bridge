@@ -2383,15 +2383,18 @@ receive the static fetch stack.
 | `limits.max_bytes` | Signed successful reply and bounded answers |
 | `remote_request_bytes` | Incoming encoded request envelope |
 
-Read and write statement budgets are separate. A static typed read with an
-unset statement budget admits at least three statements or its complete
-static stack. A deferred read uses the supported ceiling of 4,096, subject
-to any tighter connection or transaction limit. A connection statement ceiling
-bounds model-answering programs. A stack containing only plain staged statements
-does not consume that budget today. With a ceiling of one, an empty selection
-succeeds and a nonempty selection that needs hydration fails with
-`statement_count_limit` before its first fetch. The read returns no partial
-result.
+The wire limits on reads and writes are independent. In the SDKs an
+explicit `statements` limit applies to the whole transaction. Each TypeDB
+statement counts, including plain counts, mutation captures and each
+nonempty chunk used to fetch models by IID. The tightest connection,
+transaction or step limit applies. An unset static read budget covers
+at least three statements or the complete static stack. Deferred reads
+use the supported maximum of 4,096, subject to enclosing limits.
+
+For example, with a limit of two a counted write and an empty model lookup
+fit. If the lookup finds a model and needs a third call to fetch it, the
+transaction fails with `statement_count_limit` before that call. The
+write rolls back and no pending result is published.
 
 The request and signed reply retain the 32 MiB envelope ceiling. Embedded plans
 retain their independent canonical plan ceilings, and each row batch retains

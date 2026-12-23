@@ -526,6 +526,13 @@ pub(crate) fn check_fixed_statements(
     Ok(())
 }
 
+/// Shared by plan slots and nested model programs in the same commit.
+pub(crate) struct StagedBudget {
+    pub(crate) reply: StagedReplyBudget,
+    pub(crate) statements: usize,
+    pub(crate) statement_limit: u32,
+}
+
 #[allow(clippy::too_many_arguments)]
 #[allow(
     clippy::manual_async_fn,
@@ -538,7 +545,7 @@ pub(crate) fn execute_plan_stack_counted<const ALLOW_WRITES: bool>(
     policy: crate::QueryExecutionResourceLimits,
     cancellation: &crate::session::backend::AnswerCancellation,
     deadline: crate::QueryExecutionDeadline,
-    mut reply_budget: Option<&mut StagedReplyBudget>,
+    staged: Option<&mut StagedBudget>,
     prepared: Option<PreparedPlanStack<'_>>,
 ) -> impl std::future::Future<
     Output = crate::error::Result<(Vec<PlanAnswer>, crate::session::backend::BoundedAnswerStats)>,
@@ -569,7 +576,7 @@ pub(crate) fn execute_plan_stack_counted<const ALLOW_WRITES: bool>(
                 "Prepared captures must match the read-only plan stack",
             ));
         }
-        let statements = prepared.statement_count();
+        let mut statements = prepared.statement_count();
         if statements > policy.statement_limit() as usize {
             return Err(crate::match_request::MatchError::new(
                 type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT,
@@ -596,7 +603,19 @@ pub(crate) fn execute_plan_stack_counted<const ALLOW_WRITES: bool>(
         } else {
             Vec::new()
         };
-        let mut hydration = crate::iid_hydration::HydrationBudget::new(policy, statements);
+        // A staged commit has already reserved this program's fixed calls.
+        let (mut reply_budget, spent, hydration_policy) = match staged {
+            Some(budget) => (
+                Some(&mut budget.reply),
+                &mut budget.statements,
+                crate::QueryExecutionResourceLimits {
+                    statements: Some(budget.statement_limit),
+                    ..policy
+                },
+            ),
+            None => (None, &mut statements, policy),
+        };
+        let mut hydration = crate::iid_hydration::HydrationBudget::new(hydration_policy);
         loop {
             check()?;
             let (plan, result) = if let Some((entry, source)) = prepared.take_hydration() {
@@ -606,9 +625,15 @@ pub(crate) fn execute_plan_stack_counted<const ALLOW_WRITES: bool>(
                         "hydration requires an earlier selection",
                     )
                 })?;
-                let result =
-                    Box::pin(hydration.execute(entry, source, selection, provider, limits.clone()))
-                        .await?;
+                let result = Box::pin(hydration.execute(
+                    entry,
+                    source,
+                    selection,
+                    provider,
+                    limits.clone(),
+                    spent,
+                ))
+                .await?;
                 (ExecutionPlan::Borrowed(entry.plan()), result)
             } else {
                 let Some((plan, query)) = prepared.next(&wire_answers, options)? else {

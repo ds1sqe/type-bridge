@@ -2460,6 +2460,23 @@ def test_generated_step_async_policy_live(
                 assert expired.value.code == "transaction_deadline_exceeded"
                 sibling = db.with_limits(QueryExecutionResourceLimits(statements=1))
                 assert await sibling.read(counts.count()) == 2
+                missing = m.Counter.where(m.Counter.counter_value == 99)
+                assert await sibling.read(missing) == []
+                with pytest.raises(TypeBridgeError) as refused:
+                    await sibling.read(counts)
+                assert refused.value.code == "statement_count_limit"
+
+                two = db.with_limits(QueryExecutionResourceLimits(statements=2))
+                async with two.read() as tx:
+                    both = tx.stage(counts.count())
+                    empty = tx.stage(missing)
+                assert (both.result(), empty.result()) == (2, [])
+                with pytest.raises(TypeBridgeError) as refused:
+                    async with two.write() as tx:
+                        tx.stage(m.Counter.insert(counter_value=3).count())
+                        tx.stage(counts)
+                assert refused.value.code == "statement_count_limit"
+                assert await db.read(counts.count()) == 2
 
                 # Both the inherited and the local cancellation can veto an
                 # already-staged write, without cancelling the other token.

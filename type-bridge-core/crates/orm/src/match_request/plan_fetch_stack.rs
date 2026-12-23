@@ -1357,11 +1357,13 @@ impl PlanFetchStack {
     ) -> crate::QueryExecutionResourceLimits {
         limits.for_read_program(
             self.plans().len(),
-            if self.prepared.is_some() {
-                self.partitions.len()
-            } else {
-                0
-            },
+            self.prepared.as_ref().map_or(0, |prepared| {
+                prepared
+                    .entries
+                    .iter()
+                    .filter(|entry| entry.hydration().is_some())
+                    .count()
+            }),
         )
     }
 

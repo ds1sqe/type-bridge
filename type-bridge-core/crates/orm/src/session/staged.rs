@@ -1,9 +1,9 @@
 //! Deferred transaction execution shared by one-shot and staged callers.
 
+use crate::query_plan_exec::StagedBudget;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use type_bridge_contract::error_code::ErrorCode;
-use type_bridge_contract::query_remote::StagedReplyBudget;
 
 use super::backend::{
     AnswerLimits, BoundedAnswerLimits, BoxFuture, DriverBackend, GivenRowsSpec, QueryResult, TxType,
@@ -493,7 +493,7 @@ pub struct CommitError {
     /// Schema identities from the executing staged item.
     pub context: Box<FailureContext>,
     operation: Option<SdkProviderOperation>,
-    /// The signed server refusal of a proxy commit, kept under its own code.
+    /// A signed server refusal or a locally annotated resource-limit refusal.
     remote: Option<Box<SdkExecutionDiagnostic>>,
     source_error: Option<Box<crate::QueryTargetError>>,
 }
@@ -851,7 +851,7 @@ trait StagedProgram: Send + Sync {
         &'t mut self,
         transaction: &'t mut OwnedTransaction,
         limits: BoundedAnswerLimits,
-        _reply_budget: &'t mut StagedReplyBudget,
+        _reply_budget: &'t mut StagedBudget,
     ) -> BoxFuture<'t, Result<(), OrmError>>;
     fn remote_limits(&self) -> Option<&MatchExecutionLimits> {
         None
@@ -911,7 +911,7 @@ impl<T: Send + Sync + 'static> StagedProgram for ProgramSlot<T> {
         &'t mut self,
         transaction: &'t mut OwnedTransaction,
         limits: BoundedAnswerLimits,
-        _reply_budget: &'t mut StagedReplyBudget,
+        _reply_budget: &'t mut StagedBudget,
     ) -> BoxFuture<'t, Result<(), OrmError>> {
         let program = self.program.get_mut().unwrap().take();
         Box::pin(async move {
@@ -980,7 +980,7 @@ impl StagedProgram for MatchProgram {
         &'t mut self,
         transaction: &'t mut OwnedTransaction,
         bounds: BoundedAnswerLimits,
-        reply_budget: &'t mut StagedReplyBudget,
+        reply_budget: &'t mut StagedBudget,
     ) -> BoxFuture<'t, Result<(), OrmError>> {
         let prepared = self.prepared.take();
         Box::pin(async move {
@@ -1186,8 +1186,8 @@ struct Item {
     deferred: Option<Box<DeferredPlan>>,
     /// The rows a staged entry's answer must have, proved before commit.
     answer_rows: Option<type_bridge_contract::query_remote::StagedAnswerRows>,
-    /// Explicit item and byte ceilings for an authored value step.
-    answer_budget: Option<(u64, u64)>,
+    /// Item, byte and statement ceilings for an authored value step.
+    answer_budget: Option<(u64, u64, Option<u32>)>,
     slot: Slot,
 }
 struct DeferredPlan {
@@ -1200,8 +1200,8 @@ impl Item {
         let dependency = self.remote.as_ref()?.hydration()?;
         Some(self.deferred.as_ref()?.source_base + dependency.source_plan as usize)
     }
-    /// Fixed provider statements and result-dependent hydration entries in a model stack.
-    fn prepare_model_counts(
+    /// Guaranteed provider calls and deferred hydration entries in this slot.
+    fn prepare_statement_counts(
         &mut self,
         index: usize,
         hydration: bool,
@@ -1224,7 +1224,14 @@ impl Item {
                 let (reads, writes) = plan.statement_counts();
                 Ok((reads + writes, 0))
             }
-            Slot::Query(_) => Ok((0, 0)),
+            Slot::Query(_) => Ok((
+                1 + usize::from(
+                    self.query
+                        .as_ref()
+                        .is_some_and(|query| query.snapshot.is_some()),
+                ),
+                0,
+            )),
         }
     }
 
@@ -1596,7 +1603,7 @@ pub struct Transaction {
     stack: Execution,
     empty: Vec<(AnswerState<PlanAnswer>, Arc<PlanAnswer>)>,
     hydration_provider_bytes: u64,
-    hydration_read_statements: u32,
+    hydration_read_statements: Option<u32>,
     closed: bool,
 }
 enum Backend {
@@ -1659,7 +1666,7 @@ impl Transaction {
             stack: Execution::default(),
             empty: Vec::new(),
             hydration_provider_bytes: crate::QueryExecutionResourceLimits::default().bytes,
-            hydration_read_statements: type_bridge_contract::limits::DEFAULT_STAGED_READ_STATEMENTS,
+            hydration_read_statements: None,
             closed: false,
         }
     }
@@ -1668,7 +1675,7 @@ impl Transaction {
     #[doc(hidden)]
     pub fn set_hydration_limits(&mut self, provider_bytes: u64, read_statements: u32) {
         self.hydration_provider_bytes = provider_bytes;
-        self.hydration_read_statements = read_statements;
+        self.hydration_read_statements = Some(read_statements);
     }
 
     fn local(&self) -> Result<&Arc<dyn DriverBackend>, PendingError> {
@@ -1721,7 +1728,7 @@ impl Transaction {
             let slot = tx.stack.0.len();
             let pending = tx.stage_plan(&plans[index])?;
             tx.require_rows(slot, slot, rows)?;
-            tx.stack.0[slot].answer_budget = Some((limits.items, limits.bytes));
+            tx.stack.0[slot].answer_budget = Some((limits.items, limits.bytes, limits.statements));
             Ok(pending)
         })
     }
@@ -1781,23 +1788,6 @@ impl Transaction {
         self.admit(stack.writes())?;
         self.admit_typed()?;
         let execution_limits = stack.execution_limits(limits);
-        let need = plans
-            .iter()
-            .map(|plan| {
-                let (read, write) = plan.statement_counts();
-                read + write
-            })
-            .sum::<usize>();
-        if need > execution_limits.statement_limit() as usize {
-            return Err(PendingError::InvalidPlan(Box::new(
-                type_bridge_contract::execution_limits::diagnostic(
-                    type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT,
-                    type_bridge_contract::execution_limits::scope::MODEL_FETCH_GROUP,
-                    need as u64,
-                    u64::from(execution_limits.statement_limit()),
-                ),
-            )));
-        }
         let identity = std::ptr::from_ref(stack) as usize;
         let start = self.stack.0.len();
         // A selected-once stack hydrates its columns by literal IID; a proxy
@@ -1814,6 +1804,31 @@ impl Transaction {
             }
             entries => entries,
         };
+        // Reserve only guaranteed calls. A deferred column costs one
+        // statement per nonempty chunk, including zero for a missing row.
+        let need = plans
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| {
+                hydration
+                    .as_ref()
+                    .is_none_or(|(entries, _)| entries[*index].hydration().is_none())
+            })
+            .map(|(_, plan)| {
+                let (read, write) = plan.statement_counts();
+                read + write
+            })
+            .sum::<usize>();
+        if need > execution_limits.statement_limit() as usize {
+            return Err(PendingError::InvalidPlan(Box::new(
+                type_bridge_contract::execution_limits::diagnostic(
+                    type_bridge_contract::error_code::ErrorCode::STATEMENT_COUNT_LIMIT,
+                    type_bridge_contract::execution_limits::scope::MODEL_FETCH_GROUP,
+                    need as u64,
+                    u64::from(execution_limits.statement_limit()),
+                ),
+            )));
+        }
         for index in 0..plans.len() {
             let staged = match &hydration {
                 Some((entries, schema)) if entries[index].hydration().is_some() => {
@@ -2368,7 +2383,7 @@ impl Transaction {
         {
             constrain_match_policy(&mut policy, &mut origins, candidate, "program", Some(index));
         }
-        // Plain plan stacks carry the same item and byte budgets.
+        // Plain plans share the transaction's item, byte and statement ceilings.
         let model_policy = policy.is_some();
         let connection = match &self.backend {
             Backend::Local(db) => db.answer_limits(),
@@ -2403,10 +2418,11 @@ impl Transaction {
         constrain_match_policy(&mut policy, &mut origins, transaction, "transaction", None);
 
         for (index, item) in execution.0.iter().enumerate() {
-            if let Some((items, bytes)) = item.answer_budget {
+            if let Some((items, bytes, statements)) = item.answer_budget {
                 let candidate = crate::QueryExecutionResourceLimits {
                     items,
                     bytes,
+                    statements,
                     ..transaction
                 };
                 constrain_match_policy(
@@ -2428,41 +2444,40 @@ impl Transaction {
             execution.fail(error.pending());
             return Err(error);
         }
-        let policy = if model_policy {
-            let hydration = self.stages_hydration();
-            let mut need = 0;
-            let mut deferred = 0;
-            for (index, item) in execution.0.iter_mut().enumerate() {
-                match item.prepare_model_counts(index, hydration) {
-                    Ok((fixed, partitions)) => {
-                        need += fixed;
-                        deferred += partitions;
-                    }
-                    Err(error) => {
-                        execution.fail(error.pending());
-                        return Err(error);
-                    }
+        // Only fixed statements are known before opening the transaction.
+        // Local slots retain their plans even when no proxy entry is present.
+        let hydration = self.stages_hydration();
+        let mut need = 0;
+        let mut deferred = 0;
+        for (index, item) in execution.0.iter_mut().enumerate() {
+            match item.prepare_statement_counts(index, hydration) {
+                Ok((fixed, partitions)) => {
+                    need += fixed;
+                    deferred += partitions;
+                }
+                Err(error) => {
+                    execution.fail(error.pending());
+                    return Err(error);
                 }
             }
-            if let Some(cap) = effective.statements
-                && need > cap as usize
-            {
-                let code = ErrorCode::STATEMENT_COUNT_LIMIT;
-                let cause = MatchError::new(code, "Statement count limit exceeded").measurement(
-                    type_bridge_contract::execution_limits::scope::STAGED_MODEL_STACK,
-                    need as u64,
-                    u64::from(cap),
-                );
-                let mut error =
-                    CommitError::new(OrmError::from(cause).into(), None, Default::default());
-                annotate_match_limit(&mut error, code.as_str(), effective, &origins);
-                execution.fail(error.pending());
-                return Err(error);
-            }
-            Some(effective.for_read_program(need, deferred))
-        } else {
-            None
-        };
+        }
+        if let Some(cap) = effective.statements
+            && need > cap as usize
+        {
+            let code = ErrorCode::STATEMENT_COUNT_LIMIT;
+            let cause = MatchError::new(code, "Statement count limit exceeded").measurement(
+                type_bridge_contract::execution_limits::scope::STAGED_MODEL_STACK,
+                need as u64,
+                u64::from(cap),
+            );
+            let mut error =
+                CommitError::new(OrmError::from(cause).into(), None, Default::default());
+            annotate_match_limit(&mut error, code.as_str(), effective, &origins);
+            execution.fail(error.pending());
+            return Err(error);
+        }
+        let policy = (model_policy || effective.statements.is_some())
+            .then(|| effective.for_read_program(need, deferred));
         let database = match &self.backend {
             Backend::Local(db) => db,
             Backend::Proxy(proxy) => {
@@ -2472,9 +2487,9 @@ impl Transaction {
                         execution,
                         deadline,
                         limits,
-                        policy,
-                        effective,
-                        origins,
+                        policy.as_ref().unwrap_or(&effective),
+                        policy.is_some(),
+                        &origins,
                     )
                     .await;
             }
@@ -2493,7 +2508,29 @@ impl Transaction {
             type_bridge_contract::query_remote::STAGED_NONCE_BYTES * 2,
             |(nonce, _)| nonce.len(),
         );
-        let mut reply_budget = StagedReplyBudget::new(nonce_len, effective.bytes);
+        // The proxy protocol can separately constrain reads. All writes
+        // are fixed and already included in the SDK's statement total.
+        let writes = execution.0.iter().filter(|item| item.writes()).count();
+        let read_cap = self
+            .hydration_read_statements
+            .unwrap_or(if policy.is_some() {
+                crate::query_execution_limits::MAX_QUERY_STATEMENTS
+            } else {
+                type_bridge_contract::limits::DEFAULT_STAGED_READ_STATEMENTS
+            });
+        let statement_limit = policy
+            .unwrap_or(effective)
+            .statements
+            .unwrap_or(u32::MAX)
+            .min(read_cap.saturating_add(u32::try_from(writes).unwrap_or(u32::MAX)));
+        let mut budget = StagedBudget {
+            reply: type_bridge_contract::query_remote::StagedReplyBudget::new(
+                nonce_len,
+                effective.bytes,
+            ),
+            statements: need,
+            statement_limit,
+        };
         let result = async {
             answer_limits.deadline = deadline.instant();
             let opened = bounded(&answer_limits, async {
@@ -2511,25 +2548,20 @@ impl Transaction {
             let mut answers = Vec::with_capacity(execution.0.len());
 
             let mut plan_meter = crate::answer_meter::PlanMeter::new(&self.options.answer_limits);
-            let fixed_reads = execution.0.iter()
-                .filter_map(|item| item.remote.as_ref())
-                .filter(|entry| entry.hydration().is_none())
-                .map(|entry| entry.plan().statement_counts().0)
-                .sum();
             let policy = crate::QueryExecutionResourceLimits {
                 bytes: self.hydration_provider_bytes,
                 items: answer_limits.max_items,
-                statements: Some(self.hydration_read_statements),
+                statements: Some(statement_limit),
                 ..Default::default()
             };
-            let mut hydration = crate::iid_hydration::HydrationBudget::new(policy, fixed_reads);
+            let mut hydration = crate::iid_hydration::HydrationBudget::new(policy);
             for (index, item) in execution.0.iter_mut().enumerate() {
                 let resolved = if let Some(source) = item.hydration_source() {
                     let hydrated = match (provider.as_mut(), answers.get(source)) {
                         (None, _) => Err(provider_consumed()),
                         (Some(ops), Some(Resolved::Plan { wire, .. })) => {
                             let limits = AnswerLimits { answer: answer_limits.clone(), ..self.options.answer_limits.clone() };
-                            Box::pin(hydration.execute(item.remote.as_ref().expect("hydration entry"), source, wire, ops.as_mut(), limits)).await
+                            Box::pin(hydration.execute(item.remote.as_ref().expect("hydration entry"), source, wire, ops.as_mut(), limits, &mut budget.statements)).await
                         }
                         _ => Err(result_ref_error(proxy_refusal("hydration requires an earlier selected row answer"))),
                     };
@@ -2576,7 +2608,7 @@ impl Transaction {
                         // binding between its statements too.
                         let ran = bounded(
                             &answer_limits,
-                            program.run(&mut owned, answer_limits.clone(), &mut reply_budget),
+                            program.run(&mut owned, answer_limits.clone(), &mut budget),
                         )
                         .await;
                         provider = owned.into_provider();
@@ -2590,7 +2622,7 @@ impl Transaction {
                     let Resolved::Plan { wire, .. } = &resolved else {
                         return Ok(resolved);
                     };
-                    reply_budget.charge(wire, effective.items).map_err(result_ref_error)?;
+                    budget.reply.charge(wire, effective.items).map_err(result_ref_error)?;
                     plan_meter.accept(wire)?;
                     let Some(range) = item.answer_rows else {
                         return Ok(resolved);
@@ -2672,7 +2704,19 @@ impl Transaction {
                 execution.publish_groups();
                 Ok(())
             }
-            Err(error) => {
+            Err(mut error) => {
+                // A dynamic refusal is discovered only after the selection.
+                // Keep the same limit origin as for the pre-dispatch check.
+                if effective.statements.is_some()
+                    && error.diagnostic().code() == ErrorCode::STATEMENT_COUNT_LIMIT
+                {
+                    annotate_match_limit(
+                        &mut error,
+                        ErrorCode::STATEMENT_COUNT_LIMIT.as_str(),
+                        effective,
+                        &origins,
+                    );
+                }
                 execution.fail(error.pending());
                 Err(error)
             }
@@ -2685,10 +2729,13 @@ impl Transaction {
         mut execution: Execution,
         deadline: crate::QueryExecutionDeadline,
         limits: Option<&MatchExecutionLimits>,
-        policy: Option<crate::QueryExecutionResourceLimits>,
-        effective: crate::QueryExecutionResourceLimits,
-        origins: std::collections::BTreeMap<&'static str, (&'static str, Option<usize>)>,
+        effective: &crate::QueryExecutionResourceLimits,
+        apply_policy: bool,
+        origins: &std::collections::BTreeMap<&'static str, (&'static str, Option<usize>)>,
     ) -> Result<(), CommitError> {
+        // Static and deferred adapters resolve the statement ceiling once.
+        // Reuse that policy through request construction and reply validation.
+        let policy = apply_policy.then_some(effective);
         let kind = self.options.kind.unwrap_or_else(|| {
             if execution.0.iter().any(|item| {
                 item.remote
@@ -2789,7 +2836,7 @@ impl Transaction {
                 .max(1)
         });
         let built = proxy
-            .request_with_policy(plans, kind, deadline_ms, effective, policy)
+            .request_with_policy(plans, kind, deadline_ms, *effective, policy.copied())
             .and_then(|request| request.encode().map(|bytes| (request, bytes)));
         let (request, bytes) = match built {
             Ok(built) => built,
@@ -2868,8 +2915,8 @@ impl Transaction {
         mut execution: Execution,
         timeout: Option<Duration>,
         counts: Vec<usize>,
-        policy: Option<crate::QueryExecutionResourceLimits>,
-        origins: std::collections::BTreeMap<&'static str, (&'static str, Option<usize>)>,
+        policy: Option<&crate::QueryExecutionResourceLimits>,
+        origins: &std::collections::BTreeMap<&'static str, (&'static str, Option<usize>)>,
         limits: Option<&MatchExecutionLimits>,
     ) -> Result<(), CommitError> {
         let (request, bytes) = encoded;
@@ -2949,7 +2996,7 @@ impl Transaction {
                     Some(projection) => {
                         let mut failure = proxy_failure(projection);
                         if let Some(policy) = policy {
-                            annotate_match_limit(&mut failure, projection.code(), policy, &origins);
+                            annotate_match_limit(&mut failure, projection.code(), *policy, origins);
                         }
                         Err(failure)
                     }

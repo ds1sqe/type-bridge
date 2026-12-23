@@ -3070,11 +3070,12 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   with a `{hydration_iids}` placeholder and a chunk-count range, and the
   plan fingerprints of split model reads change. Authored non-unique
   `PlanFetchStack` reads keep the previous execution.
-- On these reads the statement budget counts the statements actually
-  run. An unset budget admits up to 4,096 statements. An explicit budget
-  is checked as hydration chunks run: `statement_count_limit` is reported
-  after the selection instead of before any I/O, and a read whose
-  selection is empty succeeds under a budget of one.
+- An explicit `statements` ceiling covers all steps in the transaction,
+  including plain counts, writes and the fetches needed for each nonempty
+  batch of IDs. An empty selection costs one statement. If a later call
+  would exceed the budget, the transaction rolls back with
+  `statement_count_limit`. Deferred model reads with no explicit limit
+  allow up to 4,096 statements within the enclosing limits.
 - Proxy: the optional capability `query.stage.hydration-v1` lets a staged
   entry name an earlier selection as its source
   (`hydration {source_plan, source_column, provider_bytes}`). The server
