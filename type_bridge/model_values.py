@@ -9,13 +9,14 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal as DecimalValue
 from functools import partial
-from typing import ClassVar, Never, Self, Unpack, cast
+from typing import ClassVar, Never, Self, Unpack, cast, get_args
 
 from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
     GetCoreSchemaHandler,
+    GetJsonSchemaHandler,
     PrivateAttr,
     ValidatorFunctionWrapHandler,
     WrapValidator,
@@ -23,6 +24,7 @@ from pydantic import (
 )
 from pydantic.config import ExtraValues
 from pydantic.fields import FieldInfo
+from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import PydanticUndefined, core_schema
 from type_bridge_core import (
     Iid,
@@ -172,6 +174,17 @@ class Attribute(_Scalar):
         return cast(Self, cls.__tb_registry__.decode("attribute", cls, data))
 
     @classmethod
+    def __get_pydantic_json_schema__(
+        cls, schema: core_schema.CoreSchema, handler: GetJsonSchemaHandler
+    ) -> JsonSchemaValue:
+        # The same JSON scalar codec reads and writes an attribute.
+        if schema["type"] == "function-plain" and (
+            domain := schema.get("json_schema_input_schema")
+        ):
+            return handler(domain)
+        return handler(schema)
+
+    @classmethod
     def __get_pydantic_core_schema__(
         cls, source: object, handler: GetCoreSchemaHandler
     ) -> core_schema.CoreSchema:
@@ -319,6 +332,66 @@ class Role[P]:
     card: Card = Card(0, 1)
     sequence: bool = False
     read: str | None = None
+
+    def __get_pydantic_core_schema__(
+        self, source: object, handler: GetCoreSchemaHandler
+    ) -> core_schema.CoreSchema:
+        # An Item and its FinalItem subtype can have identical fields. If
+        # the union guesses the other class, the next write matches the
+        # wrong type even though its key is unchanged.
+        element = get_args(source)[0] if self.sequence else source
+        choices = get_args(element)
+        players = [t for t in choices if isinstance(t, type) and issubclass(t, Model)]
+        if len({_player_label(t) for t in players}) < 2:
+            return handler(source)
+        union = core_schema.union_schema(
+            [(handler.generate_schema(_TaggedPlayer(t)), _player_label(t)) for t in players],
+            serialization=core_schema.wrap_serializer_function_ser_schema(_dump_player),
+        )
+        if self.sequence:
+            return core_schema.list_schema(union)
+        if type(None) in choices:
+            return core_schema.nullable_schema(union)
+        return union
+
+
+def _player_label(model: type[Model]) -> str:
+    return cast(str, json.loads(model.__type_id__)["label"])
+
+
+@dataclass(frozen=True)
+class _TaggedPlayer:
+    model: type[Model]
+
+    def __get_pydantic_core_schema__(
+        self, source: object, handler: GetCoreSchemaHandler
+    ) -> core_schema.CoreSchema:
+        return core_schema.no_info_before_validator_function(
+            self._validate, handler.generate_schema(self.model)
+        )
+
+    def _validate(self, value: object) -> object:
+        if not isinstance(value, dict):
+            return value
+        members = cast(dict[str, object], value)
+        label = _player_label(self.model)
+        if members.get("$type") != label:
+            raise ValueError(f"this player needs $type equal to {label!r}")
+        return {key: field for key, field in members.items() if key != "$type"}
+
+    def __get_pydantic_json_schema__(
+        self, schema: core_schema.CoreSchema, handler: GetJsonSchemaHandler
+    ) -> JsonSchemaValue:
+        model = handler.resolve_ref_schema(handler(schema))
+        return {
+            **model,
+            "properties": {"$type": {"const": _player_label(self.model)}, **model["properties"]},
+            "required": ["$type", *model.get("required", [])],
+        }
+
+
+def _dump_player(value: Model, serialize: core_schema.SerializerFunctionWrapHandler) -> object:
+    return {"$type": _player_label(type(value)), **serialize(value)}
 
 
 class _RoleField(_PlanDisplay, Role[object]):  # pyright: ignore[reportUnusedClass]
@@ -575,6 +648,15 @@ class Entity(_Thing):
 
 class Relation(_Thing):
     """Generated relation model with schema-typed role fields."""
+
+    @classmethod
+    def from_json(cls, text: str) -> _s.Record[Self]:
+        """Load a write with key objects for its players."""
+        return _s.Record(cls, text)
+
+    def to_json(self) -> str:
+        """Write a record with just the keys of the players."""
+        return self.__tb_registry__.record_json(self)
 
 
 class Reference(Model):

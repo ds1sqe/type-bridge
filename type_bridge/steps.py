@@ -86,6 +86,7 @@ __all__ = [
     "StagedTransaction",
     "StepConnection",
     "WriteMany",
+    "Record",
     "WriteRows",
     "collect",
     "count",
@@ -376,10 +377,26 @@ def _player(value: object) -> _Bound:
     return cast(_Bound, value)
 
 
+class Record[M]:
+    """A validated JSON write. Each player names an existing thing by key."""
+
+    def __init__(self, model: type[M], text: str) -> None:
+        self._model = model
+        if not issubclass(model, mv.Relation):
+            raise TypeError("a relation record needs a generated relation class")
+        self._fields, self._players = model.__tb_registry__.record_fields(model, text)
+
+
+def _write_player(value: object, scope: _CreateScope) -> _StepThing:
+    if isinstance(value, mv.Model):
+        return scope._model.__tb_registry__.player_step(value)
+    return _player(value)._in(scope)
+
+
 def _create[M: mv.Model](  # pyright: ignore[reportUnusedFunction]
     model: type[M],
     values: dict[str, object],
-    *rows: list[M] | M,
+    *rows: list[M] | M | Record[M] | list[Record[M]],
     verb: _CreateVerb,
     bulk: bool = False,
 ) -> Plan[list[M]]:
@@ -398,10 +415,12 @@ def _create[M: mv.Model](  # pyright: ignore[reportUnusedFunction]
                 )
             items = cast(list[object], row)
             relation = issubclass(model, mv.Relation)
-            if not relation and not any(isinstance(item, WriteRows) for item in items):
+            if not relation and not any(isinstance(item, (Record, WriteRows)) for item in items):
                 return WriteMany[M](
                     scope,
-                    model.__tb_registry__.bulk_step(model, row, verb != "insert", exact=exact),
+                    model.__tb_registry__.bulk_step(
+                        model, cast(list[M], row), verb != "insert", exact=exact
+                    ),
                 )
             # Rows written as this model's own inserts or puts, players and all;
             # a relation's model writes its fields and players as its single
@@ -409,7 +428,9 @@ def _create[M: mv.Model](  # pyright: ignore[reportUnusedFunction]
             written: list[tuple[list[tuple[str, _StepValue]], list[tuple[str, _StepThing]]]] = []
             for item in items:
                 own = None
-                if relation and type(item) is model:
+                if isinstance(item, Record):
+                    item = _create(model, {}, cast("Record[M]", item), verb=verb)
+                elif relation and type(item) is model:
                     item = _create(model, {}, item, verb=verb)
                 if isinstance(item, WriteRows):
                     write = cast("WriteRows[mv.Model]", item)
@@ -426,6 +447,11 @@ def _create[M: mv.Model](  # pyright: ignore[reportUnusedFunction]
                 else _step_put_many(model.__type_id__, written, exact=exact)
             )
             return WriteMany[M](scope, step)
+        if isinstance(row, Record):
+            if row._model is not model:
+                _package(model.__tb_registry__, row._model.__tb_registry__)
+                raise TypeError(f"{model.__name__} requires its own JSON record")
+            return _write_row(model, verb, row._fields, row._players)
         if type(row) is not model:
             raise TypeError(f"{model.__name__} writes a whole model of its own type only")
         # A loaded or read model writes the fields it holds, as if they were named.
@@ -450,13 +476,23 @@ def _create[M: mv.Model](  # pyright: ignore[reportUnusedFunction]
             items = cast(list[object], value)
             model.__tb_registry__.validate_member_cardinality(model, raw, len(items))
         if domain == "role":
-            players.extend((label, _player(player)._in(scope)) for player in items)
+            players.extend((label, _write_player(player, scope)) for player in items)
         else:
             attr, owns = _ownership(model, name)
             for item in items:
                 fields.append((owns, _write_operand(scope, name, attr, owns, item)))
     if values.keys() - model.model_fields.keys():
         raise _error("unknown_field")
+    return _write_row(model, verb, fields, players)
+
+
+def _write_row[M: mv.Model](
+    model: type[M],
+    verb: _CreateVerb,
+    fields: list[tuple[str, _StepValue]],
+    players: list[tuple[str, _StepThing]],
+) -> WriteRows[M]:
+    exact = verb == "put_exact"
     step, thing = (
         _step_insert(model.__type_id__, fields, players)
         if verb == "insert"

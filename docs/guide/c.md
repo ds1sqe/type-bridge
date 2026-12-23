@@ -431,7 +431,17 @@ and prints it, with the same rules and codes in every SDK.
   C view; in a fall-back hour, where that local time names two instants,
   the offset stays beside the zone
   (`2026-10-25T01:30:00+01:00[Europe/London]`), and `put` takes that text.
-- `<m>_view_to_json(rows, view, &json, &diagnostics)` prints an entity view
+- `<m>_get_from_view(p, view, &handle)` matches the current holder of the
+  key on a concrete model view. Pass that handle to a relation write.
+  If the key is missing from the database, the row writes no relation.
+  To match an IID, supply that condition explicitly.
+- `<rel>_insert_json(p, json, &step, &created)` and
+  `<rel>_put_json(p, json, &step, &created)` take a relation record with
+  [player keys](models.md#player-keys-in-a-relation-write). Pass `NULL` for
+  `created` if the plan doesn't need the new binding. Where the model
+  supports lists, `<rel>_insert_many_json(p, json, &step)` takes a JSON
+  array. The plan copies the values it needs during the call.
+- `<m>_view_to_json(rows, view, &json, &diagnostics)` prints a model view
   that `<m>_at` or `<m>_collect_at` returned from `rows` as that JSON; a
   view nested in another view, such as a relation's role player, is
   refused with `plan_row_out_of_range`. The caller owns `json`, which

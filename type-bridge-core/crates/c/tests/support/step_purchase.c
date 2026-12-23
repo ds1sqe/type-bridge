@@ -76,6 +76,9 @@ static int bulk_and_clear(type_bridge_database_t *db, type_bridge_proxy_connecti
   tb_step_t counted;
   shop_item_values_t *values = NULL;
   char (*keys)[16] = NULL;
+  shop_item_handle_t from_item;
+  shop_account_handle_t from_buyer;
+  type_bridge_canonical_bytes_t *printed = NULL;
   CHECK(shop_plan_open(NULL, &p, &diagnostics));
   /* Explain two input shapes without using either connection. */
   shop_item_values_t pair[2] = {{.sku = "B0", .price = 3, .has_price = true},
@@ -128,6 +131,16 @@ static int bulk_and_clear(type_bridge_database_t *db, type_bridge_proxy_connecti
     pair[1].sku = overlap.key;
     EXPECT(shop_item_put_many(p, pair, 2, &overlap.step) == TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
     EXPECT(strcmp(overlap.key, "retained") == 0);
+    EXPECT(shop_order_line_insert_json(p, view(overlap.key), &overlap.step, NULL) ==
+           TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
+    EXPECT(strcmp(overlap.key, "retained") == 0);
+    /* An invalid second record prevents the entire list from building. */
+    CHECK(shop_order_line_insert_many_json(
+        p, view("[{\"buyer\":{\"account-id\":\"A1\"},\"item\":{\"sku\":\"B0\"},\"quantity\":1},"
+                "{\"buyer\":{\"account-id\":\"A1\"},\"item\":{\"sku\":1},\"quantity\":1}]"), steps));
+    EXPECT(type_bridge_plan_step_explain(p, steps, 1, TYPE_BRIDGE_PLAN_STEP_ROWS,
+                                         &explanation, &diagnostics) != TYPE_BRIDGE_STATUS_OK);
+    EXPECT(explanation == NULL && has_code(diagnostics, "json_value_invalid"));
     failed = 0;
     goto cleanup;
   }
@@ -205,6 +218,8 @@ static int bulk_and_clear(type_bridge_database_t *db, type_bridge_proxy_connecti
   CHECK(shop_account_at(rows, 0, 1, &account, &diagnostics));
   EXPECT(strcmp(item->sku, "B0") == 0 && !item->has_stock && item->has_price && item->price == 7);
   EXPECT(strcmp(account->account_id, "A1") == 0 && account->has_balance && account->balance == 15);
+  CHECK(shop_item_get_from_view(p, item, &from_item));
+  CHECK(shop_account_get_from_view(p, account, &from_buyer));
   type_bridge_rows_result_free(&rows);
   CHECK(shop_item_set(p, h, &(shop_item_set_t){.price = tb_integer_64_none()}, steps));
   CHECK(write_rows(db, proxy, p, steps, 1, &rows, &diagnostics));
@@ -254,8 +269,49 @@ static int bulk_and_clear(type_bridge_database_t *db, type_bridge_proxy_connecti
     EXPECT(total == 2);
     type_bridge_rows_result_free(&rows);
   }
+  /* The key matches outlive the result. Replace B0 before using the
+   * original view's handle. Its new holder has a different price. */
+  {
+    const shop_item_values_t replacement = {.sku = "B0", .price = 99, .has_price = true};
+    CHECK(shop_item_delete(p, from_item, steps));
+    CHECK(write_rows(db, proxy, p, steps, 1, &rows, &diagnostics));
+    type_bridge_rows_result_free(&rows);
+    CHECK(shop_item_insert(p, &replacement, steps, NULL));
+    CHECK(write_rows(db, proxy, p, steps, 1, &rows, &diagnostics));
+    type_bridge_rows_result_free(&rows);
+    shop_order_line_values_t bought = {.quantity = 1, .buyer = from_buyer, .item = from_item,
+                                        .has_order_id = true, .order_id = "O3"};
+    CHECK(shop_order_line_insert(p, &bought, steps, NULL));
+    CHECK(write_rows(db, proxy, p, steps, 1, &rows, &diagnostics));
+    CHECK(shop_order_line_at(rows, 0, 0, &line, &diagnostics));
+    EXPECT(line->item_count == 1 && line->item[0].has_price && line->item[0].price == 99);
+    CHECK(shop_order_line_view_to_json(rows, line, &printed, &diagnostics));
+    type_bridge_rows_result_free(&rows);
+    CHECK(type_bridge_canonical_bytes_view(printed, &text));
+    const char wanted[] = "{\"buyer\":{\"account-id\":\"A1\"},\"item\":{\"sku\":\"B0\"},"
+                          "\"order-id\":\"O3\",\"quantity\":1}";
+    EXPECT(text.length == sizeof(wanted) - 1 && memcmp(text.data, wanted, text.length) == 0);
+    CHECK(shop_order_line_put_json(p, text, steps, NULL));
+    type_bridge_canonical_bytes_close(&printed);
+    CHECK(write_rows(db, proxy, p, steps, 1, &rows, &diagnostics));
+    CHECK(type_bridge_rows_result_count(rows, &count, &diagnostics));
+    EXPECT(count == 1);
+    CHECK(shop_order_line_at(rows, 0, 0, &line, &diagnostics));
+    EXPECT(line->item_count == 1 && strcmp(line->item[0].sku, "B0") == 0);
+    type_bridge_rows_result_free(&rows);
+    CHECK(shop_order_line_insert_many_json(
+        p, view("[{\"buyer\":{\"account-id\":\"A1\"},\"item\":{\"sku\":\"B3\"},\"quantity\":2},"
+                "{\"buyer\":{\"account-id\":\"A1\"},\"item\":{\"sku\":\"gone\"},\"quantity\":2}]"), steps));
+    CHECK(write_rows(db, proxy, p, steps, 1, &rows, &diagnostics));
+    CHECK(type_bridge_rows_result_count(rows, &count, &diagnostics));
+    EXPECT(count == 1);
+    CHECK(shop_order_line_at(rows, 0, 0, &line, &diagnostics));
+    EXPECT(line->item_count == 1 && strcmp(line->item[0].sku, "B3") == 0);
+    type_bridge_rows_result_free(&rows);
+  }
   failed = 0;
 cleanup:
+  type_bridge_canonical_bytes_close(&printed);
   free(keys);
   free(values);
   type_bridge_canonical_bytes_close(&explanation);

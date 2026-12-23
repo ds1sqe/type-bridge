@@ -196,7 +196,7 @@ A model also travels as JSON: the object TypeDB's `fetch { $x.* }` prints,
 keyed by the schema's labels (`item-id`, not `item_id`), with each value
 spelled as `fetch` spells it. `type_bridge::Create<M>` is a create value of
 `M` loaded from that text with `serde_json` (or `Create::from_json`); an
-entity model prints it with `serde_json`. Both impls are for `serde_json`
+entity or relation model prints it with `serde_json`. Both impls are for `serde_json`
 only: serde cannot tell an impl which format called it, so another format
 fails to load and prints `serde_json`'s private raw-value wrapper. Loading
 checks every rule the schema declares and refuses a broken document with
@@ -215,8 +215,15 @@ assert_eq!(serde_json::to_string(&stored)?, feed);
 let same: Vec<Item> = db.write(Item::put_from(&stored)).await?;
 ```
 
-Role players are not read from or printed to JSON yet: relations keep their
-named inserts.
+For a relation, `.item(&pen)` matches the current holder of the SKU
+on the `Item` model, just like `.item(&Item::get("pen"))` for that SKU.
+The setter also accepts a keyed `ItemRef`. An IID alone on a reference
+is refused. An absent item leaves the row unwritten. Use a binding to
+match an IID or add conditions. `Create::<OrderLine>::from_json` reads a key such
+as `{"sku":"pen"}` under `"item"`, and `serde_json::to_string(&line)`
+prints the [same key form](models.md#player-keys-in-a-relation-write).
+Pass the resulting create value or `&line` to `OrderLine::insert_from`
+or `OrderLine::put_from`.
 
 Selections answer tuples, one per row:
 
@@ -379,7 +386,7 @@ Each plan's Rust type is its answer, and mistakes are compile errors:
 
 `db.read` takes only plans that write nothing ("a write plan cannot be
 fired by `read`"). A setter takes only a value of its field's type, and a
-role only a binding of a model that can play it. Nothing of one generated
+role accepts only models that can play it. Linking and unlinking take bindings. Nothing of one generated
 package mixes with another's: a value read from another package's binding
 is refused in a condition, a `set` or an insert, as are its fields in a
 reduction, its steps in a plan and its plans on a database.
@@ -397,8 +404,8 @@ empty input returns an empty vector. `.count()` returns the number of rows
 written instead (each statement ends in `reduce $n = count;` and the counts
 add up).
 
-A relation's rows name their players as the single insert does, with any
-binding. Consecutive rows whose statements differ only in their literals
+A relation's rows take player bindings or keyed models, as a single
+insert does. Consecutive rows whose statements differ only in their literals
 are one statement, as TypeQL runs `given` rows, and the statements run in
 the rows' order: a row whose player matches nothing writes nothing, and
 what TypeDB does with equal rows is TypeDB's

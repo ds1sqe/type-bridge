@@ -11,6 +11,7 @@ use type_bridge_contract::projection::{
     BindingProjectionFingerprint, BindingTarget, ModelProjection, ProjectedModelForm,
     ProjectedModelUse, ProjectedMultiplicity, ReadRoleProjection,
 };
+use type_bridge_contract::query_steps::{Row, Thing, Value};
 use type_bridge_contract::schema::{AnnotationKindId, OwnsFactId};
 use type_bridge_contract::schema_fingerprint::SemanticSchemaFingerprint;
 use type_bridge_contract::sdk_diagnostic::{
@@ -615,6 +616,46 @@ impl ProjectedReference {
         self.database_origin.clone()
     }
 
+    /// Project the keys of a model supplied as a player. The record
+    /// always requires a unique key lookup, regardless of its origin.
+    pub fn from_player_keys(
+        installed: &InstalledRuntimeProjection,
+        type_id: TypeId,
+        keys: Vec<(OwnsFactId, ProjectedAttributeValue)>,
+    ) -> Result<Self, SdkExecutionDiagnostic> {
+        if installed.projection().step_key(&type_id).is_none() {
+            return Err(player_key_required(&type_id));
+        }
+        Self::try_new(installed, type_id, None, keys)
+    }
+
+    /// The value a relation write matches, even for a hydrated player.
+    /// Snapshot identity stays available to explicit bindings only.
+    pub fn player_key(
+        &self,
+        installed: &InstalledRuntimeProjection,
+    ) -> Result<(&OwnsFactId, &ProjectedAttributeValue), SdkExecutionDiagnostic> {
+        self.validate_for(installed)?;
+        installed
+            .projection()
+            .step_key(&self.type_id)
+            .and_then(|key| self.keys.get_key_value(key))
+            .ok_or_else(|| player_key_required(&self.type_id))
+    }
+
+    /// Match a player exactly as the generated `get(key)` binding does.
+    pub fn step_player(
+        &self,
+        installed: &InstalledRuntimeProjection,
+    ) -> Result<Thing, SdkExecutionDiagnostic> {
+        let (field, key) = self.player_key(installed)?;
+        Ok(Thing::get(
+            self.type_id.clone(),
+            field.attribute().clone(),
+            Value::literal(key.value().clone()),
+        ))
+    }
+
     /// Verify that this reference belongs to the supplied installed projection.
     pub fn validate_for(
         &self,
@@ -622,6 +663,15 @@ impl ProjectedReference {
     ) -> Result<(), SdkExecutionDiagnostic> {
         self.brand.validate(installed, type_path(&self.type_id))
     }
+}
+
+/// A player passed to a write as a value must supply a usable lookup key.
+pub fn player_key_required(id: &TypeId) -> SdkExecutionDiagnostic {
+    diagnostic_at(
+        ErrorCode::INCOMPATIBLE_ROLE_PLAYER,
+        "A player model needs one unambiguous lookup key. Otherwise pass a binding",
+        type_path(id),
+    )
 }
 
 /// One immutable nonrecursive hydrated role player.
@@ -1358,6 +1408,35 @@ impl ProjectedCreate {
     #[must_use]
     pub const fn projection_fingerprint(&self) -> &BindingProjectionFingerprint {
         &self.brand.projection
+    }
+
+    /// Bind the literal fields and key matches of a whole record in the
+    /// same order and under the same tokens as a named step write.
+    pub fn step_row(
+        &self,
+        installed: &InstalledRuntimeProjection,
+    ) -> Result<Row, SdkExecutionDiagnostic> {
+        self.validate_for(installed)?;
+        self.validate_native_write()?;
+        let fields = installed.projection().models()[&self.type_id]
+            .query_tokens()
+            .fields();
+        let mut row = Row::default();
+        for (field, values) in &self.fields {
+            for value in values {
+                row.fields.push((
+                    fields[field].declaring_id().clone(),
+                    Value::literal(value.value().clone()),
+                ));
+            }
+        }
+        for (role, players) in &self.roles {
+            for player in players {
+                row.players
+                    .push((role.clone(), player.step_player(installed)?));
+            }
+        }
+        Ok(row)
     }
 
     /// Verify that this create value belongs to the supplied installed projection.
@@ -2875,7 +2954,7 @@ pub(crate) fn field_path(type_id: &TypeId, field_id: &OwnsFactId) -> Vec<SdkDiag
     ]
 }
 
-fn role_path(type_id: &TypeId, role_id: &RoleId) -> Vec<SdkDiagnosticPathSegment> {
+pub(crate) fn role_path(type_id: &TypeId, role_id: &RoleId) -> Vec<SdkDiagnosticPathSegment> {
     vec![
         SdkDiagnosticPathSegment::Type(type_id.clone()),
         SdkDiagnosticPathSegment::Role(role_id.clone()),

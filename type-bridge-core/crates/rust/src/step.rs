@@ -858,6 +858,19 @@ sort_keys!(A 0, B 1, C 2, D 3);
 
 // ---- bindings -------------------------------------------------------------
 
+/// A role input to an insert or put. Generated models supply their
+/// key match. An explicit binding retains exactly its own conditions.
+pub trait WritePlayer<P: Playing> {
+    #[doc(hidden)]
+    fn __binding(&self) -> Binding<P>;
+}
+
+impl<P: Playing> WritePlayer<P> for Binding<P> {
+    fn __binding(&self) -> Binding<P> {
+        self.clone()
+    }
+}
+
 /// A TypeQL variable of model `M`, one per answer row.
 pub struct Binding<M> {
     thing: Thing,
@@ -886,6 +899,17 @@ impl<M> Binding<M> {
 }
 
 impl<M: Playing> Binding<M> {
+    /// A generated reference may have only an IID. Carry the refusal to
+    /// plan construction even if that IID would identify a player.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn __missing_player_key() -> Self {
+        let (type_id, fault) = type_of::<M>();
+        let reason = type_bridge_orm::projected_model::player_key_required(&type_id);
+        let fault = fault.and(&Fault::refused(crate::Error::from_sdk(reason)));
+        Self::from_thing(Thing::exact(type_id), fault)
+    }
+
     /// The thing whose key field `key` equals the literal `value`;
     /// generated `get`. It answers rows like any read: none or one, as
     /// TypeDB answers; `one()` or `first()` narrows. A key read from
@@ -1725,18 +1749,14 @@ impl<M: ThingModel, V: Verb> Insert<M, One, V> {
     #[must_use]
     pub fn __from_create(value: impl crate::IntoCreate<M>) -> Self {
         let (_, mut fault) = type_of::<M>();
-        let mut fields = Vec::new();
-        match value.__create() {
-            Ok(create) => {
-                for (owns, values) in create.fields() {
-                    for value in values {
-                        fields.push((owns.clone(), Value::literal(value.value().clone())));
-                    }
-                }
+        let row = match value.__row() {
+            Ok(row) => row,
+            Err(error) => {
+                fault = fault.and(&Fault::refused(error));
+                core_steps::Row::default()
             }
-            Err(error) => fault = fault.and(&Fault::refused(error)),
-        }
-        Self::build(fields, Vec::new(), fault, Vec::new())
+        };
+        Self::build(row.fields, row.players, fault, Vec::new())
     }
 
     /// Register required list fields by identity JSON and path
@@ -1868,16 +1888,17 @@ impl<M: ThingModel, C, V: Verb, R> Insert<M, C, V, R> {
     pub fn __player<O: Model, Players, P: Playing>(
         mut self,
         role: RoleToken<O, Players>,
-        player: &Binding<P>,
+        player: &impl WritePlayer<P>,
     ) -> Insert<M, C, V, R>
     where
         Players: RoleWritePlayer<P::Root, P::Mode>,
     {
         let identity = role.role_json();
         let (role, role_fault) = role_of(role);
+        let player = player.__binding();
         let fault = self.fault.and(&role_fault).and(&player.fault);
         if let Some(role) = role {
-            self.players.push((role, player.thing.clone()));
+            self.players.push((role, player.thing));
         }
         self.missing.retain(|(member, _)| *member != identity);
         Insert::build(self.fields, self.players, fault, self.missing)

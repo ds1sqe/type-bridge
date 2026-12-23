@@ -194,8 +194,30 @@ export async function steps(): Promise<void> {
   Employee.insert([{ identifier: "E1", partyName: "Eve" }]);
   // @ts-expect-error input rows accept literal values only
   Employee.put([{ ...input[0], rank: actor.score }]);
-  // A relation's rows name their players with bindings, as a single insert does.
+  // A relation's rows take bindings, keyed models and keyed references.
   Interaction.insert([{ identifier: "X1", target }]).count();
+  const readPlayer = await db.read(target.one());
+  const withPlayer = Interaction.insert({ identifier: "X1", target: readPlayer });
+  const targetRef = Person.reference(readPlayer.iid, { identifier: readPlayer.identifier });
+  Interaction.put({ identifier: "X1", target: targetRef });
+  // @ts-expect-error a reference is a write input, not a match
+  Interaction.target.eq(targetRef);
+  const writtenRelation = await db.write(withPlayer.one());
+  Interaction.put([writtenRelation]);
+  Interaction.insert([{ identifier: "X1", actor: readPlayer, target: readPlayer }]);
+  const record = Interaction.fromJson(Interaction.toJson(writtenRelation));
+  Interaction.putExact(record);
+  Interaction.insert([record]);
+  // @ts-expect-error a key object omits the full player fields
+  record.target.score;
+  // @ts-expect-error wrong record type
+  Person.insert(record);
+  // @ts-expect-error link requires a binding
+  Interaction.all().link({ target: readPlayer });
+  // @ts-expect-error role conditions require a binding
+  Interaction.target.eq(readPlayer);
+  // @ts-expect-error a relation cannot play the target role
+  Interaction.insert({ identifier: "X1", target: writtenRelation });
   // @ts-expect-error a list write is a standalone plan
   plan(Employee.insert(input), actor);
   // @ts-expect-error a list write has no window

@@ -95,7 +95,7 @@ fn values(values: Vec<PyRef<'_, PyStepValue>>) -> Vec<Value> {
 
 /// A TypeQL variable of one type, with its conditions.
 #[pyclass(name = "_StepThing", module = "type_bridge_core", frozen)]
-pub(crate) struct PyStepThing(Thing);
+pub(crate) struct PyStepThing(pub(crate) Thing);
 
 #[pymethods]
 impl PyStepThing {
@@ -195,7 +195,7 @@ impl PyStepThing {
 
 /// An expression over things.
 #[pyclass(name = "_StepValue", module = "type_bridge_core", frozen)]
-pub(crate) struct PyStepValue(Value);
+pub(crate) struct PyStepValue(pub(crate) Value);
 
 fn literal_value(domain: &str, value: &Bound<'_, PyAny>) -> PyResult<CanonicalValue> {
     // `vector` names the family: a vector literal has its elements' length.

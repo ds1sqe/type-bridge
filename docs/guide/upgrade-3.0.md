@@ -564,6 +564,25 @@ TypeScript has no managers: a step write answers its models directly (see
 A Rust insert answers `Vec<Item>`; `.one()` gives the model
 (`let item: Item = db.write(Item::insert(..).one()).await?`).
 
+## Match relation players by key
+
+An insert or put takes a player model with one usable key. A model
+read earlier uses the same lookup as a new model. Check for key reuse
+if your application needs a particular stored player. In that case,
+pass an explicit binding with an IID condition. A missing key match
+writes no relation for that row. To require one result, use `one`.
+Existing explicit bindings keep their meaning.
+
+For Python dictionaries and full Pydantic documents, include
+`"$type"` on players in a role that admits multiple types. Use the
+concrete schema label, for example `"book"`. Regenerate these documents
+from the original models when possible. Preserve the label when saving
+or editing the document.
+
+Regenerate the models for [compact relation JSON](models.md#player-keys-in-a-relation-write).
+Use the matching C runtime for the new `type_bridge_plan_step_record_json`
+entry point.
+
 ## Check selected values for absence
 
 Regenerate Python and TypeScript models. Check an optional field or a
@@ -1032,7 +1051,7 @@ on a database, a proxy connection or a staged transaction; see the
 managers and manager filters, exact CRUD, projected batches, eager read and
 write transactions, the query session (including the caller-owned remote
 exchange), the plan recording, built plans and their answer cursors, and
-per-transaction options. `type_bridge.h` declares 413 functions and the
+per-transaction options. `type_bridge.h` declares 414 functions and the
 runtime exports exactly those.
 Call `type_bridge_plan_step_distinct` on a selection to write once
 per distinct combination of its columns. In Python and TypeScript,

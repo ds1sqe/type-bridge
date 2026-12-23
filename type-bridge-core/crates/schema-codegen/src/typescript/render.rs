@@ -597,13 +597,10 @@ fn render_steps(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
                 continue;
             };
             let attribute = &projection.models()[attribute.id()];
-            let Some(value_type) = attribute.declaration().value_type() else {
+            let Some(_) = attribute.declaration().value_type() else {
                 continue;
             };
-            if token.is_key()
-                && model.reference_read().key_fields().len() == 1
-                && value_type != ValueTypeTag::DateTimeTz
-            {
+            if projection.step_key(model.id()) == Some(owns) {
                 key = js_string(token.target_name().as_str())?;
             }
             let attribute = attribute.target_name().as_str();
@@ -625,6 +622,22 @@ fn render_steps(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
         }
         for token in model.query_tokens().roles().values() {
             let players = logical_player_union(projection, token.accepted_players(), "_Models.")?;
+            let keyed = token
+                .accepted_players()
+                .iter()
+                .filter(|id| projection.step_key(id).is_some())
+                .flat_map(|id| {
+                    let player = &projection.models()[id];
+                    std::iter::once(player.target_name())
+                        .chain(player.reference_read().target_name())
+                })
+                .map(|name| format!("_Models.{}", name.as_str()))
+                .collect::<Vec<_>>();
+            let keyed = if keyed.is_empty() {
+                "never".to_owned()
+            } else {
+                keyed.join(" | ")
+            };
             let required = model
                 .create()
                 .roles()
@@ -632,17 +645,18 @@ fn render_steps(projection: &RuntimeProjection) -> Result<String, Diagnostic> {
                 .is_some_and(|create| create.multiplicity().required());
             let _ = writeln!(
                 output,
-                "  readonly {}: _Steps.Role<{players}, {required}>;",
+                "  readonly {}: _Steps.Role<{players}, {required}, {keyed}>;",
                 token.target_name().as_str()
             );
         }
         let concrete = !model.declaration().is_abstract();
+        let roles = !model.query_tokens().roles().is_empty();
         let rows = row_types
             .get(id)
             .map_or_else(|| "never".to_owned(), |types| types.join(" | "));
         let _ = writeln!(
             output,
-            "}}\nexport type {name} = {rows};\nexport const {name}: _Steps.Model<{name}, {name}Fields, {key}, _Models.{name}, {concrete}> & _ModelCodecs<typeof _Models.{name}, {name}> = __stepModel(_Models.{name}, {{\n  type: {},\n  key: {key},\n  concrete: {concrete},\n  fields: {{\n{field_specs}  }},\n  roles: {{\n{role_specs}  }},\n}});\n",
+            "}}\nexport type {name} = {rows};\nexport const {name}: _Steps.Model<{name}, {name}Fields, {key}, _Models.{name}, {concrete}> & _ModelCodecs<typeof _Models.{name}, {name}, {roles}> = __stepModel(_Models.{name}, {{\n  type: {},\n  key: {key},\n  concrete: {concrete},\n  fields: {{\n{field_specs}  }},\n  roles: {{\n{role_specs}  }},\n}});\n",
             js_string(&model_id)?,
         );
     }

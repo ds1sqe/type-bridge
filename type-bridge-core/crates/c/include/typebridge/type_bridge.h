@@ -2240,7 +2240,8 @@ type_bridge_canonical_bytes_close(type_bridge_canonical_bytes_t **bytes);
  *
  * rows_result_view_json prints the read model behind `view`, a view that
  * model_view or collect_view gave from `result` for `model`, as `fetch`
- * prints it: keys sorted, empty fields left out. The caller owns the bytes,
+ * prints it. Keys are sorted and empty fields are left out. Each role
+ * holds a key object or an array of key objects. The caller owns the bytes,
  * which outlive the result; close them with type_bridge_canonical_bytes_close.
  *
  * rows_result_view_snapshot encodes the same read model as its canonical
@@ -2667,6 +2668,16 @@ type_bridge_plan_step_insert(type_bridge_plan_builder_t *builder, uint32_t type,
                              size_t field_count, const uint32_t *roles,
                              const uint32_t *players, size_t player_count,
                              tb_step_t *out_step, uint32_t *out_thing);
+/* Record a UTF-8 object (many = 0) or array of objects (many = 1).
+ * put = 0 inserts, 1 puts, 2 puts exactly. Each role player is a key
+ * object. Add "$type" when more than one player has that key label.
+ * The builder copies all inputs and reports content errors at explain
+ * or execution. Both output slots are required. The array form clears
+ * out_thing. Input length is at most 16 MiB. */
+TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
+type_bridge_plan_step_record_json(type_bridge_plan_builder_t *builder, uint32_t type,
+                                  uint8_t put, uint8_t many, type_bridge_byte_view_t json,
+                                  tb_step_t *out_step, uint32_t *out_thing);
 TYPE_BRIDGE_API type_bridge_status_t TYPE_BRIDGE_CALL
 type_bridge_plan_step_select(type_bridge_plan_builder_t *builder, const uint32_t *kinds,
                              const uint32_t *columns, size_t count, tb_step_t *out_step);

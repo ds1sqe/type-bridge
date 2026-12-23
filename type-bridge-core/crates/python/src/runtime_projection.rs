@@ -6146,7 +6146,7 @@ fn verify_class(
     Ok(())
 }
 
-fn canonical_id(id: &TypeId) -> PyResult<String> {
+fn canonical_id(id: &impl serde::Serialize) -> PyResult<String> {
     String::from_utf8(to_canonical_json(id).map_err(py_diagnostic)?)
         .map_err(|error| py_runtime_error(error.to_string()))
 }
@@ -6524,6 +6524,18 @@ fn project_reference(
     allowed_players: &BTreeSet<ProjectedModelUse>,
     operation_path: &[SdkDiagnosticPathSegment],
 ) -> PyResult<ProjectedReference> {
+    project_player(py, package, value, Some(allowed_players), operation_path)
+}
+
+// An archive reference keeps its snapshot identity. A step input reads
+// the key from the exact registered model and never consults the IID.
+fn project_player(
+    py: Python<'_>,
+    package: &InstalledPackage,
+    value: &Bound<'_, PyAny>,
+    allowed_players: Option<&BTreeSet<ProjectedModelUse>>,
+    operation_path: &[SdkDiagnosticPathSegment],
+) -> PyResult<ProjectedReference> {
     let (id, form) = package.identify_value(py, value).map_err(|_| {
         py_sdk_diagnostic(generated_token_package_mismatch_at(
             operation_path.iter().cloned(),
@@ -6536,9 +6548,10 @@ fn project_reference(
             operation_path,
         )));
     }
-    if !allowed_players
-        .iter()
-        .any(|player| player.id() == &id && player.form() == form)
+    if let Some(players) = allowed_players
+        && !players
+            .iter()
+            .any(|player| player.id() == &id && player.form() == form)
     {
         return Err(py_sdk_diagnostic(batch_input_shape_diagnostic(
             ErrorCode::PROJECTED_ROLE_PLAYER_FORM_MISMATCH,
@@ -6616,6 +6629,10 @@ fn project_reference(
                 Ok(())
             },
         )?;
+    }
+    if allowed_players.is_none() {
+        return ProjectedReference::from_player_keys(&package.projection, id, keys)
+            .map_err(py_sdk_diagnostic);
     }
     let iid = match slots {
         Some(slots) => projected_reference_iid(py, value, &id, slots.as_ref(), operation_path)?,

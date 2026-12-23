@@ -193,9 +193,15 @@ export interface Many<A, I> {
     readonly input: I;
 }
 /** A role played by `P`, required when `R` is true. */
-export interface Role<P, R extends boolean> {
+export interface Role<P, R extends boolean, Keyed = never> {
     readonly role: P;
     readonly required: R;
+    readonly keyed: Keyed;
+}
+declare const recordOf: unique symbol;
+/** A validated relation record containing only the keys of its players. */
+export interface WriteRecord<M> {
+    readonly [recordOf]: M;
 }
 type InputOf<D> = D extends {
     readonly input: infer I;
@@ -204,24 +210,28 @@ type AttrOf<D> = D extends Key<infer A, unknown> | One<infer A, unknown> | Opt<i
 type ReadValue<A> = A extends {
     readonly value: infer V;
 } ? V : never;
-type FieldOn<S, D> = D extends Role<infer P, boolean> ? RoleRef<S, P> : (D extends Many<unknown, infer V> ? ManyField<S, V> : Field<S, AttrOf<D>, ReadValue<AttrOf<D>>, D extends Opt<unknown, unknown> ? true : false>) & (AttrOf<D> extends StepAttributeDomain<"Boolean" | "Duration" | "Vector"> ? Record<"lt" | "le" | "gt" | "ge", never> : unknown) & (AttrOf<D> extends StepAttributeDomain<"Decimal" | "Duration"> ? Record<"contains" | "startsWith" | "endsWith" | "like", never> : unknown) & (AttrOf<D> extends StepAttributeDomain<"Integer" | "Double" | "Decimal"> ? unknown : Record<"add" | "sub" | "mul" | "div" | "mod", never>);
+type FieldOn<S, D> = D extends Role<infer P, boolean, unknown> ? RoleRef<S, P> : (D extends Many<unknown, infer V> ? ManyField<S, V> : Field<S, AttrOf<D>, ReadValue<AttrOf<D>>, D extends Opt<unknown, unknown> ? true : false>) & (AttrOf<D> extends StepAttributeDomain<"Boolean" | "Duration" | "Vector"> ? Record<"lt" | "le" | "gt" | "ge", never> : unknown) & (AttrOf<D> extends StepAttributeDomain<"Decimal" | "Duration"> ? Record<"contains" | "startsWith" | "endsWith" | "like", never> : unknown) & (AttrOf<D> extends StepAttributeDomain<"Integer" | "Double" | "Decimal"> ? unknown : Record<"add" | "sub" | "mul" | "div" | "mod", never>);
 type Settable<F> = {
     [N in keyof F]: F[N] extends One<unknown, unknown> | Opt<unknown, unknown> ? N : never;
 }[keyof F];
 type Required<F> = {
-    [N in keyof F]: F[N] extends Key<unknown, unknown> | One<unknown, unknown> | Role<unknown, true> ? N : never;
+    [N in keyof F]: F[N] extends Key<unknown, unknown> | One<unknown, unknown> | Role<unknown, true, unknown> ? N : never;
 }[keyof F];
 type Players<F> = {
-    [N in keyof F]: F[N] extends Role<unknown, boolean> ? N : never;
+    [N in keyof F]: F[N] extends Role<unknown, boolean, unknown> ? N : never;
 }[keyof F];
-type Literal<D> = D extends Role<infer P, boolean> ? Thing<P> | readonly Thing<P>[] : D extends Many<unknown, infer I> ? readonly I[] : InputOf<D>;
-type Input<D> = D extends Role<infer P, boolean> ? Thing<P> | readonly Thing<P>[] : D extends Many<unknown, infer I> ? readonly I[] : InputOf<D> | Expr<never, InputOf<D>>;
+type Literal<D> = D extends Role<infer P, boolean, infer K> ? Thing<P> | K | readonly (Thing<P> | K)[] : D extends Many<unknown, infer I> ? readonly I[] : InputOf<D>;
+type Input<D> = D extends Role<infer P, boolean, infer K> ? Thing<P> | K | readonly (Thing<P> | K)[] : D extends Many<unknown, infer I> ? readonly I[] : InputOf<D> | Expr<never, InputOf<D>>;
 type LiteralInput<F> = {
+    readonly [recordOf]?: never;
+} & {
     readonly [N in keyof F as N extends Required<F> ? N : never]: Literal<F[N]>;
 } & {
     readonly [N in keyof F as N extends Required<F> ? never : N]?: Literal<F[N]>;
 };
 type AnyInput<F> = {
+    readonly [recordOf]?: never;
+} & {
     readonly [N in keyof F as N extends Required<F> ? N : never]: Input<F[N]>;
 } & {
     readonly [N in keyof F as N extends Required<F> ? never : N]?: Input<F[N]>;
@@ -230,7 +240,7 @@ type SetInput<M, F> = {
     readonly [N in Settable<F>]?: InputOf<F[N]> | Expr<M, InputOf<F[N]>> | (F[N] extends Opt<unknown, unknown> ? null : never);
 };
 type PlayerInput<F> = {
-    readonly [N in Players<F>]?: F[N] extends Role<infer P, boolean> ? Thing<P> : never;
+    readonly [N in Players<F>]?: F[N] extends Role<infer P, boolean, unknown> ? Thing<P> : never;
 };
 /** The models an insert or put of rows writes. */
 export interface WrittenMany<M> extends Plan<M[], "write"> {
@@ -238,9 +248,9 @@ export interface WrittenMany<M> extends Plan<M[], "write"> {
     count(): Plan<bigint, "write">;
 }
 type BulkWrites<M, F, S> = Extract<F[keyof F], Many<unknown, unknown>> extends never ? {
-    insert(rows: readonly LiteralInput<F>[]): WrittenMany<M>;
-    put(rows: readonly LiteralInput<F>[]): WrittenMany<M>;
-    putExact(rows: readonly LiteralInput<F>[]): WrittenMany<S>;
+    insert(rows: readonly (LiteralInput<F> | S | WriteRecord<S>)[]): WrittenMany<M>;
+    put(rows: readonly (LiteralInput<F> | S | WriteRecord<S>)[]): WrittenMany<M>;
+    putExact(rows: readonly (LiteralInput<F> | S | WriteRecord<S>)[]): WrittenMany<S>;
 } : {};
 /** A binding returning rows of `M`; `S` is the exact model declaring its fields. */
 export type Binding<M, F, S> = {
@@ -291,11 +301,11 @@ export type Model<M, F, K extends keyof F | null, S, Concrete extends boolean> =
 } & (Concrete extends true ? BulkWrites<M, F, S> & {
     exact(): Binding<S, F, S>;
     /** Insert the named fields, or every field a loaded or read model of this exact type holds. */
-    insert(values: AnyInput<F> | S): InsertedRows<M>;
+    insert(values: AnyInput<F> | S | WriteRecord<S>): InsertedRows<M>;
     /** Match this model or a subtype, creating this model if there is no match. */
-    put(values: AnyInput<F> | S): InsertedRows<M>;
+    put(values: AnyInput<F> | S | WriteRecord<S>): InsertedRows<M>;
     /** Match only this concrete type before inserting (`put ... isa!`). */
-    putExact(values: AnyInput<F> | S): InsertedRows<S>;
+    putExact(values: AnyInput<F> | S | WriteRecord<S>): InsertedRows<S>;
 } : {}) & ([K] extends [null] ? {} : {
     get(key: InputOf<F[K & keyof F]>): Binding<M, F, S>;
 } & (Concrete extends true ? {
@@ -372,6 +382,8 @@ export interface StepPackage {
     model(cell: readonly unknown[]): object;
     /** A complete model of `typeKey`, loaded or read, as the named fields it holds. */
     fields(value: object, typeKey: string): Readonly<Record<string, unknown>>;
+    /** Resolve a player of a relation write using this package's generated key lookup. */
+    player(value: object): unknown;
 }
 /** The generated factories and their derived handles retain the issuing package. */
 export declare const connectionPackages: WeakMap<object, StepPackage>;

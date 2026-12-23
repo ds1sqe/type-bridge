@@ -27,6 +27,7 @@ const MODEL_MEMBER_RESERVED_NAMES: &[&str] = &[
     "exists",
     "explain",
     "first",
+    "from_json",
     "from_orm",
     "get",
     "get_exact",
@@ -58,6 +59,7 @@ const MODEL_MEMBER_RESERVED_NAMES: &[&str] = &[
     "set",
     "sort",
     "subtypes",
+    "to_json",
     "unlink",
     "update_forward_refs",
     "validate",
@@ -643,6 +645,17 @@ impl Module<'_> {
             if self.stub {
                 let player = self.role_players(token.accepted_players(), RoleUse::Write)?;
                 edges.push(format!("{role}: {player}"));
+                // Only inserts and puts turn a player model into a key match.
+                let mut player = player;
+                if let Some(input) = m.create().roles().get(id) {
+                    for use_ in input.players() {
+                        if self.projection.step_key(use_.id()).is_some() {
+                            let model = projected_model_use(self.projection, use_)?;
+                            self.use_name(&model);
+                            write!(player, " | {model}").unwrap();
+                        }
+                    }
+                }
                 let mult = token.multiplicity();
                 let operand = if mult.container() == ProjectedContainer::Sequence {
                     format!("list[{player}]")
@@ -745,13 +758,19 @@ impl Module<'_> {
             self.use_name(attr);
         }
         if m.create().enabled() {
-            let whole = m.id().kind() == TypeKind::Entity;
+            let record = m.id().kind() == TypeKind::Relation;
+            let whole = m.create().roles().values().all(|role| {
+                !role.multiplicity().required()
+                    || role
+                        .players()
+                        .iter()
+                        .any(|player| self.projection.step_key(player.id()).is_some())
+            });
             let parent_write = parent.filter(|p| p.create().enabled());
             let override_hint = if restores_exact {
                 "  # pyright: ignore[reportIncompatibleVariableOverride]"
             } else if parent_write.is_some_and(|p| {
-                // Overloads of an entity or a list write name their own
-                // model, not the parent's.
+                // Whole-model and list overloads name the child model.
                 !self.stub || whole || bulk || narrows_write(m, p)
             }) {
                 "  # pyright: ignore[reportIncompatibleMethodOverride]"
@@ -767,7 +786,9 @@ impl Module<'_> {
                     }
                 };
                 if bulk {
-                    let rows = if whole {
+                    let rows = if whole && record {
+                        "list[_Self] | list[_s.Record[_Self]] | list[_s.WriteRows[_Self]]"
+                    } else if whole {
                         "list[_Self] | list[_s.WriteRows[_Self]]"
                     } else {
                         "list[_s.WriteRows[_Self]]"
@@ -778,8 +799,12 @@ impl Module<'_> {
                     }
                 }
                 if whole {
-                    // A loaded or read entity writes every field it holds.
-                    model.push_str("    @_overload\n    @classmethod\n    def insert(cls, model: _Self, /) -> _s.WriteRows[_Self]: ...\n    @_overload\n");
+                    let input = if record {
+                        "_Self | _s.Record[_Self]"
+                    } else {
+                        "_Self"
+                    };
+                    writeln!(model, "    @_overload\n    @classmethod\n    def insert(cls, model: {input}, /) -> _s.WriteRows[_Self]: ...\n    @_overload").unwrap();
                 }
                 model.push_str("    @classmethod\n");
                 writeln!(
@@ -799,7 +824,14 @@ impl Module<'_> {
             } else if parent_write.is_none_or(|p| supports_list_write(p) != bulk) {
                 // Otherwise the inherited classmethods already dispatch on cls.
                 for verb in ["insert", "put", "put_exact"] {
-                    let (params, args) = if bulk && whole {
+                    let (params, args) = if record && bulk && whole {
+                        (
+                            "*rows: list[_Self] | list[_s.Record[_Self]] | _Self | _s.Record[_Self], ",
+                            ", *rows, bulk=True",
+                        )
+                    } else if record && whole {
+                        ("*rows: _Self | _s.Record[_Self], ", ", *rows")
+                    } else if bulk && whole {
                         ("*rows: list[_Self] | _Self, ", ", *rows, bulk=True")
                     } else if bulk {
                         ("*rows: list[_Self], ", ", *rows, bulk=True")
@@ -889,9 +921,7 @@ impl Module<'_> {
     }
 }
 
-// Only entities with scalar ownerships accept a positional list of models.
-/// A list write: an entity's models or its own inserts, a relation's own
-/// inserts with their players.
+/// A standalone list write takes scalar fields and the single write's players.
 fn supports_list_write(model: &ModelProjection) -> bool {
     model
         .query_tokens()
@@ -924,7 +954,7 @@ fn lookup_key<'a>(
     projection: &'a RuntimeProjection,
     model: &'a ModelProjection,
 ) -> Result<Option<(&'a str, &'a str, ValueTypeTag)>, Diagnostic> {
-    let [id] = model.reference_read().key_fields() else {
+    let Some(id) = projection.step_key(model.id()) else {
         return Ok(None);
     };
     let attr =
@@ -933,8 +963,7 @@ fn lookup_key<'a>(
         .declaration()
         .value_type()
         .ok_or_else(|| facet_error("attribute domain missing"))?;
-    // Zoned equality compares instants; a key can store that instant in several zones.
-    Ok((tag != ValueTypeTag::DateTimeTz).then_some((
+    Ok(Some((
         model.query_tokens().fields()[id].target_name().as_str(),
         attr.target_name().as_str(),
         tag,

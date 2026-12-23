@@ -88,6 +88,7 @@ export type {
   Staged,
   Thing,
   Tx,
+  WriteRecord,
 } from "./steps.js";
 
 export {

@@ -3418,6 +3418,62 @@ def test_generated_step_purchase_live(
     asyncio.run(check())
 
 
+def test_generated_relation_models_match_the_current_holder_of_the_key_live(
+    clean_db: Database,
+    shop_connections: tuple[
+        ModuleType, StepConnection, Callable[[], Awaitable[AsyncStepConnection]]
+    ],
+) -> None:
+    m, db, _ = shop_connections
+    buyer = db.write(m.Account.insert(account_id="A", balance=100).one())
+    old = db.write(m.Item.insert(sku="I1", stock=7).one())
+    row = m.OrderLine(buyer=buyer, item=old, order_id="N1", quantity=1)
+    text = row.to_json()
+    assert json.loads(text) == {
+        "buyer": {"account-id": "A"},
+        "item": {"sku": "I1"},
+        "order-id": "N1",
+        "quantity": 1,
+    }
+    clean_db.execute_query(
+        'match $a isa item, has sku "I1"; update $a has sku "I2";', transaction_type="write"
+    )
+    assert db.write(m.OrderLine.insert(row)) == []
+    assert db.write(m.OrderLine.put(m.OrderLine.from_json(text))) == []
+    assert db.read(m.Item.all().count()) == 1
+    assert db.read(m.OrderLine.all().count()) == 0
+
+    new = db.write(m.Item.insert(sku="I1", stock=3).one())
+    assert old.iid != new.iid
+    chosen = m.Item.where(m.Item.iid == old.iid)
+    by_iid = db.write(m.OrderLine.insert(item=chosen).one())
+    assert by_iid.item.iid == old.iid and by_iid.item.sku.value == "I2"
+    db.write(m.OrderLine.all().delete())
+    with pytest.raises(RuntimeError, match="cancel checkout"), db.write() as tx:
+        tx.stage(m.OrderLine.insert(row))
+        raise RuntimeError("cancel checkout")
+    assert db.read(m.OrderLine.all().count()) == 0
+    line = db.write(m.OrderLine.insert(row).one())
+    assert line.item.iid == new.iid
+    assert line.item.stock.value == 3
+    assert line.to_json() == text
+    again = db.write(m.OrderLine.put(m.OrderLine.from_json(text)).one())
+    assert again.iid == line.iid
+
+    # Remove the first relation and the original player. The stored key
+    # on the stale model still finds its current holder in a list write.
+    db.write(m.OrderLine.all().delete())
+    db.write(m.Item.get("I2").delete())
+    absent = m.OrderLine(item=m.Item(sku="missing"), order_id="N2")
+    (line,) = db.write(m.OrderLine.insert([row, absent]))
+    assert line.item.iid == new.iid
+    stored = db.read(m.OrderLine.all().one())
+    assert stored.item.iid == new.iid
+    assert stored.buyer.iid == buyer.iid
+    assert db.read(m.Item.all().count()) == 1
+    assert db.read(m.Account.all().count()) == 1
+
+
 def test_generated_step_repeated_relation_rows_live(
     shop_connections: tuple[
         ModuleType, StepConnection, Callable[[], Awaitable[AsyncStepConnection]]

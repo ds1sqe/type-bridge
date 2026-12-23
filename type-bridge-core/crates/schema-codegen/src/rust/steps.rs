@@ -174,31 +174,40 @@ fn render_model(
         );
     }
 
+    if concrete && let Some(field) = projection.step_key(model.id()) {
+        let key = tokens.fields()[field].target_name().as_str();
+        let row = family.as_deref().unwrap_or(name);
+        let _ = writeln!(
+            output,
+            "impl type_bridge::step::WritePlayer<{row}> for {name} {{ fn __binding(&self) -> type_bridge::step::Binding<{row}> {{ Self::get(self.{key}().value().to_owned()) }} }}"
+        );
+        if let Some(reference) = model.reference_read().target_name() {
+            let reference = reference.as_str();
+            let _ = writeln!(
+                output,
+                "impl type_bridge::step::WritePlayer<{row}> for {reference} {{ fn __binding(&self) -> type_bridge::step::Binding<{row}> {{ self.{key}().map_or_else(type_bridge::step::Binding::__missing_player_key, |key| {name}::get(key.value().to_owned())) }} }}"
+            );
+        }
+    }
+
     // Class-level bindings.
     let _ = writeln!(output, "impl {name} {{");
     if concrete || family.is_some() {
         let row = family.as_deref().unwrap_or(name);
-        let keys = tokens
-            .fields()
-            .iter()
-            .filter(|(_, field)| field.is_key())
-            .collect::<Vec<_>>();
-        if let [(key_id, key)] = keys.as_slice() {
-            let key_name = key.target_name().as_str();
+        if let Some(key_id) = projection.step_key(model.id()) {
+            let key_name = tokens.fields()[key_id].target_name().as_str();
             let token = key_name.to_ascii_uppercase();
             let tag = domain(projection, key_id)?;
-            if tag != ValueTypeTag::DateTimeTz {
-                let ty = scalar_type(tag);
+            let ty = scalar_type(tag);
+            let _ = writeln!(
+                output,
+                "/// The `{name}` or subtype whose key `{key_name}` equals `{key_name}`, one per answer row.\npub fn get({key_name}: impl type_bridge::step::Arg<{ty}, crate::AppSchema, Card = type_bridge::step::One>) -> type_bridge::step::Binding<{row}> {{ type_bridge::step::Binding::__get(Self::{token}, {key_name}) }}"
+            );
+            if concrete {
                 let _ = writeln!(
                     output,
-                    "/// The `{name}` or subtype whose key `{key_name}` equals `{key_name}`, one per answer row.\npub fn get({key_name}: impl type_bridge::step::Arg<{ty}, crate::AppSchema, Card = type_bridge::step::One>) -> type_bridge::step::Binding<{row}> {{ type_bridge::step::Binding::__get(Self::{token}, {key_name}) }}"
+                    "/// Match the key on exactly [`{name}`].\npub fn get_exact({key_name}: impl type_bridge::step::Arg<{ty}, crate::AppSchema, Card = type_bridge::step::One>) -> type_bridge::step::Binding<{name}> {{ type_bridge::step::Binding::__get_exact(Self::{token}, {key_name}) }}"
                 );
-                if concrete {
-                    let _ = writeln!(
-                        output,
-                        "/// Match the key on exactly [`{name}`].\npub fn get_exact({key_name}: impl type_bridge::step::Arg<{ty}, crate::AppSchema, Card = type_bridge::step::One>) -> type_bridge::step::Binding<{name}> {{ type_bridge::step::Binding::__get_exact(Self::{token}, {key_name}) }}"
-                    );
-                }
             }
         }
         let _ = writeln!(
@@ -434,7 +443,7 @@ fn render_creates(
                     MemberKind::Role(players) => {
                         generics.push(format!("P{index}: type_bridge::__codegen::Playing"));
                         params.push(format!(
-                            "{parameter}: &type_bridge::step::Binding<P{index}>"
+                            "{parameter}: &impl type_bridge::step::WritePlayer<P{index}>"
                         ));
                         bounds.push(format!(
                             "{players}: type_bridge::__codegen::RoleWritePlayer<P{index}::Root, P{index}::Mode>"
@@ -464,12 +473,11 @@ fn render_creates(
             "/// Build a `{method}` for `{name}`. {members_doc} It answers the models it writes, one per row.\n#[allow(clippy::type_complexity, clippy::too_many_arguments)]\npub fn {method}{generics}({}) -> type_bridge::step::Insert<{name}, {card}, type_bridge::step::{verb}{unset}>{bounds} {{ {body} }}",
             params.join(", ")
         );
-        if model.id().kind() == TypeKind::Entity {
-            let _ = writeln!(
-                output,
-                "/// Build a `{method}` for `{name}` of every field `value` holds: a [`type_bridge::Create`] loaded from JSON, or a read `{name}`. It writes what `{method}` with those fields named writes.\npub fn {method}_from(value: impl type_bridge::IntoCreate<{name}>) -> type_bridge::step::Insert<{name}, type_bridge::step::One, type_bridge::step::{verb}> {{ type_bridge::step::Insert::__from_create(value) }}"
-            );
-        }
+        let complete = state_arg(&|_| "type_bridge::step::IsSet".to_owned());
+        let _ = writeln!(
+            output,
+            "/// Build a `{method}` for `{name}` from fields and player keys in `value`: a [`type_bridge::Create`] loaded from JSON, or a read `{name}`. It writes what `{method}` with those fields named writes.\npub fn {method}_from(value: impl type_bridge::IntoCreate<{name}>) -> type_bridge::step::Insert<{name}, type_bridge::step::One, type_bridge::step::{verb}{complete}> {{ type_bridge::step::Insert::__from_create(value).__state() }}"
+        );
         let relation = model.id().kind() == TypeKind::Relation;
         if relation || crate::supports_scalar_plan_writes(model) {
             let (action, answers) = match (method != "insert", relation) {
@@ -480,7 +488,6 @@ fn render_creates(
                     "the relations each statement inserts, in TypeDB's order (for equal rows see \"How often a write runs\" in the query-plan reference)",
                 ),
             };
-            let complete = state_arg(&|_| "type_bridge::step::IsSet".to_owned());
             let _ = writeln!(
                 output,
                 "/// {action} rows built with [`Self::{method}`], literal fields and any players, as a standalone write, answering {answers}.\npub fn {method}_many(rows: impl IntoIterator<Item = type_bridge::step::Insert<Self, type_bridge::step::One, type_bridge::step::{verb}{complete}>>) -> type_bridge::step::Plan<Vec<{answer}>, type_bridge::step::Write, crate::AppSchema> {{ type_bridge::step::Insert::__many(rows) }}"
@@ -550,7 +557,7 @@ fn render_creates(
             }
             MemberKind::Role(players) => {
                 let signature = format!(
-                    "fn {setter}<P: type_bridge::__codegen::Playing>(self, player: &type_bridge::step::Binding<P>) -> type_bridge::step::Insert<crate::{name}, C, V{after}> where {players}: type_bridge::__codegen::RoleWritePlayer<P::Root, P::Mode>"
+                    "fn {setter}<P: type_bridge::__codegen::Playing>(self, player: &impl type_bridge::step::WritePlayer<P>) -> type_bridge::step::Insert<crate::{name}, C, V{after}> where {players}: type_bridge::__codegen::RoleWritePlayer<P::Root, P::Mode>"
                 );
                 let _ = writeln!(
                     declarations,

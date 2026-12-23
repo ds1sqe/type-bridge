@@ -23,7 +23,7 @@ export {
   type ProxyTlsMode,
 } from "@type-bridge/node";
 import type { PlanAuthority } from "@type-bridge/node";
-import type { Database, Model as StepModel } from "@type-bridge/node";
+import type { Database, Model as StepModel, WriteRecord } from "@type-bridge/node";
 import { Iid } from "@type-bridge/node";
 export { Iid };
 import { bindStepPackage, defineModel as defineStepModel, type StepModelSpec, type StepPackage } from "@type-bridge/node/internal";
@@ -1244,6 +1244,9 @@ function stepModelClass(typeKey: string, form: "root" | "complete" | "reference"
   return Model;
 }
 
+const stepRecords = new WeakMap<object, ProjectedWire>();
+const playerLookups = new Map<string, (wire: ProjectedWire) => unknown>();
+
 export const __stepPackage: StepPackage = {
   projection: () => requireProjection().nativeHandle(),
   literal: (kind, value, field) => {
@@ -1259,17 +1262,26 @@ export const __stepPackage: StepPackage = {
   value: (kind, raw) => stepScalar(kind === "integer" ? "long" : kind as ScalarValueType, raw),
   attribute: (typeKey, raw) => new (stepAttributeClass(typeKey))(raw),
   model: (cell) => new (stepModelClass(stepTypeKey(cell[0]), "root"))(cell),
-  fields: (value, typeKey) => {
+  player: (value) => {
     const wire = lowerProjectedValue(value);
+    const lookup = playerLookups.get(wire.typeKey);
+    if (lookup === undefined) throw tableError("incompatible_role_player", "a player needs one unambiguous key. Otherwise pass a binding");
+    return lookup(wire);
+  },
+  fields: (value, typeKey) => {
+    const wire = stepRecords.get(value) ?? lowerProjectedValue(value);
     if (wire.typeKey !== typeKey || wire.form !== "complete") {
       throw new TypeError("insert and put take a complete model of their own type");
     }
     const { fields, roles } = runtimeModels.get(typeKey)!.definition;
-    // A relation's players are named, never taken from a model: name them.
-    if (Object.keys(roles).length !== 0) throw new TypeError("insert and put take a whole model of an entity only");
     const inputs: Record<string, unknown> = {};
     for (const [name, member] of Object.entries(wire.values)) {
-      if (member === null || !Object.hasOwn(fields, name)) continue;
+      if (member === null) continue;
+      if (Object.hasOwn(roles, name)) {
+        inputs[name] = hydrateMemberValue(member);
+        continue;
+      }
+      if (!Object.hasOwn(fields, name)) continue;
       inputs[name] = Array.isArray(member) ? member.map(stepInput) : stepInput(member);
     }
     return inputs;
@@ -1278,9 +1290,7 @@ export const __stepPackage: StepPackage = {
 
 /** A field value's wire as the input a named field takes: an integer as a bigint, never a number. */
 function stepInput(member: unknown): unknown {
-  const scalar = (member as ProjectedWire).value as ScalarWire;
-  if (scalar.valueType === "long") return BigInt(scalar.value as string);
-  return scalar.value === "-0" ? -0 : scalar.value;
+  return attributeInputFromWire((member as ProjectedWire).value as ScalarWire);
 }
 
 /** A step model's JSON form: the object `fetch { $x.* }` prints, keyed by the schema's labels. */
@@ -1298,7 +1308,13 @@ function stepModelJson<Complete, Row>(token: object, typeKey: string): StepModel
       const create = (token as { readonly create?: (input: unknown) => Complete }).create;
       if (create === undefined) throw tableError("model_not_creatable");
       const wire = parseProjectedWire(JSON.parse(requireProjection().createFromJson(typeKey, json)) as unknown);
-      const { createMembers } = runtimeModels.get(typeKey)!.definition;
+      const { createMembers, roles } = runtimeModels.get(typeKey)!.definition;
+      if (Object.keys(roles).length !== 0) {
+        // A key-only player need not have the fields a read model promises.
+        const record = Object.freeze({ __typebridgeModel: typeKey });
+        stepRecords.set(record, wire);
+        return record as Complete;
+      }
       const values: Record<string, unknown> = {};
       for (const member of createMembers) {
         values[member.name] = member.name in wire.values ? hydrateMemberValue(wire.values[member.name]) : undefined;
@@ -1318,8 +1334,10 @@ function stepModelJson<Complete, Row>(token: object, typeKey: string): StepModel
 const MODEL_CODECS = ["create", "reference", "encodeCreate", "decodeCreate", "encodeReference", "decodeReference"] as const;
 
 /** A step model keeps exact create and reference codecs, snapshots its whole subtree, and reads and prints fetch JSON. */
-export type StepModelCodecs<Token, Row> = Pick<Token, Extract<keyof Token, typeof MODEL_CODECS[number]>> & SnapshotCodecs<Row>
-  & StepModelJson<Token extends { readonly decodeCreate: (...args: never[]) => infer Complete } ? Complete : never, Row>;
+export type StepModelCodecs<Token, Row, HasRoles extends boolean> = Pick<Token, Extract<keyof Token, typeof MODEL_CODECS[number]>> & SnapshotCodecs<Row>
+  & StepModelJson<Token extends { readonly decodeCreate: (...args: never[]) => infer Complete }
+      ? HasRoles extends true ? WriteRecord<Complete> : Complete
+      : never, Row>;
 /** The canonical codec and factory of an attribute model. */
 export type StepAttributeCodecs<Token> = Pick<Token, Extract<keyof Token, "create" | "encodeAttribute" | "decodeAttribute">>;
 
@@ -1336,16 +1354,26 @@ export function __stepAttribute<Token extends object>(token: Token): StepAttribu
  * @internal The step model of a generated model: its spec as the generator
  * emitted it, with the token's create and reference codecs.
  */
-export function __stepModel<Model, Fields, Token extends object, K extends (keyof Fields & string) | null, Self, Concrete extends boolean>(
-  token: Token, spec: StepModelSpec & { readonly key: K; readonly concrete: Concrete },
-): StepModel<Model, Fields, K, Self, Concrete> & StepModelCodecs<Token, Model> {
+export function __stepModel<Model, Fields, Token extends object, K extends (keyof Fields & string) | null, Self, Concrete extends boolean, Roles extends StepModelSpec["roles"]>(
+  token: Token, spec: StepModelSpec & { readonly key: K; readonly concrete: Concrete; readonly roles: Roles },
+): StepModel<Model, Fields, K, Self, Concrete> & StepModelCodecs<Token, Model, keyof Roles extends never ? false : true> {
   const members = {
     ...tokenMembers(token, MODEL_CODECS),
     ...snapshotCodecs<Model>(spec.type, false),
     ...stepModelJson(token, spec.type),
   };
-  return defineStepModel<Model, Fields, K, Self, Concrete>(__stepPackage, spec, members) as
-    StepModel<Model, Fields, K, Self, Concrete> & StepModelCodecs<Token, Model>;
+  const model = defineStepModel<Model, Fields, K, Self, Concrete>(__stepPackage, spec, members) as
+    StepModel<Model, Fields, K, Self, Concrete> & StepModelCodecs<Token, Model, keyof Roles extends never ? false : true>;
+  const key = spec.key;
+  if (key !== null) {
+    const { get } = model as unknown as { get(key: unknown): unknown };
+    playerLookups.set(spec.type, (wire) => {
+      const member = wire.values[key];
+      if (member == null) throw tableError("missing_reference_identity", "supply the player key or pass a binding");
+      return get(stepInput(member));
+    });
+  }
+  return model;
 }
 
 /** Compose exact-package canonical records into one deterministic archive. */

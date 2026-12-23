@@ -391,6 +391,44 @@ async fn bulk(db: type_bridge::Connection<AppSchema>) -> type_bridge::Result<()>
     ]);
     assert_eq!(db.write(twice.count()).await?, 1);
     assert_eq!(db.read(Ownership::all().count()).await?, before + 5);
+
+    // Player models, JSON and explicit matches record the same row. A
+    // serialized relation holds the visible keys, never the read IIDs.
+    let company = db.write(Company::insert("press").one()).await?;
+    let letter = db.write(Letter::insert("notice").one()).await?;
+    let manual = Ownership::insert(&Letter::get("notice"), &Company::get("press")).plan_bytes()?;
+    let supplied = Ownership::insert(&letter, &company);
+    assert_eq!(supplied.plan_bytes()?, manual);
+    // The old read still has a valid key, but the previous holder is gone.
+    db.write(Letter::get("notice").delete()).await?;
+    assert!(db.write(Ownership::insert(&letter, &company)).await?.is_empty());
+    let current = db.write(Letter::insert("notice").one()).await?;
+    assert_ne!(current.iid(), letter.iid());
+    let held = db.write(supplied.one()).await?;
+    let OwnershipOwnedPlayer::Letter(found) = held.owned() else { panic!("the current letter") };
+    assert_eq!(found.iid(), Some(current.iid()));
+    assert_eq!(Ownership::insert(found, &company).plan_bytes()?, manual);
+    assert_eq!(Ownership::insert_from(&held).plan_bytes()?, manual);
+    let text = serde_json::to_string(&held).unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&text).unwrap(),
+        serde_json::json!({
+            "owned":{"$type":"letter","title":"notice"},
+            "owner":{"$type":"company","person-id":"press"},
+        }),
+    );
+    let input: type_bridge::Create<Ownership> = serde_json::from_str(&text).unwrap();
+    assert_eq!(Ownership::insert_from(input.clone()).plan_bytes()?, manual);
+    let matched = db.write(Ownership::put_from(input.clone()).one()).await?;
+    assert_eq!(matched.iid(), held.iid());
+    let missing = type_bridge::Create::<Ownership>::from_json(&text.replace("notice", "absent"))?;
+    assert!(db.write(Ownership::put_from(missing.clone())).await?.is_empty());
+    let written = db.write(Ownership::insert_many([
+        Ownership::insert_from(input),
+        Ownership::insert_from(missing),
+    ])).await?;
+    assert_eq!(written.len(), 1);
+    assert!(db.read(Letter::get("absent")).await?.is_empty());
     Ok(())
 }
 

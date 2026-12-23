@@ -10,6 +10,13 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 <!-- --8<-- [start:breaking-3-0] -->
 
+- Relation inserts and puts accept keyed player models and compact JSON
+  records. A player uses its current key match even when the model carries
+  an IID. Use an explicit binding to match a stored identity. Regenerate
+  models and update the C runtime for the new record entry point.
+- A full Python relation document now includes and requires `"$type"`
+  on players where the role accepts multiple types. This preserves the
+  type used for lookup even when a parent and child have identical fields.
 - Python and TypeScript selections now type possibly absent fields and
   function results as nullable, including expressions that use them.
   In Python a scan and a key lookup expose the same per-row field types.
@@ -253,7 +260,7 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   `all` or `any` are refused as argument errors. The 2.x C surface is
   removed: managers, exact CRUD, projected batches, eager read and
   write transactions, the query session, the recording plan builder,
-  and pending, document and row answers. The runtime ABI is 413
+  and pending, document and row answers. The runtime ABI is 414
   exported functions. `type_bridge.h` no longer has
   `type_bridge_matched_plan_t`, `type_bridge_count_plan_t`,
   `type_bridge_exists_plan_t`, `type_bridge_rows_plan_t`,

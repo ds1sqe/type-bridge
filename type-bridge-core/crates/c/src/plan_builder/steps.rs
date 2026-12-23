@@ -861,6 +861,103 @@ pub unsafe extern "C" fn type_bridge_plan_step_insert(
     }
 }
 
+/// Record a single JSON object or a standalone JSON array without
+/// requiring an intermediate C layout for player key objects.
+///
+/// # Safety
+/// `builder` is null or exclusively borrowed. The view lends its bytes
+/// for the call. Both output slots are writable and may be unaligned.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn type_bridge_plan_step_record_json(
+    builder: *mut TypeBridgePlanBuilder,
+    type_id: u32,
+    put_flag: u8,
+    many: u8,
+    json: TypeBridgeByteView,
+    out_step: *mut TypeBridgePlanStep,
+    out_thing: *mut u32,
+) -> TypeBridgeStatus {
+    if json.length > isize::MAX as usize {
+        return TypeBridgeStatus::InvalidArgument;
+    }
+    // SAFETY: run_two fences the outputs before borrowing the view.
+    unsafe {
+        run_two(builder, out_step, out_thing, &[view_range(json)], |b| {
+            let bytes = if json.length == 0 {
+                &[][..]
+            } else {
+                std::slice::from_raw_parts(json.data, json.length)
+            };
+            let row =
+                b.type_id(type_id)
+                    .and_then(|id| match record_json(b, id, put_flag, many, bytes) {
+                        Ok(row) => Some(row),
+                        Err(error) => {
+                            b.fail(error);
+                            None
+                        }
+                    });
+            let (step, thing) = row.map_or((None, None), |(step, thing)| (Some(step), thing));
+            let handle = if many == 0 { b.push_thing(thing) } else { 0 };
+            (b.push_step(step), handle)
+        })
+    }
+}
+
+fn record_json(
+    builder: &TypeBridgePlanBuilder,
+    id: TypeId,
+    mode: u8,
+    many: u8,
+    bytes: &[u8],
+) -> Result<(Step, Option<Thing>), SdkExecutionDiagnostic> {
+    use type_bridge_orm::ProjectedCreate;
+    let package = builder.package.as_ref().ok_or_else(|| {
+        invalid(
+            ErrorCode::PLAN_CONTEXT_MISSING,
+            "Open the plan with the generated package constructor",
+        )
+    })?;
+    if bytes.len() > type_bridge_contract::limits::MAX_CANONICAL_BYTES {
+        return Err(invalid(
+            ErrorCode::PROJECTED_MODEL_BYTE_LIMIT_EXCEEDED,
+            "The record JSON exceeds the input byte limit",
+        ));
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_| {
+        invalid(
+            ErrorCode::RECORD_JSON_MALFORMED,
+            "A record JSON document is not UTF-8",
+        )
+    })?;
+    let installed = &package.installed_projection;
+    match many {
+        0 => {
+            let create = match mode {
+                0 => insert,
+                1 => put,
+                2 => put_exact,
+                _ => return Err(constant_invalid()),
+            };
+            let row =
+                ProjectedCreate::try_from_json(installed, id.clone(), text)?.step_row(installed)?;
+            let (step, thing) = create(id, row.fields, row.players);
+            Ok((step, Some(thing)))
+        }
+        1 => {
+            let create = match mode {
+                0 => insert_many,
+                1 => put_many,
+                2 => put_exact_many,
+                _ => return Err(constant_invalid()),
+            };
+            let rows = ProjectedCreate::step_rows_from_json(installed, &id, text)?;
+            Ok((create(id, rows), None))
+        }
+        _ => Err(constant_invalid()),
+    }
+}
+
 /// Select `count` columns as the result, one tuple per row: each a step
 /// thing's model (MODEL), an optional model (OPTIONAL), a step value
 /// (VALUE) or the models of a step thing that match with the row

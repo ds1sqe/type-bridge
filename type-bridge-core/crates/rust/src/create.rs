@@ -13,6 +13,7 @@ use serde::ser::{Error as _, Serialize, Serializer};
 use serde_json::value::RawValue;
 use type_bridge_contract::codec::from_canonical_json;
 use type_bridge_contract::id::TypeId;
+use type_bridge_contract::query_steps::Row;
 use type_bridge_orm::ProjectedCreate;
 
 use crate::__codegen::{CompleteModel, IntoHydratedSnapshot, Model, ThingModel};
@@ -37,7 +38,7 @@ use crate::schema::PlanSchema;
 /// `regex_constraint_violation`) before anything is sent. Through serde
 /// the code begins the error's message.
 pub struct Create<M> {
-    pub(crate) value: ProjectedCreate,
+    value: Row,
     marker: PhantomData<fn() -> M>,
 }
 
@@ -61,10 +62,11 @@ where
     M::Schema: PlanSchema,
 {
     /// Load a create value from one JSON object keyed by the schema's
-    /// labels, as `fetch { $x.* }` prints it.
+    /// labels. A relation role takes a key object or an array of key objects.
     pub fn from_json(json: &str) -> Result<Self> {
         let installed = M::Schema::package().verify_and_install()?;
         let value = ProjectedCreate::try_from_json(&installed, type_id::<M>()?, json)
+            .and_then(|create| create.step_row(&installed))
             .map_err(Error::from_sdk)?;
         Ok(Self {
             value,
@@ -92,7 +94,7 @@ where
 /// holds.
 pub trait IntoCreate<M>: sealed::Sealed {
     #[doc(hidden)]
-    fn __create(self) -> Result<ProjectedCreate>;
+    fn __row(self) -> Result<Row>;
 }
 
 mod sealed {
@@ -101,7 +103,7 @@ mod sealed {
 
 impl<M> sealed::Sealed for Create<M> {}
 impl<M> IntoCreate<M> for Create<M> {
-    fn __create(self) -> Result<ProjectedCreate> {
+    fn __row(self) -> Result<Row> {
         Ok(self.value)
     }
 }
@@ -111,22 +113,16 @@ impl<M: CompleteModel + IntoHydratedSnapshot + Clone> IntoCreate<M> for &M
 where
     M::Schema: PlanSchema,
 {
-    fn __create(self) -> Result<ProjectedCreate> {
+    fn __row(self) -> Result<Row> {
         let installed = M::Schema::package().verify_and_install()?;
-        let thing = crate::projected_codec::project_snapshot_inferred(self.clone(), &installed)?;
-        let fields = thing
-            .fields()
-            .iter()
-            .filter(|(_, values)| !values.is_empty())
-            .map(|(field, values)| (field.clone(), values.clone()))
-            .collect();
-        ProjectedCreate::try_new(&installed, thing.type_id().clone(), fields, Vec::new())
+        crate::projected_codec::project_record(self.clone(), &installed)?
+            .step_row(&installed)
             .map_err(Error::from_sdk)
     }
 }
 
-/// Print a read model as `fetch { $x.* }` prints it; the generated
-/// `Serialize` of each entity model. The text goes out as a `serde_json`
+/// Print fields as in `fetch { $x.* }`, with player keys on relations. The generated
+/// `Serialize` of each model. The text goes out as a `serde_json`
 /// raw value, which only `serde_json`'s serializers read: serde gives a
 /// `Serialize` impl no way to tell which format called it.
 #[doc(hidden)]
@@ -147,7 +143,7 @@ where
     M::Schema: PlanSchema,
 {
     let installed = M::Schema::package().verify_and_install()?;
-    let thing = crate::projected_codec::project_snapshot_inferred(model.clone(), &installed)?;
+    let thing = crate::projected_codec::project_record(model.clone(), &installed)?;
     thing.to_json(&installed).map_err(Error::from_sdk)
 }
 

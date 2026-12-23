@@ -426,10 +426,12 @@ fn project_reference(
     })
 }
 
-fn project_hydrated_row(
+type ProjectedFields = Vec<(OwnsFactId, Vec<ProjectedAttributeValue>)>;
+
+fn read_fields(
     row: &HydratedRow,
     installed: &InstalledRuntimeProjection,
-) -> Result<ProjectedThing> {
+) -> Result<(TypeId, ProjectedFields)> {
     let type_id = decode_type_identity(
         row.type_id_json(),
         ModelValidationPhase::Hydration,
@@ -473,6 +475,51 @@ fn project_hydrated_row(
         fields.push((field_id, projected_values));
     }
 
+    Ok((type_id, fields))
+}
+
+/// A generated player union holds references, even when the database
+/// supplied a complete player. A record uses the visible keys. It never
+/// claims to have enough evidence for a snapshot of that player.
+pub(crate) fn project_record(
+    value: impl crate::__codegen::IntoHydratedSnapshot,
+    installed: &InstalledRuntimeProjection,
+) -> Result<ProjectedCreate> {
+    let row = value
+        .into_hydrated_snapshot()
+        .map_err(|error| map_validation_error(error, ModelValidationPhase::Input))?;
+    let (type_id, mut fields) = read_fields(&row, installed)?;
+    fields.retain(|(_, values)| !values.is_empty());
+    let mut roles = Vec::new();
+    for (index, (identity, players)) in row.roles().iter().enumerate() {
+        if players.is_empty() {
+            continue;
+        }
+        let role = decode_role_identity(
+            identity,
+            ModelValidationPhase::Input,
+            ErrorCode::INVALID_ROLE_IDENTITY,
+            vec![format!("roles[{index}]")],
+            "record role identity is not canonical",
+        )?;
+        let mut references = Vec::with_capacity(players.len());
+        for (index, player) in players.iter().enumerate() {
+            let data = player_values(player, role.label().as_str(), index, installed)?;
+            references.push(
+                ProjectedReference::from_player_keys(installed, data.type_id, data.keys)
+                    .map_err(Error::from_sdk)?,
+            );
+        }
+        roles.push((role, references));
+    }
+    ProjectedCreate::try_new(installed, type_id, fields, roles).map_err(Error::from_sdk)
+}
+
+fn project_hydrated_row(
+    row: &HydratedRow,
+    installed: &InstalledRuntimeProjection,
+) -> Result<ProjectedThing> {
+    let (type_id, fields) = read_fields(row, installed)?;
     let mut roles = Vec::with_capacity(row.roles().len());
     for (role_index, (identity, players)) in row.roles().iter().enumerate() {
         let role_id = decode_role_identity(
@@ -527,13 +574,18 @@ fn project_hydrated_row(
     .map_err(Error::from_sdk)
 }
 
-fn project_hydrated_player(
+struct PlayerValues {
+    type_id: TypeId,
+    keys: Vec<(OwnsFactId, ProjectedAttributeValue)>,
+    complete_fields: ProjectedFields,
+}
+
+fn player_values(
     player: &HydratedPlayer,
     role_segment: &str,
     player_index: usize,
-    read_role: &type_bridge_contract::projection::ReadRoleProjection,
     installed: &InstalledRuntimeProjection,
-) -> Result<ProjectedRolePlayer> {
+) -> Result<PlayerValues> {
     let base = format!("{role_segment}[{player_index}]");
     let type_id = decode_type_identity(
         player.type_id_json(),
@@ -627,6 +679,25 @@ fn project_hydrated_player(
             }
         }
     }
+    Ok(PlayerValues {
+        type_id,
+        keys,
+        complete_fields,
+    })
+}
+
+fn project_hydrated_player(
+    player: &HydratedPlayer,
+    role_segment: &str,
+    player_index: usize,
+    read_role: &type_bridge_contract::projection::ReadRoleProjection,
+    installed: &InstalledRuntimeProjection,
+) -> Result<ProjectedRolePlayer> {
+    let PlayerValues {
+        type_id,
+        keys,
+        complete_fields,
+    } = player_values(player, role_segment, player_index, installed)?;
     let reference = ProjectedReference::try_new_for_hydration_with_origin_carrier(
         installed,
         type_id,

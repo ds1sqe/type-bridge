@@ -1667,6 +1667,46 @@ test("generated step values read, write and stage directly and over the proxy", 
       assert.equal(line.actor.identifier.value, first);
       assert.equal(line.actor.score.value, 6n, "the written models are read back after the write");
       assert.equal(line.target.identifier.value, second);
+      const fields = { identifier: "X" + suffix, actor: Person.get(first), target: Person.get(second) };
+      const named = Interaction.insert(fields).planBytes();
+      // p1 still has seven points. Its key matches the current six-point player.
+      assert.deepEqual(Interaction.insert({ ...fields, actor: p1, target: p2 }).planBytes(), named);
+      assert.deepEqual(Interaction.insert(line).planBytes(), named);
+      const recordText = Interaction.toJson(line);
+      assert.deepEqual(JSON.parse(recordText), {
+        identifier: fields.identifier, actor: { identifier: first }, target: { identifier: second },
+      });
+      const record = Interaction.fromJson(recordText);
+      assert.deepEqual(Interaction.insert(record).planBytes(), named);
+      assert.deepEqual(Interaction.put([record]).planBytes(), Interaction.put([line]).planBytes());
+      const [again] = await target.write(Interaction.put([record]));
+      assert.ok(again.iid.equals(line.iid));
+      assert.ok(again.actor.iid.equals(p1.iid));
+      const absent = Interaction.fromJson(JSON.stringify({
+        identifier: "Z" + suffix, actor: { identifier: first }, target: { identifier: "gone" },
+      }));
+      assert.deepEqual(await target.write(Interaction.insert(absent)), []);
+      assert.equal(await target.read(Person.get("gone").count()), 0n);
+      assert.throws(() => Interaction.fromJson('{"identifier":"x","target":{"identifier":"a","identifier":"b"}}'),
+        { code: "record_json_malformed" });
+
+      // A string key that looks like the double wire's negative zero stays a string.
+      const key = "-0";
+      const stale = await target.write(person(key).one());
+      const reusedKey = Interaction.insert({ identifier: "Y" + suffix, actor: stale, target: p2 });
+      const ref = Person.reference(stale.iid, { identifier: stale.identifier });
+      assert.deepEqual(
+        Interaction.insert({ identifier: "Y" + suffix, actor: ref, target: p2 }).planBytes(),
+        reusedKey.planBytes(),
+      );
+      await target.write(Person.get(key).delete());
+      assert.deepEqual(await target.write(reusedKey), []);
+      const replacement = await target.write(person(key).one());
+      assert.ok(!replacement.iid.equals(stale.iid));
+      const bought = await target.write(reusedKey.one());
+      assert.ok(bought.actor.iid.equals(replacement.iid));
+      await target.write(Interaction.get("Y" + suffix).delete());
+      await target.write(Person.get(key).delete());
       const writeText = String(purchase.explain());
       assert.equal(writeText, purchase.program().explainText());
       assert.match(writeText, /insert/);

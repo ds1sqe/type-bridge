@@ -1675,9 +1675,10 @@ fn compiled_c_steps_live(case: Option<&str>) {
             assert!(!statements.is_empty());
             assert_eq!(explained, statements.join("\n\n"));
         }
-        // Two purchases, and the two lines of the rows insert of B1,
-        // nobody and B2.
-        assert_eq!(purchases, Some(4), "{target}");
+        // O1 and O2, two matched rows for B1 and B2, O3 from the views
+        // (put again by key), and B3 from the JSON list. Neither missing
+        // player produces a line.
+        assert_eq!(purchases, Some(6), "{target}");
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

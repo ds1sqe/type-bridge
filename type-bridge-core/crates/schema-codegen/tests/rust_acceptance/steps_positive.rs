@@ -315,6 +315,8 @@ fn main() {
     // A relation's typed create names its players by reference. It is the
     // model's create value, and the codec carries it both ways unchanged.
     let target = PersonRef::from_iid(type_bridge::Iid::new("0x1e00").unwrap()).unwrap();
+    let refused = Interaction::insert("I1", &target).explain().unwrap_err();
+    assert_eq!(refused.code().as_str(), "incompatible_role_player");
     let created: InteractionNew = Interaction::new(Identifier::new("I1").unwrap(), target)
         .nickname(Nickname::new("Ada").unwrap())
         .build()

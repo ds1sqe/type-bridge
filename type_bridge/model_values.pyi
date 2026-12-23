@@ -13,6 +13,7 @@ from ._step_values import _Scalar  # pyright: ignore[reportPrivateUsage]
 from .steps import (  # pyright: ignore[reportPrivateUsage]
     Condition,
     ReadPlan,
+    Record,
     SortKey,
     _Bound,  # pyright: ignore[reportPrivateUsage]
     _IidDescriptor,  # pyright: ignore[reportPrivateUsage]
@@ -714,7 +715,10 @@ class _Thing(Model):
 class Entity(_Thing):
     """Generated entity model."""
 
-class Relation(_Thing): ...
+class Relation(_Thing):
+    @classmethod
+    def from_json(cls, text: str) -> Record[Self]: ...
+    def to_json(self) -> str: ...
 
 class Reference(Model):
     def encode_reference(self) -> bytes: ...

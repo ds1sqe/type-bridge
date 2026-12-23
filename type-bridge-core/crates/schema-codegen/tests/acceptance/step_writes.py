@@ -68,6 +68,16 @@ def check_writes(value: int | mv.Integer, wire: bytes) -> None:
     assert_type(Item.insert(sku="B", stock=item.stock), steps.WriteRows[Item])
     assert_type(Purchase.insert(product=item), steps.WriteRows[Purchase])
     assert_type(Purchase.put(product=item), steps.WriteRows[Purchase])
+    assert_type(Purchase.insert(product=loaded), steps.WriteRows[Purchase])
+    assert_type(Purchase.put(product=loaded), steps.WriteRows[Purchase])
+    row = Purchase(product=loaded)
+    assert_type(Purchase.insert(row), steps.WriteRows[Purchase])
+    assert_type(Purchase.put([row]), steps.WriteMany[Purchase])
+    assert_type(Purchase.put_exact(row), steps.WriteRows[Purchase])
+    assert_type(row.to_json(), str)
+    record = assert_type(Purchase.from_json(row.to_json()), steps.Record[Purchase])
+    assert_type(Purchase.insert(record), steps.WriteRows[Purchase])
+    assert_type(Purchase.put_exact([record]), steps.WriteMany[Purchase])
     assert_type(item.set(stock=item.stock - 1), steps.WriteRows[Item])
     assert_type(item.set(stock=Item.stock + 1), steps.WriteRows[Item])
     assert_type(item.set(get_=None, stock=0), steps.WriteRows[Item])
@@ -90,6 +100,10 @@ def rejected(wire: bytes) -> None:
     Item.all().set(stock=None)  # E: required_field_clear:reportArgumentType
     Purchase.insert(product=Sample.all())  # E: insert_player:reportArgumentType
     Purchase.all().link(product=Sample.all())  # E: link_player:reportArgumentType
+    Purchase.put(product=KeyedMeter(stock=1))  # E: unrelated_model:reportArgumentType
+    other = Basket.from_json("{}")
+    Purchase.insert(other)  # E: unrelated_record:reportCallIssue,reportArgumentType
+    Purchase.all().link(product=Item(sku="A", stock=1))  # E: link_instance:reportArgumentType
     Purchase.all().unlink(product=Item(sku="A", stock=1))  # E: unlink_instance:reportArgumentType
     many = Item.all()
     many.unknown()  # E: query_member:reportUnknownMemberType,reportAttributeAccessIssue

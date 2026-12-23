@@ -1,5 +1,8 @@
 //! Model registry and hydration layouts for the generated Pydantic model family.
 use super::*;
+use crate::step_runtime::{PyStepThing, PyStepValue};
+
+type RecordRow = (Vec<(String, PyStepValue)>, Vec<(String, PyStepThing)>);
 
 impl ModelRegistry {
     fn attribute_tag(
@@ -175,6 +178,41 @@ impl ModelRegistry {
         self.codec.validate_create(py, model, value)
     }
 
+    fn player_step(&self, py: Python<'_>, value: &Bound<'_, PyAny>) -> PyResult<PyStepThing> {
+        let package = &self.codec.package;
+        project_player(py, package, value, None, &[])?
+            .step_player(&package.projection)
+            .map(PyStepThing)
+            .map_err(py_sdk_diagnostic)
+    }
+
+    fn record_fields(&self, py: Python<'_>, model: Py<PyType>, json: &str) -> PyResult<RecordRow> {
+        let package = &self.codec.package;
+        let id = package.model_id_for_class(py, &model)?;
+        let row = ProjectedCreate::try_from_json(&package.projection, id, json)
+            .and_then(|value| value.step_row(&package.projection))
+            .map_err(py_sdk_diagnostic)?;
+        let fields = row
+            .fields
+            .into_iter()
+            .map(|(field, value)| Ok((canonical_id(&field)?, PyStepValue(value))))
+            .collect::<PyResult<_>>()?;
+        let players = row
+            .players
+            .into_iter()
+            .map(|(role, player)| Ok((canonical_id(&role)?, PyStepThing(player))))
+            .collect::<PyResult<_>>()?;
+        Ok((fields, players))
+    }
+
+    fn record_json(&self, py: Python<'_>, value: &Bound<'_, PyAny>) -> PyResult<String> {
+        let package = &self.codec.package;
+        let id = package.model_id_for_class(py, value.get_type().as_unbound())?;
+        project_create_at(py, package, &id, value, &[])?
+            .to_json(&package.projection)
+            .map_err(py_sdk_diagnostic)
+    }
+
     /// Validate authored instances once and bind their canonical ownership values
     /// to the declaring fields of the bulk statement.
     #[pyo3(signature = (model, instances, put, *, exact=false))]
@@ -186,12 +224,9 @@ impl ModelRegistry {
         put: bool,
         exact: bool,
     ) -> PyResult<crate::step_runtime::PyStep> {
-        use type_bridge_contract::query_steps::{Value, insert_many, put_exact_many, put_many};
+        use type_bridge_contract::query_steps::{insert_many, put_exact_many, put_many};
         let package = &self.codec.package;
         let id = package.model_id_for_class(py, &model)?;
-        let fields = package.projection.projection().models()[&id]
-            .query_tokens()
-            .fields();
         let mut rows = Vec::with_capacity(instances.len());
         for (index, instance) in instances.iter().enumerate() {
             require_loaded(&instance)?;
@@ -210,16 +245,11 @@ impl ModelRegistry {
                 )));
             }
             let create = project_create_at(py, package, &id, &instance, &path)?;
-            let mut row = Vec::new();
-            for (field, values) in create.fields() {
-                for value in values {
-                    row.push((
-                        fields[field].declaring_id().clone(),
-                        Value::literal(value.value().clone()),
-                    ));
-                }
-            }
-            rows.push(row.into());
+            rows.push(
+                create
+                    .step_row(&package.projection)
+                    .map_err(py_sdk_diagnostic)?,
+            );
         }
         let write = match (put, exact) {
             (false, _) => insert_many,

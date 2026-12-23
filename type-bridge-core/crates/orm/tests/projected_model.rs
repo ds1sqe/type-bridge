@@ -1979,3 +1979,247 @@ fn a_written_vector_of_another_length_is_refused_at_its_field() {
         assert_eq!(refused.path(), at_field);
     }
 }
+
+const PLAYER_SHOP: &str = r#"format: typebridge.schema/v2
+attributes:
+  sku:
+    value:
+      type: string
+      regex: "^I[0-9]+$"
+  stock: { value: integer }
+  name: { value: string }
+entities:
+  item:
+    owns:
+      sku: { key: true }
+      stock: { card: 1 }
+  book:
+    sub: item
+  shop:
+    owns: { name: { key: true } }
+  listing:
+    owns: { sku: { key: true } }
+relations:
+  purchase:
+    relates:
+      product: { card: 1 }
+      alternatives: { card: { min: 0, max: 2 } }
+plays:
+  item:
+    purchase: [product, alternatives]
+  listing:
+    purchase: [alternatives]
+  shop:
+    purchase: [alternatives]
+"#;
+
+#[test]
+fn relation_record_round_trips_typed_key_matches_without_the_read_iid_or_non_key_fields() {
+    let installed = installed(BindingTarget::Python, PLAYER_SHOP);
+    let purchase = type_id(TypeKind::Relation, "purchase");
+    let product = RoleId::new("purchase", "product").unwrap();
+    let alternatives = RoleId::new("purchase", "alternatives").unwrap();
+    let book = type_id(TypeKind::Entity, "book");
+    let shop = type_id(TypeKind::Entity, "shop");
+    let line = ProjectedThing::try_new(
+        &installed,
+        purchase.clone(),
+        "0x1e01".to_owned(),
+        vec![],
+        vec![
+            (
+                product.clone(),
+                vec![complete_role_player(
+                    &installed,
+                    &purchase,
+                    &product,
+                    book.clone(),
+                    "0x1e02",
+                    vec![
+                        (
+                            field(&book, "sku"),
+                            vec![string_value(&installed, "sku", "I1")],
+                        ),
+                        (
+                            field(&book, "stock"),
+                            vec![
+                                ProjectedAttributeValue::try_new(
+                                    &installed,
+                                    type_id(TypeKind::Attribute, "stock"),
+                                    CanonicalValue::Long(3),
+                                )
+                                .unwrap(),
+                            ],
+                        ),
+                    ],
+                )],
+            ),
+            (
+                alternatives.clone(),
+                vec![complete_role_player(
+                    &installed,
+                    &purchase,
+                    &alternatives,
+                    shop.clone(),
+                    "0x1e03",
+                    vec![(
+                        field(&shop, "name"),
+                        vec![string_value(&installed, "name", "North")],
+                    )],
+                )],
+            ),
+        ],
+    )
+    .unwrap();
+    let json = line.to_json(&installed).unwrap();
+    assert_eq!(
+        json,
+        r#"{"alternatives":[{"name":"North"}],"product":{"$type":"book","sku":"I1"}}"#
+    );
+    let input = ProjectedCreate::try_from_json(&installed, purchase, &json).unwrap();
+    assert_eq!(input.to_json(&installed).unwrap(), json);
+    assert_eq!(
+        input.roles()[&product][0].player_key(&installed).unwrap(),
+        line.roles()[&product][0]
+            .reference()
+            .player_key(&installed)
+            .unwrap()
+    );
+    assert_eq!(input.roles()[&product][0].type_id(), &book);
+    assert!(input.roles()[&product][0].iid().is_none());
+    assert_eq!(input.step_row(&installed).unwrap().players.len(), 2);
+}
+
+#[test]
+fn role_documents_check_the_player_domain_key_value_names_and_count() {
+    let installed = installed(BindingTarget::Rust, PLAYER_SHOP);
+    let read = |text| {
+        ProjectedCreate::try_from_json(&installed, type_id(TypeKind::Relation, "purchase"), text)
+    };
+    // A sequence with multiple accepted types and a missing optional role.
+    read(r#"{"product":{"$type":"item","sku":"I2"},"alternatives":[{"$type":"listing","sku":"I1"},{"name":"North"}]}"#).unwrap();
+    read(r#"{"product":{"$type":"item","sku":"I2"},"alternatives":null}"#).unwrap();
+    for (json, code) in [
+        (r#"{"product":{"sku":"I1"}}"#, "incompatible_role_player"),
+        (
+            r#"{"product":{"name":"North"}}"#,
+            "incompatible_role_player",
+        ),
+        (
+            r#"{"product":{"$type":"listing","sku":"I1"}}"#,
+            "incompatible_role_player",
+        ),
+        (
+            r#"{"product":{"$type":"item","sku":"I1","sku":"I2"}}"#,
+            "record_json_malformed",
+        ),
+        (
+            r#"{"product":{"$type":"item","sku":"I1","stock":3}}"#,
+            "ambiguous_reference_keys",
+        ),
+        (
+            r#"{"product":{"$type":"item","sku":2}}"#,
+            "json_value_invalid",
+        ),
+        (
+            r#"{"product":{"$type":"item","sku":"invalid"}}"#,
+            "regex_constraint_violation",
+        ),
+        (
+            r#"{"product":{"$type":"item"}}"#,
+            "missing_reference_identity",
+        ),
+        (r#"{"product":null}"#, "missing_required_role"),
+        (
+            r#"{"product":[{"$type":"item","sku":"I1"},{"$type":"item","sku":"I2"}]}"#,
+            "role_cardinality_violation",
+        ),
+    ] {
+        let error = read(json).unwrap_err();
+        assert_eq!(error.code().as_str(), code, "{json}");
+        assert!(
+            error.path().contains(&SdkDiagnosticPathSegment::Role(
+                RoleId::new("purchase", "product").unwrap()
+            )),
+            "{error:?}"
+        );
+    }
+}
+
+#[test]
+fn role_models_without_one_usable_key_require_a_binding() {
+    let installed = installed(BindingTarget::Python, SCHEMA);
+    let person = type_id(TypeKind::Entity, "person");
+    let player = ProjectedReference::try_new(
+        &installed,
+        person.clone(),
+        Some("0x1e01".to_owned()),
+        vec![(
+            field(&person, "identifier"),
+            string_value(&installed, "identifier", "ada"),
+        )],
+    )
+    .unwrap();
+    assert_eq!(
+        player.step_player(&installed).unwrap_err().code().as_str(),
+        "incompatible_role_player"
+    );
+    let iid_only = iid_reference(&installed, type_id(TypeKind::Entity, "account"), "0x1e02");
+    assert_eq!(
+        iid_only
+            .step_player(&installed)
+            .unwrap_err()
+            .code()
+            .as_str(),
+        "incompatible_role_player"
+    );
+}
+
+#[test]
+fn a_bad_second_player_retains_its_row_index_and_an_integer_key_keeps_its_precision() {
+    let projection = installed_c(
+        r#"format: typebridge.schema/v2
+attributes:
+  serial: { value: integer }
+  instant: { value: datetime-tz }
+entities:
+  parcel:
+    owns: { serial: { key: true } }
+  appointment:
+    owns: { instant: { key: true } }
+relations:
+  delivery:
+    relates:
+      shipment: { card: 1 }
+      arrival: { card: { min: 0, max: 1 } }
+plays:
+  parcel: { delivery: [shipment] }
+  appointment: { delivery: [arrival] }
+"#,
+        "parcel_shop",
+    );
+    let delivery = type_id(TypeKind::Relation, "delivery");
+    let batch = |text: &str| ProjectedCreate::step_rows_from_json(&projection, &delivery, text);
+    let one = r#"{"shipment":{"serial":9007199254740993}}"#;
+    let record = ProjectedCreate::try_from_json(&projection, delivery.clone(), one).unwrap();
+    assert_eq!(record.to_json(&projection).unwrap(), one);
+    assert!(batch("[]").unwrap().is_empty());
+    assert_eq!(batch(&format!("[{one},{one}]")).unwrap().len(), 2);
+    let error = batch(&format!(r#"[{one},{{"shipment":{{"serial":"wrong"}}}}]"#)).unwrap_err();
+    assert_eq!(error.code().as_str(), "json_value_invalid");
+    assert_eq!(
+        error.path().first(),
+        Some(&SdkDiagnosticPathSegment::Index(1))
+    );
+    assert!(error.path().contains(&SdkDiagnosticPathSegment::Role(
+        RoleId::new("delivery", "shipment").unwrap()
+    )));
+    // Zoned datetime equality compares instants. Its key needs an explicit binding.
+    let zoned =
+        batch(r#"[{"shipment":{"serial":1},"arrival":{"instant":"2026-01-01T00:00:00Z"}}]"#)
+            .unwrap_err();
+    assert_eq!(zoned.code().as_str(), "incompatible_role_player");
+    assert!(zoned.path().contains(&SdkDiagnosticPathSegment::Role(
+        RoleId::new("delivery", "arrival").unwrap()
+    )));
+}

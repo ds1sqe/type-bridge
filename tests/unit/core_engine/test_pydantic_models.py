@@ -578,18 +578,99 @@ def test_generated_writes_compile(generated: ModuleType) -> None:
             operation()
 
 
-def test_loaded_players_require_a_binding_at_the_call(generated: ModuleType) -> None:
+def test_full_documents_preserve_the_type_of_each_player(generated: ModuleType) -> None:
+    m = generated
+    parent = m.Item(sku="I1", stock=2)
+    child = m.FinalItem(sku="I2", stock=1)
+    # Same fields, different query targets. Do not guess from the union's order.
+    for player in (parent, child):
+        row = m.Purchase(product=player, alternatives=[child, parent])
+        text = row.model_dump_json(by_alias=True)
+        assert [p["$type"] for p in json.loads(text)["alternatives"]] == ["final-item", "item"]
+        for loaded in (
+            m.Purchase.model_validate_json(text),
+            m.Purchase.model_validate(row.model_dump()),
+        ):
+            assert type(loaded.product) is type(player)
+            assert list(map(type, loaded.alternatives)) == [m.FinalItem, m.Item]
+            assert loaded.product.sku.value == player.sku.value
+        for label in (None, "shop"):
+            obj = json.loads(text)
+            if label is None:
+                obj["product"].pop("$type")
+            else:
+                obj["product"]["$type"] = label
+            with pytest.raises(ValidationError, match=r"\$type"):
+                m.Purchase.model_validate_json(json.dumps(obj))
+    for mode in ("validation", "serialization"):
+        fields = m.Purchase.model_json_schema(mode=mode)["properties"]
+        for role in [fields["product"], fields["alternatives"]["items"]]:
+            variants = role["anyOf"]
+            assert {v["properties"]["$type"]["const"] for v in variants} == {
+                "item",
+                "alternate-item",
+                "final-item",
+            }
+            assert all("$type" in v["required"] for v in variants)
+    assert "$type" not in m.Item.model_json_schema()["properties"]
+    assert "$type" not in parent.model_dump()
+
+
+def test_relation_writes_match_the_visible_key_of_a_player_model(
+    generated: ModuleType, foreign: ModuleType
+) -> None:
+    m = generated
+    registry = m.Purchase.__tb_registry__
+    item = m.Item(sku="I1", stock=2)
+    stored = item.model_copy()
+    stored._iid = Iid("0xab")
+    read = m.Item.decode_snapshot(stored.encode_snapshot())
+    row = m.Purchase(product=item)
+    document = '{"product":{"$type":"item","sku":"I1"}}'
+    assert row.to_json() == document
+    # A full Pydantic document still holds stock. The compact document holds one key.
+    full = m.Purchase.model_validate_json(row.model_dump_json(by_alias=True))
+    assert full.product.stock.value == 2
+    loaded = m.Purchase.from_json(document)
+
+    def recorded(write: object) -> list[bytes]:
+        return _StepProgram(getattr(write, "_step"), registry).plan_bytes()
+
+    for write in (m.Purchase.insert, m.Purchase.put, m.Purchase.put_exact):
+        expected = recorded(write(product=m.Item.get("I1")))
+        for player in [item, read, m.Item(sku="I1", stock=99)]:
+            assert recorded(write(product=player)) == expected
+        for relation in (row, full, loaded):
+            assert recorded(write(relation)) == expected
+            assert recorded(write([relation])) == recorded(write([write(product=m.Item.get("I1"))]))
+        # A populated ordered role keeps its provider refusal.
+        with pytest.raises(TypeBridgeError, match="query_plan_ordered_collection_unsupported"):
+            recorded(write(product=m.Item.get("I1"), alternatives=[item]))
+        with pytest.raises(TypeBridgeError, match="generated_token_package_mismatch"):
+            write(product=foreign.Item(sku="I1", stock=2))
+        with pytest.raises(TypeBridgeError, match="incompatible_role_player"):
+            write(product=m.AlternateItem(sku="I1", stock=3, code="p"))
+        with pytest.raises(TypeBridgeError, match="query_plan_undeclared_plays"):
+            recorded(write(product=m.KeyedMeter(stock=7)))
+    for text, code in [
+        ('{"product":{"sku":"I1"}}', "incompatible_role_player"),
+        ('{"product":{"$type":"item","sku":"I1","sku":"I2"}}', "record_json_malformed"),
+        ('{"product":{"$type":"item","sku":7}}', "json_value_invalid"),
+        ("{}", "missing_required_role"),
+    ]:
+        with pytest.raises(TypeBridgeError, match=code):
+            m.Purchase.from_json(text)
+
+
+def test_loaded_players_still_need_explicit_bindings_for_edges_and_conditions(
+    generated: ModuleType,
+) -> None:
     m = generated
     item = m.Item(sku="I1", stock=2)
     bound = m.Item.get("I1")
     purchase = m.Purchase.all()
     roles = (m.Purchase, m.Purchase.product, m.Purchase.alternatives)
     for operation in (
-        lambda: m.Purchase.insert(product=item),
-        lambda: m.Purchase.put(product=bound, alternatives=[item]),
-        # A list of relation models takes their players as the single insert.
-        lambda: m.Purchase.insert([m.Purchase(product=item)]),
-        lambda: m.Purchase.put([m.Purchase(product=item)]),
         lambda: purchase.link(product=item),
         lambda: purchase.unlink(product=item),
         lambda: m.Purchase.product == item,

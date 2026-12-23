@@ -22,7 +22,7 @@ or subclass their package-internal bases. Change Split-YAML and regenerate.
 Each generated attribute class wraps the target-language scalar for one schema
 attribute. Generated entity and relation constructors accept only the exact
 projected fields and role players declared by the workspace. Reference types
-carry an IID plus the key material needed by relation writes.
+carry an IID and the key material for the referenced player.
 
 The generated packages deliberately differ at language boundaries: Python uses
 keyword constructors, TypeScript writes plain field values (`bigint` for
@@ -96,9 +96,38 @@ assert i1.model_dump_json(by_alias=True) == feed
 same = db.write(Item.put(i1))
 ```
 
-An empty field prints as `null` or `[]`, where `fetch` leaves it out; both
-load back the same. Role players are not read from or printed to JSON yet:
-relations keep their named inserts.
+An empty field prints as `null` or `[]` where `fetch` leaves it out.
+Both load back the same.
+
+### Player keys in a relation write
+
+A relation insert or put can take a player model. For example,
+`OrderLine.insert(item=pen)` matches the item by `pen.sku`. It does
+the same lookup as `OrderLine.insert(item=Item.get(pen.sku))`. Only
+the key participates. The item must already exist. The write leaves
+the item's stock and price alone.
+
+This rule also applies to a model read from the database. If a different
+item now holds the SKU, the order line refers to that item. If the SKU
+has no match, the row writes no line. For a particular stored identity,
+pass a binding such as `Item.where(Item.iid == iid)`. Use bindings for conditions,
+`link` and `unlink`, or when the player has no single unambiguous key.
+
+For a compact record, use `line.to_json()` and `OrderLine.from_json(text)`.
+The latter returns a write input. For example, passing
+`'{"item":{"sku":"I1"},"quantity":2}'` to `OrderLine.from_json` gives
+a record for `OrderLine.insert(record)`. To keep a player's other fields
+in a Pydantic document, use `model_dump_json` and `model_validate_json`.
+If a role accepts several player types, the full Pydantic document
+includes `"$type"` on each player. Keep this label when you load the
+document. A parent and child can have identical fields but match
+different things. A role with one player type needs no label.
+
+The compact form uses schema labels. Give one key object for a single
+player and an array of key objects for a list. If several allowed player
+types use the same key label, include the concrete type, for example
+`{"$type":"book","sku":"I1"}`. Use named inputs if a field and role
+share a label.
 
 Use `encode_create()` to serialize an authored entity or relation. To restore a
 loaded model with its IID and projected players, use `encode_snapshot()` and
@@ -209,9 +238,10 @@ does and returns the models TypeDB answers for them. An empty list returns `[]`.
 returns the number of rows written instead, as each statement's `reduce
 $n = count;` added up. Each list is a standalone statement that can be
 staged in a write block. A list may also hold the model's own keyword
-writes, and a relation's list holds those only, each naming its players
-with bindings: `OrderLine.insert([OrderLine.insert(quantity=1,
-buyer=Account.get("A1"), item=Item.get("I1")), ...])`. Consecutive rows
+writes. A relation's list can contain its own models, records loaded
+from JSON, or named writes such as
+`OrderLine.insert(quantity=1, buyer=Account.get("A1"), item=Item.get("I1"))`.
+Use one form throughout a list. Consecutive rows
 that differ only in their literals are one statement, and the statements
 run in the rows' order, so a row whose player matches nothing writes
 nothing; what TypeDB does with equal rows is TypeDB's ([How often a write

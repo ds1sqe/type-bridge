@@ -35,21 +35,22 @@ fn has_step_bulk(model: &ModelProjection) -> bool {
                 .iter()
                 .all(|(_, role)| role.multiplicity().container() == ProjectedContainer::Scalar))
 }
-/// Each projected field is owned by the model itself or inherited from an ancestor.
+/// The same single usable key as a whole model contributes to a write.
 fn key<'a>(
     projection: &RuntimeProjection,
     model: &'a ModelProjection,
-) -> Result<Option<(usize, &'a FieldTokenProjection)>, Diagnostic> {
-    let mut key = None;
-    for (index, field) in model.query_tokens().fields().values().enumerate() {
-        if field.is_key() && field_domain(projection, field)? != ValueTypeTag::DateTimeTz {
-            if key.is_some() {
-                return Ok(None);
-            }
-            key = Some((index, field));
-        }
-    }
-    Ok(key)
+) -> Option<(usize, &'a FieldTokenProjection)> {
+    let field = projection.step_key(model.id())?;
+    model
+        .query_tokens()
+        .fields()
+        .values()
+        .enumerate()
+        .find(|(_, token)| token.id() == field)
+}
+
+fn json_rows(model: &ModelProjection) -> bool {
+    value_fields(model).all(|field| field.multiplicity().container() == ProjectedContainer::Scalar)
 }
 
 fn has_subtypes(projection: &RuntimeProjection, model: &ModelProjection) -> bool {
@@ -106,15 +107,14 @@ pub(super) fn symbols(
         if has_subtypes(projection, model) && !model.declaration().is_abstract() {
             symbols.push(name(model, "exact")?);
         }
-        if key(projection, model)?.is_some() {
+        if key(projection, model).is_some() {
             symbols.push(name(model, "get")?);
             if !model.declaration().is_abstract() {
                 symbols.push(name(model, "get_exact")?);
+                symbols.push(name(model, "get_from_view")?);
             }
         }
-        if model.id().kind() == TypeKind::Entity {
-            symbols.push(name(model, "view_to_json")?);
-        }
+        symbols.push(name(model, "view_to_json")?);
         if has_values(model) {
             symbols.push(name(model, "values_from_json")?);
         }
@@ -122,6 +122,14 @@ pub(super) fn symbols(
             symbols.push(name(model, "insert")?);
             symbols.push(name(model, "put")?);
             symbols.push(name(model, "put_exact")?);
+            if model.id().kind() == TypeKind::Relation {
+                for suffix in ["insert", "put", "put_exact"] {
+                    symbols.push(name(model, &format!("{suffix}_json"))?);
+                    if json_rows(model) {
+                        symbols.push(name(model, &format!("{suffix}_many_json"))?);
+                    }
+                }
+            }
             if !has_values(model) {
                 symbols.push(name(model, "values_t")?);
             }
@@ -318,7 +326,7 @@ memcpy(out, &h, sizeof(h));
 return status;
 }}");
         }
-        if let Some((index, field)) = key(projection, model)? {
+        if let Some((index, field)) = key(projection, model) {
             let host = host_type(projection, field)?;
             let (fence, null_key) = if textual(projection, field)? {
                 (
@@ -354,6 +362,21 @@ status = type_bridge_plan_step_thing_key(p, TYPE_BRIDGE_PLAN_STEP_{mode}, type, 
 memcpy(out, &h, sizeof(h));
 return status;
 }}", lowered = lower(projection, field, "key", "&value")?);
+            }
+            if !model.declaration().is_abstract() {
+                let input = name(model, "plan_exact_view_t")?;
+                let key = member(prefix, field)?;
+                let get = name(model, "get")?;
+                let from_view = name(model, "get_from_view")?;
+                let _ = writeln!(output, "/* Match the current holder of the key on this model, including subtypes. */
+static inline type_bridge_status_t {from_view}(type_bridge_plan_builder_t *p, const {input} *view, {handle} *out) {{
+type_bridge_generated_opaque_input_v1_t inputs[2]; size_t count = 0u; type_bridge_status_t status;
+{add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_PLAN_BUILDER, p, 1u);
+{add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_BYTES, view, sizeof(*view));
+status = {preflight}(inputs, count, out, sizeof(*out), NULL, 0u); if (status != TYPE_BRIDGE_STATUS_OK) return status;
+if (view == NULL) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
+return {get}(p, view->{key}, out);
+}}");
             }
         }
         let where_ = name(model, "where")?;
@@ -439,15 +462,16 @@ static inline type_bridge_status_t {at}(const type_bridge_rows_result_t *rows, s
 /* The `index`-th model of a collected cell, in IID order
  * (type_bridge_rows_result_collect_count gives how many). */
 static inline type_bridge_status_t {collect_at}(const type_bridge_rows_result_t *rows, size_t row, size_t column, size_t index, const {view} **out, type_bridge_execution_diagnostics_t **diagnostics) {{ return type_bridge_rows_result_collect_view(rows, row, column, index, &{token}, (const void **)out, diagnostics); }}", collect_at = name(model, "collect_at")?);
-        if model.id().kind() == TypeKind::Entity {
-            render_view_to_json(output, projection, model)?;
-        }
+        render_view_to_json(output, projection, model)?;
         if has_values(model) {
             render_values_from_json(output, projection, model, prefix)?;
         }
         if has_step_insert(model) {
             for put in [Create::Insert, Create::Put, Create::PutExact] {
                 render_create(output, projection, model, prefix, &opened, put)?;
+                if model.id().kind() == TypeKind::Relation {
+                    render_json_write(output, projection, model, prefix, &opened, put)?;
+                }
                 if has_step_bulk(model) {
                     render_bulk(output, projection, model, prefix, &opened, put)?;
                 }
@@ -645,6 +669,58 @@ impl Create {
             Self::PutExact => ("put_exact", 2),
         }
     }
+}
+
+fn render_json_write(
+    output: &mut String,
+    projection: &CProjection<'_>,
+    model: &ModelProjection,
+    prefix: &str,
+    opened: &str,
+    put: Create,
+) -> Result<(), Diagnostic> {
+    let [add, preflight] = generated_alias_helper_symbols(prefix)?;
+    let (suffix, mode) = put.operation();
+    let token = model_token_symbol(projection, model.id())?;
+    let handle = name(model, "handle_t")?;
+    for many in [false, true] {
+        if many && !json_rows(model) {
+            continue;
+        }
+        let (function, param, format, out, copy) = if many {
+            (
+                name(model, &format!("{suffix}_many_json"))?,
+                String::new(),
+                "an array of JSON records",
+                "NULL, 0u",
+                "",
+            )
+        } else {
+            (
+                name(model, &format!("{suffix}_json"))?,
+                format!(", {handle} *out_created"),
+                "one JSON record",
+                "out_created, out_created == NULL ? 0u : sizeof(*out_created)",
+                "if (status == TYPE_BRIDGE_STATUS_OK && out_created != NULL) memcpy(out_created, &h, sizeof(h));",
+            )
+        };
+        let bulk = u8::from(many);
+        let _ = writeln!(output, "/* Record {format}. Each player is a key object. The plan copies the input. */
+static inline type_bridge_status_t {function}(type_bridge_plan_builder_t *p, type_bridge_byte_view_t json, tb_step_t *out_step{param}) {{
+type_bridge_generated_opaque_input_v1_t inputs[2]; size_t count = 0u; type_bridge_status_t status; uint32_t type = 0u; {handle} h;
+{add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_PLAN_BUILDER, p, 1u);
+{add}(inputs, &count, TYPE_BRIDGE_GENERATED_INPUT_BYTES, json.data, json.length);
+status = {preflight}(inputs, count, out_step, sizeof(*out_step), {out}); if (status != TYPE_BRIDGE_STATUS_OK) return status;
+if (p == NULL || out_step == NULL || (json.length != 0u && json.data == NULL)) return TYPE_BRIDGE_STATUS_INVALID_ARGUMENT;
+memset(&h, 0, sizeof(h)); h.recording = p; h.model_ordinal = {token}.ordinal;
+{opened}
+if (status != TYPE_BRIDGE_STATUS_OK) return status;
+status = type_bridge_plan_step_record_json(p, type, {mode}u, {bulk}u, json, out_step, &h.binding);
+{copy}
+return status;
+}}");
+    }
+    Ok(())
 }
 
 fn render_create(

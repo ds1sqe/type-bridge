@@ -4852,6 +4852,19 @@ impl RuntimeProjection {
     pub const fn models(&self) -> &BTreeMap<TypeId, ModelProjection> {
         &self.models
     }
+    /// Single key available for a step lookup. A zoned equality compares
+    /// instants, so matching the instant may select several stored keys.
+    #[must_use]
+    pub fn step_key(&self, player: &TypeId) -> Option<&OwnsFactId> {
+        let [field] = self.models.get(player)?.reference_read().key_fields() else {
+            return None;
+        };
+        let attribute =
+            TypeId::new(TypeKind::Attribute, field.attribute().label().as_str()).ok()?;
+        let tag = self.models.get(&attribute)?.declaration().value_type()?;
+        (tag != ValueTypeTag::DateTimeTz).then_some(field)
+    }
+
     /// Return projected structs in canonical identity order.
     #[must_use]
     pub const fn structs(&self) -> &BTreeMap<StructId, StructProjection> {

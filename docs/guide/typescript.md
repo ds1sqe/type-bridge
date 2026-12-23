@@ -258,7 +258,7 @@ await db.write(mug.set({ stock: mug.stock.sub(1n) })); // Item[], as written
 const removed = await db.write(Item.get("lamp").delete()); // Item[], each `deleted`
 const cleared = await db.write(Item.where(Item.stock.eq(0n)).delete().count()); // bigint
 
-// Players are bindings: one order line per matched buyer and item.
+// These bindings write one order line per matched buyer and item.
 await db.write(OrderLine.insert({ orderId: "O1", quantity: 1n, buyer: Account.get("A1"), item: Item.get("pen") })); // OrderLine[]
 ```
 
@@ -267,14 +267,15 @@ objects to either method for a standalone write on an entity whose declared
 and inherited ownerships are all single-valued. Each row needs the model's
 required fields and may omit optional fields. Inserts return models in input
 order. Puts run every row as TypeDB does and return the models TypeDB answers
-for them. Both return
-`[]` for empty input. A relation's rows also name their players with
-bindings, as a single insert does (`{ quantity: 1n, buyer: Account.get("A1"),
-item: Item.get("pen") }`); consecutive rows that differ only in their
-literals are one statement, and the statements run in the rows' order, so a
-row whose player matches nothing writes nothing; what TypeDB does with equal
-rows is TypeDB's ([How often a write runs](../reference/query-plan.md#how-often-a-write-runs)). They return the relations
-each statement wrote, in TypeDB's order.
+for them. Both return `[]` for empty input.
+
+For relation rows, pass a keyed player model, a keyed reference or a
+binding for each player, as for a single insert. Consecutive rows that
+differ only in their literals form one statement. Statements run in input
+order and return the relations each statement wrote in TypeDB's order.
+A row whose player matches nothing writes nothing. See
+[How often a write runs](../reference/query-plan.md#how-often-a-write-runs)
+for repeated rows.
 
 Every insert answers a list with one model per row. An insert of one literal
 object answers a list of one; an insert that reads a binding, as a player or a
@@ -309,10 +310,18 @@ const coke = await db.write(Item.put(Item.fromJson(feed)).one()); // Item
 const printed = Item.toJson(coke); // === feed
 // A read model is written again without naming its fields.
 const same = await db.write(Item.put(coke)); // Item[]
+const itemRef = Item.reference(coke.iid, { sku: coke.sku });
+await db.write(OrderLine.insert({ item: itemRef, quantity: 2n }));
 ```
 
-Role players are not read from or printed to JSON yet: relations keep their
-named inserts.
+Passing `item: coke` or `item: itemRef` uses the current holder of the
+SKU, even if the original item has been deleted and replaced. If the
+SKU has no match, the row writes nothing. Use a binding for an IID
+condition or for `link` and `unlink`.
+`OrderLine.fromJson('{"item":{"sku":"pen"},"quantity":2}')` returns
+a record for `insert` or `put`. `OrderLine.toJson(line)` prints the same
+[compact player keys](models.md#player-keys-in-a-relation-write) for a
+read model.
 
 ## One statement: `plan(...)`
 
