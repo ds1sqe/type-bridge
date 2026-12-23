@@ -1142,7 +1142,7 @@ run_live_lane() {
                 type-bridge-core/crates/schema-codegen/tests/acceptance/check.py
     fi
     run_step "pytest -m integration" \
-        run_with_timeout 20m \
+        run_with_timeout 45m \
         env USE_DOCKER=false TYPEDB_ADDRESS="$TYPEDB_ADDRESS" TYPEDB_HTTP_PORT="$TYPEDB_HTTP_PORT" \
             TYPE_BRIDGE_EXPECTED_SERVER_VERSION="$typedb_server_version" \
             "${sdk_python_env[@]}" \

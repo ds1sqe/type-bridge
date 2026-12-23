@@ -145,8 +145,8 @@ def test_with_discards_on_an_exception_and_commits_on_a_clean_exit(live: dict[st
         discarded = tx.stage(_purchase(authority, "O-discarded"))
         with pytest.raises(LookupError), tx:
             raise LookupError("abandon")
-        # The exit closed it without committing.
-        with pytest.raises(TypeBridgeError, match="transaction_closed"):
+        # The exception rolled it back.
+        with pytest.raises(TypeBridgeError, match="transaction_rolled_back"):
             discarded.result()
         with db.staged_transaction(commit_on_exit=False) as tx:
             kept = tx.stage(_purchase(authority, "O-uncommitted"))

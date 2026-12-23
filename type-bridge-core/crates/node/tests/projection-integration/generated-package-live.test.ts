@@ -2360,7 +2360,9 @@ test("a connection's query limits bound its plans, directly and over the proxy",
       db.read(plan).then(() => null, (error: { code: string }) => error.code)));
     const direct = async (options: object) => {
       const db = connect(new DirectConnectionPolicy(TYPEDB_ADDRESS, INTG_DATABASE, {
-        username: TYPEDB_USERNAME, password: TYPEDB_PASSWORD, httpPort: TYPEDB_HTTP_PORT, ...options,
+        username: TYPEDB_USERNAME, password: TYPEDB_PASSWORD, httpPort: TYPEDB_HTTP_PORT,
+        ...(process.env.TYPEDB_TLS_ROOT_CA === undefined ? {} : { tls: "custom_root", tlsRootCa: process.env.TYPEDB_TLS_ROOT_CA }),
+        ...options,
       }));
       try { return await codes(db); } finally { db.close(); }
     };

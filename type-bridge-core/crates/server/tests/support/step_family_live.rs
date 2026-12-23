@@ -637,9 +637,10 @@ async fn a_sort_binds_its_key_and_drops_the_rows_without_it() {
                 .len(),
             3
         );
+        // Sorted by that column, its cell is the key: A stays, first.
         assert_eq!(
             r.run(sort(values), read).await.unwrap()["rows"],
-            json!([["1"], ["2"]])
+            json!([[null], ["1"], ["2"]])
         );
         let code = p.field(attr("code"));
         let pair = select(vec![
@@ -2143,14 +2144,11 @@ async fn step_answer_reads_keep_fixed_rows() {
         let read = TransactionKind::Read;
         // A function's cell is optional even as the sort key: TypeDB
         // answers a `max`-style function that finds nothing as an absent
-        // cell (this `first`-style bonus answers no row instead). The
-        // expression is the sort key's binding: present in every row.
-        for (value, cells, total, optional) in [
-            (bonus, json!(["2", "3"]), "5", true),
-            (expr, json!(["2", "3"]), "5", false),
-        ] {
-            // Sorted by the value, A (no score, so no bonus) is not a row;
-            // the reduce below reads it without a sort and keeps all three.
+        // cell (this `first`-style bonus answers no row instead). So is
+        // an expression's over an absent field.
+        for value in [bonus, expr] {
+            // Sorted by that column, its cell is the key: A (no score, so
+            // no bonus) stays, first. The reduce below keeps it as well.
             let select =
                 select(vec![Column::Model(p.clone()), Column::Value(value.clone())]).sort(vec![
                     (value.clone(), OrderDirection::Ascending),
@@ -2164,7 +2162,7 @@ async fn step_answer_reads_keep_fixed_rows() {
             let StepResult::Rows(cols) = program.result() else {
                 panic!("selected rows")
             };
-            assert_eq!(cols[1], ResultColumn::Value { optional });
+            assert_eq!(cols[1], ResultColumn::Value { optional: true });
             let result = r.run(select.clone(), read).await.unwrap();
             assert_eq!(
                 result["rows"]
@@ -2173,11 +2171,11 @@ async fn step_answer_reads_keep_fixed_rows() {
                     .iter()
                     .map(|row| &row[1])
                     .collect::<Vec<_>>(),
-                cells.as_array().unwrap().iter().collect::<Vec<_>>()
+                [&json!(null), &json!("2"), &json!("3")]
             );
             assert_eq!(
                 r.run(select.offset(1).limit(2), read).await.unwrap()["rows"][0][0][3],
-                "C"
+                "B"
             );
             assert_eq!(
                 r.run(
@@ -2187,7 +2185,7 @@ async fn step_answer_reads_keep_fixed_rows() {
                 )
                 .await
                 .unwrap()["rows"],
-                json!([["3", total]])
+                json!([["3", "5"]])
             );
         }
         // A key lookup read by an answer is matched like any other thing:
@@ -3213,9 +3211,9 @@ async fn a_match_after_select_or_delete_runs_on_each_remaining_row_once() {
 }
 
 /// A value bound in scope is that binding, wherever it is read again. After
-/// `select([score]).distinct()` the scores 1 and 2 are two rows, counted 2
-/// and summed 3, as `match $p isa person, has score $s; select $s;
-/// distinct;` answers: no person is matched again. A sum or group key
+/// `select([score]).distinct()` the absent score, 1 and 2 are three rows,
+/// counted 3 and summed 3, as `match $p isa person; try { $p has score $s; };
+/// select $s; distinct;` answers: no person is matched again. A sum or group key
 /// after a raise reads the scores the raise read (B 1, C 2), not the
 /// written ones.
 #[tokio::test]
@@ -3236,9 +3234,9 @@ async fn step_a_value_in_scope_is_the_binding_it_was_first_read_as() {
         assert_eq!(typeql.matches("match").count(), 1, "{typeql}");
         assert_eq!(
             r.run(scores.clone(), read).await.unwrap()["rows"],
-            json!([["1"], ["2"]])
+            json!([[null], ["1"], ["2"]])
         );
-        assert_eq!(r.run(scores.count(), read).await.unwrap()["value"], 2);
+        assert_eq!(r.run(scores.count(), read).await.unwrap()["value"], 3);
         let sum = |step: &Step| step.reduce(vec![], vec![(Reducer::Sum, Some(score.clone()))]);
         assert_eq!(
             r.run(sum(&scores), read).await.unwrap()["rows"],

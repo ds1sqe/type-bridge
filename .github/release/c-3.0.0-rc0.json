@@ -742,6 +742,7 @@
     "Python Type Check (examples)": {
       "Check generated Python projection package": "skipped",
       "Checkout code": "success",
+      "Generate README shop Python package": "success",
       "Generate example Python package": "success",
       "Generate shop scenario Python package": "success",
       "Generate walkthrough Python package": "success",
@@ -757,6 +758,7 @@
     "Python Type Check (tests)": {
       "Check generated Python projection package": "success",
       "Checkout code": "success",
+      "Generate README shop Python package": "skipped",
       "Generate example Python package": "skipped",
       "Generate shop scenario Python package": "skipped",
       "Generate walkthrough Python package": "skipped",
@@ -772,6 +774,7 @@
     "Python Type Check (type_bridge)": {
       "Check generated Python projection package": "skipped",
       "Checkout code": "success",
+      "Generate README shop Python package": "skipped",
       "Generate example Python package": "skipped",
       "Generate shop scenario Python package": "skipped",
       "Generate walkthrough Python package": "skipped",
@@ -1197,7 +1200,7 @@
       "Wait for TypeDB server to be ready": "success"
     }
   },
-  "ci_workflow_sha256": "13896f082ce2d06b9984891aae8960ea4724ffc26b7b71db9c28a05055528e82",
+  "ci_workflow_sha256": "a4f18005c996122586f099fcca02362880b2fa2f5789f896ee760a8f5325f073",
   "cosign_version": "3.0.6",
   "evidence": "type-bridge-c-evidence-3.0.0-rc0.tar.gz",
   "format": "typebridge.c-release-policy/v1",

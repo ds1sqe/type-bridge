@@ -695,10 +695,11 @@ async fn step_comparisons_of_a_multi_valued_attribute_read_two_values() {
                 Value::literal(CanonicalValue::String(CanonicalString::new(value).unwrap()))
             };
             let post = Thing::exact(TypeId::new(TypeKind::Entity, "post").unwrap());
-            let tags = post.field(AttributeId::new("tag").unwrap());
+            // One handle is one value; each comparison takes its own.
+            let tags = || post.field(AttributeId::new("tag").unwrap());
             let both = post
-                .and(tags.compare(ValueComparator::Equal, &tag("red")))
-                .and(tags.compare(ValueComparator::Equal, &tag("sale")));
+                .and(tags().compare(ValueComparator::Equal, &tag("red")))
+                .and(tags().compare(ValueComparator::Equal, &tag("sale")));
             let program =
                 StepProgram::without_models(&authority, both.step().count().record().unwrap())
                     .unwrap();
@@ -803,15 +804,15 @@ async fn step_reduces_count_rows_and_writes_run_once_per_match() {
                 AttributeId::new("id").unwrap(),
                 text("alice"),
             );
-            let tag = alice.field(AttributeId::new("tag").unwrap());
+            let tag = || alice.field(AttributeId::new("tag").unwrap());
             let tagged = alice
-                .and(tag.compare(ValueComparator::NotEqual, &text("banned")))
-                .and(tag.compare(ValueComparator::NotEqual, &text("closed")));
+                .and(tag().compare(ValueComparator::NotEqual, &text("banned")))
+                .and(tag().compare(ValueComparator::NotEqual, &text("closed")));
             let hits = vec![(
                 OwnsFactId::new(account_t, AttributeId::new("hits").unwrap()).unwrap(),
                 Value::literal(CanonicalValue::Long(0)),
             )];
-            // Each condition reads its own tag of Alice's three, so her one
+            // Each handle reads its own tag of Alice's three, so her one
             // account is 3 x 3 = nine rows, and the set runs on each.
             assert_eq!(run(tagged.step().count(), false).await["value"], 9);
             assert_eq!(run(tagged.set(hits).count(), true).await["value"], 9);

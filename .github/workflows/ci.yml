@@ -2634,6 +2634,16 @@ jobs:
           uv run type-bridge --manifest "$RUNNER_TEMP/shop-scenarios/typebridge.yaml" schema generate
           cp -R "$RUNNER_TEMP/shop-scenarios/generated/python" examples/generated/python/shop_models
 
+      # Without it, `from shop import ...` resolves to the examples/shop directory.
+      - name: Generate README shop Python package
+        if: matrix.target == 'examples'
+        run: |
+          mkdir "$RUNNER_TEMP/shop-demo"
+          cp -R tests/contracts/sdk_conformance/writes/shop/schema "$RUNNER_TEMP/shop-demo/"
+          cp examples/shop/python/typebridge.example.yaml "$RUNNER_TEMP/shop-demo/typebridge.yaml"
+          uv run type-bridge --manifest "$RUNNER_TEMP/shop-demo/typebridge.yaml" schema generate
+          cp -R "$RUNNER_TEMP/shop-demo/shop" examples/generated/python/shop
+
       - name: Run pyright on ${{ matrix.target }}
         run: uv run pyright ${{ matrix.target }}/
 

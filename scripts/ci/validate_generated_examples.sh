@@ -47,7 +47,9 @@ node --input-type=module - "$NODE_CRATE/package.json" "$TYPESCRIPT_OUTPUT/packag
 import { readFileSync } from "node:fs";
 const runtime = JSON.parse(readFileSync(process.argv[2], "utf8"));
 const generated = JSON.parse(readFileSync(process.argv[3], "utf8"));
-if (generated.peerDependencies?.["@type-bridge/node"] !== `^${runtime.version}`) {
+// A prerelease client pins its exact runtime: ^3.0.0-rc0 would accept every later 3.x.
+const expected = runtime.version.includes("-") ? runtime.version : `^${runtime.version}`;
+if (generated.peerDependencies?.["@type-bridge/node"] !== expected) {
   throw new Error("Generated example must require the current Node runtime version");
 }
 JS
