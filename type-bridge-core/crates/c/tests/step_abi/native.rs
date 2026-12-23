@@ -12,6 +12,8 @@ use type_bridge_c::{
 mod temp;
 use temp::TempDirectory;
 
+const JSON_SHOP_SCHEMA: &str = include_str!("../../../node/tests/fixtures/json-shop/provider.tql");
+
 unsafe extern "C" {
     fn type_bridge_plan_builder_type_token(
         b: *mut Builder,

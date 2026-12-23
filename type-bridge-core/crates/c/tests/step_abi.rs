@@ -253,7 +253,6 @@ fn token(
 }
 
 const JSON_SHOP: &str = include_str!("../../node/tests/fixtures/json-shop/schema.yaml");
-const JSON_SHOP_SCHEMA: &str = include_str!("../../node/tests/fixtures/json-shop/provider.tql");
 
 /// A loaded Coke answers only the reader of each field's own kind and only
 /// tokens of its own package. Reading its name as an integer is refused with
