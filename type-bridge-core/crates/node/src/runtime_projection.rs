@@ -2575,7 +2575,16 @@ impl NodeRuntimeProjection {
         }
         .map_err(|_| napi_sdk_diagnostic(wrong_scalar_domain_at(path.clone())))?;
         let canonical = if domain_only {
-            canonical_struct_scalar(&value)?
+            // A comparison checks its literal as a value alone, without the
+            // attribute's rules; its refusal names the field all the same.
+            canonical_scalar(&value).map_err(|error| {
+                let at = append_sdk_path(SdkExecutionDiagnostic::from_code(error.code()), path);
+                let mut reason = error.error_json();
+                reason["path"] = serde_json::to_value(at.error_json())
+                    .expect("the SDK error form always encodes")["path"]
+                    .take();
+                Error::from_reason(reason.to_string())
+            })?
         } else if ordered || matches!(value, AttributeValue::Vector(_)) {
             ProjectedAttributeValue::try_from_attribute_value(&self.package.projection, id, &value)
                 .map(|value| value.value().clone())
@@ -6889,41 +6898,37 @@ fn projected_create_wire(
 }
 
 fn canonical_struct_scalar(value: &AttributeValue) -> napi::Result<CanonicalValue> {
+    canonical_scalar(value).map_err(diagnostic_error)
+}
+
+fn canonical_scalar(
+    value: &AttributeValue,
+) -> Result<CanonicalValue, type_bridge_contract::diagnostic::Diagnostic> {
     match value {
         AttributeValue::String(value) => {
             type_bridge_contract::value::CanonicalString::new(value.clone())
                 .map(CanonicalValue::String)
-                .map_err(diagnostic_error)
         }
         AttributeValue::Long(value) => Ok(CanonicalValue::Long(*value)),
-        AttributeValue::Double(value) => type_bridge_contract::value::CanonicalDouble::new(*value)
-            .map(CanonicalValue::Double)
-            .map_err(diagnostic_error),
+        AttributeValue::Double(value) => {
+            type_bridge_contract::value::CanonicalDouble::new(*value).map(CanonicalValue::Double)
+        }
         AttributeValue::Boolean(value) => Ok(CanonicalValue::Boolean(*value)),
-        AttributeValue::Date(value) => value
-            .parse::<CanonicalDate>()
-            .map(CanonicalValue::Date)
-            .map_err(diagnostic_error),
+        AttributeValue::Date(value) => value.parse::<CanonicalDate>().map(CanonicalValue::Date),
         AttributeValue::DateTime(value) => value
             .parse::<CanonicalDateTime>()
-            .map(CanonicalValue::DateTime)
-            .map_err(diagnostic_error),
+            .map(CanonicalValue::DateTime),
         AttributeValue::DateTimeTZ(value) => {
             type_bridge_schema::parse_provider_datetime_tz_evidence(value)
                 .map(CanonicalValue::DateTimeTz)
-                .map_err(diagnostic_error)
         }
-        AttributeValue::Decimal(value) => DecimalValue::new(value)
-            .map(CanonicalValue::Decimal)
-            .map_err(diagnostic_error),
+        AttributeValue::Decimal(value) => DecimalValue::new(value).map(CanonicalValue::Decimal),
         AttributeValue::Duration(value) => value
             .parse::<CanonicalDuration>()
-            .map(CanonicalValue::Duration)
-            .map_err(diagnostic_error),
+            .map(CanonicalValue::Duration),
         AttributeValue::Vector(value) => {
             type_bridge_contract::value::CanonicalVector::new(value.iter().copied())
                 .map(CanonicalValue::Vector)
-                .map_err(diagnostic_error)
         }
     }
 }

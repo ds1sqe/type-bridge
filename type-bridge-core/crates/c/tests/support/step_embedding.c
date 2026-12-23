@@ -193,6 +193,19 @@ static int embedding_story(type_bridge_database_t *database, type_bridge_proxy_c
   EXPECT(same_bits(column, DRINK));
   type_bridge_rows_result_free(&rows);
 
+  /* Coke's differs from the replaced one; Pen has none, so it does not. */
+  CHECK(shop_item_all(p, &item));
+  CHECK(shop_item_where(p, &item, tb_vector_ne(shop_item_plan_embedding(p, item),
+                                               tb_vector(floats(COKE, 4u)))));
+  CHECK(type_bridge_plan_vector_step_value(p, shop_item_plan_embedding(p, item), &value));
+  CHECK(type_bridge_plan_step_select(p, kinds, &value, 1u, &step));
+  CHECK(READ(TYPE_BRIDGE_PLAN_STEP_ROWS));
+  CHECK(type_bridge_rows_result_count(rows, &count, &diagnostics));
+  EXPECT(count == 1u);
+  CHECK(type_bridge_rows_result_vector(rows, 0, 0, &column, &diagnostics));
+  EXPECT(same_bits(column, DRINK));
+  type_bridge_rows_result_free(&rows);
+
   /* A refused write stays on its plan. Start each attempt on a fresh plan. */
   type_bridge_canonical_bytes_close(&explanation);
   for (size_t i = 0; i < sizeof(REFUSED) / sizeof(REFUSED[0]); ++i) {
@@ -214,6 +227,31 @@ static int embedding_story(type_bridge_database_t *database, type_bridge_proxy_c
     type_bridge_plan_builder_free(plan);
     CHECK(shop_plan_open(NULL, plan, &diagnostics));
     p = *plan;
+    /* A filter checks its literal as a value, not as the field's: a
+     * length-3 vector is well formed and the plan refuses the comparison;
+     * a malformed one names the compared field, on every item and on Coke,
+     * by equality and by difference. */
+    for (size_t form = 0; form < 4u; ++form) {
+      if (form % 2u == 0u)
+        CHECK(shop_item_all(p, &item));
+      else
+        CHECK(shop_item_get(p, "Coke", &item));
+      const tb_vector_t field = shop_item_plan_embedding(p, item);
+      const tb_vector_t literal = tb_vector(REFUSED[i].vector);
+      CHECK(shop_item_where(p, &item, form < 2u ? tb_vector_eq(field, literal)
+                                                : tb_vector_ne(field, literal)));
+      CHECK(shop_item_rows(p, item, &step));
+      EXPECT(type_bridge_plan_step_explain(p, &step, 1u, TYPE_BRIDGE_PLAN_STEP_ROWS, &explanation,
+                                           &diagnostics) == TYPE_BRIDGE_STATUS_INVALID_ARGUMENT);
+      EXPECT(explanation == NULL &&
+             (REFUSED[i].vector.length == 3u
+                  ? has_code(diagnostics, "query_plan_value_type_mismatch")
+                  : refused_at(diagnostics, REFUSED[i].code, true)));
+      type_bridge_execution_diagnostics_close(&diagnostics);
+      type_bridge_plan_builder_free(plan);
+      CHECK(shop_plan_open(NULL, plan, &diagnostics));
+      p = *plan;
+    }
   }
   EXPECT(coke_reads(database, proxy, p, DRINK));
 

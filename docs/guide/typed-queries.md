@@ -160,7 +160,11 @@ read back as a tuple with the same float32 bits. TypeDB orders no vectors, so a
 vector field compares by `==` and `!=` only. Integers are taken as float32
 elements, as TypeDB takes them. A vector of another length is another value
 type: it is refused with `wrong_scalar_domain` at its field before anything
-is sent. The shop's story, run live on TypeDB 3.16:
+is sent. An empty vector, one with more than 65,535 elements or one with a
+non-finite element is refused with `invalid_canonical_scalar`, at the field
+when written or compared with one. Compared with a vector field, a valid
+vector of another length is refused by the plan with
+`query_plan_value_type_mismatch`. The shop's story, run live on TypeDB 3.16:
 
 ```python
 from app_models import Item

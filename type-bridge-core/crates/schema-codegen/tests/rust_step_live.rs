@@ -758,6 +758,11 @@ async fn embedding(db: type_bridge::Connection<AppSchema>) -> type_bridge::Resul
     let read = db.read(Item::get("Coke").one()).await?;
     assert_eq!(read.embedding().map(|e| e.value().clone()), Some(drink.clone()));
     // A vector compares by equality: only Coke has this one.
+    // Pepsi's differs; Pen has none, so it neither equals nor differs.
+    let coke = Item::get("Coke");
+    assert_eq!(db.read(coke.clone().where_(coke.embedding().eq(drink.clone()))).await?, [read.clone()]);
+    assert!(db.read(coke.clone().where_(coke.embedding().ne(drink.clone()))).await?.is_empty());
+    assert_eq!(db.read(Item::where_(Item::EMBEDDING.ne(drink.clone())).count()).await?, 1);
     let found = db.read(Item::where_(Item::EMBEDDING.eq(drink.clone()))).await?;
     assert_eq!(found, [read]);
 
@@ -769,6 +774,24 @@ async fn embedding(db: type_bridge::Connection<AppSchema>) -> type_bridge::Resul
     ] {
         let alone = Embedding::new(vector.clone()).expect_err("invalid embedding");
         assert_eq!((alone.field(), alone.code().as_str()), ("attribute:embedding", code));
+        // A filter checks its literal as a value, not as the field's: a
+        // length-3 vector is well formed and the plan refuses the
+        // comparison; a malformed one names the compared field, on the
+        // model and on a bound item alike.
+        let coke = Item::get("Coke");
+        for refused in [
+            Item::where_(Item::EMBEDDING.eq(vector.clone())).explain().expect_err("filter"),
+            Item::where_(Item::EMBEDDING.ne(vector.clone())).explain().expect_err("filter"),
+            coke.clone().where_(coke.embedding().eq(vector.clone())).explain().expect_err("bound filter"),
+            coke.clone().where_(coke.embedding().ne(vector.clone())).explain().expect_err("bound filter"),
+        ] {
+            if vector.len() == 3 {
+                assert_eq!(refused.code().as_str(), "query_plan_value_type_mismatch", "{refused}");
+                continue;
+            }
+            assert_eq!(refused.code().as_str(), code, "{refused}");
+            assert_eq!(format!("{:?}", refused.path()), r#"[Identifier("entity:item"), Identifier("item:embedding")]"#);
+        }
         for refused in [
             Item::insert("Sprite").embedding(vector.clone()).explain().expect_err("insert"),
             db.write(Item::get("Coke").set(Item::EMBEDDING, vector)).await.expect_err("set"),

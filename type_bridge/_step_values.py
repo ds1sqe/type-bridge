@@ -9,7 +9,7 @@ import re
 from collections.abc import Callable
 from typing import TYPE_CHECKING, ClassVar, cast
 
-from type_bridge_core import _error, _StepCondition, _StepValue
+from type_bridge_core import TypeBridgeError, _error, _StepCondition, _StepValue
 
 if TYPE_CHECKING:
     from . import _step_results
@@ -73,6 +73,10 @@ class _Scalar(_PlanDisplay):
     _anchors: tuple[_Bound, ...] = ()
     _reference: Callable[[_Context], _StepValue] | None = None
     _presence: Callable[[_Context, bool], _StepCondition] | None = None
+    # The model and ownership a field reference reads (`_steps._field_of`'s
+    # arguments); a literal compared with it and refused names that field, as
+    # a written one does.
+    _owns: tuple[str, str] | None = None
 
     @property
     def value(self) -> object:
@@ -93,10 +97,17 @@ class _Scalar(_PlanDisplay):
                 return _steps._compare_temporal(op, self, other)
             return _COMPARE[op](cast(float, _raw(self)), cast(float, _raw(other)))
 
+        def right(b: _Context) -> _StepValue:
+            # Checked as a value, not as the field's: no write constraint applies.
+            try:
+                return _steps._operand(b, domain, other)
+            except TypeBridgeError as error:
+                if self._owns is not None and not _symbolic(other):
+                    _steps._name_the_field(error, _steps._field_of(*self._owns))
+                raise
+
         return _steps.Condition(
-            lambda b: _steps._operand(b, self._domain, self).compare(
-                op, _steps._operand(b, domain, other)
-            ),
+            lambda b: _steps._operand(b, self._domain, self).compare(op, right(b)),
             None if _symbolic(self) or _symbolic(other) else evaluate,
         )
 

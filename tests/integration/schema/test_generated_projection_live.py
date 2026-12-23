@@ -3619,8 +3619,13 @@ def test_cokes_embedding_is_written_replaced_and_cleared_live(
         db.write(replace)
         (read,) = db.read(m.Item.get("Coke"))
         assert read.embedding.value == (0.0, 1.0, 0.0, 0.0)
-        # A vector compares by equality: only Coke has this one.
+        # A vector compares by equality: only Coke has this one. Pen has none,
+        # so it neither equals nor differs.
         assert db.read(m.Item.where(m.Item.embedding == drink)) == [read]
+        bound = m.Item.get("Coke")
+        assert db.read(bound.where(bound.embedding == drink)) == [read]
+        assert db.read(bound.where(bound.embedding != drink)) == []
+        assert db.read(m.Item.where(m.Item.embedding != drink)) == []
 
         item = {"kind": "entity", "label": "item"}
         field = [
@@ -3645,6 +3650,22 @@ def test_cokes_embedding_is_written_replaced_and_cleared_live(
                 db.write(m.Item.get("Coke").set(embedding=vector))
             for refused in (constructed, inserted, replaced):
                 assert (refused.value.code, refused.value.path) == (code, field)
+            # A filter checks its literal as a value, not as the field's: a
+            # length-3 vector is well formed and the plan refuses the
+            # comparison; a malformed one names the compared field, on the
+            # model and on a bound item alike.
+            for query in (
+                lambda: m.Item.where(m.Item.embedding == vector).explain(),
+                lambda: m.Item.where(m.Item.embedding != vector).explain(),
+                lambda: bound.where(bound.embedding == vector).explain(),
+                lambda: bound.where(bound.embedding != vector).explain(),
+            ):
+                with pytest.raises(TypeBridgeError) as filtered:
+                    query()
+                if len(vector) == 3:
+                    assert filtered.value.code == "query_plan_value_type_mismatch"
+                else:
+                    assert (filtered.value.code, filtered.value.path) == (code, field)
         assert db.read(m.Item.get("Coke")) == [read]
 
         db.write(m.Item.get("Coke").set(embedding=None))

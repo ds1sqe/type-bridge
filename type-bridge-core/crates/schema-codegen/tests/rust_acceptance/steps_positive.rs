@@ -316,6 +316,10 @@ fn main() {
         insert(f64::NAN).explain(),
         person.set(Person::VAL_DOUBLE, f64::INFINITY).explain(),
         Person::where_(Person::VAL_DOUBLE.gt(f64::NAN)).explain(),
+        person
+            .clone()
+            .where_(person.val_double().gt(f64::NAN))
+            .explain(),
     ] {
         let refused = refused.unwrap_err();
         assert_eq!(
@@ -326,6 +330,39 @@ fn main() {
                 &field[..]
             ),
         );
+    }
+
+    // The compared field is named for its own literal only. A refusal from
+    // inside another operand, arithmetic or a key lookup, keeps its path.
+    let long = "x".repeat(1_048_577);
+    let computed = || person.val_double() + f64::NAN;
+    let unmatched = Person::get(long.as_str());
+    let looked_up = [
+        type_bridge::ErrorPathSegment::Identifier("entity:person".into()),
+        type_bridge::ErrorPathSegment::Identifier("person:identifier".into()),
+    ];
+    for (refused, code, path) in [
+        (
+            Person::where_(Person::VAL_DOUBLE.gt(computed())).explain(),
+            "wrong_scalar_domain",
+            &[][..],
+        ),
+        (
+            person
+                .clone()
+                .where_(person.val_double().gt(computed()))
+                .explain(),
+            "wrong_scalar_domain",
+            &[][..],
+        ),
+        (
+            Person::where_(Person::VAL_DOUBLE.eq(unmatched.val_double())).explain(),
+            "canonical_string_limit_exceeded",
+            &looked_up[..],
+        ),
+    ] {
+        let refused = refused.unwrap_err();
+        assert_eq!((refused.code().as_str(), refused.path()), (code, path));
     }
 
     // A relation's typed create names its players by reference. It is the

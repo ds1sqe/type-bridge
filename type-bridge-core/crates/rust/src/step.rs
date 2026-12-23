@@ -278,12 +278,16 @@ impl sealed::Sealed for One {}
 pub trait Card: sealed::Sealed {
     /// [`One`] only while both are literals.
     type Join<O: Card>: Card;
+    #[doc(hidden)]
+    const LITERAL: bool;
 }
 impl Card for One {
     type Join<O: Card> = O;
+    const LITERAL: bool = true;
 }
 impl Card for Many {
     type Join<O: Card> = Many;
+    const LITERAL: bool = false;
 }
 
 // ---- field kinds ----------------------------------------------------------
@@ -319,6 +323,9 @@ impl Settable for Optional {}
 pub struct Expr<D, S> {
     value: Value,
     fault: Fault,
+    /// The field a binding's field read reads; a literal compared with it
+    /// and refused names it, as a field token's comparison does.
+    field: Option<OwnsFactId>,
     marker: PhantomData<fn() -> (D, S)>,
 }
 
@@ -327,6 +334,7 @@ impl<D, S> Expr<D, S> {
         Self {
             value,
             fault,
+            field: None,
             marker: PhantomData,
         }
     }
@@ -350,13 +358,19 @@ impl<D, S> Expr<D, S> {
 /// Widen a scalar expression to an optional result cell.
 impl<D, S> From<Expr<D, S>> for Expr<Option<D>, S> {
     fn from(expr: Expr<D, S>) -> Self {
-        Self::new(expr.value, expr.fault)
+        Self {
+            field: expr.field,
+            ..Self::new(expr.value, expr.fault)
+        }
     }
 }
 
 impl<D, S> Clone for Expr<D, S> {
     fn clone(&self) -> Self {
-        Self::new(self.value.clone(), self.fault.clone())
+        Self {
+            field: self.field.clone(),
+            ..Self::new(self.value.clone(), self.fault.clone())
+        }
     }
 }
 
@@ -643,13 +657,24 @@ impl<M> std::ops::Not for Cond<M> {
     }
 }
 
-fn compare<O: Model, A>(
+/// The right operand of a comparison with the field `owns`. A refused
+/// literal names that field; an expression's own refusal keeps its path.
+fn compared<D, S, V: Arg<D, S>>(value: V, owns: Option<&OwnsFactId>) -> (Value, Fault) {
+    let (value, fault) = value.__value();
+    (
+        value,
+        fault.of_field(owns.filter(|_| V::Card::LITERAL), None),
+    )
+}
+
+fn compare<O: Model, A: QueryValued>(
     token: FieldToken<O, A>,
     comparator: ValueComparator,
-    (right, fault): (Value, Fault),
+    value: impl Arg<A::Domain, O::Schema>,
 ) -> Cond<O> {
     let (owns, token_fault) = owns_of(token);
-    let fault = token_fault.and(&fault.of_field(owns.as_ref(), None));
+    let (right, fault) = compared(value, owns.as_ref());
+    let fault = token_fault.and(&fault);
     Cond::new(
         move |thing| match &owns {
             Some(owns) => thing
@@ -667,7 +692,7 @@ macro_rules! comparisons {
             $(#[$doc])*
             #[must_use]
             pub fn $name(self, value: impl Arg<A::Domain, Owner::Schema>) -> Cond<Owner> {
-                compare(self, ValueComparator::$op, value.__value())
+                compare(self, ValueComparator::$op, value)
             }
         )*}
 
@@ -675,7 +700,7 @@ macro_rules! comparisons {
             $(#[$doc])*
             #[must_use]
             pub fn $name<M: Model<Schema = S>>(self, value: impl Arg<D, S>) -> Cond<Binding<M>> {
-                let (right, fault) = value.__value();
+                let (right, fault) = compared(value, self.field.as_ref());
                 let condition = self.value.compare(ValueComparator::$op, &right);
                 Cond::new(move |_| condition.clone(), self.fault.and(&fault))
             }
@@ -1045,8 +1070,15 @@ impl<M: Model> Binding<M> {
     where
         M: NominalUpcast<O>,
     {
-        let (value, fault) = field_of(&self.thing, field);
-        Expr::new(value, self.fault.clone().and(&fault))
+        let (owns, fault) = owns_of(field);
+        let value = match &owns {
+            Some(owns) => self.thing.field(owns.attribute().clone()),
+            None => placeholder(),
+        };
+        Expr {
+            field: owns,
+            ..Expr::new(value, self.fault.clone().and(&fault))
+        }
     }
 
     /// Write `field` on every matched thing; the plan answers the models

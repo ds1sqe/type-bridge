@@ -700,7 +700,9 @@ has `eq` and `ne` but no `lt`, `gt`, `max` or `min`. A vector outside the
 [element and length limits](attributes.md#vectors-typedb-316) gives
 `invalid_canonical_scalar`. A valid vector of another length gives
 `wrong_scalar_domain`. Both errors name the field (or, built alone, the
-attribute) before anything is sent.
+attribute) before anything is sent. Compared with a vector field, on the
+model or on a binding, an invalid vector names the field too, and a valid one
+of another length is refused by the plan with `query_plan_value_type_mismatch`.
 
 ```rust
 db.write(Item::insert("Coke").embedding(vec![0.9_f32, 0.1, 0.0, 0.0])).await?;

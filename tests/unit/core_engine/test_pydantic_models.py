@@ -380,6 +380,57 @@ def test_a_refused_host_value_names_its_field(generated: ModuleType) -> None:
         )
 
 
+def test_a_refused_comparison_literal_names_its_field(generated: ModuleType) -> None:
+    # A filter checks its literal as a value, not as the field's: a length-3
+    # vector is well formed and the plan refuses the comparison; an empty,
+    # non-finite or 65,536-element one is refused by the core's vector check,
+    # naming the compared field on the model and on a bound query alike.
+    image_type = {"kind": "entity", "label": "image"}
+    field = [
+        {"kind": "type", "value": image_type},
+        {"kind": "field", "value": {"attribute": "embedding", "owner": image_type}},
+    ]
+    image, images = generated.Image, generated.Image.all()
+    for vector, expected in (
+        ([], ("invalid_canonical_scalar", field)),
+        ([float("nan"), 0.0, 0.0, 0.0], ("invalid_canonical_scalar", field)),
+        ([0.0] * 65536, ("invalid_canonical_scalar", field)),
+        ([1.0, 0.0, 0.0], "query_plan_value_type_mismatch"),
+    ):
+        for filtered in (
+            lambda: image.where(image.embedding == vector).explain(),
+            lambda: image.where(image.embedding != vector).explain(),
+            lambda: images.where(images.embedding == vector).explain(),
+            lambda: images.where(images.embedding != vector).explain(),
+        ):
+            with pytest.raises(TypeBridgeError) as refused:
+                filtered()
+            if isinstance(expected, str):
+                assert refused.value.code == expected
+            else:
+                assert (refused.value.code, refused.value.path) == expected
+    assert images.where(images.embedding == [1, 0, 0, 0]).explain().steps
+    # Any refused literal names the compared field, not only a vector.
+    item, items = generated.Item, generated.Item.all()
+    with pytest.raises(TypeBridgeError) as refused:
+        items.where(items.sku == "x" * 1_048_577)
+    item_type = {"kind": "entity", "label": "item"}
+    assert refused.value.code == "canonical_string_limit_exceeded"
+    assert refused.value.path == [
+        {"kind": "type", "value": item_type},
+        {"kind": "field", "value": {"attribute": "sku", "owner": item_type}},
+    ]
+    # A literal refused inside another operand is not the compared one: its
+    # refusal keeps its own path.
+    for filtered in (
+        lambda: item.where(item.stock == item.stock + "x"),
+        lambda: items.where(items.stock == items.stock + "x"),
+    ):
+        with pytest.raises(TypeBridgeError) as refused:
+            filtered()
+        assert (refused.value.code, refused.value.path) == ("query_builder_scalar_host_type", [])
+
+
 def test_a_foreign_package_player_is_refused_with_its_code(
     generated: ModuleType, foreign: ModuleType
 ) -> None:

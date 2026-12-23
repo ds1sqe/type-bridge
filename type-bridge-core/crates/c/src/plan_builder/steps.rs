@@ -2564,8 +2564,9 @@ plays:
     fn a_wrong_host_value_is_one_refusal_naming_its_field() {
         use crate::plan_builder::idioms::{
             type_bridge_plan_bool_literal, type_bridge_plan_bool_step_value,
-            type_bridge_plan_double_64_gt, type_bridge_plan_double_64_literal,
-            type_bridge_plan_double_64_step_field, type_bridge_plan_double_64_step_value,
+            type_bridge_plan_double_64_add, type_bridge_plan_double_64_gt,
+            type_bridge_plan_double_64_literal, type_bridge_plan_double_64_step_field,
+            type_bridge_plan_double_64_step_value,
         };
         let package = crate::test_support::package_from_source(
             "hostvalue",
@@ -2678,6 +2679,25 @@ entities:
             type_bridge_plan_step_of(&mut *b, thing, &mut step);
         }
         assert_eq!(explained(&mut b, step), named("level"), "comparison");
+
+        // Refused inside another operand, the literal is not the compared
+        // one: the refusal keeps its own path.
+        let (mut b, gauge, level, _) = builder();
+        unsafe {
+            type_bridge_plan_step_thing(&mut *b, TYPE_BRIDGE_PLAN_STEP_SUBTYPES, gauge, &mut thing);
+            let read = type_bridge_plan_double_64_step_field(&mut *b, thing, level);
+            let above = type_bridge_plan_double_64_gt(
+                read,
+                type_bridge_plan_double_64_add(read, type_bridge_plan_double_64_literal(f64::NAN)),
+            );
+            type_bridge_plan_step_thing_and(&mut *b, thing, above, &mut thing);
+            type_bridge_plan_step_of(&mut *b, thing, &mut step);
+        }
+        assert_eq!(
+            explained(&mut b, step),
+            ("wrong_scalar_domain".to_owned(), vec![]),
+            "another operand"
+        );
 
         for (attribute, open) in [("level", f64::NAN.to_bits()), ("flag", 2)] {
             let token = crate::test_support::model_token(

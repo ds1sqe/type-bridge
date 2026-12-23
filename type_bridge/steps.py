@@ -738,6 +738,7 @@ def _member(  # pyright: ignore[reportUnusedFunction]
         field = _reference(attr, resolve)
     field._anchors = (bound,) if bound is not None else ()
     field._display = f"{owner.__name__}.{name}"
+    field._owns = (owner.__type_id__, owner.__tb_write_fields__[name][1])
     field._presence = lambda b, yes: (
         _receiver(owner, b, bound).has(label) if yes else _receiver(owner, b, bound).lacks(label)
     )

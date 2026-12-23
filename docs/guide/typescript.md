@@ -496,7 +496,9 @@ are the ones written. TypeDB orders no vectors, so a vector field has `eq` and
 65,535 elements, or one with a non-finite float32 element raises
 `invalid_canonical_scalar`. A valid vector of another length raises
 `wrong_scalar_domain`. Both errors name the field when building the statement
-or model, or the attribute when built alone.
+or model, or the attribute when built alone. Compared with a vector field, an
+invalid vector names the field too, and a valid one of another length is
+refused by the plan with `query_plan_value_type_mismatch`.
 
 ```ts
 import { Item as Product } from "./generated/embedding/dist/index.js";

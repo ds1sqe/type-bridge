@@ -296,8 +296,11 @@ clears an optional one, and a vector compares only with `tb_vector_eq` and
 element or more than 65,535 elements gives `invalid_canonical_scalar`.
 A valid vector of another length gives `wrong_scalar_domain`. Opening the
 attribute names it in the error. Firing or explaining a write names the
-owner and field before anything is sent. Loading either invalid value
-from record JSON gives `json_value_invalid` at that field.
+owner and field before anything is sent. Compared with a vector field, an
+invalid vector names the owner and field too, and a valid one of another
+length is refused by the plan with `query_plan_value_type_mismatch`. Loading
+either invalid value from record JSON gives `json_value_invalid` at that
+field.
 
 ```c
 static const float drink[4] = {0.0f, 1.0f, 0.0f, 0.0f};

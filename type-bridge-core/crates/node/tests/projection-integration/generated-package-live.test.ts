@@ -2245,6 +2245,11 @@ test("the shop's Coke embedding is written, replaced and cleared directly and ov
       assert.deepEqual(read.embedding.value, drink);
       // A vector compares by equality: only Coke has this one.
       assert.deepEqual(await target.read(Item.where(Item.embedding.eq(drink))), [read]);
+      // Pen has none, so it neither equals nor differs.
+      const bound = Item.get("Coke");
+      assert.deepEqual(await target.read(bound.where(bound.embedding.eq(drink))), [read]);
+      assert.deepEqual(await target.read(bound.where(bound.embedding.ne(drink))), []);
+      assert.deepEqual(await target.read(Item.where(Item.embedding.ne(drink))), []);
 
       const item = { kind: "entity", label: "item" };
       const field = [{ kind: "type", value: item }, { kind: "field", value: { owner: item, attribute: "embedding" } }];
@@ -2260,7 +2265,28 @@ test("the shop's Coke embedding is written, replaced and cleared directly and ov
         assert.throws(() => Item.create({ name_: "Pepsi", embedding }), { code, path: field });
         assert.throws(() => Item.insert({ name_: "Pepsi", embedding }), { code, path: field });
         assert.throws(() => Item.get("Coke").set({ embedding }), { code, path: field });
+        // A filter checks its literal as a value, not as the field's: a
+        // length-3 vector is well formed and the plan refuses the
+        // comparison; a malformed one names the compared field, on the
+        // model and on a bound item alike.
+        for (const filter of [
+          () => Item.where(Item.embedding.eq(embedding)),
+          () => Item.where(Item.embedding.ne(embedding)),
+          () => bound.where(bound.embedding.eq(embedding)),
+          () => bound.where(bound.embedding.ne(embedding)),
+        ]) {
+          assert.throws(() => filter().explain(),
+            embedding.length === 3 ? { code: "query_plan_value_type_mismatch" } : { code, path: field });
+        }
       }
+      // Any refused literal names the compared field, with its own code and
+      // message; one refused in another operand keeps its own path.
+      const long = "x".repeat(1_048_577);
+      const limit = { code: "canonical_string_limit_exceeded", message: "canonical string exceeds the UTF-8 byte ceiling" };
+      const name = [{ kind: "type", value: item }, { kind: "field", value: { owner: item, attribute: "name" } }];
+      assert.throws(() => Item.where(Item.name_.eq(long)), { ...limit, path: name });
+      assert.throws(() => bound.where(bound.name_.ne(long)), { ...limit, path: name });
+      assert.throws(() => Item.where(Item.embedding.eq(Item.get(long).embedding)), { ...limit, path: [] });
       assert.deepEqual(await target.read(Item.get("Coke")), [read]);
 
       await target.write(Item.get("Coke").set({ embedding: null }));
