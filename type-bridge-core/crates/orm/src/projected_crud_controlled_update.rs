@@ -897,16 +897,7 @@ impl ProjectedCrudExecutor<'_> {
             Ok(mapped)
         }
         .await;
-        match result {
-            Ok(thing) => {
-                lease.complete_success();
-                Ok(thing)
-            }
-            Err(diagnostic) => {
-                lease.record_failure(&diagnostic);
-                Err(diagnostic)
-            }
-        }
+        lease.complete_sdk(result)
     }
 }
 
@@ -1065,16 +1056,7 @@ impl ProjectedCrudExecutor<'_> {
             prepared.check_control()
         }
         .await;
-        match result {
-            Ok(()) => {
-                lease.complete_success();
-                Ok(())
-            }
-            Err(error) => {
-                lease.record_failure(&error);
-                Err(error)
-            }
-        }
+        lease.complete_sdk(result)
     }
 }
 

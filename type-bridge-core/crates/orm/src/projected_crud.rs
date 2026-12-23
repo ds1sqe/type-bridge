@@ -44,7 +44,9 @@ use crate::plan_builders::write::{
 use crate::projected_batch::{
     ProjectedBatch, ProjectedBatchInvocationControl, ProjectedBatchOperation, ProjectedBatchRow,
 };
-use crate::projected_batch_executor::{ProjectedBatchExecutor, ProjectedBatchResult};
+use crate::projected_batch_executor::{
+    DeletedRow, ProjectedBatchExecutor, ProjectedBatchResult, lower_deleted_rows,
+};
 use crate::projected_model::{
     ProjectedAttributeValue, ProjectedCreate, ProjectedReference, ProjectedRolePlayer,
     ProjectedThing,
@@ -56,6 +58,7 @@ use crate::session::backend::{
     AnswerCancellation, AnswerConsumer, AnswerControl, AnswerItem, AnswerLimits,
     BoundedAnswerLimits, BoundedAnswerReader, BoundedAnswerStats, QueryResult,
 };
+use crate::session::context::TransactionContextMutationLease;
 use crate::session::database::DatabaseExecutionIdentity;
 use crate::session::{Database, TransactionContext, TxType};
 use crate::value::AttributeValue;
@@ -242,10 +245,13 @@ impl<'capture> ExecutionMode<'capture> {
         operation: SdkProviderOperation,
         type_id: &TypeId,
     ) -> SdkExecutionDiagnostic {
-        let diagnostic = append_path(
-            lower_orm_error(&error, operation),
-            [SdkDiagnosticPathSegment::Type(type_id.clone())],
-        );
+        let diagnostic = match &error {
+            OrmError::ExecutionDiagnostic(cause) => (**cause).clone(),
+            _ => append_path(
+                lower_orm_error(&error, operation),
+                [SdkDiagnosticPathSegment::Type(type_id.clone())],
+            ),
+        };
         if let Some(capture) = self.capture {
             capture.record_orm(error);
         }
@@ -4027,15 +4033,16 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
         let transport = plan_transport(transaction, type_id, mode).await?;
         let plan = entity_insert(&authority, transport, type_id, &write.fields)
             .map_err(|error| plan_build_failure(&error, type_id))?;
-        let documents = execute_write_rows(transaction, plan.local(), type_id, mode).await?;
-        let hydrated = self.hydrate_entity_documents(
-            transaction.execution_identity(),
-            &prepared.type_id,
-            &prepared.descriptor,
-            &documents,
-            mode,
-        );
-        after_write(transaction, hydrated).await
+        execute_write_rows(transaction, plan.local(), type_id, mode, |documents| {
+            self.hydrate_entity_documents(
+                transaction.execution_identity(),
+                &prepared.type_id,
+                &prepared.descriptor,
+                documents,
+                mode,
+            )
+        })
+        .await
     }
 
     /// Whether puts of this model are TypeQL puts of the whole pattern.
@@ -4071,15 +4078,16 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
             None,
         )
         .map_err(|error| keyless_put_build_failure(&error, type_id))?;
-        let documents = execute_write_rows(transaction, plan.local(), type_id, mode).await?;
-        let hydrated = self.hydrate_entity_documents(
-            transaction.execution_identity(),
-            &prepared.type_id,
-            &prepared.descriptor,
-            &documents,
-            mode,
-        );
-        after_write(transaction, hydrated).await
+        execute_write_rows(transaction, plan.local(), type_id, mode, |documents| {
+            self.hydrate_entity_documents(
+                transaction.execution_identity(),
+                &prepared.type_id,
+                &prepared.descriptor,
+                documents,
+                mode,
+            )
+        })
+        .await
     }
 
     /// Put one keyless relation as one plan whose match resolves every
@@ -4104,15 +4112,16 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
             None,
         )
         .map_err(|error| keyless_put_build_failure(&error, type_id))?;
-        let documents = execute_write_rows(transaction, plan.local(), type_id, mode).await?;
-        let hydrated = self.hydrate_relation_documents(
-            transaction.execution_identity(),
-            &prepared.type_id,
-            &prepared.descriptor,
-            &documents,
-            mode,
-        );
-        after_write(transaction, hydrated).await
+        execute_write_rows(transaction, plan.local(), type_id, mode, |documents| {
+            self.hydrate_relation_documents(
+                transaction.execution_identity(),
+                &prepared.type_id,
+                &prepared.descriptor,
+                documents,
+                mode,
+            )
+        })
+        .await
     }
 
     async fn put_entity_prepared(
@@ -4199,13 +4208,12 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
             },
         )
         .map_err(|error| plan_build_failure(&error, type_id))?;
-        let documents = execute_write_rows(transaction, plan.local(), type_id, mode).await?;
-        let hydrated = self
-            .hydrate_entity_documents(
+        execute_write_rows(transaction, plan.local(), type_id, mode, |documents| {
+            self.hydrate_entity_documents(
                 transaction.execution_identity(),
                 &prepared.type_id,
                 &prepared.descriptor,
-                &documents,
+                documents,
                 mode,
             )
             .and_then(|result| {
@@ -4213,8 +4221,68 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
                     require_update_iid(thing.iid(), iid, type_id)?;
                 }
                 Ok(result)
-            });
-        after_write(transaction, hydrated).await
+            })
+        })
+        .await
+    }
+
+    /// Use the shared capture and deletion program. Keep the same lease
+    /// until the projected snapshots, including their identities, are valid.
+    async fn delete_returning(
+        &self,
+        transaction: &TransactionContext,
+        type_id: &TypeId,
+        iid: &String,
+        mode: ExecutionMode<'_>,
+    ) -> Result<WriteResult<ProjectedThing>, SdkExecutionDiagnostic> {
+        let registry = self
+            .installed
+            .manager_registry()
+            .map_err(|error| mode.orm_at_type(error, SdkProviderOperation::Read, type_id))?;
+        let mut plans =
+            ManagerPlans::new(registry).with_query_limits(transaction.shared_query_limits());
+        plans.transport = plan_transport(transaction, type_id, mode).await?;
+        plans
+            .authority()
+            .map_err(|error| mode.orm_at_type(error, SdkProviderOperation::Write, type_id))?;
+        let policy = transaction.answer_limits().unwrap_or_default();
+        let deadline = QueryExecutionDeadline::for_limits(policy);
+        let mut lease = transaction
+            .acquire_mutation_lease()
+            .await
+            .map_err(|error| mode.orm_at_type(error, SdkProviderOperation::Write, type_id))?;
+        let rows = crate::_manager::returning::delete_on_lease(
+            &mut lease,
+            &plans,
+            type_id.label().as_str(),
+            crate::_manager::returning::DeleteSelection::Iids(std::slice::from_ref(iid)),
+            true,
+            policy,
+            &AnswerCancellation::default(),
+            deadline,
+            |registry, things, _, _| lower_deleted_rows(registry, type_id.kind(), things),
+        )
+        .await
+        .map_err(|error| mode.orm_at_type(error, SdkProviderOperation::Write, type_id));
+        let identity = transaction.execution_identity();
+        let result = rows.and_then(|rows| {
+            rows.into_iter()
+                .map(|(_, row)| {
+                    let mut thing = match row {
+                        DeletedRow::Entity(row) => {
+                            self.hydrate_entity(row, type_id, iid, identity, mode)?
+                        }
+                        DeletedRow::Relation(row) => {
+                            self.hydrate_relation(row, type_id, iid, identity, mode)?
+                        }
+                    };
+                    thing.mark_deleted();
+                    Ok(thing)
+                })
+                .collect::<Result<Vec<_>, _>>()
+                .map(WriteResult::new)
+        });
+        lease.complete_sdk(result)
     }
 
     async fn delete_entity_prepared(
@@ -4231,78 +4299,39 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
                 .iter()
                 .all(|attribute| !attribute.is_ordered)
         {
-            let registry = self.installed.manager_registry().map_err(|error| {
-                mode.orm_at_type(error, SdkProviderOperation::Read, &prepared.type_id)
-            })?;
-            let manager = DynamicEntityManager::with_registry_transaction(
-                transaction.clone(),
-                registry,
-                Arc::clone(&prepared.descriptor),
-            );
-            let manager = if !transaction.supports_given_stage().await.map_err(|error| {
-                mode.orm_at_type(error, SdkProviderOperation::Read, &prepared.type_id)
-            })? {
-                manager.literal_values()
-            } else {
-                manager
-            };
-            let rows = manager
-                .delete_models_returning(std::slice::from_ref(&prepared.iid), true)
-                .await
-                .map_err(|error| {
-                    mode.orm_at_type(error, SdkProviderOperation::Write, &prepared.type_id)
-                })?;
-            let hydrate = || {
-                rows.into_iter()
-                    .map(|row| {
-                        let mut thing = self.hydrate_entity(
-                            row,
-                            &prepared.type_id,
-                            &prepared.iid,
-                            transaction.execution_identity(),
-                            mode,
-                        )?;
-                        thing.mark_deleted();
-                        Ok(thing)
-                    })
-                    .collect::<Result<Vec<_>, SdkExecutionDiagnostic>>()
-                    .map(WriteResult::new)
-            };
-            return after_write(transaction, hydrate()).await;
+            return self
+                .delete_returning(transaction, &prepared.type_id, &prepared.iid, mode)
+                .await;
         }
         let authority = self
             .installed
             .plan_authority_with_query_limits(transaction.shared_query_limits())
             .map_err(|error| plan_build_failure(&error, &prepared.type_id))?;
         let roles = if returning { Some(Vec::new()) } else { None };
-        let documents = execute_delete_plan(
+        execute_delete_plan(
             transaction,
             &authority,
             &prepared.type_id,
             &prepared.iid,
             roles,
             mode,
+            |documents| {
+                let mut items = self
+                    .hydrate_entity_documents(
+                        transaction.execution_identity(),
+                        &prepared.type_id,
+                        &prepared.descriptor,
+                        documents,
+                        mode,
+                    )?
+                    .into_items();
+                for thing in &mut items {
+                    thing.mark_deleted();
+                }
+                Ok(WriteResult::new(items))
+            },
         )
-        .await?;
-        if documents.is_empty() {
-            return Ok(WriteResult::new(Vec::new()));
-        }
-        let hydrate = || {
-            let mut items = self
-                .hydrate_entity_documents(
-                    transaction.execution_identity(),
-                    &prepared.type_id,
-                    &prepared.descriptor,
-                    &documents,
-                    mode,
-                )?
-                .into_items();
-            for thing in &mut items {
-                thing.mark_deleted();
-            }
-            Ok(WriteResult::new(items))
-        };
-        after_write(transaction, hydrate()).await
+        .await
     }
 
     async fn count_entities_prepared(
@@ -4364,15 +4393,16 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
             document_roles,
         );
         let plan = plan.map_err(|error| plan_build_failure(&error, type_id))?;
-        let documents = execute_write_rows(transaction, plan.local(), type_id, mode).await?;
-        let hydrated = self.hydrate_relation_documents(
-            transaction.execution_identity(),
-            &prepared.type_id,
-            &prepared.descriptor,
-            &documents,
-            mode,
-        );
-        after_write(transaction, hydrated).await
+        execute_write_rows(transaction, plan.local(), type_id, mode, |documents| {
+            self.hydrate_relation_documents(
+                transaction.execution_identity(),
+                &prepared.type_id,
+                &prepared.descriptor,
+                documents,
+                mode,
+            )
+        })
+        .await
     }
 
     /// Every descriptor role in descriptor order (the document key order of
@@ -4436,15 +4466,16 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
             },
         );
         let plan = plan.map_err(|error| plan_build_failure(&error, type_id))?;
-        let documents = execute_write_rows(transaction, plan.local(), type_id, mode).await?;
-        let hydrated = self.hydrate_entity_documents(
-            transaction.execution_identity(),
-            &prepared.type_id,
-            &prepared.descriptor,
-            &documents,
-            mode,
-        );
-        after_write(transaction, hydrated).await
+        execute_write_rows(transaction, plan.local(), type_id, mode, |documents| {
+            self.hydrate_entity_documents(
+                transaction.execution_identity(),
+                &prepared.type_id,
+                &prepared.descriptor,
+                documents,
+                mode,
+            )
+        })
+        .await
     }
 
     pub(crate) fn hydrate_entity_documents(
@@ -4522,13 +4553,12 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
             },
         );
         let plan = plan.map_err(|error| plan_build_failure(&error, type_id))?;
-        let documents = execute_write_rows(transaction, plan.local(), type_id, mode).await?;
-        let hydrated = self
-            .hydrate_relation_documents(
+        execute_write_rows(transaction, plan.local(), type_id, mode, |documents| {
+            self.hydrate_relation_documents(
                 transaction.execution_identity(),
                 &prepared.type_id,
                 &prepared.descriptor,
-                &documents,
+                documents,
                 mode,
             )
             .and_then(|result| {
@@ -4536,8 +4566,9 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
                     require_update_iid(thing.iid(), iid, type_id)?;
                 }
                 Ok(result)
-            });
-        after_write(transaction, hydrated).await
+            })
+        })
+        .await
     }
 
     async fn put_relation_prepared(
@@ -4582,15 +4613,16 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
             },
         )
         .map_err(|error| plan_build_failure(&error, type_id))?;
-        let documents = execute_write_rows(transaction, plan.local(), type_id, mode).await?;
-        let hydrated = self.hydrate_relation_documents(
-            transaction.execution_identity(),
-            &prepared.type_id,
-            &prepared.descriptor,
-            &documents,
-            mode,
-        );
-        after_write(transaction, hydrated).await
+        execute_write_rows(transaction, plan.local(), type_id, mode, |documents| {
+            self.hydrate_relation_documents(
+                transaction.execution_identity(),
+                &prepared.type_id,
+                &prepared.descriptor,
+                documents,
+                mode,
+            )
+        })
+        .await
     }
 
     async fn get_relation_prepared(
@@ -4665,44 +4697,9 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
                 .iter()
                 .all(|attribute| !attribute.is_ordered)
         {
-            let registry = self.installed.manager_registry().map_err(|error| {
-                mode.orm_at_type(error, SdkProviderOperation::Read, &prepared.type_id)
-            })?;
-            let manager = DynamicRelationManager::with_registry_transaction(
-                transaction.clone(),
-                registry,
-                Arc::clone(&prepared.descriptor),
-            );
-            let manager = if !transaction.supports_given_stage().await.map_err(|error| {
-                mode.orm_at_type(error, SdkProviderOperation::Read, &prepared.type_id)
-            })? {
-                manager.literal_values()
-            } else {
-                manager
-            };
-            let rows = manager
-                .delete_models_returning(std::slice::from_ref(&prepared.iid), true)
-                .await
-                .map_err(|error| {
-                    mode.orm_at_type(error, SdkProviderOperation::Write, &prepared.type_id)
-                })?;
-            let hydrate = || {
-                rows.into_iter()
-                    .map(|row| {
-                        let mut thing = self.hydrate_relation(
-                            row,
-                            &prepared.type_id,
-                            &prepared.iid,
-                            transaction.execution_identity(),
-                            mode,
-                        )?;
-                        thing.mark_deleted();
-                        Ok(thing)
-                    })
-                    .collect::<Result<Vec<_>, SdkExecutionDiagnostic>>()
-                    .map(WriteResult::new)
-            };
-            return after_write(transaction, hydrate()).await;
+            return self
+                .delete_returning(transaction, &prepared.type_id, &prepared.iid, mode)
+                .await;
         }
         let authority = self
             .installed
@@ -4713,34 +4710,30 @@ impl<'projection> ProjectedCrudExecutor<'projection> {
         } else {
             None
         };
-        let documents = execute_delete_plan(
+        execute_delete_plan(
             transaction,
             &authority,
             &prepared.type_id,
             &prepared.iid,
             roles,
             mode,
+            |documents| {
+                let mut items = self
+                    .hydrate_relation_documents(
+                        transaction.execution_identity(),
+                        &prepared.type_id,
+                        &prepared.descriptor,
+                        documents,
+                        mode,
+                    )?
+                    .into_items();
+                for thing in &mut items {
+                    thing.mark_deleted();
+                }
+                Ok(WriteResult::new(items))
+            },
         )
-        .await?;
-        if documents.is_empty() {
-            return Ok(WriteResult::new(Vec::new()));
-        }
-        let hydrate = || {
-            let mut items = self
-                .hydrate_relation_documents(
-                    transaction.execution_identity(),
-                    &prepared.type_id,
-                    &prepared.descriptor,
-                    &documents,
-                    mode,
-                )?
-                .into_items();
-            for thing in &mut items {
-                thing.mark_deleted();
-            }
-            Ok(WriteResult::new(items))
-        };
-        after_write(transaction, hydrate()).await
+        .await
     }
 
     async fn count_relations_prepared(
@@ -5945,10 +5938,8 @@ fn plan_references(
         .collect()
 }
 
-/// Delete one thing by IID as one plan; an absent thing is not an error.
-///
-/// The answer is not inspected: like the released blind delete, any
-/// successful provider answer (rows or a bare acknowledgement) is success.
+/// Delete one thing by IID. A blind delete accepts any successful answer,
+/// including a bare acknowledgement for an absent thing.
 async fn execute_delete_plan(
     transaction: &TransactionContext,
     authority: &PlanAuthority,
@@ -5956,24 +5947,20 @@ async fn execute_delete_plan(
     iid: &str,
     returning_roles: Option<Vec<RoleId>>,
     mode: ExecutionMode<'_>,
-) -> Result<Vec<serde_json::Value>, SdkExecutionDiagnostic> {
+    hydrate: impl FnOnce(
+        &[serde_json::Value],
+    ) -> Result<WriteResult<ProjectedThing>, SdkExecutionDiagnostic>,
+) -> Result<WriteResult<ProjectedThing>, SdkExecutionDiagnostic> {
     if let Some(roles) = returning_roles {
         let plan = delete_by_iid_returning(authority, type_id, iid, roles)
             .map_err(|diagnostic| plan_build_failure(&diagnostic, type_id))?;
-        return execute_write_rows(transaction, plan.local(), type_id, mode).await;
+        return execute_write_rows(transaction, plan.local(), type_id, mode, hydrate).await;
     }
     let plan = delete_by_iid(authority, type_id, iid)
         .map_err(|diagnostic| plan_build_failure(&diagnostic, type_id))?;
-    let query = transaction
-        .prepare_plan(plan.local())
-        .await
-        .map_err(|error| mode.orm_at_type(error, SdkProviderOperation::Write, type_id))?;
-    let deleted = transaction
-        .dispatch_plan(query)
-        .await
-        .map(|_| Vec::new())
-        .map_err(|error| mode.orm_at_type(error, SdkProviderOperation::Write, type_id));
-    after_write(transaction, deleted).await
+    let (lease, _) = dispatch_write(transaction, plan.local(), type_id, mode).await?;
+    lease.complete_success();
+    Ok(WriteResult::new(Vec::new()))
 }
 
 /// Values travel as `given` rows when the transaction supports them.
@@ -5993,45 +5980,50 @@ async fn plan_transport(
     })
 }
 
-/// Execute a write plan and return its rows. Lowering failures reach no
-/// provider and leave the transaction as it was; a failure after dispatch
-/// may follow writes, so it poisons a borrowed transaction.
+/// Lower before arming the lease. On success the caller still owns the
+/// lease through resolution and hydration of the provider's answer.
+async fn dispatch_write(
+    transaction: &TransactionContext,
+    plan: &type_bridge_contract::query_plan::QueryPlan,
+    type_id: &TypeId,
+    mode: ExecutionMode<'_>,
+) -> Result<(TransactionContextMutationLease, QueryResult), SdkExecutionDiagnostic> {
+    let mut lease = transaction
+        .acquire_mutation_lease()
+        .await
+        .map_err(|error| mode.orm_at_type(error, SdkProviderOperation::Write, type_id))?;
+    let query = lease
+        .prepare_plan(plan)
+        .map_err(|error| mode.orm_at_type(error, SdkProviderOperation::Write, type_id))?;
+    let answer = lease.dispatch_plan(query).await.map_err(|error| {
+        let cause = mode.orm_at_type(error, SdkProviderOperation::Write, type_id);
+        lease.record_failure(&cause);
+        cause
+    })?;
+    Ok((lease, answer))
+}
+
 async fn execute_write_rows(
     transaction: &TransactionContext,
     plan: &type_bridge_contract::query_plan::QueryPlan,
     type_id: &TypeId,
     mode: ExecutionMode<'_>,
-) -> Result<Vec<serde_json::Value>, SdkExecutionDiagnostic> {
-    let query = transaction
-        .prepare_plan(plan)
-        .await
-        .map_err(|error| mode.orm_at_type(error, SdkProviderOperation::Write, type_id))?;
-    let rows = transaction
-        .dispatch_plan(query)
-        .await
-        .and_then(|answer| TransactionContext::resolve_plan(plan, answer))
+    hydrate: impl FnOnce(
+        &[serde_json::Value],
+    ) -> Result<WriteResult<ProjectedThing>, SdkExecutionDiagnostic>,
+) -> Result<WriteResult<ProjectedThing>, SdkExecutionDiagnostic> {
+    let (lease, answer) = dispatch_write(transaction, plan, type_id, mode).await?;
+    let result = TransactionContext::resolve_plan(plan, answer)
         .map_err(|error| mode.orm_at_type(error, SdkProviderOperation::Write, type_id))
         .and_then(|answer| match answer {
-            PlanAnswer::Documents(rows) => Ok(rows),
+            PlanAnswer::Documents(rows) => hydrate(&rows),
             _ => Err(stored_value_at_type(
                 ErrorCode::PROVIDER_IDENTITY_ANSWER_INVALID,
                 "The provider identity query returned an unexpected answer kind",
                 type_id,
             )),
         });
-    after_write(transaction, rows).await
-}
-
-/// Latch a borrowed transaction rollback-only when a failure follows a
-/// dispatched write. An owned transaction is rolled back by its caller.
-async fn after_write<T>(
-    transaction: &TransactionContext,
-    result: Result<T, SdkExecutionDiagnostic>,
-) -> Result<T, SdkExecutionDiagnostic> {
-    if let Err(diagnostic) = &result {
-        transaction.latch_rollback_only(diagnostic).await;
-    }
-    result
+    lease.complete_sdk(result)
 }
 
 fn require_update_iid(

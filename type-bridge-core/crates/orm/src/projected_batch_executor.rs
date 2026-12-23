@@ -45,6 +45,7 @@ use crate::value::AttributeValue;
 
 #[path = "projected_batch_native.rs"]
 mod native;
+pub(crate) use native::{DeletedRow, lower_deleted_rows};
 
 const COMPILER_CARDINALITY_MAX: u64 = u16::MAX as u64;
 const MAX_PROVIDER_IID_BYTES: u64 = (2 + type_bridge_contract::id::MAX_THING_IID_HEX_DIGITS) as u64;

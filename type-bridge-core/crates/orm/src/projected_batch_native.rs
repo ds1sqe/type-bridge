@@ -1440,7 +1440,7 @@ fn input_chunks_with_row_limit(
     })
 }
 
-fn lower_deleted_rows(
+pub(crate) fn lower_deleted_rows(
     registry: &crate::_registry::DescriptorRegistry,
     kind: TypeKind,
     things: &[(usize, &crate::match_request::HydratedThing)],
@@ -1463,7 +1463,7 @@ fn lower_deleted_rows(
         .collect()
 }
 
-enum DeletedRow {
+pub(crate) enum DeletedRow {
     Entity(DynamicEntityRow),
     Relation(DynamicRelationRow),
 }

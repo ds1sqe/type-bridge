@@ -131,10 +131,8 @@ enum MutationLeasePhase {
 
 /// Private exclusive transaction lease for one common atomic mutation.
 ///
-/// Holding the owned guard keeps ordinary queries and lifecycle transitions on
-/// every context clone behind the same mutex for the whole multi-statement
-/// operation. The type deliberately has no public re-export: its
-/// consumers are the common projected batch executor and snapshot deletion.
+/// Every clone waits for dispatch, validation and materialization to finish
+/// before it can use or commit the transaction.
 pub(crate) struct TransactionContextMutationLease {
     inner: OwnedMutexGuard<TransactionContextInner>,
     phase: MutationLeasePhase,
@@ -172,6 +170,34 @@ impl TransactionContextMutationLease {
         active_transaction(&mut self.inner)
     }
 
+    /// Arm the interruption fallback only after admission, immediately
+    /// before handing the write to the provider.
+    fn begin_dispatch(&mut self, writes: bool) -> Result<&mut (dyn TransactionOps + 'static)> {
+        if self.phase == MutationLeasePhase::Finished {
+            return Err(OrmError::Transaction(
+                "Completed mutation lease cannot dispatch provider work".into(),
+            ));
+        }
+        let provider = active_transaction(&mut self.inner)?;
+        if writes {
+            self.phase = MutationLeasePhase::PossibleEffect;
+        }
+        Ok(provider)
+    }
+
+    /// Keep the lease until the projected caller has validated and hydrated
+    /// the answer. A dropped write may already have changed the transaction.
+    pub(crate) async fn dispatch_plan(
+        &mut self,
+        query: super::staged::StagedQuery,
+    ) -> Result<QueryResult> {
+        let answer = query
+            .execute(self.begin_dispatch(query.writes)?, &AnswerLimits::default())
+            .await?;
+        crate::answer_meter::meter_result(&answer, &BoundedAnswerLimits::default())?;
+        Ok(answer)
+    }
+
     /// Execute the shared capture/delete program without releasing lifecycle ownership.
     pub(crate) async fn dispatch_plan_counted(
         &mut self,
@@ -179,19 +205,12 @@ impl TransactionContextMutationLease {
         limits: AnswerLimits,
         validation: Option<&type_bridge_contract::query_plan::QueryPlan>,
     ) -> Result<(QueryResult, BoundedAnswerStats)> {
-        if query.writes {
-            if self.phase == MutationLeasePhase::Finished {
-                return Err(OrmError::Transaction(
-                    "Completed mutation lease cannot dispatch provider work".into(),
-                ));
-            }
-            self.phase = MutationLeasePhase::PossibleEffect;
-        }
         let bounds = limits.answer.clone();
-        super::staged::bounded(
-            &bounds,
-            query.execute_counted(self.transaction()?, limits, validation),
-        )
+        super::staged::bounded(&bounds, async {
+            query
+                .execute_counted(self.begin_dispatch(query.writes)?, limits, validation)
+                .await
+        })
         .await
     }
 
@@ -241,15 +260,8 @@ impl TransactionContextMutationLease {
                 "Streaming snapshots use a separate read plan".into(),
             ));
         }
-        if self.phase == MutationLeasePhase::Finished {
-            return Err(OrmError::Transaction(
-                "Completed mutation lease cannot dispatch provider work".into(),
-            ));
-        }
-        if query.writes {
-            self.phase = MutationLeasePhase::PossibleEffect;
-        }
-        let tx = self.transaction()?;
+        super::backend::BoundedAnswerReader::new(limits.answer.clone()).check_before_read()?;
+        let tx = self.begin_dispatch(query.writes)?;
         tracing::trace!(target: "type_bridge.io", statement = query.redacted_typeql.as_deref().unwrap_or("<redacted statement>"), "type_bridge.io.provider.statement");
         match query.rows {
             Some(rows) => {
@@ -277,6 +289,18 @@ impl TransactionContextMutationLease {
         } else {
             error
         }
+    }
+
+    /// Publish a projected result only after its exact failure is safe from a queued commit.
+    pub(crate) fn complete_sdk<T>(
+        mut self,
+        result: std::result::Result<T, SdkExecutionDiagnostic>,
+    ) -> std::result::Result<T, SdkExecutionDiagnostic> {
+        match &result {
+            Ok(_) => self.complete_success(),
+            Err(error) => self.record_failure(error),
+        }
+        result
     }
 
     /// Mark a fully hydrated, fully reserved borrowed result reusable.
@@ -617,10 +641,8 @@ impl TransactionContext {
     /// Lower one trusted plan for this transaction without dispatching
     /// it. A failure here means nothing reached the provider.
     ///
-    /// Helpers that still run inside an eager transaction use this and
-    /// [`Self::dispatch_plan`] until they stage plans. Inputs travel as
-    /// `given` rows, so the caller builds literal-only plans for connections
-    /// without the `given` stage.
+    /// Inputs travel as `given` rows, so the caller builds literal-only
+    /// plans for connections without the `given` stage.
     pub(crate) async fn prepare_plan(
         &self,
         plan: &type_bridge_contract::query_plan::QueryPlan,
@@ -631,49 +653,6 @@ impl TransactionContext {
             crate::query_plan_exec::prepare_statement(plan, self.lower_options().await?, true)
                 .map_err(plan_diagnostic_error)?;
         Ok(query)
-    }
-
-    /// Dispatch one prepared plan query and return the provider answer.
-    pub(crate) async fn dispatch_plan(
-        &self,
-        query: crate::session::staged::StagedQuery,
-    ) -> Result<QueryResult> {
-        if query.snapshot.is_some() {
-            let mut lease = self.acquire_mutation_lease().await?;
-            // Cancellation or failure anywhere in the two-statement operation
-            // leaves the caller-owned transaction unable to commit.
-            lease.phase = MutationLeasePhase::PossibleEffect;
-            let result = query
-                .execute(
-                    lease.transaction()?,
-                    &super::backend::AnswerLimits::default(),
-                )
-                .await
-                .and_then(|answer| {
-                    crate::answer_meter::meter_result(&answer, &BoundedAnswerLimits::default())?;
-                    Ok(answer)
-                });
-            return match result {
-                Ok(answer) => {
-                    lease.complete_success();
-                    Ok(answer)
-                }
-                Err(error) => Err(lease.complete_error(error)),
-            };
-        }
-        let mut guard = self.inner.lock().await;
-        let tx = active_transaction(&mut guard)?;
-        let answer = tx
-            .query_materialized_bounded(
-                &query.typeql,
-                query.rows,
-                super::backend::AnswerLimits::default(),
-                query.canonical,
-                query.redacted_typeql.as_deref(),
-            )
-            .await?;
-        crate::answer_meter::meter_result(&answer, &BoundedAnswerLimits::default())?;
-        Ok(answer)
     }
 
     /// Resolve a dispatched plan answer.
@@ -869,6 +848,7 @@ impl TransactionContext {
         cancellation: &super::backend::AnswerCancellation,
         deadline: crate::QueryExecutionDeadline,
     ) -> Result<Vec<crate::session::staged::PlanAnswer>> {
+        self.require_reusable_now()?;
         let stack = crate::execution_program::ExecutionProgram::Staged { entries, schema };
         stack
             .validate_dependencies()
@@ -2360,7 +2340,8 @@ mod tests {
             async move {
                 let plan = crate::query_plan_exec::race::delete_doctors_returning();
                 let query = crate::query_plan_exec::staged_query(&plan, false).unwrap();
-                context.dispatch_plan(query).await
+                let mut lease = context.acquire_mutation_lease().await.unwrap();
+                lease.dispatch_plan(query).await
             }
         });
         gate.entered.notified().await;
@@ -2381,7 +2362,9 @@ mod tests {
         let (context, calls) = active_context();
         let plan = crate::query_plan_exec::race::delete_doctors_returning();
         let query = crate::query_plan_exec::staged_query(&plan, false).unwrap();
-        assert!(context.dispatch_plan(query).await.is_err());
+        let mut lease = context.acquire_mutation_lease().await.unwrap();
+        let error = lease.dispatch_plan(query).await.unwrap_err();
+        let _ = lease.complete_error(error);
         assert_eq!(calls.queries.load(Ordering::SeqCst), 1);
         assert_eq!(
             context.lifecycle_state().await,
@@ -2428,7 +2411,7 @@ mod tests {
         let policy = QueryExecutionResourceLimits::default();
         let error = context
             .execute_staged_plans(
-                &[entry],
+                std::slice::from_ref(&entry),
                 &schema,
                 &policy,
                 &crate::AnswerCancellation::default(),
@@ -2446,6 +2429,21 @@ mod tests {
             TransactionContextState::Active
         );
         assert!(context.rollback_only_cause().await.is_none());
+
+        let first = SdkExecutionDiagnostic::provider_failure(SdkProviderOperation::Write);
+        context.latch_rollback_only(&first).await;
+        let refused = context
+            .execute_staged_plans(
+                &[entry],
+                &schema,
+                &policy,
+                &crate::AnswerCancellation::default(),
+                crate::QueryExecutionDeadline::for_limits(policy),
+            )
+            .await
+            .unwrap_err();
+        assert_cause(refused, &first);
+        assert_eq!(calls.queries.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test]
@@ -2493,6 +2491,53 @@ mod tests {
             context.lifecycle_state().await,
             TransactionContextState::Active
         );
+    }
+
+    #[tokio::test]
+    async fn cancellation_before_dispatch_only_poisons_a_lease_with_a_prior_write() {
+        for already_wrote in [false, true] {
+            for streaming in [false, true] {
+                let (context, calls) = active_context();
+                let mut lease = context.acquire_mutation_lease().await.unwrap();
+                let write = || super::super::staged::StagedQuery::new("insert $x isa thing;", true);
+                if already_wrote {
+                    lease.dispatch_plan(write()).await.unwrap();
+                }
+                let limits = AnswerLimits::default();
+                limits.answer.cancellation.cancel();
+                let error = if streaming {
+                    let mut consumer = |_item| Ok(super::super::backend::AnswerControl::Continue);
+                    lease
+                        .dispatch_plan_bounded(write(), limits, &mut consumer)
+                        .await
+                        .unwrap_err()
+                } else {
+                    lease
+                        .dispatch_plan_counted(write(), limits, None)
+                        .await
+                        .unwrap_err()
+                };
+                let cause = crate::lower_execution_error(
+                    lease.complete_error(error),
+                    SdkProviderOperation::Write,
+                );
+                assert_eq!(cause.code(), ErrorCode::PROVIDER_CANCELLED);
+                assert_eq!(
+                    calls.queries.load(Ordering::SeqCst),
+                    usize::from(already_wrote)
+                );
+                if already_wrote {
+                    assert_eq!(context.commit_sdk().await.unwrap_err(), cause);
+                    context.rollback().await.unwrap();
+                } else {
+                    assert!(
+                        context.rollback_only_cause().await.is_none(),
+                        "streaming={streaming}"
+                    );
+                    context.commit_sdk().await.unwrap();
+                }
+            }
+        }
     }
 
     #[tokio::test]

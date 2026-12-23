@@ -84,6 +84,7 @@ struct RecordingState {
 }
 
 enum RecordingResponse {
+    Deferred(tokio::sync::oneshot::Receiver<Result<QueryResult, OrmError>>),
     Result(QueryResult),
     Error(&'static str),
     Cancel(
@@ -181,14 +182,14 @@ impl TransactionOps for RecordingTransaction {
         self.state.lock().unwrap().query_modes.push("legacy");
         self.state.lock().unwrap().queries.push(typeql.to_owned());
         let response = self.next_response();
-        Box::pin(async move { response_result(response) })
+        Box::pin(response_result(response))
     }
 
     fn query_canonical(&mut self, typeql: &str) -> BoxFuture<'_, Result<QueryResult, OrmError>> {
         self.state.lock().unwrap().query_modes.push("canonical");
         self.state.lock().unwrap().queries.push(typeql.to_owned());
         let response = self.next_response();
-        Box::pin(async move { response_result(response) })
+        Box::pin(response_result(response))
     }
 
     fn query_with_rows(
@@ -202,7 +203,7 @@ impl TransactionOps for RecordingTransaction {
         state.given_rows.push(rows);
         drop(state);
         let response = self.next_response();
-        Box::pin(async move { response_result(response) })
+        Box::pin(response_result(response))
     }
 
     fn commit(&mut self) -> BoxFuture<'_, Result<(), OrmError>> {
@@ -234,8 +235,9 @@ impl TransactionOps for RecordingTransaction {
     }
 }
 
-fn response_result(response: RecordingResponse) -> Result<QueryResult, OrmError> {
+async fn response_result(response: RecordingResponse) -> Result<QueryResult, OrmError> {
     match response {
+        RecordingResponse::Deferred(reply) => reply.await.expect("provider reply"),
         RecordingResponse::Cancel(cancellation, result) => {
             cancellation.cancel();
             Ok(result)
@@ -2122,6 +2124,37 @@ async fn dynamic_returning_delete_failure_poison_latches_borrowed_context() {
 }
 
 #[tokio::test]
+async fn projected_returning_delete_retains_the_exact_diagnostic_after_dispatch() {
+    let installed = installed();
+    let person = type_id(TypeKind::Entity, "person");
+    let (mut backend, state) = RecordingBackend::new(
+        vec![
+            documents(vec![person_document("0x10")]),
+            RecordingResponse::Error("private delete error"),
+        ],
+        CommitBehavior::Success,
+    );
+    backend.given_enabled = true;
+    let database = Database::with_backend(Box::new(backend), "test");
+    let transaction = database.transaction_context(TxType::Write).await.unwrap();
+    let executor = ProjectedCrudExecutor::new(&installed);
+    let first = executor
+        .delete_entity_by_iid_returning_in_transaction(&transaction, &person, "0x10")
+        .await
+        .unwrap_err();
+    assert_eq!(first.code().as_str(), "provider_operation_failed");
+    assert_eq!(
+        first.path(),
+        &[type_bridge_contract::sdk_diagnostic::SdkDiagnosticPathSegment::Type(person)]
+    );
+    assert!(!format!("{first:?}").contains("private delete error"));
+    assert_eq!(transaction.commit_sdk().await.unwrap_err(), first);
+    assert_eq!(state.lock().unwrap().queries.len(), 2);
+    assert_eq!(state.lock().unwrap().commits, 0);
+    transaction.rollback().await.unwrap();
+}
+
+#[tokio::test]
 async fn returning_delete_hydrates_entity_and_relation_snapshots_and_absence() {
     let installed = installed();
     let person = type_id(TypeKind::Entity, "person");
@@ -2559,6 +2592,105 @@ async fn two_references_resolving_to_one_player_follow_typeql_semantics() {
     transaction.commit_classified().await.unwrap();
     assert_eq!(state.lock().unwrap().commits, 1);
     assert_eq!(state.lock().unwrap().rollbacks, 0);
+}
+
+#[tokio::test]
+async fn a_queued_commit_waits_for_the_projected_write_result() {
+    use std::task::{Context, Waker};
+
+    let installed = installed();
+    let create = person_create(&installed);
+    let executor = ProjectedCrudExecutor::new(&installed);
+    for (reply, expected_error) in [
+        (
+            Err(OrmError::QueryExecution("private write error".into())),
+            Some("provider_operation_failed"),
+        ),
+        (
+            Ok(QueryResult::Documents(vec![serde_json::json!({
+                "_iid": "0x30",
+                "_type": "actor",
+                "attributes": {}
+            })])),
+            Some("query_remote_document_type"),
+        ),
+        (
+            Ok(QueryResult::Documents(vec![person_document("0x30")])),
+            None,
+        ),
+    ] {
+        let (send, receive) = tokio::sync::oneshot::channel();
+        let (backend, state) = RecordingBackend::new(
+            vec![RecordingResponse::Deferred(receive)],
+            CommitBehavior::Success,
+        );
+        let database = Database::with_backend(Box::new(backend), "test");
+        let transaction = database.transaction_context(TxType::Write).await.unwrap();
+        let clone = transaction.clone();
+        let mut write = Box::pin(executor.put_entity_in_transaction(&transaction, &create));
+        let mut commit = Box::pin(clone.commit_sdk());
+        let mut retry = Box::pin(executor.put_entity_in_transaction(&clone, &create));
+
+        // Queue a commit and another write while the first owns the mutex.
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(write.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(state.lock().unwrap().queries.len(), 1);
+        assert!(commit.as_mut().poll(&mut cx).is_pending());
+        assert!(retry.as_mut().poll(&mut cx).is_pending());
+        send.send(reply).unwrap();
+        let (written, committed, retried) = tokio::join!(write, commit, retry);
+        assert_eq!(state.lock().unwrap().queries.len(), 1);
+        assert_eq!(
+            written.as_ref().err().map(|error| error.code().as_str()),
+            expected_error
+        );
+        assert_eq!(committed, written.map(|_| ()));
+        assert_eq!(
+            state.lock().unwrap().commits,
+            usize::from(committed.is_ok())
+        );
+        if let Err(first) = committed {
+            assert_eq!(retried.unwrap_err(), first);
+            transaction.rollback().await.unwrap();
+        } else {
+            assert_eq!(
+                retried.unwrap_err().code().as_str(),
+                "transaction_state_invalid"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn dropping_an_in_flight_projected_write_prevents_commit() {
+    use std::task::{Context, Waker};
+
+    let installed = installed();
+    let create = person_create(&installed);
+    let executor = ProjectedCrudExecutor::new(&installed);
+    let (_send, receive) = tokio::sync::oneshot::channel();
+    let (backend, state) = RecordingBackend::new(
+        vec![RecordingResponse::Deferred(receive)],
+        CommitBehavior::Success,
+    );
+    let database = Database::with_backend(Box::new(backend), "test");
+    let transaction = database.transaction_context(TxType::Write).await.unwrap();
+    let mut write = Box::pin(executor.put_entity_in_transaction(&transaction, &create));
+    assert!(
+        write
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_pending()
+    );
+    assert_eq!(state.lock().unwrap().queries.len(), 1);
+    drop(write);
+    let cause = transaction
+        .rollback_only_cause()
+        .await
+        .expect("interrupted write");
+    assert_eq!(transaction.commit_sdk().await.unwrap_err(), cause);
+    assert_eq!(state.lock().unwrap().commits, 0);
+    transaction.rollback().await.unwrap();
 }
 
 #[tokio::test]

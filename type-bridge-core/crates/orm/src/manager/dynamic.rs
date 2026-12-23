@@ -141,24 +141,6 @@ impl<'db> DynamicEntityManager<'db> {
         iids: &[String],
         materialize: impl FnOnce(Vec<DynamicEntityRow>) -> Result<T>,
     ) -> Result<T> {
-        self.delete_models_returning_mapped(iids, false, materialize)
-            .await
-    }
-
-    pub(crate) async fn delete_models_returning(
-        &self,
-        iids: &[String],
-        exact: bool,
-    ) -> Result<Vec<DynamicEntityRow>> {
-        self.delete_models_returning_mapped(iids, exact, Ok).await
-    }
-
-    async fn delete_models_returning_mapped<T>(
-        &self,
-        iids: &[String],
-        exact: bool,
-        materialize: impl FnOnce(Vec<DynamicEntityRow>) -> Result<T>,
-    ) -> Result<T> {
         if iids.is_empty() {
             return materialize(Vec::new());
         }
@@ -169,7 +151,7 @@ impl<'db> DynamicEntityManager<'db> {
                 plans,
                 &self.descriptor.type_name,
                 super::returning::DeleteSelection::Iids(iids),
-                exact,
+                false,
                 |registry, things, _, _| {
                     things
                         .iter()
@@ -981,24 +963,6 @@ impl<'db> DynamicRelationManager<'db> {
         iids: &[String],
         materialize: impl FnOnce(Vec<DynamicRelationRow>) -> Result<T>,
     ) -> Result<T> {
-        self.delete_models_returning_mapped(iids, false, materialize)
-            .await
-    }
-
-    pub(crate) async fn delete_models_returning(
-        &self,
-        iids: &[String],
-        exact: bool,
-    ) -> Result<Vec<DynamicRelationRow>> {
-        self.delete_models_returning_mapped(iids, exact, Ok).await
-    }
-
-    async fn delete_models_returning_mapped<T>(
-        &self,
-        iids: &[String],
-        exact: bool,
-        materialize: impl FnOnce(Vec<DynamicRelationRow>) -> Result<T>,
-    ) -> Result<T> {
         if iids.is_empty() {
             return materialize(Vec::new());
         }
@@ -1009,7 +973,7 @@ impl<'db> DynamicRelationManager<'db> {
                 plans,
                 &self.descriptor.type_name,
                 super::returning::DeleteSelection::Iids(iids),
-                exact,
+                false,
                 |registry, things, _, _| {
                     things
                         .iter()
