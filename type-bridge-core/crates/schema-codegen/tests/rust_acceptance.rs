@@ -202,6 +202,12 @@ fn explicit_rust_type_names_pass_strict_consumer_clippy() {
             TypeId::new(TypeKind::Entity, "person").unwrap(),
             "person_value",
         )
+        .unwrap()
+        // A public model may have the same name as a private required-state alias.
+        .with_type_name_override(
+            TypeId::new(TypeKind::Entity, "counter").unwrap(),
+            "__TbEmployeeRequired",
+        )
         .unwrap();
     let projection = project(
         resolved,

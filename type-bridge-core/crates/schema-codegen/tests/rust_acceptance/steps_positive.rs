@@ -213,9 +213,18 @@ fn main() {
     let _: PhantomData<Vec<(Employee, Person)>> = out(&rows);
     // The person, first named by the answer, is matched after the insert.
     explained(&rows);
-    let hires = Employee::insert_many([employee.clone()]);
+    // Fully set named rows and decoded rows share exactly the same insert state.
+    let input = type_bridge::Create::<Employee>::from_json(
+        r#"{"rank": 4, "identifier": "E2", "party_name": "Bob"}"#,
+    )
+    .unwrap();
+    let hires = Employee::insert_many([employee.clone(), Employee::insert_from(input.clone())]);
     let _: PhantomData<Vec<Employee>> = out(&hires);
     explained(&hires);
+    let _: PhantomData<Vec<EmployeeFamily>> =
+        out(&Employee::put_many([Employee::put_from(input.clone())]));
+    let _: PhantomData<Vec<Employee>> =
+        out(&Employee::put_exact_many([Employee::put_exact_from(input)]));
     let hired_count = hires.count();
     let _: PhantomData<u64> = out(&hired_count);
     explained(&hired_count);

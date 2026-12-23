@@ -371,16 +371,33 @@ fn render_creates(
         .iter()
         .filter(|member| named && member.required)
         .count();
-    let state_arg = |slot: &dyn Fn(usize) -> String| {
-        if slots == 0 {
-            return String::new();
-        }
-        let tuple = (0..slots).rev().fold("()".to_owned(), |rest, index| {
+    let slot_tuple = |slot: &dyn Fn(usize) -> String| {
+        (0..slots).rev().fold("()".to_owned(), |rest, index| {
             format!("({}, {rest})", slot(index))
-        });
-        format!(", {tuple}")
+        })
     };
-    let unset = state_arg(&|_| "type_bridge::step::Unset".to_owned());
+    // Empty and fully populated constructors share the same tuple shape.
+    // A private alias keeps that shape out of each single and bulk signature.
+    let mut state_alias = String::new();
+    let (unset, complete) = if slots == 0 {
+        (String::new(), String::new())
+    } else {
+        let mut alias = format!("__Tb{name}Required");
+        while projection
+            .config()
+            .type_name_overrides()
+            .iter()
+            .any(|item| item.name().as_str() == alias)
+        {
+            alias.push('_');
+        }
+        let tuple = slot_tuple(&|_| "Slot".to_owned());
+        let _ = writeln!(state_alias, "type {alias}<Slot> = {tuple};");
+        (
+            format!(", {alias}<type_bridge::step::Unset>"),
+            format!(", {alias}<type_bridge::step::IsSet>"),
+        )
+    };
     // A required list can receive an empty iterator through either constructor.
     let lists = model
         .create()
@@ -473,7 +490,6 @@ fn render_creates(
             "/// Build a `{method}` for `{name}`. {members_doc} It answers the models it writes, one per row.\n#[allow(clippy::type_complexity, clippy::too_many_arguments)]\npub fn {method}{generics}({}) -> type_bridge::step::Insert<{name}, {card}, type_bridge::step::{verb}{unset}>{bounds} {{ {body} }}",
             params.join(", ")
         );
-        let complete = state_arg(&|_| "type_bridge::step::IsSet".to_owned());
         let _ = writeln!(
             output,
             "/// Build a `{method}` for `{name}` from fields and player keys in `value`: a [`type_bridge::Create`] loaded from JSON, or a read `{name}`. It writes what `{method}` with those fields named writes.\npub fn {method}_from(value: impl type_bridge::IntoCreate<{name}>) -> type_bridge::step::Insert<{name}, type_bridge::step::One, type_bridge::step::{verb}{complete}> {{ type_bridge::step::Insert::__from_create(value).__state() }}"
@@ -505,7 +521,11 @@ fn render_creates(
     }
     let mut declarations = String::new();
     let mut bodies = String::new();
-    let current = state_arg(&|index| format!("S{index}"));
+    let current = if slots == 0 {
+        String::new()
+    } else {
+        format!(", {}", slot_tuple(&|index| format!("S{index}")))
+    };
     let mut slot = 0;
     for member in setters {
         let setter = &member.name;
@@ -513,14 +533,14 @@ fn render_creates(
         let (after, set) = if member.required {
             let index = slot;
             slot += 1;
-            let after = state_arg(&|other| {
+            let after = slot_tuple(&|other| {
                 if other == index {
                     "type_bridge::step::IsSet".to_owned()
                 } else {
                     format!("S{other}")
                 }
             });
-            (after, ".__state()")
+            (format!(", {after}"), ".__state()")
         } else {
             (current.clone(), "")
         };
@@ -575,7 +595,7 @@ fn render_creates(
         .map(|index| format!(", S{index}"))
         .collect::<String>();
     let setters = format!(
-        "/// Setters of an insert of [`{name}`].\n#[allow(clippy::type_complexity)]\npub trait {name}Insert<C: type_bridge::step::Card, V{params}> {{\n{declarations}}}\nimpl<C: type_bridge::step::Card, V: type_bridge::step::Verb{params}> {name}Insert<C, V{params}> for type_bridge::step::Insert<crate::{name}, C, V{current}> {{\n{bodies}}}\n"
+        "{state_alias}/// Setters of an insert of [`{name}`].\n#[allow(clippy::type_complexity)]\npub trait {name}Insert<C: type_bridge::step::Card, V{params}> {{\n{declarations}}}\nimpl<C: type_bridge::step::Card, V: type_bridge::step::Verb{params}> {name}Insert<C, V{params}> for type_bridge::step::Insert<crate::{name}, C, V{current}> {{\n{bodies}}}\n"
     );
     Ok((output, setters))
 }
