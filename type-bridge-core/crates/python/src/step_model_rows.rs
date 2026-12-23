@@ -2,9 +2,9 @@
 use super::*;
 use type_bridge_contract::query_steps::{ResultColumn, StepResult};
 
-/// Scalar domain and result class; `None` is a model. A count is the
-/// domain `count`, answered as a Python `int`.
-pub(crate) type StepSlot = Option<(String, Py<PyType>)>;
+/// A model has no scalar slot. A literal group key has a domain and
+/// no wrapper class. Counts answer a Python `int`.
+pub(crate) type StepSlot = Option<(String, Option<Py<PyType>>)>;
 
 /// How many leading cells of a row are group keys, then one slot per cell.
 pub(crate) type StepLayout = (usize, Vec<StepSlot>);
@@ -105,12 +105,14 @@ impl StepProjection {
                     .ok_or_else(step_cell_shape)?;
                 count.into_pyobject(py)?.into_any().unbind()
             } else if let Some((domain, class)) = slot {
-                let value = self.0.step_scalar(py, cell, domain, class)?;
+                let value = self.0.step_scalar(py, cell, domain, class.as_ref())?;
                 // Schema functions return domain classes with no class-level registry.
-                if matches!(
-                    domain.as_str(),
-                    "date" | "datetime" | "datetime_tz" | "duration"
-                ) && !class.bind(py).hasattr("__tb_registry__")?
+                if let Some(class) = class
+                    && matches!(
+                        domain.as_str(),
+                        "date" | "datetime" | "datetime_tz" | "duration"
+                    )
+                    && !class.bind(py).hasattr("__tb_registry__")?
                 {
                     value.bind(py).setattr("__tb_registry__", self.1.bind(py))?;
                 }
@@ -162,7 +164,7 @@ impl InstalledPackage {
         py: Python<'_>,
         cell: &serde_json::Value,
         domain: &str,
-        class: &Py<PyType>,
+        class: Option<&Py<PyType>>,
     ) -> PyResult<Py<PyAny>> {
         if domain == "iid" {
             let text = cell.as_str().ok_or_else(step_cell_shape)?;
@@ -176,6 +178,9 @@ impl InstalledPackage {
             _ => AttributeValue::from_json(cell, domain),
         }
         .ok_or_else(step_cell_shape)?;
+        let Some(class) = class else {
+            return attribute_value_to_py(py, &value, self.named_zone_marker.as_ref());
+        };
         let storage = attribute_storage_to_py(py, &value, self.named_zone_marker.as_ref())?;
         materialize_attribute(py, self, class, storage)
     }
@@ -230,7 +235,7 @@ impl InstalledPackage {
                 .ok_or_else(step_cell_shape)?;
             let cell = items.next().ok_or_else(step_cell_shape)?;
             let value = step_member(py, cell, token.multiplicity(), |scalar| {
-                self.step_scalar(py, scalar, &domain.as_str(), class)
+                self.step_scalar(py, scalar, &domain.as_str(), Some(class))
             })?;
             values.set_item(token.target_name().as_str(), value)
         };

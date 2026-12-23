@@ -6,6 +6,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from copy import copy
 from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from decimal import Decimal
 from typing import Self, cast, overload
 
 from type_bridge_core import _error, _ModelRegistry, _Step, _step_plan, _StepProgram, _StepValue
@@ -41,8 +43,10 @@ class Reduction[T]:
     _field: _Scalar | None
 
 
-def count() -> Reduction[int]:
-    return Reduction("count", None)
+def count(field: _Scalar | s.Iid | None = None) -> Reduction[int]:
+    """Count every row or just the rows in which `field` has a value."""
+    # An IID on a binding is typed as Iid and backed by _IidField.
+    return Reduction("count", cast(_Scalar | None, field))
 
 
 @overload
@@ -118,7 +122,7 @@ def std(field: _Number) -> Reduction[s.mv.Double | None]:
 # None denotes a bare model, the domain "count" a reducer's count. A
 # projection carries how many leading columns are group keys, then a slot
 # for each column.
-type _Slot = tuple[str, type[object]] | None
+type _Slot = tuple[str, type[object] | None] | None
 type _Layout = tuple[int, tuple[_Slot, ...]] | None
 
 
@@ -131,12 +135,44 @@ def _slot(field: object) -> tuple[str, type[object]]:
     return field._domain, cls
 
 
+_KEY_DOMAINS: dict[type[object], str] = {
+    bool: "boolean",
+    int: "integer",
+    float: "double",
+    Decimal: "decimal",
+    str: "string",
+    date: "date",
+    timedelta: "duration",
+}
+
+
+def _group_slot(key: object) -> tuple[str, type[object] | None]:
+    # A literal key answers in its native Python type. Named attributes
+    # and calculated values still answer in the corresponding domain class.
+    if isinstance(key, datetime):
+        return ("datetime_tz" if key.utcoffset() is not None else "datetime"), None
+    if isinstance(key, s.Iid):
+        return "iid", s.Iid
+    if domain := _KEY_DOMAINS.get(type(key)):
+        return domain, None
+    return _slot(key)
+
+
+def _group_operand(context: s._Context, key: object) -> _StepValue:
+    if isinstance(key, s._Query):
+        return _StepValue.thing(key._in(context))
+    if isinstance(key, _Scalar) and key._reference is not None:
+        return key._reference(context)
+    domain, _ = _group_slot(key)
+    return s._literal(context._model.__tb_registry__, "string" if domain == "iid" else domain, key)
+
+
 def _reduction_layout(
     keys: tuple[s._Key[object], ...], terms: tuple[Reduction[object], ...]
 ) -> _Layout:
-    slots: list[_Slot] = [None if isinstance(key, s._Query) else _slot(key) for key in keys]
+    slots: list[_Slot] = [None if isinstance(key, s._Query) else _group_slot(key) for key in keys]
     for term in terms:
-        if term._field is None:
+        if term._field is None or term._name == "count":
             slots.append(("count", int))
             continue
         domain = term._field._domain
@@ -246,12 +282,7 @@ class _RowOps[M, R](Plan[R]):
         context = self._scope()
         # A binding key groups by the thing, TypeQL's `groupby $p`.
         return self._step.reduce(
-            [
-                _StepValue.thing(key._in(context))
-                if isinstance(key, s._Query)
-                else _scalar(context, key)
-                for key in keys
-            ],
+            [_group_operand(context, key) for key in keys],
             [
                 (term._name, _scalar(context, term._field) if term._field is not None else None)
                 for term in terms
@@ -291,22 +322,24 @@ class _RowOps[M, R](Plan[R]):
         )
 
     @overload
-    def group_by[A](self, a: s._Key[A], /) -> Group[A]: ...
+    def group_by[A: s._KeyValue](self, a: s._Key[A], /) -> Group[A]: ...
     @overload
-    def group_by[A, B](self, a: s._Key[A], b: s._Key[B], /) -> Group[tuple[A, B]]: ...
+    def group_by[A: s._KeyValue, B: s._KeyValue](
+        self, a: s._Key[A], b: s._Key[B], /
+    ) -> Group[tuple[A, B]]: ...
     @overload
-    def group_by[A, B, C](
+    def group_by[A: s._KeyValue, B: s._KeyValue, C: s._KeyValue](
         self, a: s._Key[A], b: s._Key[B], c: s._Key[C], /
     ) -> Group[tuple[A, B, C]]: ...
     @overload
     def group_by(
         self,
-        a: s._Key[object],
-        b: s._Key[object],
-        c: s._Key[object],
-        d: s._Key[object],
+        a: s._Key[s._KeyValue],
+        b: s._Key[s._KeyValue],
+        c: s._Key[s._KeyValue],
+        d: s._Key[s._KeyValue],
         /,
-        *rest: s._Key[object],
+        *rest: s._Key[s._KeyValue],
     ) -> Group[tuple[object, ...]]: ...
     def group_by(self, first: s._Key[object], /, *keys: s._Key[object]) -> object:
         return Group[object](self, (first, *keys))
@@ -349,22 +382,24 @@ class _ReadOps[M, R](_RowOps[M, R], ReadPlan[R]):
         )
 
     @overload
-    def group_by[A](self, a: s._Key[A], /) -> ReadGroup[A]: ...
+    def group_by[A: s._KeyValue](self, a: s._Key[A], /) -> ReadGroup[A]: ...
     @overload
-    def group_by[A, B](self, a: s._Key[A], b: s._Key[B], /) -> ReadGroup[tuple[A, B]]: ...
+    def group_by[A: s._KeyValue, B: s._KeyValue](
+        self, a: s._Key[A], b: s._Key[B], /
+    ) -> ReadGroup[tuple[A, B]]: ...
     @overload
-    def group_by[A, B, C](
+    def group_by[A: s._KeyValue, B: s._KeyValue, C: s._KeyValue](
         self, a: s._Key[A], b: s._Key[B], c: s._Key[C], /
     ) -> ReadGroup[tuple[A, B, C]]: ...
     @overload
     def group_by(
         self,
-        a: s._Key[object],
-        b: s._Key[object],
-        c: s._Key[object],
-        d: s._Key[object],
+        a: s._Key[s._KeyValue],
+        b: s._Key[s._KeyValue],
+        c: s._Key[s._KeyValue],
+        d: s._Key[s._KeyValue],
         /,
-        *rest: s._Key[object],
+        *rest: s._Key[s._KeyValue],
     ) -> ReadGroup[tuple[object, ...]]: ...
     def group_by(self, first: s._Key[object], /, *keys: s._Key[object]) -> object:
         return ReadGroup[object](self, (first, *keys))

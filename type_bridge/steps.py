@@ -800,8 +800,11 @@ type _NullableReadArg[T] = Column[T] | _ReadColumn[T] | _NullableProjected[T]
 type _NullableArg[T] = Column[T] | _Column[T] | _NullableProjected[T]
 type _ReadArg[T] = _ReadColumn[T] | _Selected[T]
 type _Arg[T] = _Column[T] | _Selected[T]
-# A group key: a field, or a binding to group by its things.
-type _Key[T] = _Query[T, object] | _Projected[T]  # pyright: ignore[reportInvalidTypeArguments]
+# Group by a field, a binding, or a literal in a supported value domain.
+type _KeyValue = (
+    mv.Model | mv.Attribute | Iid | bool | int | float | str | Decimal | datetime | date | timedelta
+)
+type _Key[T] = _Query[T, object] | _Projected[T] | T  # pyright: ignore[reportInvalidTypeArguments]
 
 
 class Column[T]:

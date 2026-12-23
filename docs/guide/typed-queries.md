@@ -257,6 +257,11 @@ Grouped queries, managers and filters have the same view. See
 ## Direct reductions and grouping
 
 In Python, group or reduce a binding directly, as in `db.read(people.reduce(count()))`.
+Use `count(people.nickname)` to count rows with a nickname. Use
+`people.group_by(5).reduce(count())` for one group keyed by `5` when
+there are matching people. See [Python models](models.md) for results
+on empty input.
+
 Rust plans take `count()`, `sum(Person::SCORE)`, `min`, `max`, `mean`, `median`
 and `std` from `type_bridge::step` and group by one field.
 TypeScript exports `count`, `sum`, `min`, `max`, `mean`, `median` and `std`.

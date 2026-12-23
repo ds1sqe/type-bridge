@@ -68,6 +68,14 @@ def result_types(db: StepConnection) -> None:
     assert_type(db.read(i.one()).iid, Iid | None)
     assert_type(db.read(select(a.iid)), list[tuple[Iid]])
     assert_type(db.read(i.group_by(i.iid).reduce(count())), list[tuple[Iid, tuple[int]]])
+    assert_type(db.read(i.group_by(5).reduce(count())), list[tuple[int, tuple[int]]])
+    assert_type(db.read(i.group_by("any").reduce(count(i.sku))), list[tuple[str, tuple[int]]])
+    assert_type(db.read(i.group_by(True).reduce(count(i.iid))), list[tuple[bool, tuple[int]]])
+    assert_type(db.read(i.reduce(count(), count(i.tags))), tuple[int, int])
+    assert_type(
+        db.read(i.group_by(5, i.sku, i.stock).reduce(count(), count(i.tags))),
+        list[tuple[tuple[int, Sku, Stock], tuple[int, int]]],
+    )
     i.sort(i.iid.desc())
     assert_type(Item.tags, Many[Tags])
     assert_type(a.tags, Many[Tags])
@@ -220,6 +228,9 @@ def rejected(db: StepConnection) -> None:
     Sample.where(Sample.all().span == "PT1H")  # E: many_duration_eq_string:reportArgumentType
     i.sort(Sample.span)  # E: duration_sort:reportArgumentType
     i.sort(Sample.all().span)  # E: many_duration_sort:reportArgumentType
+    i.group_by(None)  # E: none_key:reportArgumentType
+    i.group_by({"bad": 5})  # E: mapping_key:reportArgumentType
+    count("sku")  # E: count_label:reportArgumentType
     sum_(i.sku)  # E: text_sum:reportCallIssue,reportArgumentType
 
 

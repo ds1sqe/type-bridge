@@ -284,7 +284,16 @@ them directly or use either one to look up the same dictionary key.
 Use `db.read(Item.where(Item.iid == iid).first())` to look up one stored
 item by IID. It returns the concrete model or `None`.
 
-Selected fields and group keys keep their attribute class. Expressions and numeric
+`count()` counts rows. `count(people.nickname)` counts present nicknames.
+With one nickname among two people,
+`db.read(people.reduce(count(), count(people.nickname)))` gives `(2, 1)`.
+Group by a constant with `people.group_by(5).reduce(count())` to get
+`[(5, (2,))]`. With no people the global counts are both zero and there
+are no groups. Grouping by `people.nickname` matches only people who
+have a nickname.
+
+A literal group key keeps its Python type. Selected fields and field
+group keys keep their attribute class. Expressions and numeric
 reductions return their value-domain class. Counts are Python `int`s. A global
 reduction returns a tuple. Grouped reductions pair each key (a tuple for multiple
 keys) with its result tuple. For example, `dict(group_rows)[3]` looks up a

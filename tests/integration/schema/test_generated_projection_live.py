@@ -2112,6 +2112,58 @@ def test_generated_step_composition_live(clean_db: Database, generated_models: M
 
 
 @pytest.mark.parametrize("transport", ["direct", "proxy"])
+def test_generated_step_group_keys_and_counts_live(
+    clean_db: Database, generated_models: ModuleType, tmp_path: Path, transport: str
+) -> None:
+    m = generated_models
+    with ExitStack() as stack:
+        db: StepConnection = clean_db
+        if transport == "proxy":
+            endpoint = stack.enter_context(
+                _generated_proxy_server(clean_db, m, tmp_path, tmp_path / "requests.jsonl")
+            )
+            db = m.connect_proxy(endpoint)
+
+        people = m.Person.all()
+        counts = m.count(), m.count(people.nickname)
+        total = people.reduce(*counts)
+        by_five = people.group_by(5).reduce(*counts)
+        by_name = people.group_by(people.nickname).reduce(m.count())
+        assert db.read(total) == (0, 0)
+        assert db.read(by_five) == []
+        ada = db.write(m.Person.insert(_make_generated_person(m, "A", 7)).one())
+        assert db.read(total) == (1, 0)
+        assert db.read(by_five) == [(5, (1, 0))]
+        assert db.read(by_name) == []
+        db.write(m.Person.insert(_make_generated_person(m, "B", 20, nickname="Bea")))
+        assert db.read(total) == (2, 1)
+        assert db.read(by_five) == [(5, (2, 1))]
+        assert db.read(by_name) == [(m.Nickname("Bea"), (1,))]
+        assert db.read(people.reduce(m.count(people.iid), m.count(people.score))) == (2, 2)
+        query = people.group_by(5, people.identifier).reduce(*counts)
+        assert dict(db.read(query)) == {
+            (5, m.Identifier("A")): (1, 0),
+            (5, m.Identifier("B")): (1, 1),
+        }
+        for key in (
+            True,
+            5,
+            1.5,
+            Decimal("3.75"),
+            "all",
+            date(2026, 1, 3),
+            datetime(2026, 1, 3, 4, 5),
+            datetime(2026, 1, 3, 4, 5, tzinfo=UTC),
+            timedelta(seconds=5),
+            ada.iid,
+            m.Score(5),
+        ):
+            ((group, result),) = db.read(people.group_by(key).reduce(*counts))
+            assert type(group) is type(key) and group == key
+            assert result == (2, 1) and all(type(value) is int for value in result)
+
+
+@pytest.mark.parametrize("transport", ["direct", "proxy"])
 def test_generated_step_optional_values_live(
     clean_db: Database, generated_models: ModuleType, tmp_path: Path, transport: str
 ) -> None:

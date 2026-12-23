@@ -829,6 +829,50 @@ def test_binding_display(generated: ModuleType) -> None:
         assert format(operand, "d") == expected
 
 
+def test_constant_groups_and_counts_use_native_values(
+    generated: ModuleType, foreign: ModuleType
+) -> None:
+    m = generated
+    items = m.Item.all()
+    for key in (
+        True,
+        5,
+        1.5,
+        Decimal("3.75"),
+        "one",
+        date(2026, 1, 3),
+        datetime(2026, 1, 3, 4, 5),
+        datetime(2026, 1, 3, 4, 5, tzinfo=UTC),
+        timedelta(seconds=5),
+        Iid("0x1e00000000000000000000"),
+        m.Stock(5),
+    ):
+        step = items.group_by(key).reduce(m.count(), m.count(items.colour))
+        assert json.loads(step._program().result_json()) == {
+            "kind": "values",
+            "groups": 1,
+            "reducers": ["count", "count"],
+        }
+        text = str(step.explain())
+        assert " groupby " in text and "try {" in text
+        assert "= count, " in text and "= count(" in text
+    for value in (None, {"bad": 5}, [5]):
+        with pytest.raises(TypeBridgeError) as caught:
+            items.group_by(value).reduce(m.count())
+        assert caught.value.code == "query_plan_step_value_unbound"
+    for field in ("stock", m.Stock(1)):
+        with pytest.raises(TypeBridgeError) as caught:
+            items.reduce(m.count(field))
+        assert caught.value.code == "query_plan_step_value_unbound"
+    for key in (foreign.Stock(5), foreign.Item.all().stock):
+        with pytest.raises(TypeBridgeError) as mismatch:
+            items.group_by(key).reduce(m.count())
+        assert mismatch.value.code == "generated_token_package_mismatch"
+    with pytest.raises(TypeBridgeError) as mismatch:
+        items.reduce(m.count(foreign.Item.all().stock))
+    assert mismatch.value.code == "generated_token_package_mismatch"
+
+
 def test_composed_steps_use_the_native_program(generated: ModuleType) -> None:
     m = generated
     item = m.Item.get("A")
@@ -957,7 +1001,6 @@ def test_composed_steps_report_invalid_scopes(generated: ModuleType) -> None:
         (lambda: m.plan(items.exists(), items).explain(), "query_plan_step_result_early"),
         (lambda: m.plan(items.first(), items).explain(), "query_plan_step_narrowed_early"),
         (lambda: m.select(), "query_plan_output_limit"),
-        (lambda: items.group_by(5).reduce(m.count()), "query_plan_step_value_unbound"),
         (lambda: items.limit("3"), "step_window_range"),
         (lambda: items.limit(-1), "step_window_range"),
         (lambda: items.offset(1 << 64), "step_window_range"),
