@@ -102,7 +102,7 @@ pub use error::{ClassifiedCommitError, CommitFailureCertainty, OrmError, Result}
 #[doc(hidden)]
 pub use execution_diagnostic::{
     lower_classified_commit_error, lower_execution_error, lower_match_error,
-    lower_remote_query_diagnostic, query_resource_closed_diagnostic,
+    lower_remote_query_diagnostic, query_resource_closed_diagnostic, with_contract_details,
 };
 pub use expr::{Agg, AggResult, GroupByResult, SortDir};
 pub use filter::Filter;

@@ -21,6 +21,12 @@ The generated package requires exactly this version of the runtime. Generate
 it with the [`type-bridge` CLI](../getting-started/installation.md) of the same
 version. The npm package does not contain the CLI.
 
+npm enforces that version only for a packed client: run `npm pack` in the
+generated directory and install the `.tgz` together with the runtime. For a
+client installed from its directory npm at most warns, and a path import such as
+the one below is not checked. Do not run `npm install @type-bridge/node` inside
+the generated directory: it changes the version the client asks for.
+
 Configure the generated target in `typebridge.yaml` before generation.
 
 ```yaml

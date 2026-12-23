@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -35,6 +38,30 @@ def smoke_args(
         source_root=source_root,
         declared_schema=declared_schema,
     )
+
+
+def test_probe_authors_a_plan_with_the_current_api(tmp_path: Path) -> None:
+    """The release job is the probe's only other caller, so run it on the source here."""
+    root = Path(__file__).resolve().parents[3]
+    # The probe refuses a package outside its environment; stand in for the installed pair.
+    probe = artifact_smoke.PROBE.replace(
+        "environment = Path(sys.prefix).resolve()", "environment = module_path"
+    ).replace("importlib.metadata.version(distribution)", "expected_version")
+    assert probe.count("environment = module_path") == 1
+    result = subprocess.run(
+        [
+            sys.executable,
+            *("-c", probe, "test", str(tmp_path)),
+            str(root / "tests/fixtures/query-model-remote-parity-declared.json"),
+        ],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["status"] == "ok"
 
 
 def test_one_wheel_requires_exactly_one_direct_regular_file(tmp_path: Path) -> None:

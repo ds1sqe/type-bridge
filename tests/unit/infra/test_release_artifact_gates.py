@@ -17,6 +17,7 @@ from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CI_WORKFLOW = REPO_ROOT / ".github/workflows/ci.yml"
 RELEASE_WORKFLOW = REPO_ROOT / ".github/workflows/release.yml"
+C_RELEASE_WORKFLOW = REPO_ROOT / ".github/workflows/c-release.yml"
 CRATE_PUBLISH_HELPER = REPO_ROOT / "scripts/ci/publish_crate_idempotently.sh"
 CRATE_RELEASE_GRAPH = REPO_ROOT / "scripts/ci/release_crates_graph.sh"
 FRESH_RUNTIME_PROBE = REPO_ROOT / "scripts/ci/validate_fresh_typedb_runtime_package.sh"
@@ -595,10 +596,13 @@ def test_release_channels_have_fixed_non_attacker_controlled_identities() -> Non
     assert document["on"]["push"] == {"tags": [RELEASE_TAG]}
     assert document["on"]["workflow_dispatch"]["inputs"] == {
         "release_channel": {
-            "description": "Validate the 3.0.0-rc0 release identity",
+            "description": (
+                "Rehearse with prerelease; candidate skips the changelog date "
+                "and release notes checks"
+            ),
             "required": "true",
             "type": "choice",
-            "default": "candidate",
+            "default": "prerelease",
             "options": ["candidate", "prerelease"],
         }
     }
@@ -1144,11 +1148,20 @@ def test_live_release_parity_consumes_exact_artifacts_before_every_publish() -> 
     assert "test_typed_query_live_parity.py" not in acceptance
     assert "test_remote_query_session_parity.py" not in acceptance
 
+    # The Node journey generates and compiles further packages from the checkout.
+    node_run = acceptance.index("- name: Run exact-package generated Node application")
+    for setup in (
+        "uses: dtolnay/rust-toolchain@",
+        "working-directory: type-bridge-core/crates/node\n        run: npm ci\n",
+        'run: python -m pip install "typedb-driver==3.16.0rc0"\n',
+    ):
+        assert acceptance.index(setup) < node_run
+    assert "TYPE_BRIDGE_RAW_ORACLE_PYTHON: python\n" in acceptance[node_run:]
+
     for forbidden in (
         "uv sync",
         "uv build",
         "maturin",
-        "npm ci",
         "npm pack --",
         "npm run build:native",
         "npm run build:types",
@@ -1167,6 +1180,8 @@ def test_live_release_parity_consumes_exact_artifacts_before_every_publish() -> 
     assert 'prepare_generated_live_fixture.sh" node' in pack_node
     assert "name: generated-node-live-fixture" in pack_node
     fixture_source = (REPO_ROOT / fixture_script).read_text(encoding="utf-8")
+    # The parity job builds no source package: its fixtures compile against the tarball.
+    assert 'ln -s "${TYPE_BRIDGE_NODE_PACKAGE_ROOT:-$NODE_DIR}" "$runtime_link"' in fixture_source
     assert "format: typebridge.workspace/v1" in fixture_source
     assert "format: typebridge.schema-set/v1" in fixture_source
     assert "artifacts:" in fixture_source
@@ -1631,3 +1646,34 @@ def test_release_body_opens_with_the_committed_notes(tmp_path: Path) -> None:
     assert (tmp_path / "tmp/release-body.md").read_text() == "Notes\n\n## Image\n"
     # `files: dist/*` attaches everything there to the release.
     assert [path.name for path in (tmp_path / "dist").iterdir()] == ["server-oci-release.md"]
+
+
+@pytest.mark.parametrize("workflow", [RELEASE_WORKFLOW, C_RELEASE_WORKFLOW])
+def test_release_jobs_set_up_the_tools_they_run(workflow: Path) -> None:
+    """Release-only steps never run on `v3`, so a missing tool shows up mid-release."""
+    setup = {
+        "python": "actions/setup-python@",
+        "uv": "astral-sh/setup-uv@",
+        "node": "actions/setup-node@",
+        "npm": "actions/setup-node@",
+        "cargo": "dtolnay/rust-toolchain@",
+    }
+    jobs = yaml.load(workflow.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
+    for job, body in jobs.items():
+        ready: set[str] = set()
+        for step in body["steps"]:
+            ready.add(step.get("uses", "").partition("@")[0] + "@")
+            for tool, action in setup.items():
+                if re.search(rf"(?:^|[\s(\"]){tool} ", step.get("run", ""), re.MULTILINE):
+                    assert action in ready, f"{job}: {step['name']} runs {tool}"
+            if "pytest tests/unit" in step.get("run", ""):
+                assert setup["node"] in ready, f"{job}: the unit tests run node"
+
+
+def test_c_verification_fetches_the_offline_rust_consumers_first() -> None:
+    """A clean runner has none of the crates the suites resolve with `--offline`."""
+    source = C_RELEASE_WORKFLOW.read_text(encoding="utf-8")
+    fetch = "run: python scripts/ci/refresh_rust_consumer_locks.py --fetch offline live\n"
+    assert source.count(fetch) == 1
+    assert source.index("uses: dtolnay/rust-toolchain@") < source.index(fetch)
+    assert source.index(fetch) < source.index("scripts/ci/run_full_c_artifact.py")

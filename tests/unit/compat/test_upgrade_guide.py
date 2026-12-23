@@ -1,11 +1,25 @@
 """The shared snippet must cover the whole breaking-change inventory."""
 
+import re
 import subprocess
 import sys
+import tomllib
 
 import pytest
 
-from scripts.ci.check_upgrade_guide import END, INCLUDE, ROOT, START, check, check_release_date
+from scripts.ci.check_upgrade_guide import (
+    END,
+    INCLUDE,
+    ROOT,
+    START,
+    check,
+    check_release_date,
+    fenced_blocks,
+)
+
+VERSION = tomllib.loads((ROOT / "scripts/ci/cargo_release_inventory.toml").read_text())[
+    "release-version"
+]
 
 
 def test_repository_upgrade_guide_covers_every_breaking_entry() -> None:
@@ -75,3 +89,39 @@ def test_release_date_is_enforced_with_python_optimization() -> None:
     )
     assert result.returncode != 0
     assert "must have a publication date" in result.stderr
+
+
+@pytest.mark.skipif("-" not in VERSION, reason="only a prerelease leaves 3.0.0 unreleased")
+def test_prerelease_source_does_not_date_the_stable_version() -> None:
+    with pytest.raises(ValueError, match="release 3.0.0 changelog"):
+        check_release_date((ROOT / "CHANGELOG.md").read_text(), "3.0.0")
+
+
+def test_public_install_commands_name_the_release_version() -> None:
+    """An unpinned command installs 2.3.4, and `:latest` is another server."""
+    pages = [
+        ROOT / "README.md",
+        ROOT / "docs/SKILL.md",
+        ROOT / f".github/release/notes-{VERSION}.md",
+        *(ROOT / "docs/getting-started").glob("*.md"),
+        *(ROOT / "docs/guide").glob("*.md"),
+        *(ROOT / "type-bridge-core/crates").glob("*/README.md"),
+    ]
+    python_version = VERSION.replace("-rc", "rc")
+    command = re.compile(
+        r"(?:pip install|uv add|npm install|cargo add|cargo install|gh release download)\b.*"
+        r"type-bridge"
+    )
+    seen = 0
+    for page in pages:
+        if page.name in ("upgrade-2.3.md", "upgrade-v2.md"):
+            continue
+        for block in fenced_blocks(page, "bash"):
+            for line in filter(command.search, block.splitlines()):
+                expected = f"=={python_version}" if re.search(r"pip |uv ", line) else VERSION
+                assert re.search(rf"{re.escape(expected)}(?![\w.])", line), f"{page}: {line}"
+                seen += 1
+        for tag in re.findall(r"ghcr\.io/ds1sqe/type-bridge-server:([\w.-]+)", page.read_text()):
+            assert tag == VERSION, f"{page}: {tag}"
+            seen += 1
+    assert seen >= 15

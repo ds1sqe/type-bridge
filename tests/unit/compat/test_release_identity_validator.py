@@ -915,6 +915,20 @@ def test_first_party_requirements_are_exact(
         validate(workspace_manifest=workspace)
 
 
+def test_every_first_party_requirement_in_the_source_is_exact() -> None:
+    """Cover the dev-dependencies and private crates the publication gate leaves out."""
+    seen = 0
+    for path in sorted((ROOT / "type-bridge-core").glob("crates/*/Cargo.toml")):
+        manifest = tomllib.loads(path.read_text())
+        for scope in (manifest, *manifest.get("target", {}).values()):
+            for table in ("dependencies", "dev-dependencies", "build-dependencies"):
+                for name, value in scope.get(table, {}).items():
+                    if name.startswith("type-bridge") and "version" in value:
+                        assert value["version"] == f"={VERSION}", f"{path}: {name}"
+                        seen += 1
+    assert seen > 40
+
+
 def test_the_stable_identity_passes_the_same_gate(tmp_path: Path) -> None:
     """A copy of this source with 3.0.0 and the stable settings is releasable."""
     workspace = copy_workspace_manifests(tmp_path)

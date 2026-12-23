@@ -3,7 +3,7 @@
 # Release builds override only the identity arguments below. Both base images
 # and the Rust toolchain are immutable inputs to each server release image.
 ARG RUST_BUILDER_IMAGE=rust:1.94.1-bookworm@sha256:6ae102bdbf528294bc79ad6e1fae682f6f7c2a6e6621506ba959f9685b308a55
-ARG RUNTIME_IMAGE=debian:bookworm-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc
+ARG RUNTIME_IMAGE=debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
 
 FROM ${RUST_BUILDER_IMAGE} AS runtime-security
 

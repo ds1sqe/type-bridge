@@ -198,7 +198,9 @@ fi
 package_scope="$output_dir/node_modules/@type-bridge"
 runtime_link="$package_scope/node"
 mkdir -p "$package_scope"
-ln -s "$NODE_DIR" "$runtime_link"
+# Compile against the runtime under test: an installed package, else the source
+# tree, which has no `dist` until it is built.
+ln -s "${TYPE_BRIDGE_NODE_PACKAGE_ROOT:-$NODE_DIR}" "$runtime_link"
 cleanup_runtime_link() {
     if [[ -L "$runtime_link" ]]; then
         unlink "$runtime_link"

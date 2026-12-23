@@ -209,7 +209,7 @@ pub(crate) fn contract_error(
     diagnostic: &Diagnostic,
     message: &'static str,
 ) -> SdkExecutionDiagnostic {
-    invalid(diagnostic.code(), message)
+    type_bridge_orm::with_contract_details(invalid(diagnostic.code(), message), diagnostic)
 }
 
 pub(crate) fn pending_diagnostic(error: &PendingError) -> SdkExecutionDiagnostic {

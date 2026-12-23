@@ -54,7 +54,7 @@ def test_server_image_build_and_runtime_are_immutable_and_least_privilege() -> N
     ) in source
     assert (
         "debian:bookworm-slim@"
-        "sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc"
+        "sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c"
     ) in source
     for package_path, architecture, checksum in (
         (

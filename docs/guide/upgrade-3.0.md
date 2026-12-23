@@ -976,7 +976,7 @@ ABI 1.7 projections) or for the unreleased ABI 2.0 of earlier 3.0 sources
 upgrade the same way. Regenerate every C package with the 3.0 generator,
 which regenerates its embedded projection resources, and rebuild every
 consumer against the ABI 3.0 runtime archive
-(`type-bridge-c-runtime-3.0.0-abi-3.0-x86_64-unknown-linux-gnu.tar.gz`) with
+(`type-bridge-c-runtime-3.0.0-rc0-abi-3.0-x86_64-unknown-linux-gnu.tar.gz`) with
 the exact package dependency:
 
 ```cmake

@@ -277,6 +277,19 @@ pub fn lower_remote_query_diagnostic(error: Diagnostic) -> SdkExecutionDiagnosti
         };
         diagnostic = next;
     }
+    with_contract_details(diagnostic, &error)
+}
+
+/// Copy a contract refusal's admissible details onto its SDK diagnostic.
+///
+/// Free text, such as a parser cause or a query value, is omitted. Details
+/// that do not fit the SDK ceiling fail closed as an internal diagnostic.
+#[doc(hidden)]
+#[must_use]
+pub fn with_contract_details(
+    mut diagnostic: SdkExecutionDiagnostic,
+    error: &Diagnostic,
+) -> SdkExecutionDiagnostic {
     for (key, value) in error.details() {
         let Ok(name) = SdkDiagnosticName::new(key.clone()) else {
             continue;

@@ -1221,6 +1221,7 @@
   "verification_steps": {
     "Capture exact successful CI artifacts": "success",
     "Checkout exact release source": "success",
+    "Fetch locked Rust consumer dependencies": "success",
     "Independently audit FULL C and seal the unchanged release bytes": "success",
     "Install exact verification Rust toolchain": "success",
     "Install uv": "success",

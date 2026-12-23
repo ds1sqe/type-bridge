@@ -34,9 +34,16 @@ candidate source therefore starts nothing.
    gh workflow run c-release.yml --ref v3 -f mode=verify -f ci_run_id="$CI_RUN_ID"
    ```
 
-   The manual `prerelease` run makes every candidate check and the changelog
-   and notes checks, and publishes nothing. It cannot test the npm login. The
-   tag run does that before its first write.
+   **Rehearse with `release_channel=prerelease`, never `candidate`.** A
+   `candidate` run skips the changelog date and release notes checks, so it can
+   pass on a commit whose tag run then fails. The `prerelease` run makes every
+   check and publishes nothing. It cannot test the npm login. The tag run does
+   that before its first write.
+
+   The server image gate fails when Debian has fixed a HIGH vulnerability in the
+   pinned base image. Then pin the current `bookworm-slim` index in
+   `Dockerfile.server` and accept a new commit. Tag soon after the rehearsal: a
+   fix published in between fails the tag run before it publishes anything.
 3. Push the tag. **Publication then runs by itself and cannot be undone.**
 
    ```bash
@@ -105,13 +112,14 @@ The sections below are the procedure for that source.
    before accepting the final source. Do not date the changelog in a new commit
    after acceptance: every source-bound gate must cover the exact dated SHA.
    `python scripts/ci/check_upgrade_guide.py --release --version 3.0.0` requires a valid
-   publication date; stable candidate and tag workflows run this gate before publication.
+   publication date. The tag workflow and a manual `stable` run make this check;
+   a manual `candidate` run skips it.
 3. Require complete attempt-one master CI on that SHA:
 
    ```bash
    gh run list --workflow ci.yml --commit "$RELEASE_SHA"
    gh run watch "$CI_RUN_ID" --exit-status
-   gh workflow run release.yml --ref master -f release_channel=candidate
+   gh workflow run release.yml --ref master -f release_channel=stable
    gh run watch "$CANDIDATE_RUN_ID" --exit-status
    gh workflow run c-release.yml --ref master -f mode=verify -f ci_run_id="$CI_RUN_ID"
    gh run watch "$C_VERIFY_RUN_ID" --exit-status
@@ -202,7 +210,7 @@ The example below assumes the public archive filenames selected by
 that silently admits multiple versions.
 
 Run the Python/Node workflow steps unchanged, including their import isolation
-and exact two-test assertion. Fixture generation is test setup; installed
+and exact three-test assertion. Fixture generation is test setup; installed
 runtime modules must continue to resolve to public packages.
 
 ```bash
@@ -244,7 +252,7 @@ PY
  done
 ```
 
-Require both Python cases with zero skips and successful Node application
+Require all three Python cases with zero skips and successful Node application
 journeys on the server. Check exact-name database cleanup after each run;
 remove only databases created by that run. Keep stdout, JUnit and package hashes.
 

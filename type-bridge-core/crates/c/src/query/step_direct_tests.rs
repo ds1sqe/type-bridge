@@ -838,6 +838,11 @@ mod layout {
                 if tight {
                     assert_eq!(status, Status::ResourceLimit);
                     assert!(bytes.is_null());
+                    // The refusal says which limit it hit, how high it is and who set it.
+                    let text = String::from_utf8(mock::diagnostic_visible_text(d)).unwrap();
+                    for part in ["limitboolean_terms", "maximum", "sourceconfigured"] {
+                        assert!(text.contains(part), "{part}: {text}");
+                    }
                     assert_eq!(code(d), "query_plan_write_term_limit");
                 } else {
                     assert_eq!(status, Status::Ok);

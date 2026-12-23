@@ -3208,7 +3208,8 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   a plan and its connection may each name limits: the stricter value
   holds where both name one, the named value where one does.
 - `query_plan_write_term_limit` carries the `limit`, `maximum` and
-  `source` details of the other limit refusals; it had none.
+  `source` details of the other limit refusals; it had none. C passes on
+  the details of every plan it refuses; it gave only the code.
 - Node refuses `set({ field: null })` on a many-valued field with
   `query_plan_update_cardinality`, as Python does. It removed every
   value of the field.
