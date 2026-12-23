@@ -2456,14 +2456,15 @@ fn a_page_of_friendships_collects_their_parties_of_every_subtype() {
     );
 }
 
-/// Ann's and Bo's names with their collected jobs, as TypeDB answers
-/// `match $person isa! person; limit 100001; match $person has
+/// Two people named Ann and Bo, with their collected jobs, as TypeDB
+/// answers `match $person isa! person; limit 100001; match $person has
 /// person-name $name; try { $job isa! employment, links (worker:
-/// $person); }; select $name, $job; distinct;`: Ann with her two jobs, Bo
-/// with none (his row's job absent). The selection answers the names and
-/// no model; each name's row carries the members of its own cells.
+/// $person); }; select $name, $person, $job; distinct;`: the first Ann
+/// with her two jobs, the second Ann and Bo with none. The selection
+/// answers the names and the people the jobs join, which no answer shape
+/// reads; each row carries its own person's members, not its name's.
 #[test]
-fn collected_members_join_rows_of_values_by_their_cells() {
+fn collected_members_join_rows_by_their_owners() {
     use crate::query_plan_exec::PlanAnswer;
     use type_bridge_contract::id::{AttributeId, RoleId};
     use type_bridge_contract::query_plan::Stage;
@@ -2495,6 +2496,15 @@ fn collected_members_join_rows_of_values_by_their_cells() {
         panic!("rows")
     };
     let (name_column, job_column) = (columns[0], columns[1]);
+    let person_column = plan
+        .bindings()
+        .iter()
+        .map(|binding| binding.id())
+        .find(|id| {
+            plan.binding_types(*id)
+                .is_some_and(|types| types.contains(&person_type))
+        })
+        .unwrap();
     let stack = crate::match_request::build_collected_plan_fetch_stack(
         &registry,
         &plan,
@@ -2531,25 +2541,41 @@ fn collected_members_join_rows_of_values_by_their_cells() {
             };
             let var =
                 |binding| crate::plan_lowering::local_variable(plan.bindings(), binding).unwrap();
+            let thing = |iid: &str, type_id: &TypeId| {
+                cell(RemoteValue::Thing {
+                    iid: iid.into(),
+                    type_id: type_id.clone(),
+                })
+            };
+            let who = |iid: &str| (person_column, thing(iid, &person_type));
             let rows: Vec<Vec<_>> = if columns.contains(&job_column) {
-                let job = |iid: &str| {
-                    cell(RemoteValue::Thing {
-                        iid: iid.into(),
-                        type_id: job_type.clone(),
-                    })
-                };
                 vec![
-                    vec![(name_column, named("Ann")), (job_column, job("0x11"))],
-                    vec![(name_column, named("Ann")), (job_column, job("0x12"))],
+                    vec![
+                        (name_column, named("Ann")),
+                        who("0x01"),
+                        (job_column, thing("0x11", &job_type)),
+                    ],
+                    vec![
+                        (name_column, named("Ann")),
+                        who("0x01"),
+                        (job_column, thing("0x12", &job_type)),
+                    ],
+                    vec![
+                        (name_column, named("Ann")),
+                        who("0x03"),
+                        (job_column, serde_json::Value::Null),
+                    ],
                     vec![
                         (name_column, named("Bo")),
+                        who("0x02"),
                         (job_column, serde_json::Value::Null),
                     ],
                 ]
             } else {
                 vec![
-                    vec![(name_column, named("Ann"))],
-                    vec![(name_column, named("Bo"))],
+                    vec![(name_column, named("Ann")), who("0x01")],
+                    vec![(name_column, named("Ann")), who("0x03")],
+                    vec![(name_column, named("Bo")), who("0x02")],
                 ]
             };
             PlanAnswer::Rows(
@@ -2577,5 +2603,5 @@ fn collected_members_join_rows_of_values_by_their_cells() {
     let members: Vec<usize> = (0..result.model_rows().len())
         .map(|row| result.collections()[0].members(row).len())
         .collect();
-    assert_eq!(members, [2, 0]);
+    assert_eq!(members, [2, 0, 0]);
 }

@@ -106,6 +106,9 @@ def result_types(db: StepConnection) -> None:
     assert_type(db.read(plan(select(i), i)), list[Item])
     assert_type(db.read(plan(i, select(i)).distinct()), list[tuple[Item]])
     assert_type(db.read(select(i).one()), tuple[Item])
+    assert_type(db.read(plan(p, select(i, p).distinct()).count()), int)
+    assert_type(db.read(select(i, i.sku).exists()), bool)
+    assert_type(db.write(plan(write, select(i)).count()), int)
     assert_type(db.read(plan(i, select(i, i.sku)).first()), tuple[Item, Sku] | None)
     assert_type(db.write(plan(write, select(i)).one()), tuple[Item])
     assert_type(db.write(plan(write, select(i)).first()), tuple[Item] | None)
@@ -224,9 +227,9 @@ def rejected(db: StepConnection) -> None:
     plan(i.first(), i)  # E: terminal_prefix:reportCallIssue,reportArgumentType
     keyed = select(Item.get("A"))
     written = plan(w, select(i))
-    select(i).count()  # E: selection_count:reportAttributeAccessIssue,reportUnknownMemberType
     keyed.reduce(count())  # E: keyed_reduce:reportAttributeAccessIssue,reportUnknownMemberType
-    written.count()  # E: composed_count:reportAttributeAccessIssue,reportUnknownMemberType
+    db.read(written.count())  # E: written_count:reportArgumentType
+    written.exists()  # E: written_exists:reportAttributeAccessIssue,reportUnknownMemberType
     a = Item.get("A")
     a.set(get_=Item.tags)  # E: multi_class_set:reportArgumentType
     a.set(get_=a.tags)  # E: multi_keyed_set:reportArgumentType

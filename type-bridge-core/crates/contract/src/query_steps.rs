@@ -657,6 +657,73 @@ fn result_things(stages: &[Stage], shape: &Shape) -> Vec<Thing> {
 }
 
 /// The stage that mentions `things`, if any.
+/// Whether `left` and `right` are the same columns, as one `select` wrote
+/// them: the answer of `select(..).distinct()` is that select's.
+fn same_columns(left: &[Column], right: &[Column]) -> bool {
+    !left.is_empty()
+        && left.len() == right.len()
+        && left.iter().zip(right).all(|pair| match pair {
+            (Column::Model(a), Column::Model(b))
+            | (Column::Optional(a), Column::Optional(b))
+            | (Column::Collect(a), Column::Collect(b)) => {
+                a.same(b) && Arc::ptr_eq(&a.conditions, &b.conditions)
+            }
+            (Column::Value(a), Column::Value(b)) => Arc::ptr_eq(&a.0, &b.0),
+            _ => false,
+        })
+}
+
+/// Whether the sort key `key` reads the cell of the value column `column`:
+/// the same handle, or a handle of the same field of the same thing.
+fn same_cell(column: &Value, key: &Value) -> bool {
+    Arc::ptr_eq(&column.0, &key.0)
+        || matches!(
+            (column.0.as_ref(), key.0.as_ref()),
+            (
+                ValueNode::Field { thing: a, attribute: x, .. },
+                ValueNode::Field { thing: b, attribute: y, .. },
+            ) if a.same(b) && x == y
+        )
+}
+
+/// The value column of `columns` whose cell the sort key `key` reads.
+fn cell_of<'a>(columns: &'a [Column], key: &Value) -> Option<&'a Value> {
+    columns.iter().find_map(|column| match column {
+        Column::Value(value) if same_cell(value, key) => Some(value),
+        _ => None,
+    })
+}
+
+/// The `select` stage that is the statement's answer: the one the node
+/// names, or one with the answer's columns followed only by `distinct`,
+/// windows and the mentions they add.
+fn answering_select(node: &StepNode) -> Option<usize> {
+    node.answer_select.or_else(|| {
+        node.stages
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(index, stage)| {
+                let Stage::Select(columns) = stage else {
+                    return None;
+                };
+                (same_columns(node.shape.columns(), columns)
+                    && node.stages[index + 1..].iter().all(|stage| {
+                        matches!(
+                            stage,
+                            Stage::Match(_)
+                                | Stage::Distinct
+                                | Stage::Sort(_)
+                                | Stage::TieBreak
+                                | Stage::Offset(_)
+                                | Stage::Limit(_)
+                        )
+                    }))
+                .then_some(index)
+            })
+    })
+}
+
 fn mention(things: Vec<Thing>) -> Option<Stage> {
     (!things.is_empty()).then_some(Stage::Match(things))
 }
@@ -1366,6 +1433,9 @@ struct Hoist {
     order: usize,
 }
 
+/// The bindings [`hoists`] moves, by handle and live range.
+type Hoists = BTreeMap<(usize, usize), Hoist>;
+
 /// For every handle read in more than one place, where TypeQL with one
 /// variable must bind it: in the innermost block that holds every read of
 /// its live range, in the first match that reads it. A field of a thing
@@ -1465,6 +1535,12 @@ struct Flatten {
     /// Things a `select` or `delete` dropped: named again, each is
     /// matched afresh, and the handles that read it are read afresh.
     dropped: BTreeSet<usize>,
+    /// The stage that dropped each dropped thing, to name it in a
+    /// diagnostic.
+    dropped_by: BTreeMap<usize, &'static str>,
+    /// The things the answering `select` drops, with their bindings, when
+    /// `distinct` follows it: a diagnostic names them by variable.
+    answer_dropped: BTreeMap<usize, BindingId>,
     /// The leading match first; the innermost nested scope last.
     scopes: Vec<Scope>,
     /// Optional columns' things matched inside their `try`.
@@ -1492,6 +1568,8 @@ struct Flatten {
     crossed: BTreeSet<(BindingId, BindingId)>,
     /// The leading match holds a condition no row satisfies.
     nothing: bool,
+    /// The bindings the answer's `select` keeps when `distinct` follows it.
+    distinct_select: Option<Vec<BindingId>>,
 }
 
 impl StepNode {
@@ -1699,6 +1777,26 @@ fn condition_values(condition: &Condition, visit: &mut impl FnMut(&Value)) {
     }
 }
 
+/// The identities of `value` and of every value it reads, literals (and
+/// so inputs) aside.
+fn read_keys(value: &Value, out: &mut BTreeSet<usize>) {
+    match value.0.as_ref() {
+        ValueNode::Literal(_) => return,
+        ValueNode::Required(inner) => read_keys(inner, out),
+        ValueNode::Arith { lhs, rhs, .. } => {
+            read_keys(lhs, out);
+            read_keys(rhs, out);
+        }
+        ValueNode::Call { args, .. } | ValueNode::Function { args, .. } => {
+            for arg in args {
+                read_keys(arg, out);
+            }
+        }
+        ValueNode::Field { .. } | ValueNode::Iid(_) | ValueNode::Thing(_) | ValueNode::Output => {}
+    }
+    out.insert(value_key(value));
+}
+
 /// Whether a `select` of `columns` reads `value` in `thing`'s `try`: the
 /// value reads `thing`, an optional column there, and does not require a
 /// field.
@@ -1749,6 +1847,8 @@ impl Flatten {
             hoists,
             stage: 0,
             dropped: BTreeSet::new(),
+            dropped_by: BTreeMap::new(),
+            answer_dropped: BTreeMap::new(),
             scopes: vec![Scope::default()],
             in_try: BTreeSet::new(),
             constants: BTreeSet::new(),
@@ -1761,6 +1861,7 @@ impl Flatten {
             owner: 0,
             crossed: BTreeSet::new(),
             nothing: false,
+            distinct_select: None,
         }
     }
 
@@ -1889,6 +1990,119 @@ impl Flatten {
         }
     }
 
+    /// The things a collected `thing`'s members join: those its key and
+    /// conditions read, and what theirs read, stopping at things in scope.
+    /// [`Self::close`] without its side effects. Also the live handles
+    /// they read: values already in the row, which they compare with as
+    /// the row has them, and those `later` names, which a later stage binds
+    /// in the row before they are read.
+    fn members_join(&self, thing: &Thing, later: &BTreeSet<usize>) -> (Vec<Thing>, Vec<Value>) {
+        let mut pending = vec![thing.clone()];
+        let mut values = Vec::new();
+        let mut seen = 0;
+        while seen < pending.len() {
+            let next = pending[seen].clone();
+            seen += 1;
+            if self.in_scope(&next) {
+                continue;
+            }
+            let mut read = Vec::new();
+            if let Root::Matched {
+                key: Some((_, value)),
+                ..
+            } = next.root.as_ref()
+            {
+                self.unread_owners(value, &mut read);
+                self.live_values(value, later, &mut values);
+            }
+            for condition in next.conditions.iter() {
+                if !self.emitted(condition) {
+                    self.condition_live_values(condition, later, &mut values);
+                    let mut things = Vec::new();
+                    self.condition_things(condition, false, &mut things);
+                    read.extend(things.into_iter().map(|(thing, _)| thing));
+                }
+            }
+            for thing in read {
+                if !pending.iter().any(|seen| {
+                    seen.same(&thing) && Arc::ptr_eq(&seen.conditions, &thing.conditions)
+                }) {
+                    pending.push(thing);
+                }
+            }
+        }
+        (pending, values)
+    }
+
+    /// The live handles `value` reads, where [`Self::unread_owners`] stops,
+    /// and the values in `later`.
+    fn live_values(&self, value: &Value, later: &BTreeSet<usize>, out: &mut Vec<Value>) {
+        if self.live(value) || later.contains(&value_key(value)) {
+            out.push(value.clone());
+            return;
+        }
+        match value.0.as_ref() {
+            ValueNode::Required(value) => self.live_values(value, later, out),
+            ValueNode::Arith { lhs, rhs, .. } => {
+                self.live_values(lhs, later, out);
+                self.live_values(rhs, later, out);
+            }
+            ValueNode::Call { args, .. } | ValueNode::Function { args, .. } => {
+                for arg in args {
+                    self.live_values(arg, later, out);
+                }
+            }
+            ValueNode::Field { .. }
+            | ValueNode::Iid(_)
+            | ValueNode::Thing(_)
+            | ValueNode::Literal(_)
+            | ValueNode::Output => {}
+        }
+    }
+
+    /// The live handles a condition's values read.
+    fn condition_live_values(
+        &self,
+        condition: &Condition,
+        later: &BTreeSet<usize>,
+        out: &mut Vec<Value>,
+    ) {
+        match condition.0.as_ref() {
+            ConditionNode::Compare { left, right, .. } => {
+                self.live_values(left, later, out);
+                self.live_values(right, later, out);
+            }
+            ConditionNode::All(conditions) | ConditionNode::Any(conditions) => {
+                for condition in conditions {
+                    self.condition_live_values(condition, later, out);
+                }
+            }
+            ConditionNode::Not(condition) => self.condition_live_values(condition, later, out),
+            ConditionNode::Links { .. }
+            | ConditionNode::Has { .. }
+            | ConditionNode::Is { .. }
+            | ConditionNode::Reachable { .. } => {}
+        }
+    }
+
+    /// `thing` as a diagnostic names it: its type, and the variable of its
+    /// binding, which tells two things of one type apart. A thing a stage
+    /// before the answering `select` dropped has no variable the plan still
+    /// uses: that stage is named instead.
+    fn thing_name(&self, thing: &Thing) -> String {
+        let label = thing.type_id().label().as_str();
+        let variable = self
+            .things
+            .get(&identity(thing))
+            .or_else(|| self.answer_dropped.get(&identity(thing)))
+            .and_then(|binding| self.builder.variable_name(*binding));
+        match (variable, self.dropped_by.get(&identity(thing))) {
+            (Some(variable), _) => format!("{label} `${variable}`"),
+            (None, Some(stage)) => format!("{label} (dropped by an earlier {stage})"),
+            (None, None) => label.to_owned(),
+        }
+    }
+
     /// The things a condition reads, in order, each with whether it is
     /// read inside a `not` or `any`.
     fn condition_things(&self, condition: &Condition, nested: bool, out: &mut Vec<(Thing, bool)>) {
@@ -2000,13 +2214,16 @@ impl Flatten {
 
     /// Forget the things a `select`, `delete` or `reduce` drops: a later
     /// mention matches them afresh, with their conditions.
-    fn drop_things(&mut self, keep: impl Fn(BindingId) -> bool) {
+    fn drop_things(&mut self, by: &'static str, keep: impl Fn(BindingId) -> bool) {
         let dropped: BTreeSet<usize> = self
             .things
             .iter()
             .filter(|(_, binding)| !keep(**binding))
             .map(|(thing, _)| *thing)
             .collect();
+        for thing in &dropped {
+            self.dropped_by.insert(*thing, by);
+        }
         self.things.retain(|thing, _| !dropped.contains(thing));
         self.keyed.retain(|thing| !dropped.contains(thing));
         self.in_try.retain(|thing| !dropped.contains(thing));
@@ -2707,12 +2924,25 @@ impl Flatten {
                 "a collected thing is read only by its own column and joins only things its row keeps",
             )
         };
+        if columns
+            .iter()
+            .all(|column| matches!(column, Column::Collect(_)))
+        {
+            return Err(Diagnostic::new(
+                ErrorCode::QUERY_PLAN_STEP_COLLECT_SCOPE,
+                "a collected column needs another column: its members belong to a row of the others",
+            ));
+        }
         // The writing query returns one list per column in a nested fetch.
         // Keep its member scopes separate from the answer's outer match.
         if writes {
             self.close_match();
             self.open();
         }
+        // A value live here is the row's: every member compares with it.
+        // One a member reads first is bound in that member's `try`, and
+        // read afresh by the next, so no read lifts it out of the `try`s.
+        let row_values: BTreeSet<usize> = self.handles.keys().copied().collect();
         let mut collected = BTreeSet::new();
         let mut members = Vec::new();
         for (index, column) in columns.iter().enumerate() {
@@ -2735,6 +2965,7 @@ impl Flatten {
                 }
             }
             self.end();
+            self.end_handles(|handle| !row_values.contains(&value_key(&handle.value)));
             bindings[index] = self.thing(thing)?;
             members.push(bindings[index]);
         }
@@ -2887,21 +3118,59 @@ impl Step {
         // A binding moved out reads its thing first at the outer level, so
         // two runs settle every shape measured; a log still moving after
         // the bound would leave a handle two variables, so it is refused.
-        let mut hoisted = BTreeMap::new();
+        // A count or exists reads no members, yet answers the rows the
+        // members' reads bind their handles for: it binds each handle
+        // where the rows statement does, whatever its own reads would
+        // choose. Its reads are the rows' reads less the members', so
+        // the rows' bindings cover every handle it reads in two places.
+        let seed = match &node.shape {
+            Shape::Count(columns, _) | Shape::Exists(columns)
+                if columns
+                    .iter()
+                    .any(|column| matches!(column, Column::Collect(_))) =>
+            {
+                let rows = StepNode {
+                    shape: Shape::Rows(columns.clone()),
+                    ..node.clone()
+                };
+                rows.settle(writes, BTreeMap::new(), limits)
+                    .map(|(_, hoisted)| hoisted)
+                    .unwrap_or_default()
+            }
+            _ => BTreeMap::new(),
+        };
+        node.settle(writes, seed, limits)
+            .map(|(recorded, _)| recorded)
+    }
+}
+
+impl StepNode {
+    /// Record the statement until its handles' bindings settle, starting
+    /// from the bindings `seed` fixes; returns the recording and the
+    /// settled bindings. A seeded binding is never replaced: the
+    /// statement's own reads only add bindings for handles it lacks.
+    fn settle(
+        &self,
+        writes: bool,
+        seed: Hoists,
+        limits: QueryLimits,
+    ) -> Result<(Recorded, Hoists), Diagnostic> {
+        let mut hoisted = seed.clone();
         for _ in 0..=HOIST_RUNS {
-            let (recorded, reads) = node.lower(writes, hoisted.clone(), limits)?;
+            let (recorded, reads) = self.lower(writes, hoisted.clone(), limits)?;
             let mut moved = false;
             for (key, hoist) in hoists(&reads) {
-                let known = hoisted.get(&key).is_some_and(|known: &Hoist| {
-                    known.place == hoist.place && known.opens == hoist.opens
-                });
+                let known = seed.contains_key(&key)
+                    || hoisted.get(&key).is_some_and(|known: &Hoist| {
+                        known.place == hoist.place && known.opens == hoist.opens
+                    });
                 if !known {
                     hoisted.insert(key, hoist);
                     moved = true;
                 }
             }
             if !moved {
-                return Ok(recorded);
+                return Ok((recorded, hoisted));
             }
         }
         Err(Diagnostic::new(
@@ -2909,9 +3178,7 @@ impl Step {
             "the handles' bindings did not settle within the recording bound",
         ))
     }
-}
 
-impl StepNode {
     /// Record the statement once, binding the handles `hoists` moves out
     /// of their first read's block where it places them; returns the
     /// recording and every handle read it made.
@@ -2945,6 +3212,10 @@ impl StepNode {
         {
             answer -= 1;
         }
+        // A sort written on the answering selection reads a column's cell
+        // where its key is one.
+        let answering = answering_select(node);
+        let on_answer = |index: usize| answering.is_some_and(|select| select < index);
         let mut windowed = false;
         for (index, stage) in node.stages.iter().enumerate() {
             let (stage, optional) = match stage {
@@ -2973,6 +3244,14 @@ impl StepNode {
                     .flatten()
                     .collect();
                 flatten.join_answer(node, &keys)?;
+                // A collected column's members follow the window, which
+                // bounds the rows: each value of the other columns is a
+                // row before it.
+                if let Shape::Rows(columns) = &node.shape
+                    && columns.iter().any(|c| matches!(c, Column::Collect(_)))
+                {
+                    flatten.read_operands(&Reads::result(&node.shape))?;
+                }
             }
             if node.answer_select == Some(index) {
                 continue;
@@ -3030,8 +3309,30 @@ impl StepNode {
                 }
                 Stage::Sort(terms) => {
                     for (value, _) in terms {
+                        // A column's cell is read where the column is.
+                        if on_answer(index) && cell_of(node.shape.columns(), value).is_some() {
+                            continue;
+                        }
                         let mut read = Vec::new();
                         flatten.unread_owners(value, &mut read);
+                        // `distinct` keeps only the columns, so any other
+                        // key reads a thing a column shows.
+                        if on_answer(index)
+                            && flatten.distinct_select.is_some()
+                            && let Some(owner) = read
+                                .iter()
+                                .find(|owner| !flatten.things.contains_key(&identity(owner)))
+                        {
+                            return Err(Diagnostic::new(
+                                ErrorCode::QUERY_PLAN_STEP_COLLECT_SCOPE,
+                                format!(
+                                    "with `distinct`, a sort key that is not a column reads only \
+                                     things a model or optional column shows: select the {} as a \
+                                     column, or sort by a column",
+                                    flatten.thing_name(owner)
+                                ),
+                            ));
+                        }
                         // An optional column's thing keeps its `try`.
                         things.extend(
                             read.into_iter().filter(|owner| {
@@ -3071,6 +3372,12 @@ impl StepNode {
             match stage {
                 Stage::Match(_) => {}
                 Stage::Select(columns) => {
+                    // A select that is the statement's answer, followed
+                    // only by `distinct` and windows written on it (and
+                    // the mentions of its things they add), reads a field
+                    // it keeps in a `try`, as the answer reads it: a row
+                    // without the value keeps its place.
+                    let answers = answering == Some(index);
                     let values: Vec<Value> = columns
                         .iter()
                         .filter_map(|column| match column {
@@ -3099,6 +3406,9 @@ impl StepNode {
                                         flatten.optional(thing, &values)?;
                                     }
                                 }
+                                if answers && !requires(value) {
+                                    flatten.read_operand(value, FieldRead::Value)?;
+                                }
                                 selected.push(flatten.binding(value)?)
                             }
                             // Read after the answer's window: rows are the
@@ -3106,17 +3416,112 @@ impl StepNode {
                             Column::Collect(_) => {}
                         }
                     }
+                    if answers
+                        && node.stages[index + 1..]
+                            .iter()
+                            .any(|stage| matches!(stage, Stage::Distinct))
+                    {
+                        let dropped: BTreeSet<usize> = flatten
+                            .things
+                            .iter()
+                            .filter(|(_, binding)| !selected.contains(binding))
+                            .map(|(thing, _)| *thing)
+                            .collect();
+                        flatten.answer_dropped = dropped
+                            .iter()
+                            .map(|thing| (*thing, flatten.things[thing]))
+                            .collect();
+                        // `distinct` merges rows equal on their columns, so
+                        // what a collected column's members read from the
+                        // row must be columns: each thing they join a model
+                        // or optional column, each row value they compare
+                        // with a value column. Then equal rows have equal
+                        // lists. A count or exists, which reads no members,
+                        // is refused with the rows. A sort after `distinct`
+                        // binds, in the row the members read, a key that is
+                        // no column and every value that key reads.
+                        let mut later = BTreeSet::new();
+                        for (key, _) in node.stages[index + 1..]
+                            .iter()
+                            .skip_while(|stage| !matches!(stage, Stage::Distinct))
+                            .filter_map(|stage| match stage {
+                                Stage::Sort(terms) => Some(terms),
+                                _ => None,
+                            })
+                            .flatten()
+                            .filter(|(key, _)| cell_of(columns, key).is_none())
+                        {
+                            read_keys(key, &mut later);
+                        }
+                        for column in columns {
+                            let Column::Collect(thing) = column else {
+                                continue;
+                            };
+                            let (joined, values) = flatten.members_join(thing, &later);
+                            if values.iter().any(|value| {
+                                flatten.handles.get(&value_key(value)).is_none_or(|handle| {
+                                    matches!(handle.operand, QueryOperand::Binding { binding }
+                                        if !selected.contains(&binding)
+                                            && !flatten.constants.contains(&binding))
+                                })
+                            }) {
+                                return Err(Diagnostic::new(
+                                    ErrorCode::QUERY_PLAN_STEP_COLLECT_SCOPE,
+                                    "with `distinct`, a collected column's members compare only \
+                                     with row values a value column shows: select the value as \
+                                     a column",
+                                ));
+                            }
+                            if let Some(other) = joined.iter().find(|other| {
+                                !other.same(thing) && dropped.contains(&identity(other))
+                            }) {
+                                return Err(Diagnostic::new(
+                                    ErrorCode::QUERY_PLAN_STEP_COLLECT_SCOPE,
+                                    format!(
+                                        "with `distinct`, a collected column's members join \
+                                         only things a model or optional column shows: select \
+                                         the {} as a column",
+                                        flatten.thing_name(other)
+                                    ),
+                                ));
+                            }
+                        }
+                        flatten.distinct_select = Some(selected.clone());
+                    }
                     flatten.builder.select(selected.clone());
-                    flatten.drop_things(|binding| selected.contains(&binding));
+                    flatten.drop_things("select", |binding| selected.contains(&binding));
                     flatten.end_handles(|handle| {
                         matches!(handle.operand, QueryOperand::Binding { binding }
                             if !selected.contains(&binding))
                     });
                 }
                 Stage::Distinct => {
+                    // A key a sort bound since the answer's `select` is not
+                    // a column: rows equal on the columns are merged.
+                    if let (Some(select), Some(selected)) = (answering, &flatten.distinct_select)
+                        && node.stages[select + 1..index].iter().any(|stage| {
+                            matches!(stage, Stage::Sort(terms) if terms
+                                .iter()
+                                .any(|(key, _)| cell_of(node.shape.columns(), key).is_none()))
+                        })
+                    {
+                        let selected = selected.clone();
+                        flatten.builder.select(selected.clone());
+                        flatten.end_handles(|handle| {
+                            matches!(handle.operand, QueryOperand::Binding { binding }
+                                if !selected.contains(&binding))
+                        });
+                    }
                     flatten.builder.distinct();
                 }
-                Stage::Sort(terms) => flatten.sort(terms)?,
+                Stage::Sort(terms) => {
+                    let columns = if on_answer(index) {
+                        node.shape.columns()
+                    } else {
+                        &[]
+                    };
+                    flatten.sort(terms, columns)?
+                }
                 Stage::TieBreak => flatten.builder.tie_break(),
                 Stage::Offset(rows) => {
                     flatten.builder.offset(*rows);
@@ -3153,7 +3558,7 @@ impl StepNode {
                         .builder
                         .push_delete(DeleteItem::Thing { optional, binding });
                     flatten.deleted.push((identity(thing), binding));
-                    flatten.drop_things(|kept| kept != binding);
+                    flatten.drop_things("delete", |kept| kept != binding);
                 }
                 Stage::Create {
                     thing,
@@ -3364,16 +3769,22 @@ impl Flatten {
                     },
                 )
             }
+            // A count or exists answers the rows the answer would: a scalar
+            // column is read as for the rows, so each of its values is a row,
+            // and the window counts those rows.
             Shape::Count(..) => {
+                self.count_answer(&node.shape)?;
                 self.builder.count();
                 (StepResult::Count, Models::None)
             }
             // A write answers whether it ran on any row from its count.
             Shape::Exists(_) if writes => {
+                self.count_answer(&node.shape)?;
                 self.builder.count();
                 (StepResult::Exists, Models::None)
             }
             Shape::Exists(_) => {
+                self.count_answer(&node.shape)?;
                 self.builder.exists();
                 (StepResult::Exists, Models::None)
             }
@@ -3859,12 +4270,24 @@ impl Flatten {
     /// condition's value is: a row without it is not a row after the sort.
     /// A key an optional column's `try` already read stays optional, and a
     /// key of an optional column's thing read after that `try` closed is
-    /// read as [`Thing::optional_field`].
-    fn sort(&mut self, terms: &[(Value, OrderDirection)]) -> Result<(), Diagnostic> {
+    /// read as [`Thing::optional_field`]. A key that is one of the answer's
+    /// `columns` (a sort written on the selection) sorts by that column's
+    /// cell, read as the answer reads it: the sort adds and drops no row.
+    fn sort(
+        &mut self,
+        terms: &[(Value, OrderDirection)],
+        columns: &[Column],
+    ) -> Result<(), Diagnostic> {
         let mut keys = Vec::with_capacity(terms.len());
         for (value, direction) in terms {
+            let cell = cell_of(columns, value);
             let operand = match (self.reuse(value), value.0.as_ref()) {
                 (Some(operand), _) => operand,
+                (None, _) if cell.is_some_and(|cell| self.live(cell)) => {
+                    let operand = self.read_operand(cell.expect("a cell"), FieldRead::Value)?;
+                    self.keep(value, operand.clone());
+                    operand
+                }
                 (
                     None,
                     ValueNode::Field {
@@ -3880,7 +4303,14 @@ impl Flatten {
                     self.log(value);
                     operand
                 }
-                (None, _) => self.operand(value)?,
+                (None, _) => match cell {
+                    Some(cell) => {
+                        let operand = self.read_operand(cell, FieldRead::Value)?;
+                        self.keep(value, operand.clone());
+                        operand
+                    }
+                    None => self.operand(value)?,
+                },
             };
             let key = self.bind_operand(value, operand);
             keys.push(OrderTerm::new(key, *direction));
@@ -3924,7 +4354,7 @@ impl Flatten {
         reduce.reads(&mut reads);
         self.read_operands(&reads)?;
         let (groups, outputs) = self.reduce(reduce)?;
-        self.drop_things(|binding| groups.contains(&binding));
+        self.drop_things("reduce", |binding| groups.contains(&binding));
         self.end_handles(|handle| {
             !matches!(handle.operand, QueryOperand::Binding { binding }
                 if groups.contains(&binding))
@@ -3949,6 +4379,15 @@ impl Flatten {
             self.close_match();
         }
         self.read_operands(&reads)
+    }
+
+    /// The answer's columns read for a count or exists, as for its rows.
+    fn count_answer(&mut self, shape: &Shape) -> Result<(), Diagnostic> {
+        self.read_answer(shape)?;
+        if !Reads::result(shape).values.is_empty() {
+            self.builder.step_answer();
+        }
+        Ok(())
     }
 
     fn read_operands(&mut self, reads: &Reads) -> Result<(), Diagnostic> {

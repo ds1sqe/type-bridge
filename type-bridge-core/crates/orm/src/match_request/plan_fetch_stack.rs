@@ -840,6 +840,25 @@ fn build_collected(
         .filter(|(binding, _)| outer.contains(binding))
         .cloned()
         .collect();
+    // Members belong to the things their `try` joins, not to the row's
+    // values: those things the row does not show join the selection and
+    // the members' rows as trailing columns no answer shape reads, so
+    // rows with equal values keep their own members.
+    let mut owners = BTreeSet::new();
+    for (_, _, pattern) in &members {
+        if let Pattern::Read(QueryPattern::Try { patterns }) = pattern {
+            free_bindings(patterns, &mut owners);
+        }
+    }
+    let keyed: Vec<BindingId> = outer
+        .iter()
+        .copied()
+        .chain(
+            owners
+                .into_iter()
+                .filter(|owner| !outer.contains(owner) && !collected.contains(owner)),
+        )
+        .collect();
     let window = &pipeline[..later];
     let mut selection = window.to_vec();
     if !values.is_empty() {
@@ -847,7 +866,7 @@ fn build_collected(
             patterns: values.clone(),
         });
     }
-    let mut selection = rebuild(plan, selection, outer.clone(), authority, None)?;
+    let mut selection = rebuild(plan, selection, keyed.clone(), authority, None)?;
     // The selection is staged first: it carries the statement's lints.
     selection.set_lints(plan.lints().to_vec());
     let mut stack = if outer_slots.is_empty() {
@@ -871,7 +890,7 @@ fn build_collected(
         build_selected_rows(registry, &selection, &outer_slots, authority)?
     };
     for (member, descriptor, pattern) in members {
-        let mut row = outer.clone();
+        let mut row = keyed.clone();
         row.push(member);
         let mut selected = row.clone();
         selected.sort();
@@ -905,6 +924,86 @@ fn build_collected(
         });
     }
     Ok(stack)
+}
+
+/// The bindings `patterns` read but do not bind: what a collected
+/// column's `try` joins from its row.
+fn free_bindings(patterns: &[QueryPattern], out: &mut BTreeSet<BindingId>) {
+    let mut bound = BTreeSet::new();
+    let mut read = BTreeSet::new();
+    fn operand(
+        operand: &type_bridge_contract::query_plan::QueryOperand,
+        read: &mut BTreeSet<BindingId>,
+    ) {
+        if let type_bridge_contract::query_plan::QueryOperand::Binding { binding } = operand {
+            read.insert(*binding);
+        }
+    }
+    fn walk(
+        patterns: &[QueryPattern],
+        bound: &mut BTreeSet<BindingId>,
+        read: &mut BTreeSet<BindingId>,
+    ) {
+        for pattern in patterns {
+            match pattern {
+                QueryPattern::Let { binding, expr } => {
+                    bound.insert(*binding);
+                    expr.visit_bindings(&mut |binding| {
+                        read.insert(binding);
+                    });
+                }
+                QueryPattern::Isa { binding, .. } => {
+                    bound.insert(*binding);
+                }
+                QueryPattern::Iid { binding, iid } => {
+                    read.insert(*binding);
+                    operand(iid, read);
+                }
+                QueryPattern::Has {
+                    attribute, owner, ..
+                }
+                | QueryPattern::HasType {
+                    attribute, owner, ..
+                } => {
+                    bound.insert(*attribute);
+                    read.insert(*owner);
+                }
+                QueryPattern::Links {
+                    players, relation, ..
+                } => {
+                    read.insert(*relation);
+                    read.extend(players.iter().map(|player| player.player()));
+                }
+                QueryPattern::Value { left, right, .. } => {
+                    operand(left, read);
+                    operand(right, read);
+                }
+                QueryPattern::Or { branches } => {
+                    for branch in branches {
+                        walk(branch, bound, read);
+                    }
+                }
+                QueryPattern::Not { patterns } | QueryPattern::Try { patterns } => {
+                    walk(patterns, bound, read)
+                }
+                QueryPattern::Reachable { source, target, .. } => {
+                    read.extend([*source, *target]);
+                }
+                QueryPattern::FunctionCall {
+                    arguments,
+                    assigned,
+                    ..
+                } => {
+                    bound.insert(*assigned);
+                    for argument in arguments {
+                        operand(argument, read);
+                    }
+                }
+            }
+        }
+    }
+    walk(patterns, &mut bound, &mut read);
+    out.extend(read.difference(&bound));
 }
 
 /// The complete-model hydration of `slots` (sorted by binding), refused

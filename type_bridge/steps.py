@@ -900,6 +900,11 @@ class _Selection[R](_Windowed[R], _Stage):
         """Require exactly one tuple before commit."""
         return Plan(self._scope(), self._step.one(), self._prefix, self._layout)
 
+    def count(self) -> Plan[int]:
+        """The number of tuples after the window. TypeDB counts them; no
+        column is fetched. Apply `distinct()` first to count distinct tuples."""
+        return Plan(self._scope(), self._step.count(), self._prefix)
+
 
 class _ReadSelection[R](_Selection[R], ReadPlan[R], _ReadStage):
     def first[T](self: _ReadSelection[list[T]]) -> ReadPlan[T | None]:
@@ -907,6 +912,13 @@ class _ReadSelection[R](_Selection[R], ReadPlan[R], _ReadStage):
 
     def one[T](self: _ReadSelection[list[T]]) -> ReadPlan[T]:
         return ReadPlan(self._scope(), self._step.one(), self._prefix, self._layout)
+
+    def count(self) -> ReadPlan[int]:
+        return ReadPlan(self._scope(), self._step.count(), self._prefix)
+
+    def exists(self) -> ReadPlan[bool]:
+        """Whether the read matches any tuple; no column is fetched."""
+        return ReadPlan(self._scope(), self._step.exists(), self._prefix)
 
 
 @overload

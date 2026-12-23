@@ -289,6 +289,13 @@ impl PlanBuilder {
         binding
     }
 
+    /// The variable `binding` is named by, as a diagnostic names it.
+    pub(crate) fn variable_name(&self, binding: BindingId) -> Option<&str> {
+        self.bindings
+            .get(usize::from(binding.get()))
+            .map(|binding| binding.variable().as_str())
+    }
+
     /// Match things of exactly `type_id`.
     pub fn exact(&mut self, type_id: TypeId) -> BindingId {
         self.thing(type_id, false)

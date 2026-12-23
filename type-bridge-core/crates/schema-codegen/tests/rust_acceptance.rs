@@ -3695,9 +3695,9 @@ fn generated_step_layer_types_plans_and_refuses_misuse() {
             "no method named `counter_value`",
         ),
         (
-            "count-of-a-selection",
-            "let _ = select((&person, &counter)).count();",
-            "E0599",
+            "exists-of-a-write-selection",
+            "let _ = plan((counter.delete(), select((&person, &counter)))).exists();",
+            "no method named `exists`",
         ),
         (
             "narrowed-selection-before-another-step",
@@ -3705,9 +3705,9 @@ fn generated_step_layer_types_plans_and_refuses_misuse() {
             "is not a step",
         ),
         (
-            "count-of-a-plan-ending-in-a-selection",
-            "let _ = plan((counter.delete(), select((&person, &counter)))).count();",
-            "E0599",
+            "read-of-a-write-selection-count",
+            "db.read(plan((counter.delete(), select((&person, &counter)))).count()).await?;",
+            "cannot run in a\nuse `write` to fire a write plan",
         ),
         (
             "first-of-groups",

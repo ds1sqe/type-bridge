@@ -34,6 +34,13 @@ async fn fire(db: &type_bridge::Database<AppSchema>) -> type_bridge::Result<()> 
     let person = Person::get("P1");
     let lines = Interaction::where_(Interaction::TARGET.eq(&person));
     let _: Vec<(Person, Interaction)> = db.read(select((&person, &lines))).await?;
+    let _: u64 = db
+        .read(select((&person, &lines)).distinct().count())
+        .await?;
+    let _: bool = db.read(select((&person, person.score())).exists()).await?;
+    let _: u64 = db
+        .write(plan((lines.delete(), select((&person,)))).count())
+        .await?;
     let _: Vec<(String, Vec<Interaction>)> = db
         .read(select((person.identifier(), collect(&lines))))
         .await?;

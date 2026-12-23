@@ -1116,10 +1116,16 @@ run `select(dearer).distinct()` in Python or TypeScript or
 `select((&dearer,)).distinct()` in Rust. In C, pass the step from
 `type_bridge_plan_step_select` to `type_bridge_plan_step_distinct`.
 
-`select(columns)` before another step keeps the named handles and every
-row. `distinct` removes equal rows: equal on every handle in scope or,
-after a `select`, on the selected ones. `select([dearer]).distinct()`
-goes on once per item:
+`select(columns)` before another step keeps the named handles and binds a
+value column with a required `has`, so a row without the value drops. A
+later `match` sees rows equal on the kept handles once, as TypeDB runs it
+on the rows left (below); a `reduce` right after the `select` counts every
+row. `distinct` removes equal rows: equal on every handle in
+scope or, after a `select`, on the selected ones. A `select` followed only
+by `distinct` and windows written on it is the statement's answer and
+follows [the selection rule](#result-shapes): a value column it keeps is
+read in a `try`, so a row without the value stays.
+`select([dearer]).distinct()` goes on once per item:
 
 <!-- rows-example: dearer-once -->
 ```rust
@@ -1317,7 +1323,9 @@ reduce $PlanCount = count;
 A sort key binds its field as `has` where the sort is written, as a
 condition does: a thing without the field is not a row after the sort.
 An answer column reads its field optionally: a missing value leaves the
-cell absent and keeps the row.
+cell absent and keeps the row. A sort written on a selection by one of
+its columns sorts by that column's cell instead
+([the selection rule](#result-shapes)).
 
 <!-- rows-example: score-column -->
 ```rust
@@ -1337,15 +1345,17 @@ select(vec![Column::Value(persons.field(score))]).sort(score asc)
 ```
 
 ```typeql
-match $person isa person; $person has score $person_score;
+match $person isa person; try { $person has score $person_score; };
 sort $person_score asc;
 limit 100001;
-match try { $person has score $person_score_2; };
-select $person_score_2;
+select $person_score;
 ```
 
-The column answers three rows, A's cell absent; sorted by the score it
-answers B's 1 and C's 2, and A is not a row.
+The column answers three rows, A's cell absent. Sorted by that column it
+answers the same three: A's absent cell first, then B's 1 and C's 2. A
+score that is not a column, as in `select(vec![Column::Model(persons)])
+.sort(score asc)`, is bound where the sort is: it answers B and C, and A
+is not a row.
 
 A thing read only by an answer value or a sort key is matched like any
 other thing, a key lookup too. A lookup that finds nothing leaves no
@@ -1797,7 +1807,11 @@ column, so it counts those rows, ordered after the IIDs by the value:
 `select([Model(item), Value(tag)]).limit(2)` is `match try { $item has
 tag $t; }; sort $k asc, $t asc; limit 2;`, Pen blue and Pen red on the
 shop, where a window before that match would answer three rows. A
-collected column's members still follow the window.
+collected column's members still follow the window: the selection's
+other columns are read before the window, so it bounds their rows, and
+the members in the match after it, joined to each row's own things. A
+count or exists of a selection reads its columns as the rows do, so it
+counts the same windowed rows.
 
 A read or a sort before the first write binds its sort keys in the leading
 match. A sort after the last write binds them in a match before that sort.
@@ -1837,6 +1851,86 @@ columns the distinct models of `thing` that match with it, in IID order,
 and an empty list when none does: it neither filters nor multiplies rows,
 so the window, `first`, `one`, a count and a `select` that another step
 follows see the rows of the other columns; only the answer reads it.
+
+A selection answers its rows by one rule. It applies to a `select` that
+ends the statement, alone or followed only by `distinct`, `sort`,
+`offset` and `limit` written on the selection:
+
+- **Things in scope.** The things the statement matched before the
+  `select`, shown by a column or not. They decide the rows. An optional
+  column's owner is in scope only when a step or another column matches
+  it: a selection of only optional columns with nothing else in scope
+  answers the rows its `try` blocks make, as TypeDB does (above), so one
+  row with the cell absent when nothing matches.
+- **A row.** The match gives one answer per combination of the things in
+  scope. Each answer is one row, times each value of a multi-valued value
+  column, times each member of an optional column. A thing without the
+  value, or an optional column without a member, still gives one row with
+  that cell absent. A collected column adds and removes no row.
+- **A collected column.** Its members *join* the things in scope that the
+  collected thing's conditions name; the members decide nothing else. For
+  each row the column holds the distinct models of its thing that match
+  with the things that row's answer joins, in IID order, or an empty
+  list: two rows with equal values and different joined things each
+  carry their own members. A condition that reads a value already bound
+  in the row (the same handle as, for example, a column, a group key, a
+  reduce's output, a sort key, a value an intermediate `select` kept or
+  a value an earlier `where` read) compares with that row's value; a
+  fresh read of the field reads it from its thing. Rust shares a handle
+  by cloning its `Value`; Python and TypeScript read a field afresh on
+  each access. A value bound in no row that two collected columns read
+  is read in each one's `try`.
+- **A sort key that is a column.** A sort written on the selection whose
+  key is one of its value columns (the same field of the same thing)
+  sorts by that column's cell. It reads nothing more and adds or drops no
+  row. An absent cell sorts first ascending and last descending.
+- **A sort key that is not a column.** It follows the
+  [general sort rule](#sort-answer-columns-and-lookups): it is bound with
+  `has` where the sort is written, as a condition's value is, so a row
+  whose thing lacks it is not a row after the sort, and a multi-valued key
+  gives a row per value. A key on an optional column's thing is read
+  inside that column's `try` instead, so every row stays, its key absent
+  where the thing or its value is. This is the one way a window changes
+  which rows exist, and `count()` and `exists()` count those rows too.
+- **`offset` and `limit`.** They bound the rows in their order. A row's
+  collected list is never cut.
+- **`distinct`.** It merges rows equal on every column, in the order its
+  stages are written: a sort before it orders the rows it keeps, and a
+  sort after it orders, and by a key that is not a column multiplies, the
+  merged rows. Rows equal on the columns must then have equal lists and
+  sort keys, so everything the members read from the row must be shown:
+  each thing they join by a model or optional column, each row value they
+  compare with by a value column. `distinct` is refused when built
+  (`query_plan_step_collect_scope`) when a collected column's members
+  join, or a sort key that is not a column reads, a thing no model or
+  optional column of the selection shows, or when the members compare
+  with a row value no value column shows, such as a value a sort written
+  after `distinct` reads. The message names the thing by its type and
+  variable, such as ``person `$person_2` ``, or, for a thing an earlier
+  `select`, `delete` or `reduce` dropped, by its type and that stage, such
+  as "person (dropped by an earlier select)". Select
+  that thing or value as a column, or sort by a column.
+- **`count()` and `exists()`.** They answer the number of those rows,
+  and whether there is one, after the windows and `distinct`. The
+  `distinct` refusals above (`query_plan_step_collect_scope`) refuse them
+  too. They read no collected column's members, so a refusal that
+  concerns only how the members are read does not stop them: where the
+  rows are refused with `query_plan_try_body_unsupported`,
+  `query_plan_try_binding_shared` or `query_plan_expression_binding`, or
+  with `query_plan_step_collect_scope` for a collected thing also read
+  outside its own column (such as one collected twice, also selected as
+  a column, joined by an earlier step's or a column's `where`, or read
+  by a sort key), they answer the number of rows the selection would
+  have.
+- **An intermediate `select`.** A `select` followed by any other step
+  keeps its meaning ([above](#select-and-distinct)): it keeps the named
+  handles and binds a value column with a required `has`, so a row
+  without the value drops, and a later `match` sees rows equal on the
+  kept handles once.
+- **Only collected columns.** A selection of only collected columns has
+  no row to hold the members. It is refused when built
+  (`query_plan_step_collect_scope`), and its `count()` and `exists()`
+  with `query_plan_binding_limit`.
 
 For a read, the step records the window over the row's columns, then a later match with
 each collected thing (and what only its conditions reach) in a `try` of

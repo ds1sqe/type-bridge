@@ -1,37 +1,59 @@
 """The read of `queries.py` written as step values (the peer of `step_queries.ts`)."""
 
+# pyright: strict
 from __future__ import annotations
 
 from complex_models import (
     Assignment,
+    AssignmentQuery,
     Company,
     CompanyOffice,
+    CompanyOfficeQuery,
     Department,
     Employment,
+    EmploymentQuery,
     Located,
+    LocatedQuery,
     Membership,
+    MembershipQuery,
     Office,
     Person,
+    PersonQuery,
     Project,
     ProjectTask,
+    ProjectTaskQuery,
     Task,
 )
 
+type Joined = (
+    LocatedQuery[list[Located]]
+    | CompanyOfficeQuery[list[CompanyOffice]]
+    | MembershipQuery[list[Membership]]
+    | AssignmentQuery[list[Assignment]]
+    | ProjectTaskQuery[list[ProjectTask]]
+)
 
-def step_join(width: int):
-    """The same persons and employments, joined through the same relations at each width."""
+
+def step_join(
+    width: int, identifier: str | None = None
+) -> tuple[PersonQuery[list[Person]], EmploymentQuery[list[Employment]], list[Joined]]:
+    """The same persons and employments, joined through the same relations at each width.
+
+    `identifier`, when given, narrows the persons to that one."""
     person = Person.where(
         Person.tag == "a",
         Person.tag == "z",
         Person.score >= 20,
         Person.identifier.starts_with("P") | Person.identifier.starts_with("W"),
     )
+    if identifier is not None:
+        person = person.where(Person.identifier == identifier)
     employment = Employment.where(
         Employment.worker == person,
         Employment.note.present(),
         ~Employment.note.starts_with("cross-"),
     )
-    joined = []
+    joined: list[Joined] = []
     if width >= 4:
         company = Company.where(Company.identifier.starts_with("C"))
         employment = employment.where(Employment.employer == company)

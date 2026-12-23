@@ -8,6 +8,7 @@ import functools
 import hashlib
 import importlib
 import importlib.util
+import itertools
 import json
 import logging
 import math
@@ -19,7 +20,8 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Awaitable, Callable, Iterator, Mapping
+from collections import Counter
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import make_dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -2137,6 +2139,925 @@ def test_generated_step_composition_live(clean_db: Database, generated_models: M
     assert len(json.loads(summary.outcome_json())["rows"]) == 1
 
 
+def test_generated_step_selection_terminals_live(
+    clean_db: Database, generated_models: ModuleType
+) -> None:
+    """A selection's count and existence are one statement each: TypeDB
+    counts, and no column is fetched. Rows fetch their models only when
+    some came back."""
+    m = generated_models
+    db: StepConnection = clean_db
+    people = m.Person.all()
+    events = m.Event.where(m.Event.subject == people)
+    pairs = m.select(people, events)
+    twice = m.select(people, people)
+
+    class Statements(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            # One event per statement sent; its span carries no outcome.
+            event = json.loads(record.getMessage())
+            if event["name"] == "type_bridge.io.provider" and "outcome" in event["fields"]:
+                sent.append(record)
+
+    sent: list[logging.LogRecord] = []
+    logger = logging.getLogger("type_bridge.io")
+
+    def read(statement: Any) -> tuple[Any, int]:
+        """The answer and the number of statements sent for it."""
+        handler, level = Statements(level=logging.DEBUG), logger.level
+        debug.flush()
+        sent.clear()
+        logger.setLevel(logging.DEBUG)
+        logger.addHandler(handler)
+        try:
+            answer = db.read(statement)
+            debug.flush()
+        finally:
+            logger.removeHandler(handler)
+            logger.setLevel(level)
+        return answer, len(sent)
+
+    for selection in (pairs, twice):
+        assert read(selection) == ([], 1)
+        assert read(selection.first()) == (None, 1)
+        assert read(selection.count()) == (0, 1)
+        assert read(selection.exists()) == (False, 1)
+    for name in ("A", "B", "C"):
+        db.write(m.Person.insert(_make_generated_person(m, name, 1)))
+    for name in ("A", "B"):
+        clean_db.execute_query(
+            f'match $p isa person, has identifier "{name}"; insert $e isa event, links (subject: $p);',
+            transaction_type="write",
+        )
+    for selection, rows in ((pairs, 2), (twice, 3)):
+        assert read(selection.count()) == (rows, 1)
+        assert read(selection.exists()) == (True, 1)
+        assert read(selection.offset(rows).count()) == (0, 1)
+        found, statements = read(selection)
+        assert len(found) == rows
+        # The selection, then one hydration per model column.
+        assert statements == len(selection.explain().steps) > 1
+    same = sorted(a.identifier.value for a, b in db.read(twice) if a.iid == b.iid)
+    assert same == ["A", "B", "C"]
+    # Three persons for each of two events; distinct keeps each person once.
+    persons = m.plan(m.cross(people, m.Event.all()), m.select(people))
+    assert read(persons.count()) == (6, 1)
+    assert read(persons.distinct().count()) == (3, 1)
+    # A count reads no collected column's members, so a refusal of how they
+    # are read leaves it the number of rows the selection would have.
+    others = m.Person.all()
+    unread = m.select(people, m.collect(others.where(~(others.score == people.score))))
+    with pytest.raises(TypeBridgeError) as refused:
+        db.read(unread)
+    assert refused.value.code == "query_plan_try_body_unsupported"
+    assert read(unread.count()) == (3, 1)
+    assert read(unread.exists()) == (True, 1)
+
+
+# A selection's columns, as the oracle reads them from one person: its model,
+# identifier, score, nickname and aliases, the links it originates
+# (`out`) or receives (`in`), optional or collected.
+_SELECTIONS: dict[str, tuple[str, ...]] = {
+    "model+multi": ("model", "aliases"),
+    "key+multi": ("id", "aliases"),
+    "key": ("id",),
+    "model+optvalue": ("model", "nick"),
+    "optvalue": ("nick",),
+    "model+optional": ("model", "opt:out"),
+    "value+optional": ("score", "opt:out"),
+    "model+collect": ("model", "collect:out"),
+    "mixed-opt": ("id", "aliases", "opt:out"),
+    "mixed-collect": ("id", "aliases", "collect:out"),
+    "optvalue+multi": ("nick", "aliases"),
+    "two-collect": ("id", "aliases", "collect:out", "collect:in"),
+    "two-collect-nomulti": ("id", "collect:out", "collect:in"),
+    "key+collect": ("id", "collect:out"),
+    "score+collect": ("score", "collect:out"),
+    "optvalue+collect": ("nick", "collect:out"),
+    "multi+collect": ("aliases", "collect:out"),
+    "optvalue+multi+collect": ("nick", "aliases", "collect:out"),
+    "model+multi+collect": ("model", "aliases", "collect:out"),
+    "collect-only": ("collect:out",),
+}
+
+
+class _Facts:
+    """What TypeDB stores, read with plain TypeQL: each person's fields,
+    each link's fields and the players of its three roles."""
+
+    def __init__(self, db: Database) -> None:
+        people = db.execute_query(
+            "match $p isa person; fetch { "
+            '"iid": iid($p), "id": $p.identifier, "score": $p.score, '
+            '"nick": [$p.nickname], "aliases": [$p.aliases] };'
+        )["answers"]
+        links = db.execute_query(
+            "match $l isa network-link; fetch { "
+            '"iid": iid($l), "id": $l.identifier, "nick": [$l.nickname] };'
+        )["answers"]
+        self.people = cast(list[dict[str, Any]], people)
+        self.links = cast(list[dict[str, Any]], links)
+        for link in self.links:
+            for role in ("origin", "destination", "participant"):
+                link[role] = []
+        by_iid = {link["iid"]: link for link in self.links}
+        for role in ("origin", "destination", "participant"):
+            players = db.execute_query(
+                f"match $l isa network-link, links ({role}: $x); "
+                'fetch { "l": iid($l), "x": iid($x) };'
+            )["answers"]
+            for answer in cast(list[dict[str, str]], players):
+                by_iid[answer["l"]][role].append(answer["x"])
+        self.ids = {person["iid"]: person["id"] for person in self.people}
+
+    def ends(self, role: str, person: dict[str, Any]) -> tuple[str, ...]:
+        """The links that have `person` in `role`, in IID order."""
+        return tuple(sorted(x["iid"] for x in self.links if person["iid"] in x[role]))
+
+    def cells(self, person: dict[str, Any], column: str) -> list[object]:
+        """The cells of one person's column: one per row it makes."""
+        return {
+            "model": lambda: [person["iid"]],
+            "id": lambda: [person["id"]],
+            "score": lambda: [person["score"]],
+            "nick": lambda: person["nick"] or [None],
+            "aliases": lambda: person["aliases"] or [None],
+            "opt:out": lambda: list(self.ends("origin", person)) or [None],
+            "collect:out": lambda: [self.ends("origin", person)],
+            "collect:in": lambda: [self.ends("destination", person)],
+        }[column]()
+
+    def rows(self, columns: tuple[str, ...]) -> list[tuple[str, tuple[object, ...]]]:
+        """The rule's rows: per person (the thing in scope), each combination
+        of its columns' cells; a collected column is one cell, its members."""
+        return [
+            (person["iid"], row)
+            for person in self.people
+            for row in itertools.product(*(self.cells(person, c) for c in columns))
+        ]
+
+
+def _row_key(row: Sequence[Any]) -> tuple[object, ...]:
+    # A collected list keeps its order and its duplicates.
+    def cell(value: Any) -> object:
+        if value is None:
+            return None
+        if isinstance(value, list):
+            return tuple(str(member.iid) for member in cast(list[Any], value))
+        if hasattr(value, "iid"):
+            return str(value.iid)
+        return getattr(value, "value", value)
+
+    return tuple(cell(value) for value in row)
+
+
+# One answer of the match: the things in scope by name, `p` a person, `o`
+# another person, `l` a link; `None` for an optional column without one.
+type _Answer = dict[str, dict[str, Any] | None]
+
+
+class _Shape:
+    """A selection, the things in scope it answers over, and its cells."""
+
+    def __init__(
+        self,
+        name: str,
+        selection: Any,
+        scope: list[_Answer],
+        cells: list[Callable[[_Answer], list[object]]],
+        *,
+        prefix: tuple[Any, ...] = (),
+        shown: frozenset[str] = frozenset(),
+        joined: frozenset[str] = frozenset(),
+        keys: dict[str, tuple[Any, Any, Callable[[_Answer], list[object]], int | None, str]],
+    ) -> None:
+        self.name, self.selection, self.scope, self.cells = name, selection, scope, cells
+        self.prefix, self.shown, self.joined, self.keys = prefix, shown, joined, keys
+
+    def plan(self, step: Any, m: ModuleType) -> Any:
+        return m.plan(*self.prefix, step) if self.prefix else step
+
+    def answers(self) -> list[tuple[_Answer, tuple[object, ...]]]:
+        """The rule's rows: per answer, each combination of its cells."""
+        return [
+            (answer, row)
+            for answer in self.scope
+            for row in itertools.product(*(cell(answer) for cell in self.cells))
+        ]
+
+
+def _ordered(
+    items: list[tuple[_Answer, tuple[object, ...]]],
+    values: Callable[[_Answer, tuple[object, ...]], list[object]],
+    descending: bool,
+) -> list[list[tuple[_Answer, tuple[object, ...]]]]:
+    """Rows sorted by a key: groups of rows with equal keys, in order. A row
+    has a key per value; with none it is not a row. Absent sorts first
+    ascending, last descending."""
+    return _ordered_by(items, [(values, descending)])
+
+
+def _ordered_by(
+    items: list[tuple[_Answer, tuple[object, ...]]],
+    keys: list[tuple[Callable[[_Answer, tuple[object, ...]], list[object]], bool]],
+) -> list[list[tuple[_Answer, tuple[object, ...]]]]:
+    """Rows sorted by several keys, each ascending or descending: a row per
+    combination of the keys' values, grouped by equal combinations."""
+    pairs = [
+        (item, combination)
+        for item in items
+        for combination in itertools.product(*(values(*item) for values, _ in keys))
+    ]
+
+    def compare(left: tuple[object, ...], right: tuple[object, ...]) -> int:
+        for (_, descending), x, y in zip(keys, left, right, strict=True):
+            a: Any = (x is not None, x)
+            b: Any = (y is not None, y)
+            if a != b:
+                order = -1 if a < b else 1
+                return -order if descending else order
+        return 0
+
+    ordered = sorted(
+        set(combination for _, combination in pairs), key=functools.cmp_to_key(compare)
+    )
+    return [[item for item, combination in pairs if combination == k] for k in ordered]
+
+
+def _expected(shape: _Shape, ops: tuple[tuple[str, ...], ...]) -> list[list[tuple[object, ...]]]:
+    """The rule's rows after `ops` (sorts and `distinct`, as written): groups
+    of rows in order; rows within a group are in any order."""
+    groups = [shape.answers()]
+    for op in ops:
+        items = [item for group in groups for item in group]
+        if op[0] == "sort":
+            # ("sort", key, direction, key, direction, ...)
+            sorts: list[tuple[Callable[[_Answer, tuple[object, ...]], list[object]], bool]] = []
+            for name, direction in zip(op[1::2], op[2::2], strict=True):
+                _, _, values, column, _ = shape.keys[name]
+
+                def key(
+                    answer: _Answer,
+                    row: tuple[object, ...],
+                    values: Callable[[_Answer], list[object]] = values,
+                    column: int | None = column,
+                ) -> list[object]:
+                    # A column's cell, else the key's values where it is read.
+                    return [row[column]] if column is not None else values(answer)
+
+                sorts.append((key, direction == "desc"))
+            groups = _ordered(items, *sorts[0]) if len(sorts) == 1 else _ordered_by(items, sorts)
+        else:
+            seen: set[tuple[object, ...]] = set()
+            merged: list[list[tuple[_Answer, tuple[object, ...]]]] = []
+            for group in groups:
+                fresh = []
+                for answer, row in group:
+                    if row not in seen:
+                        seen.add(row)
+                        fresh.append((answer, row))
+                if fresh:
+                    merged.append(fresh)
+            groups = merged
+    return [[row for _, row in group] for group in groups]
+
+
+def _cut(
+    got: list[tuple[object, ...]],
+    groups: list[list[tuple[object, ...]]],
+    offset: int,
+    limit: int | None,
+) -> str | None:
+    """Whether `got` is rows `offset` to `offset + limit` of `groups` in
+    order: each position holds a row of the group the rule puts there."""
+    spans: list[tuple[Counter[tuple[object, ...]], int]] = []
+    start = 0
+    end = offset + limit if limit is not None else None
+    for group in groups:
+        low = max(start, offset)
+        high = start + len(group) if end is None else min(start + len(group), end)
+        if high > low:
+            spans.append((Counter(group), high - low))
+        start += len(group)
+    size = sum(n for _, n in spans)
+    if len(got) != size:
+        return f"{len(got)} rows, expected {size}: {got} from {groups}"
+    at = 0
+    for group, n in spans:
+        chunk = Counter(got[at : at + n])
+        if chunk - group:
+            return f"rows {got[at : at + n]} at {at} not from {dict(group)}; all {got}"
+        at += n
+    return None
+
+
+def _shapes(m: ModuleType, facts: _Facts) -> list[_Shape]:
+    """The selection rule's shapes: one person in scope with each column
+    kind, then a second thing in scope, members joining a relation, a role
+    player, two things or a value, and an optional column's thing."""
+    people, other, part = m.Person.all(), m.Person.all(), m.Person.all()
+    links = m.NetworkLink.all()
+    out = m.NetworkLink.where(m.NetworkLink.origin == people)
+    inb = m.NetworkLink.where(m.NetworkLink.destination == people)
+    linked = m.NetworkLink.where(m.NetworkLink.origin == people)
+    between = m.NetworkLink.where(
+        m.NetworkLink.origin == people, m.NetworkLink.destination == other
+    )
+
+    def p(answer: _Answer) -> dict[str, Any]:
+        return cast(dict[str, Any], answer["p"])
+
+    def iid(name: str) -> Callable[[_Answer], list[object]]:
+        return lambda answer: [cast(dict[str, Any], answer[name])["iid"]]
+
+    def person_keys(columns: tuple[str, ...]) -> dict[str, Any]:
+        def at(name: str) -> int | None:
+            return columns.index(name) if name in columns else None
+
+        return {
+            "id": (
+                people.identifier,
+                people.identifier.desc(),
+                lambda a: [p(a)["id"]],
+                at("id"),
+                "p",
+            ),
+            "nick": (
+                people.nickname,
+                people.nickname.desc(),
+                lambda a: list(p(a)["nick"]),
+                at("nick"),
+                "p",
+            ),
+            "aliases": (
+                people.aliases,
+                people.aliases.desc(),
+                lambda a: list(p(a)["aliases"]),
+                at("aliases"),
+                "p",
+            ),
+        }
+
+    def column(name: str) -> Any:
+        if name == "model":
+            return people
+        if name.startswith(("opt:", "collect:")):
+            kind, end = name.split(":")
+            return (m.optional if kind == "opt" else m.collect)(out if end == "out" else inb)
+        return {
+            "id": people.identifier,
+            "score": people.score,
+            "nick": people.nickname,
+            "aliases": people.aliases,
+        }[name]
+
+    everyone: list[_Answer] = [{"p": person} for person in facts.people]
+    shapes = [
+        _Shape(
+            name,
+            m.select(*(column(c) for c in columns)),
+            everyone,
+            [lambda a, c=c: facts.cells(p(a), c) for c in columns],
+            shown=frozenset({"p"} if "model" in columns else ()),
+            joined=frozenset({"p"} if any(c.startswith("collect:") for c in columns) else ()),
+            keys=person_keys(columns),
+        )
+        for name, columns in _SELECTIONS.items()
+        if columns != ("collect:out",)
+    ]
+
+    def roles(link: dict[str, Any], role: str) -> tuple[str, ...]:
+        return tuple(sorted(link[role]))
+
+    def by_link(role: str) -> list[_Answer]:
+        return [
+            {"p": person, "l": link}
+            for person in facts.people
+            for link in facts.links
+            if person["iid"] in link[role]
+        ]
+
+    def participants(answer: _Answer) -> list[object]:
+        link = answer["l"]
+        return [roles(link, "participant") if link else ()]
+
+    link_scope: list[_Answer] = [{"l": link} for link in facts.links]
+
+    def lk(answer: _Answer) -> dict[str, Any]:
+        return cast(dict[str, Any], answer["l"])
+
+    def link_keys(columns: tuple[str, ...]) -> dict[str, Any]:
+        def at(name: str) -> int | None:
+            return columns.index(name) if name in columns else None
+
+        return {
+            "id": (
+                links.identifier,
+                links.identifier.desc(),
+                lambda a: [lk(a)["id"]],
+                at("id"),
+                "l",
+            ),
+            "nick": (
+                links.nickname,
+                links.nickname.desc(),
+                lambda a: list(lk(a)["nick"]),
+                at("nick"),
+                "l",
+            ),
+        }
+
+    pairs: list[_Answer] = [{"p": a, "o": b} for a in facts.people for b in facts.people]
+    with_out: list[_Answer] = [
+        {"p": person, "l": link}
+        for person in facts.people
+        for link in [x for x in facts.links if person["iid"] in x["origin"]] or [None]
+    ]
+
+    def same_score(answer: _Answer) -> list[object]:
+        return [tuple(sorted(x["iid"] for x in facts.people if x["score"] == p(answer)["score"]))]
+
+    def between_cell(answer: _Answer) -> list[object]:
+        o = cast(dict[str, Any], answer["o"])
+        return [
+            tuple(
+                sorted(
+                    x["iid"]
+                    for x in facts.links
+                    if p(answer)["iid"] in x["origin"] and o["iid"] in x["destination"]
+                )
+            )
+        ]
+
+    shapes += [
+        # A relation in scope: members join the link.
+        _Shape(
+            "link: id+collect(origin)",
+            m.select(links.identifier, m.collect(part.where(links.origin == part))),
+            link_scope,
+            [lambda a: [lk(a)["id"]], lambda a: [roles(lk(a), "origin")]],
+            joined=frozenset("l"),
+            keys=link_keys(("id",)),
+        ),
+        _Shape(
+            "link: model+nick+collect(destination)",
+            m.select(links, links.nickname, m.collect(part.where(links.destination == part))),
+            link_scope,
+            [
+                iid("l"),
+                lambda a: list(lk(a)["nick"]) or [None],
+                lambda a: [roles(lk(a), "destination")],
+            ],
+            shown=frozenset("l"),
+            joined=frozenset("l"),
+            keys=link_keys(("model", "nick")),
+        ),
+        # A link in scope with the person: members are its participants.
+        _Shape(
+            "linked: model+collect(participant)",
+            m.select(people, m.collect(part.where(linked.participant == part))),
+            by_link("origin"),
+            [iid("p"), participants],
+            prefix=(linked,),
+            shown=frozenset("p"),
+            joined=frozenset("l"),
+            keys=person_keys(("model",)),
+        ),
+        _Shape(
+            "linked: model+link+collect(participant)",
+            m.select(people, linked, m.collect(part.where(linked.participant == part))),
+            by_link("origin"),
+            [iid("p"), iid("l"), participants],
+            prefix=(linked,),
+            shown=frozenset("pl"),
+            joined=frozenset("l"),
+            keys=person_keys(("model",)),
+        ),
+        # A link in scope; members join the person.
+        _Shape(
+            "inbound: score+collect(out)",
+            m.select(people.score, m.collect(out)),
+            by_link("destination"),
+            [lambda a: [p(a)["score"]], lambda a: [facts.ends("origin", p(a))]],
+            prefix=(inb,),
+            joined=frozenset("p"),
+            keys=person_keys(("score",)),
+        ),
+        _Shape(
+            "inbound: model+collect(out)",
+            m.select(people, m.collect(out)),
+            by_link("destination"),
+            [iid("p"), lambda a: [facts.ends("origin", p(a))]],
+            prefix=(inb,),
+            shown=frozenset("p"),
+            joined=frozenset("p"),
+            keys=person_keys(("model",)),
+        ),
+        # Two collected columns joining different things: the person
+        # (`out`) and the link (its participants).
+        _Shape(
+            "inbound: model+collect(out)+collect(participant)",
+            m.select(people, m.collect(out), m.collect(part.where(inb.participant == part))),
+            by_link("destination"),
+            [iid("p"), lambda a: [facts.ends("origin", p(a))], participants],
+            prefix=(inb,),
+            shown=frozenset("p"),
+            joined=frozenset("pl"),
+            keys=person_keys(("model",)),
+        ),
+        _Shape(
+            "inbound: model+link+collect(out)+collect(participant)",
+            m.select(people, inb, m.collect(out), m.collect(part.where(inb.participant == part))),
+            by_link("destination"),
+            [iid("p"), iid("l"), lambda a: [facts.ends("origin", p(a))], participants],
+            prefix=(inb,),
+            shown=frozenset("pl"),
+            joined=frozenset("pl"),
+            keys=person_keys(("model",)),
+        ),
+        # Members join two things.
+        _Shape(
+            "pairs: id+collect(between)",
+            m.select(people.identifier, m.collect(between)),
+            pairs,
+            [lambda a: [p(a)["id"]], between_cell],
+            prefix=(m.cross(people, other),),
+            joined=frozenset("po"),
+            keys=person_keys(("id",)),
+        ),
+        _Shape(
+            "pairs: model+other+collect(between)",
+            m.select(people, other, m.collect(between)),
+            pairs,
+            [iid("p"), iid("o"), between_cell],
+            prefix=(m.cross(people, other),),
+            shown=frozenset("po"),
+            joined=frozenset("po"),
+            keys=person_keys(("model",)),
+        ),
+        # Members join the person through its score.
+        _Shape(
+            "score-joined: id+collect",
+            m.select(people.identifier, m.collect(other.where(other.score == people.score))),
+            everyone,
+            [lambda a: [p(a)["id"]], same_score],
+            joined=frozenset("p"),
+            keys=person_keys(("id",)),
+        ),
+        _Shape(
+            "score-joined: model+score+collect",
+            m.select(people, people.score, m.collect(other.where(other.score == people.score))),
+            everyone,
+            [iid("p"), lambda a: [p(a)["score"]], same_score],
+            shown=frozenset("p"),
+            joined=frozenset("p"),
+            keys=person_keys(("model", "score")),
+        ),
+        # Members join an optional column's thing, absent for C.
+        _Shape(
+            "optional-joined: model+optional+collect(participant)",
+            m.select(people, m.optional(out), m.collect(part.where(out.participant == part))),
+            with_out,
+            [iid("p"), lambda a: [a["l"]["iid"] if a["l"] else None], participants],
+            shown=frozenset("pl"),
+            joined=frozenset("l"),
+            keys=person_keys(("model",)),
+        ),
+        # Only an optional column: with nothing else in scope its owner is
+        # matched in its `try`, which makes the rows, as TypeDB does; one
+        # row with the cell absent when nothing matches. After a step
+        # matching the person, a row per person.
+        _Shape(
+            "optional-only: opt(out)",
+            m.select(m.optional(out)),
+            [{"l": link} for link in facts.links for _ in link["origin"]] or [{"l": None}],
+            [lambda a: [a["l"]["iid"] if a["l"] else None]],
+            keys={},
+        ),
+        _Shape(
+            "optional-only: people, opt(out)",
+            m.select(m.optional(out)),
+            with_out,
+            [lambda a: [a["l"]["iid"] if a["l"] else None]],
+            prefix=(people,),
+            keys={},
+        ),
+    ]
+    return shapes
+
+
+def _selection_matrix(db: StepConnection, m: ModuleType, facts: _Facts, failures: list[str]) -> int:
+    """Read every selection shape under every window, sort and `distinct`,
+    and check rows, their order, count and exists against the rule, or the
+    refusal the rule gives. Returns the combinations run."""
+    with pytest.raises(TypeBridgeError) as refused:
+        db.read(m.select(m.collect(m.NetworkLink.all())))
+    if refused.value.code != "query_plan_step_collect_scope":
+        failures.append(f"collect-only: refused with {refused.value.code}")
+    combos = 1
+    for shape in _shapes(m, facts):
+        selection = shape.selection
+        variants: list[tuple[str, Any, tuple[tuple[str, ...], ...], int, int | None]] = [
+            # (name, step, sorts and distinct as written, offset, limit)
+            ("plain", selection, (), 0, None),
+            ("limit0", selection.limit(0), (), 0, 0),
+            ("limit1", selection.limit(1), (), 0, 1),
+            ("limit3", selection.limit(3), (), 0, 3),
+            ("limit50", selection.limit(50), (), 0, 50),
+            ("offset1", selection.offset(1), (), 1, None),
+            ("offset1.limit2", selection.offset(1).limit(2), (), 1, 2),
+            ("offset50", selection.offset(50), (), 50, None),
+            ("distinct", selection.distinct(), (("distinct",),), 0, None),
+            ("distinct.limit1", selection.distinct().limit(1), (("distinct",),), 0, 1),
+            ("distinct.offset1", selection.distinct().offset(1), (("distinct",),), 1, None),
+        ]
+        for key, (asc, desc, _, _, _) in shape.keys.items():
+            up, down = ("sort", key, "asc"), ("sort", key, "desc")
+            variants += [
+                (f"sort({key})", selection.sort(asc), (up,), 0, None),
+                (f"sort({key}.desc)", selection.sort(desc), (down,), 0, None),
+                (f"sort({key}).limit2", selection.sort(asc).limit(2), (up,), 0, 2),
+                (
+                    f"sort({key}.desc).offset1.limit2",
+                    selection.sort(desc).offset(1).limit(2),
+                    (down,),
+                    1,
+                    2,
+                ),
+                (
+                    f"sort({key}).distinct.limit2",
+                    selection.sort(asc).distinct().limit(2),
+                    (up, ("distinct",)),
+                    0,
+                    2,
+                ),
+                (
+                    f"distinct.sort({key}.desc)",
+                    selection.distinct().sort(desc),
+                    (("distinct",), down),
+                    0,
+                    None,
+                ),
+            ]
+        # Two keys, a column and one that is not: the column keeps every
+        # row, the other drops or multiplies them.
+        columns = [key for key, spec in shape.keys.items() if spec[3] is not None]
+        others = [key for key, spec in shape.keys.items() if spec[3] is None]
+        for c, n in itertools.product(columns[:1], others):
+            (c_asc, c_desc), (n_asc, n_desc) = shape.keys[c][:2], shape.keys[n][:2]
+            both, back = ("sort", c, "asc", n, "desc"), ("sort", n, "asc", c, "desc")
+            variants += [
+                (f"sort({c},{n}.desc)", selection.sort(c_asc, n_desc), (both,), 0, None),
+                (
+                    f"sort({n},{c}.desc).limit2",
+                    selection.sort(n_asc, c_desc).limit(2),
+                    (back,),
+                    0,
+                    2,
+                ),
+                (
+                    f"sort({c},{n}.desc).distinct",
+                    selection.sort(c_asc, n_desc).distinct(),
+                    (both, ("distinct",)),
+                    0,
+                    None,
+                ),
+            ]
+        for variant, step, ops, offset, limit in variants:
+            combos += 1
+            label = f"{shape.name} {variant}"
+            plan = shape.plan(step, m)
+            distinct = ("distinct",) in ops
+            unshown = shape.joined - shape.shown
+            for op in ops:
+                for name in op[1::2] if op[0] == "sort" else ():
+                    if shape.keys[name][3] is None:
+                        unshown |= {shape.keys[name][4]} - shape.shown
+            if distinct and unshown:
+                # The rows, their count and exists are refused alike.
+                for terminal, refused in (
+                    ("", plan),
+                    (".count", plan.count()),
+                    (".exists", plan.exists()),
+                ):
+                    try:
+                        db.read(refused)
+                        failures.append(f"{label}{terminal}: not refused")
+                    except TypeBridgeError as error:
+                        if error.code != "query_plan_step_collect_scope":
+                            failures.append(f"{label}{terminal}: refused with {error.code}")
+                continue
+            try:
+                rows = [_row_key(row) for row in db.read(plan)]
+            except TypeBridgeError as error:
+                failures.append(f"{label}: {error.code} {error}")
+                continue
+            if problem := _cut(rows, _expected(shape, ops), offset, limit):
+                failures.append(f"{label}: {problem}")
+            if (count := db.read(plan.count())) != len(rows):
+                failures.append(f"{label}: count {count} != {len(rows)} rows")
+            if (exists := db.read(plan.exists())) != bool(rows):
+                failures.append(f"{label}: exists {exists} with {len(rows)} rows")
+        # A window before `distinct` keeps rows TypeDB chooses: they are
+        # distinct rows of the rule, at most two.
+        combos += 1
+        if not (shape.joined - shape.shown):
+            plan = shape.plan(selection.limit(2).distinct(), m)
+            rows = [_row_key(row) for row in db.read(plan)]
+            if (
+                len(set(rows)) != len(rows)
+                or not set(rows) <= {row for _, row in shape.answers()}
+                or len(rows) > 2
+            ):
+                failures.append(f"{shape.name} limit2.distinct: rows {rows}")
+            if (count := db.read(plan.count())) != len(rows):
+                failures.append(f"{shape.name} limit2.distinct: count {count} != {len(rows)} rows")
+    return combos
+
+
+def _intermediate_selects(
+    db: StepConnection, m: ModuleType, facts: _Facts, failures: list[str]
+) -> int:
+    """Selections after an intermediate select, and intermediate selects
+    before another step, which keep their meaning: a value they keep is
+    required."""
+    people = m.Person.all()
+    out = m.NetworkLink.where(m.NetworkLink.origin == people)
+    final_columns = ("id", "aliases", "collect:out")
+    final = m.select(people.identifier, people.aliases, m.collect(out))
+    expected = Counter(row for _, row in facts.rows(final_columns))
+    n = sum(expected.values())
+    by_nick = Counter((p["iid"],) for p in facts.people if p["nick"])
+    by_alias = Counter((p["iid"],) for p in facts.people for _ in p["aliases"])
+    by_nick_2 = Counter((p["iid"],) for p in facts.people if p["nick"] and p["score"] == 2)
+    shapes: list[tuple[str, Any, Counter[tuple[object, ...]], int, bool]] = [
+        # (name, plan, the rows it is drawn from, its exact size, all of them)
+        (
+            "select(people), final.limit1",
+            m.plan(m.select(people), final.limit(1)),
+            expected,
+            min(1, n),
+            False,
+        ),
+        (
+            "people.distinct, final.limit1",
+            m.plan(people.distinct(), final.limit(1)),
+            expected,
+            min(1, n),
+            False,
+        ),
+        (
+            "select(people).distinct, final.limit1",
+            m.plan(m.select(people).distinct(), final.limit(1)),
+            expected,
+            min(1, n),
+            False,
+        ),
+        (
+            "select(people, score), final.limit1",
+            m.plan(m.select(people, people.score), final.limit(1)),
+            expected,
+            min(1, n),
+            False,
+        ),
+        (
+            "select(people).distinct, final.offset1",
+            m.plan(m.select(people).distinct(), final.offset(1)),
+            expected,
+            max(n - 1, 0),
+            False,
+        ),
+        (
+            "select(people).distinct, final",
+            m.plan(m.select(people).distinct(), final),
+            expected,
+            n,
+            True,
+        ),
+        (
+            "select(people).distinct, aliases+collect.limit1",
+            m.plan(m.select(people).distinct(), m.select(people.aliases, m.collect(out)).limit(1)),
+            Counter(row for _, row in facts.rows(("aliases", "collect:out"))),
+            min(1, n),
+            False,
+        ),
+        (
+            "select(people).distinct, model+aliases+collect.limit1",
+            m.plan(
+                m.select(people).distinct(),
+                m.select(people, people.aliases, m.collect(out)).limit(1),
+            ),
+            Counter(row for _, row in facts.rows(("model", "aliases", "collect:out"))),
+            min(1, n),
+            False,
+        ),
+        (
+            "select(people, nick), people",
+            m.plan(m.select(people, people.nickname), people),
+            by_nick,
+            sum(by_nick.values()),
+            True,
+        ),
+        (
+            "select(people, nick).distinct, people",
+            m.plan(m.select(people, people.nickname).distinct(), people),
+            by_nick,
+            sum(by_nick.values()),
+            True,
+        ),
+        (
+            "select(people, nick), select(people)",
+            m.plan(m.select(people, people.nickname), m.select(people)),
+            by_nick,
+            sum(by_nick.values()),
+            True,
+        ),
+        (
+            "select(people, nick), people.where(score == 2)",
+            m.plan(m.select(people, people.nickname), people.where(people.score == 2)),
+            by_nick_2,
+            sum(by_nick_2.values()),
+            True,
+        ),
+        (
+            "select(people, aliases), people",
+            m.plan(m.select(people, people.aliases), people),
+            by_alias,
+            sum(by_alias.values()),
+            True,
+        ),
+        (
+            "select(people, aliases), select(people)",
+            m.plan(m.select(people, people.aliases), m.select(people)),
+            by_alias,
+            sum(by_alias.values()),
+            True,
+        ),
+    ]
+    for label, plan, drawn, size, whole in shapes:
+        rows = [(str(row.iid),) if hasattr(row, "iid") else _row_key(row) for row in db.read(plan)]
+        got = Counter(rows)
+        if (got != drawn) if whole else bool(got - drawn):
+            failures.append(f"{label}: rows {rows} vs {dict(drawn)}")
+        if len(rows) != size:
+            failures.append(f"{label}: {len(rows)} rows, expected {size}")
+        if (count := db.read(plan.count())) != len(rows):
+            failures.append(f"{label}: count {count} != {len(rows)} rows")
+    return len(shapes)
+
+
+@pytest.mark.parametrize("transport", ["direct", "proxy"])
+def test_generated_step_selection_rule_matrix_live(
+    clean_db: Database, generated_models: ModuleType, tmp_path: Path, transport: str
+) -> None:
+    """Every selection shape under every window, sort and `distinct`, and
+    the intermediate selects around them, answer the rows the selection
+    rule (docs/reference/query-plan.md, Result shapes) gives for what
+    TypeDB stores, read independently with plain TypeQL, in the order a
+    sort gives; count and exists agree with those rows. Run on an empty
+    database, then on A (score 1, aliases a1, a2), B (score 2, nickname
+    Bea) and C (score 1), with links L1 and L2 from A to B and L3 from B
+    to C with A as its participant."""
+    m = generated_models
+    failures: list[str] = []
+    combos = 0
+    with ExitStack() as stack:
+        db: StepConnection = clean_db
+        if transport == "proxy":
+            endpoint = stack.enter_context(
+                _generated_proxy_server(clean_db, m, tmp_path, tmp_path / "requests.jsonl")
+            )
+            db = m.connect_proxy(endpoint)
+        for seeded in (False, True):
+            if seeded:
+                for name, score in (("A", 1), ("B", 2), ("C", 1)):
+                    nickname = "Bea" if name == "B" else None
+                    clean_db.write(
+                        m.Person.insert(_make_generated_person(m, name, score, nickname=nickname))
+                    )
+                for query in (
+                    'match $p isa person, has identifier "A"; '
+                    'insert $p has aliases "a1", has aliases "a2";',
+                    *(
+                        'match $a isa person, has identifier "A"; '
+                        '$b isa person, has identifier "B"; '
+                        f'insert $l isa network-link, has identifier "{link}", '
+                        "links (origin: $a, destination: $b);"
+                        for link in ("L1", "L2")
+                    ),
+                    'match $a isa person, has identifier "A"; '
+                    '$b isa person, has identifier "B"; $c isa person, has identifier "C"; '
+                    'insert $l isa network-link, has identifier "L3", '
+                    "links (origin: $b, destination: $c, participant: $a);",
+                ):
+                    clean_db.execute_query(query, transaction_type="write")
+            facts = _Facts(clean_db)
+            combos += _selection_matrix(db, m, facts, failures)
+            combos += _intermediate_selects(db, m, facts, failures)
+    print(f"selection matrix {transport}: {combos} combinations, {len(failures)} failures")
+    assert not failures, "\n".join(failures)
+
+
 @pytest.mark.parametrize("transport", ["direct", "proxy"])
 def test_generated_step_group_keys_and_counts_live(
     clean_db: Database, generated_models: ModuleType, tmp_path: Path, transport: str
@@ -3161,29 +4082,36 @@ def apply_callback(
     return apply
 
 
-def test_step_callback_reports_rollback_only_live(
+def test_step_callback_reports_the_first_cause_live(
     callback_models: ModuleType,
     callback_connection: tuple[Database, StepConnection],
     apply_callback: Callable[[Callable[[MigrationTransaction], None]], None],
 ) -> None:
+    """A callback that swallows a failed step leaves its transaction
+    rollback-only: a later write in it and the migration itself report the
+    first failure's typed cause, and nothing is stored."""
     person = callback_models.Person
     observed = []
+    later = []
 
     def swallow(tx: MigrationTransaction) -> None:
         with pytest.raises(TypeBridgeError) as proof:
             tx.execute(person.all().set(gender="updated").one())
         observed.append(proof.value.code)
+        with pytest.raises(TypeBridgeError) as refused:
+            tx.execute(person.all().set(gender="later"))
+        later.append(refused.value.code)
 
     with pytest.raises(TypeBridgeError) as caught:
         apply_callback(swallow)
     assert observed == ["query_model_exactly_one"]
+    assert later == ["query_model_exactly_one"]
+    assert caught.value.code == "query_model_exactly_one", f"callback diagnostic: {caught.value}"
     _, client = callback_connection
     assert [(p.ssn.value, p.gender) for p in client.read(person.all().sort(person.ssn))] == [
         ("A", None),
         ("B", None),
     ]
-    detail = str(caught.value).lower().replace("_", "-").replace(" ", "-")
-    assert "rollback-only" in detail, f"callback diagnostic: {caught.value}"
 
 
 def test_step_callback_reports_failed_raw_transaction_live(

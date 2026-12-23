@@ -2782,6 +2782,564 @@ fn a_count_of_a_read_has_the_reads_match_and_sorts() {
     }
 }
 
+/// A count or an exists of a selection answers the tuples its rows answer:
+/// a scalar column is read as for the rows, so a multi-valued field makes
+/// a row per value in both, also after `distinct`. A collected column adds
+/// no row: the rows collect it per outer row.
+#[test]
+fn a_count_of_a_selection_reads_its_scalar_columns() {
+    let item = Thing::exact(entity("item"));
+    let tagged = select(vec![
+        Column::Model(item.clone()),
+        Column::Value(item.field(attribute("tag"))),
+    ]);
+    for selection in [tagged.clone(), tagged.distinct()] {
+        let rows = build(&selection);
+        for step in [selection.count(), selection.exists()] {
+            let counted = build(&step);
+            assert_eq!(
+                patterns(&counted),
+                patterns(&rows),
+                "{:?}",
+                counted.pipeline()
+            );
+        }
+    }
+    let (account, purchase) = account_purchases();
+    let collected = select(vec![Column::Model(account), Column::Collect(purchase)]);
+    let counted = build(&collected.count());
+    assert_eq!(stage_kinds(&counted), ["match"]);
+    assert_eq!(patterns(&counted).len(), 1, "{:?}", counted.pipeline());
+}
+
+/// A window bounds the rows a selection answers, and its count and exists
+/// count the same rows: a multi-valued column is read before the window,
+/// collected members after it, and `distinct` keeps a row without the
+/// value. An intermediate select keeps its meaning.
+#[test]
+fn a_window_and_distinct_bound_the_rows_a_selection_counts() {
+    use type_bridge_contract::value::Cardinality;
+    let mut facts = schema_facts();
+    facts.push(SchemaFact::Annotation(
+        AnnotationFact::new(
+            AnnotationFactId::new(
+                AnnotationSubjectId::Owns(owns(entity("account"), "balance")),
+                AnnotationKindId::Card,
+            ),
+            SchemaAnnotationValue::Cardinality(Cardinality::new(0, None).unwrap()),
+        )
+        .unwrap(),
+    ));
+    let declared = declare(facts);
+    let built = |step: &Step| {
+        step.record()
+            .unwrap()
+            .builder
+            .build(&declared, semantics())
+            .unwrap()
+    };
+    // The stage index of the first pattern for which `found` holds.
+    let stage_of = |plan: &QueryPlan, found: &dyn Fn(&QueryPattern) -> bool| {
+        plan.pipeline().iter().position(|stage| {
+            matches!(stage, Stage::Match { patterns } if patterns.iter().any(|pattern| matches!(
+                pattern,
+                type_bridge_contract::query_plan::Pattern::Read(read)
+                    if found(read) || matches!(read, QueryPattern::Try { patterns } if patterns.iter().any(found))
+            )))
+        })
+    };
+    let balance = |pattern: &QueryPattern| matches!(pattern, QueryPattern::Has { attribute_id, .. } if attribute_id == &attribute("balance"));
+    let member = |pattern: &QueryPattern| matches!(pattern, QueryPattern::Isa { type_id, .. } if type_id == &purchase_type());
+    let window = |plan: &QueryPlan| {
+        plan.pipeline()
+            .iter()
+            .position(|stage| matches!(stage, Stage::Offset { .. } | Stage::Limit { .. }))
+            .unwrap()
+    };
+    let (account, purchase) = account_purchases();
+    let id = account.field(attribute("id"));
+    let held = account.field(attribute("balance"));
+    let sorted = vec![(id.clone(), OrderDirection::Ascending)];
+    let multi = select(vec![
+        Column::Model(account.clone()),
+        Column::Value(held.clone()),
+    ]);
+    let mixed = select(vec![
+        Column::Value(id),
+        Column::Value(held),
+        Column::Collect(purchase),
+    ]);
+    for selection in [
+        multi.limit(1),
+        multi.offset(1),
+        multi.sort(sorted.clone()).limit(2),
+    ] {
+        for step in [selection.clone(), selection.count(), selection.exists()] {
+            let plan = built(&step);
+            assert!(
+                stage_of(&plan, &balance).unwrap() < window(&plan),
+                "{:?}",
+                plan.pipeline()
+            );
+        }
+    }
+    for selection in [mixed.limit(1), mixed.sort(sorted).limit(2)] {
+        let rows = built(&selection);
+        assert!(
+            stage_of(&rows, &balance).unwrap() < window(&rows),
+            "{:?}",
+            rows.pipeline()
+        );
+        assert!(
+            stage_of(&rows, &member).unwrap() > window(&rows),
+            "{:?}",
+            rows.pipeline()
+        );
+        let counted = built(&selection.count());
+        assert!(stage_of(&counted, &balance).unwrap() < window(&counted));
+        assert_eq!(stage_of(&counted, &member), None);
+    }
+    // `distinct` merges rows equal on their columns: the account the
+    // purchases join must be a column, and its select keeps only the
+    // columns. A count or exists, which reads no members, is refused too.
+    let merged = mixed.distinct();
+    for step in [merged.clone(), merged.count(), merged.exists()] {
+        assert_eq!(refusal(&step), "query_plan_step_collect_scope");
+    }
+    let (_, bought) = account_purchases();
+    let shown = select(vec![
+        Column::Model(account.clone()),
+        Column::Value(account.field(attribute("balance"))),
+        Column::Collect(bought),
+    ])
+    .distinct();
+    built(&shown.count());
+    built(&shown.exists());
+    let shown = built(&shown);
+    assert!(
+        shown
+            .pipeline()
+            .iter()
+            .any(|stage| matches!(stage, Stage::Select { bindings } if bindings.len() == 2)),
+        "{:?}",
+        shown.pipeline()
+    );
+    // A sort key that is a column sorts by its cell: read in a `try`,
+    // before the sort, and only once, so no row is added or dropped.
+    let balance_reads = |plan: &QueryPlan| {
+        patterns(plan)
+            .iter()
+            .filter(|(_, pattern)| balance(pattern))
+            .map(|(depth, _)| *depth)
+            .collect::<Vec<_>>()
+    };
+    for direction in [OrderDirection::Ascending, OrderDirection::Descending] {
+        let key = vec![(account.field(attribute("balance")), direction)];
+        for sorted in [
+            multi.sort(key.clone()),
+            multi.distinct().sort(key.clone()),
+            multi.sort(key.clone()).distinct(),
+        ] {
+            for step in [sorted.clone(), sorted.count(), sorted.exists()] {
+                let plan = built(&step);
+                assert_eq!(balance_reads(&plan), [1], "{:?}", plan.pipeline());
+                let sort = plan
+                    .pipeline()
+                    .iter()
+                    .position(|stage| matches!(stage, Stage::Sort { .. }))
+                    .unwrap();
+                assert!(stage_of(&plan, &balance).unwrap() < sort);
+            }
+        }
+    }
+    // A key that is not a column binds where the sort is written. Under
+    // `distinct` it reads a thing a column shows, and rows equal on the
+    // columns are merged after it.
+    let by_balance = vec![(
+        account.field(attribute("balance")),
+        OrderDirection::Ascending,
+    )];
+    let unshown = select(vec![Column::Value(account.field(attribute("id")))]);
+    for step in [
+        unshown.sort(by_balance.clone()).distinct(),
+        unshown.distinct().sort(by_balance.clone()),
+    ] {
+        for step in [step.clone(), step.count(), step.exists()] {
+            assert_eq!(refusal(&step), "query_plan_step_collect_scope");
+        }
+    }
+    // Without `distinct`, the key keeps the general sort rule.
+    built(&unshown.sort(by_balance.clone()));
+    let accounts = select(vec![Column::Model(account.clone())]);
+    let merged = built(&accounts.sort(by_balance.clone()).distinct());
+    let kinds = stage_kinds(&merged);
+    let sort = kinds.iter().position(|kind| *kind == "sort").unwrap();
+    assert_eq!(
+        kinds[sort + 1..sort + 3],
+        ["select", "distinct"],
+        "{kinds:?}"
+    );
+    assert_eq!(
+        balance_reads(&built(&accounts.distinct().sort(by_balance))),
+        [0]
+    );
+    // After an intermediate `select`, the window still follows the
+    // multi-valued read and precedes the members.
+    for intermediate in [
+        select(vec![Column::Model(account.clone())]),
+        select(vec![Column::Model(account.clone())]).distinct(),
+    ] {
+        let rows = built(&plan(&[intermediate, mixed.limit(1)]));
+        assert!(
+            stage_of(&rows, &balance).unwrap() < window(&rows),
+            "{:?}",
+            rows.pipeline()
+        );
+        assert!(
+            stage_of(&rows, &member).unwrap() > window(&rows),
+            "{:?}",
+            rows.pipeline()
+        );
+    }
+    // An intermediate select keeps its meaning before any other step: the
+    // value it keeps is bound with a required `has`.
+    for later in [account.step(), select(vec![Column::Model(account.clone())])] {
+        let kept = built(&plan(&[multi.clone(), later]));
+        assert!(
+            patterns(&kept)
+                .iter()
+                .any(|(depth, pattern)| *depth == 0 && balance(pattern)),
+            "{:?}",
+            kept.pipeline()
+        );
+    }
+    // A collected column alone has no row to hold its members.
+    let (_, alone) = account_purchases();
+    assert_eq!(
+        refusal(&select(vec![Column::Collect(alone)])),
+        "query_plan_step_collect_scope"
+    );
+    let unique = multi.distinct();
+    for step in [unique.clone(), unique.count(), unique.limit(1)] {
+        let plan = built(&step);
+        assert!(
+            patterns(&plan)
+                .iter()
+                .any(|(depth, pattern)| *depth == 1 && balance(pattern)),
+            "{:?}",
+            plan.pipeline()
+        );
+    }
+}
+
+/// A value handle live at the `collect` is the row's value: a member
+/// condition that reads it (here the same handle as a column) compares with
+/// the row's cell, while a fresh read of the field reads it from its thing.
+/// With `distinct`, what the members read from the row must be shown: the
+/// shared column's value is, so it is allowed; a fresh read reads the thing
+/// no column shows, and a live value no column holds is not shown, so both
+/// are refused, for rows, count and exists alike. Single-valued (`score`)
+/// and multi-valued (`balance`).
+#[test]
+fn a_member_compares_with_a_row_value_a_column_shares() {
+    use type_bridge_contract::value::Cardinality;
+    let mut facts = schema_facts();
+    facts.push(SchemaFact::Annotation(
+        AnnotationFact::new(
+            AnnotationFactId::new(
+                AnnotationSubjectId::Owns(owns(entity("account"), "balance")),
+                AnnotationKindId::Card,
+            ),
+            SchemaAnnotationValue::Cardinality(Cardinality::new(0, None).unwrap()),
+        )
+        .unwrap(),
+    ));
+    let declared = declare(facts);
+    // The plan, or the refusal's code and message.
+    let outcome = |step: &Step| {
+        step.record()
+            .and_then(|recorded| recorded.builder.build(&declared, semantics()))
+            .map_err(|error| (error.code().as_str().to_owned(), error.to_string()))
+    };
+    let account = Thing::exact(entity("account"));
+    let other = Thing::exact(entity("account"));
+    for name in ["score", "balance"] {
+        let member = |value: &Value| {
+            Column::Collect(
+                other.and(
+                    other
+                        .field(attribute(name))
+                        .compare(ValueComparator::Equal, value),
+                ),
+            )
+        };
+        let value = account.field(attribute(name));
+        let shared = select(vec![Column::Value(value.clone()), member(&value)]);
+        let fresh = select(vec![
+            Column::Value(account.field(attribute(name))),
+            member(&account.field(attribute(name))),
+        ]);
+        // Read by the account's own condition, live at the `collect`, but
+        // no column.
+        let kept = account.and(value.compare(ValueComparator::Greater, &long(0)));
+        let hidden = select(vec![Column::Model(kept), member(&value)]);
+        // The members compare with the column's binding, read in no `try`
+        // of theirs.
+        let plan = outcome(&shared).unwrap();
+        let (cell, compared) =
+            patterns(&plan)
+                .iter()
+                .fold(
+                    (None, None),
+                    |(cell, compared), (depth, pattern)| match pattern {
+                        QueryPattern::Has { attribute, .. } if *depth == 1 && cell.is_none() => {
+                            (Some(*attribute), compared)
+                        }
+                        QueryPattern::Value {
+                            right: QueryOperand::Binding { binding },
+                            ..
+                        } => (cell, Some(*binding)),
+                        _ => (cell, compared),
+                    },
+                );
+        assert_eq!(cell, compared, "{name}: {:?}", plan.pipeline());
+        for step in [shared.clone(), fresh.clone(), hidden.clone()] {
+            for step in [step.clone(), step.count(), step.exists()] {
+                assert!(outcome(&step).is_ok(), "{name}");
+            }
+        }
+        let unique = shared.distinct();
+        for step in [unique.clone(), unique.count(), unique.exists()] {
+            assert!(outcome(&step).is_ok(), "{name}");
+        }
+        for (step, names) in [
+            (fresh.distinct(), "account `$account`"),
+            (hidden.distinct(), "value column"),
+        ] {
+            for step in [step.clone(), step.count(), step.exists()] {
+                let (code, message) = outcome(&step).unwrap_err();
+                assert_eq!(code, "query_plan_step_collect_scope", "{name}");
+                assert!(message.contains(names), "{name}: {message}");
+            }
+        }
+    }
+}
+
+/// A sort written after `distinct` binds its key, and every value the key
+/// reads, in the row the members read: shared with a member condition and
+/// no column, rows equal on the columns could carry different lists, so it
+/// is refused for rows, count and exists, and in a write selection. As a
+/// value column too, the value is shown, and it builds.
+#[test]
+fn a_sort_after_distinct_binds_a_row_value_the_members_read() {
+    let account = Thing::exact(entity("account"));
+    let other = Thing::exact(entity("account"));
+    let outcome = |step: &Step| {
+        step.record()
+            .and_then(|recorded| recorded.builder.build(&schema(), semantics()))
+            .map_err(|error| error.code().as_str().to_owned())
+    };
+    let value = account.field(attribute("balance"));
+    let member = Column::Collect(
+        other.and(
+            other
+                .field(attribute("balance"))
+                .compare(ValueComparator::Less, &value),
+        ),
+    );
+    // The key itself, and expressions that read it.
+    for key in [
+        value.clone(),
+        Value::arith(ArithOp::Add, value.clone(), long(1)),
+        value.required(),
+    ] {
+        let sorted = |columns: Vec<Column>| {
+            select(columns)
+                .distinct()
+                .sort(vec![(key.clone(), OrderDirection::Ascending)])
+        };
+        let hidden = sorted(vec![Column::Model(account.clone()), member.clone()]);
+        let shown = sorted(vec![
+            Column::Model(account.clone()),
+            Column::Value(value.clone()),
+            member.clone(),
+        ]);
+        let written = plan(&[
+            account.set(vec![(owns(entity("account"), "score"), long(1))]),
+            hidden.clone(),
+        ]);
+        for step in [hidden.clone(), hidden.count(), hidden.exists(), written] {
+            assert_eq!(
+                outcome(&step).unwrap_err(),
+                "query_plan_step_collect_scope",
+                "{key:?}"
+            );
+        }
+        for step in [shown.clone(), shown.count(), shown.exists()] {
+            assert!(outcome(&step).is_ok(), "{key:?}");
+        }
+    }
+}
+
+/// A value first read inside an earlier `not` or `or`, once or twice, and
+/// read again by a member is one variable, bound at the top level of the
+/// match that first reads it. A count or exists reads no members, yet binds
+/// the handle there too, so it counts the rows the selection answers.
+#[test]
+fn a_count_binds_a_handle_where_the_rows_do() {
+    let account = Thing::exact(entity("account"));
+    let (first, second) = (
+        Thing::exact(entity("account")),
+        Thing::exact(entity("account")),
+    );
+    let value = account.field(attribute("score"));
+    let member = |thing: &Thing| {
+        Column::Collect(
+            thing.and(
+                thing
+                    .field(attribute("score"))
+                    .compare(ValueComparator::Equal, &value),
+            ),
+        )
+    };
+    let is = |number| value.compare(ValueComparator::Equal, &long(number));
+    let balance = || {
+        account
+            .field(attribute("balance"))
+            .compare(ValueComparator::Equal, &long(5))
+    };
+    let earlier = [
+        is(5).not(),
+        Condition::any(vec![is(5), balance()]),
+        // Read twice in one block, the count's own reads would bind the
+        // handle inside it.
+        Condition::any(vec![is(5), is(6)]).not(),
+        Condition::any(vec![
+            Condition::all(vec![is(5).not(), is(6).not()]),
+            balance(),
+        ]),
+    ];
+    for condition in earlier {
+        for columns in [
+            vec![Column::Model(account.clone()), member(&first)],
+            vec![
+                Column::Model(account.clone()),
+                member(&first),
+                member(&second),
+            ],
+        ] {
+            let rows = plan(&[account.and(condition.clone()).step(), select(columns)]);
+            let leading = build(&rows).pipeline()[0].clone();
+            for step in [rows.count(), rows.exists()] {
+                assert_eq!(build(&step).pipeline()[0], leading, "{step:?}");
+            }
+        }
+    }
+}
+
+/// A value no column holds, read by two collected columns' members, is
+/// read in each member's `try`, as fresh reads are: one read lifted out of
+/// both would be required, and drop the rows without the value.
+#[test]
+fn two_collected_columns_read_a_shared_value_each_in_its_try() {
+    let account = Thing::exact(entity("account"));
+    let (first, second) = (
+        Thing::exact(entity("account")),
+        Thing::exact(entity("account")),
+    );
+    let member = |thing: &Thing, value: &Value| {
+        Column::Collect(
+            thing.and(
+                thing
+                    .field(attribute("score"))
+                    .compare(ValueComparator::Equal, value),
+            ),
+        )
+    };
+    let rows = |a: &Value, b: &Value| {
+        select(vec![
+            Column::Model(account.clone()),
+            member(&first, a),
+            member(&second, b),
+        ])
+    };
+    let value = account.field(attribute("score"));
+    let shared = build(&rows(&value, &value));
+    let fresh = build(&rows(
+        &account.field(attribute("score")),
+        &account.field(attribute("score")),
+    ));
+    assert_eq!(
+        shared.canonical_bytes().unwrap(),
+        fresh.canonical_bytes().unwrap()
+    );
+    assert!(
+        patterns(&shared)
+            .iter()
+            .all(|(depth, pattern)| *depth == 1 || !matches!(pattern, QueryPattern::Has { .. })),
+        "{:?}",
+        shared.pipeline()
+    );
+}
+
+/// A refusal names the thing it needs by its variable, so with two things
+/// of one type it asks for the one no column shows, not the one selected.
+#[test]
+fn a_refusal_names_which_of_two_things_of_one_type_it_needs() {
+    let shown = Thing::exact(entity("account"));
+    let missing = Thing::exact(entity("account"));
+    let purchase = Thing::exact(purchase_type());
+    let purchase = purchase.and(purchase.links(buyer_role(), &missing));
+    let message = |step: &Step| {
+        let error = match step.record() {
+            Ok(recorded) => recorded.builder.build(&schema(), semantics()).unwrap_err(),
+            Err(error) => error,
+        };
+        assert_eq!(error.code().as_str(), "query_plan_step_collect_scope");
+        error.to_string()
+    };
+    let collected = plan(&[
+        cross(&shown, &missing),
+        select(vec![
+            Column::Model(shown.clone()),
+            Column::Collect(purchase),
+        ])
+        .distinct(),
+    ]);
+    let sorted = plan(&[
+        cross(&shown, &missing),
+        select(vec![Column::Model(shown.clone())])
+            .sort(vec![(
+                missing.field(attribute("score")),
+                OrderDirection::Ascending,
+            )])
+            .distinct(),
+    ]);
+    for step in [collected, sorted] {
+        let message = message(&step);
+        assert!(message.contains("account `$account_2`"), "{message}");
+        assert!(!message.contains("`$account`"), "{message}");
+    }
+    // Dropped by an earlier select, the thing has no variable the plan
+    // still uses: the message names that select instead.
+    let dropped = plan(&[
+        cross(&shown, &missing),
+        select(vec![Column::Model(shown.clone())]),
+        select(vec![Column::Model(shown.clone())])
+            .sort(vec![(
+                missing.field(attribute("score")),
+                OrderDirection::Ascending,
+            )])
+            .distinct(),
+    ]);
+    let message = message(&dropped);
+    assert!(
+        message.contains("account (dropped by an earlier select)"),
+        "{message}"
+    );
+    assert!(!message.contains('$'), "{message}");
+}
+
 /// After a `select`, a kept thing's rows still satisfy its conditions: a
 /// new refinement named later adds only its own, and a multi-valued field
 /// its first refinement bound does not multiply the rows again.

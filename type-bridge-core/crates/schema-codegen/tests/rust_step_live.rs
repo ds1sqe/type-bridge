@@ -498,6 +498,79 @@ async fn value_columns(db: type_bridge::Connection<AppSchema>) -> type_bridge::R
         ("b", Some("b"), None, Some("b")),
         ("c", None, None, Some("c")),
     ]);
+
+    // A handle cloned into the members' condition is the row's value: they
+    // compare with the column's cell, so `distinct` shows all they read.
+    // A fresh read reads the company again, which no column shows.
+    let key = company.person_id();
+    let titled = Document::where_(Document::TITLE.eq(key.clone()));
+    let keyed = select((key, collect(&titled)));
+    let fresh = select((
+        company.person_id(),
+        collect(&Document::where_(Document::TITLE.eq(company.person_id()))),
+    ));
+    for step in [keyed.clone(), fresh.clone(), keyed.clone().distinct()] {
+        let mut lists: Vec<(String, usize)> = db
+            .read(step.clone())
+            .await?
+            .into_iter()
+            .map(|(key, documents)| (key, documents.len()))
+            .collect();
+        lists.sort_unstable();
+        assert_eq!(lists, [("a".into(), 1), ("b".into(), 1), ("c".into(), 0)]);
+        assert_eq!(db.read(step.count()).await?, 3);
+    }
+    let refused = db.read(fresh.distinct()).await.unwrap_err();
+    assert_eq!(refused.code().as_str(), "query_plan_step_collect_scope", "{refused}");
+
+    // A value first read inside a `!` or an `or`, once or twice, and
+    // cloned into the members' condition is one variable, bound at the top
+    // level: letter b has no nickname, so it is no row, and the count and
+    // exists agree.
+    let doc = Document::all();
+    let nick = doc.nickname();
+    for kept in [
+        doc.clone().where_(!nick.clone().eq("x")),
+        doc.clone().where_(nick.clone().eq("draft").or(doc.title().eq("b"))),
+        doc.clone().where_(!(nick.clone().eq("x").or(nick.clone().eq("y")))),
+    ] {
+        let named = Document::where_(Document::NICKNAME.eq(nick.clone()));
+        let step = select((kept.title(), collect(&named)));
+        let rows: Vec<(String, usize)> = db
+            .read(step.clone())
+            .await?
+            .into_iter()
+            .map(|(title, documents)| (title, documents.len()))
+            .collect();
+        assert_eq!(rows, [("a".into(), 1)]);
+        assert_eq!(db.read(step.clone().count()).await?, 1);
+        assert!(db.read(step.exists()).await?);
+    }
+
+    // A selection counts the rows it answers, after any window and after
+    // `distinct`. Company a owns both letters, so its optional ownership
+    // makes two rows; b and c keep one each. Letter b has no nickname: its
+    // row stays, also after `distinct`. (A multi-valued field has no
+    // column in Rust.)
+    db.write(Ownership::insert(&Document::all(), &Company::get("a"))).await?;
+    let holder = Company::all();
+    let held = Ownership::where_(Ownership::OWNER.eq(&holder));
+    let owning = select((holder.person_id(), optional(&held)));
+    for (selection, rows) in [
+        (owning.clone(), 4),
+        (owning.clone().limit(1), 1),
+        (owning.clone().offset(1), 3),
+        (owning.clone().sort(holder.person_id()).limit(2), 2),
+        (owning.distinct(), 4),
+    ] {
+        assert_eq!(db.read(selection.clone()).await?.len(), rows);
+        assert_eq!(db.read(selection.clone().count()).await?, rows as u64);
+        assert!(db.read(selection.exists()).await?);
+    }
+    let named = select((&documents, documents.nickname()));
+    let unique: Vec<(DocumentFamily, Option<String>)> = db.read(named.clone().distinct()).await?;
+    assert_eq!(unique.len(), 2);
+    assert_eq!(db.read(named.distinct().count()).await?, 2);
     Ok(())
 }
 

@@ -2380,7 +2380,7 @@ test("the acceptance fixture's people, robots and relations round-trip on step s
     const generated = await import(pathToFileURL(resolve(fixture.generatedDirectory, "dist/index.js")).href);
     const {
       Actor, Container, Counter, Employment, Event, Interaction, Membership, NetworkLink, Person, PlainActivity, Robot,
-      QueryExecutionResourceLimits, connectProxy, count, max, mean, median, min, select, std, sum,
+      QueryExecutionResourceLimits, collect, connectProxy, count, max, mean, median, min, optional, plan, select, std, sum,
     } = generated;
     requireProfileServerVersion(REMOTE_PROFILE, await detectTypeDBServerVersion(TYPEDB_ADDRESS, TYPEDB_HTTP_PORT));
     database = connectIntegration();
@@ -2502,6 +2502,108 @@ test("the acceptance fixture's people, robots and relations round-trip on step s
           refusals.push({ category, code, path, actual, maximum });
           return error.category === "resource_limit";
         });
+      });
+
+      await t.test(`${route} a selection counts the rows it answers`, async () => {
+        // Ada holds two aliases, a nickname and two links, Grace and Linus
+        // none: a multi-valued field and an optional column add rows, a
+        // collected one none. A window bounds the rows, count and exists
+        // answer them, and distinct only merges equal rows.
+        const team = Person.where(Person.identifier.endsWith(`-${route}`));
+        const links = NetworkLink.where(NetworkLink.origin.eq(team));
+        for (const name of ["count-a", "count-b"]) {
+          await target.write(NetworkLink.insert({ identifier: key(name), origin: adaKey, destination: graceKey }));
+        }
+        const cell = (value: any): string => value === null || value === undefined ? "null"
+          : Array.isArray(value) ? `[${value.map(cell).sort().join(",")}]`
+          : value.iid !== undefined ? String(value.iid)
+          : String(value.value ?? value);
+        const tuple = (row: any[]) => row.map(cell).join("|");
+        const scope = (error: any) => error.code === "query_plan_step_collect_scope";
+        // Rows, count and exists are refused alike.
+        const refuses = async (selection: any) => {
+          for (const step of [selection, selection.count(), selection.exists()]) {
+            await assert.rejects(async () => target.read(step), scope);
+          }
+        };
+        // (selection, its rows, whether `distinct` is refused: its members
+        // join a person no column shows)
+        const cases: [any, number, boolean][] = [
+          [select(team, team.aliases), 4, false],
+          [select(team.identifier, team.aliases), 4, false],
+          [select(team, team.nickname), 3, false],
+          [select(team.nickname, team.aliases), 4, false],
+          [select(team, optional(links)), 4, false],
+          [select(team.score, optional(links)), 4, false],
+          [select(team, collect(links)), 3, false],
+          [select(team.identifier, team.aliases, collect(links)), 4, true],
+        ];
+        for (const [selection, plain, refused] of cases) {
+          const everything = (await target.read(selection)).map(tuple);
+          assert.equal(everything.length, plain);
+          const variants: [any, number][] = [
+            [selection, plain],
+            [selection.limit(1), 1],
+            [selection.offset(1), plain - 1],
+            [selection.sort(team.identifier).limit(2), 2],
+          ];
+          if (!refused) variants.push([selection.distinct(), new Set(everything).size]);
+          for (const [variant, bound] of variants) {
+            const rows = await target.read(variant);
+            assert.equal(rows.length, bound);
+            assert.equal(await target.read(variant.count()), BigInt(rows.length));
+            assert.equal(await target.read(variant.exists()), rows.length > 0);
+            for (const row of rows) assert.ok(everything.includes(tuple(row)), tuple(row));
+          }
+          if (refused) {
+            await refuses(selection.distinct());
+            continue;
+          }
+          const unique = new Set((await target.read(selection.distinct())).map(tuple));
+          assert.deepEqual([...unique].sort(), [...new Set(everything)].sort());
+        }
+        // By the selection rule (docs/reference/query-plan.md): members
+        // join their row's own person, though all three share
+        // valConstrained 20. `distinct` merges rows equal on the columns,
+        // so it needs the person as a column, and then keeps three rows.
+        for (const selection of [select(team.valConstrained, collect(links)),
+          select(team, team.valConstrained, collect(links)).distinct()]) {
+          const sizes = (await target.read(selection)).map((row: any[]) => row[row.length - 1].length).sort();
+          assert.deepEqual(sizes, [0, 0, 2]);
+          assert.equal(await target.read(selection.count()), 3n);
+        }
+        await refuses(select(team.valConstrained, collect(links)).distinct());
+        // A sort by a column orders its cells, an absent one first
+        // ascending and last descending, and keeps every row; a key that
+        // is not a column reads, under distinct, only a person a column shows.
+        const sorted = async (selection: any) => {
+          const rows = (await target.read(selection)).map(tuple);
+          assert.equal(await target.read(selection.count()), BigInt(rows.length));
+          return rows;
+        };
+        const nick = await sorted(select(team.identifier, team.nickname).sort(team.nickname));
+        assert.deepEqual(nick.map((row: string) => row.endsWith("|null")), [true, true, false]);
+        const nickDesc = await sorted(select(team.identifier, team.nickname).sort(team.nickname.desc()));
+        assert.equal(nickDesc[0], `${key("ada")}|ada`);
+        const alias = await sorted(select(team.identifier, team.aliases).sort(team.aliases));
+        assert.deepEqual(alias.slice(2), [`${key("ada")}|${key("alpha")}`, `${key("ada")}|${key(special)}`]);
+        const aliasDesc = await sorted(select(team.identifier, team.aliases, collect(links)).sort(team.aliases.desc()).limit(2));
+        assert.deepEqual(aliasDesc.map((row: string) => row.split("|")[1]), [key(special), key("alpha")]);
+        await refuses(select(team.nickname).sort(team.identifier).distinct());
+        assert.equal((await sorted(select(team).sort(team.aliases).distinct())).length, 1);
+        // A window after an earlier select bounds the rows, members whole.
+        const windowed = plan(select(team).distinct(), select(team.identifier, team.aliases, collect(links)).limit(1));
+        const [first, ...rest] = await target.read(windowed);
+        assert.equal(rest.length, 0);
+        assert.equal(first[2].length, cell(first[0]) === key("ada") ? 2 : 0);
+        assert.equal(await target.read(windowed.count()), 1n);
+        // An intermediate select keeps its meaning: its value is required.
+        const named = plan(select(team, team.nickname), team);
+        assert.deepEqual((await target.read(named)).map((row: any) => String(row.iid)), [String(ada.iid)]);
+        assert.equal(await target.read(named.count()), 1n);
+        // A collected column alone has no row to hold its members.
+        await assert.rejects(async () => target.read(select(collect(links))), scope);
+        await target.write(links.delete());
       });
 
       await t.test(`${route} a counter without a key is found and deleted by its IID`, async () => {

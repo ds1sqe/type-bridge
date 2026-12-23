@@ -1529,6 +1529,24 @@ impl<R, K, S> Selected<R, K, S> {
     {
         Plan::new(self.step.one(), self.fault)
     }
+
+    /// The number of selected rows after the final window, counted by
+    /// TypeDB without fetching a column; after a write, reads nothing back.
+    #[must_use]
+    pub fn count(self) -> Plan<u64, K, S>
+    where
+        K: AllowedIn<Write>,
+    {
+        Plan::new(self.step.count(), self.fault)
+    }
+}
+
+impl<R, S> Selected<R, Read, S> {
+    /// Whether a read selects any row.
+    #[must_use]
+    pub fn exists(self) -> Plan<bool, Read, S> {
+        Plan::new(self.step.exists(), self.fault)
+    }
 }
 
 impl<R, K, S: crate::schema::Schema> Stage for Selected<R, K, S> {

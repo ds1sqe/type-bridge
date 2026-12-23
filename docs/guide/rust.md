@@ -384,6 +384,9 @@ Each plan's Rust type is its answer, and mistakes are compile errors:
 | `reduce((..))`, `group_by(F).reduce((..))`, `group_by((F, G)).reduce((..))` | `(..)`, `Vec<(key, (..))>`, `Vec<((f, g), (..))>` |
 | `plan((.., last))` | the last step's answer |
 
+A selection also takes `.first()`, `.one()` and `.count()`, and in a read
+`.exists()`. Its count is the number of rows the selection answers.
+
 `db.read` takes only plans that write nothing ("a write plan cannot be
 fired by `read`"). A setter takes only a value of its field's type, and a
 role accepts only models that can play it. Linking and unlinking take bindings. Nothing of one generated

@@ -164,20 +164,21 @@ The correctness programs read through step values: `step_queries.ts`,
 `step_queries.py`, `step_queries.rs` and the `step_join` of `c.c` build the
 same join, and the scaling runner reads `step_queries.ts` too.
 `queries.py` and `queries.ts` keep the legacy session for perf scaling (and
-its 2.3.3 comparison). In Python the legacy session also serves the
-reads with no step spelling yet, each named where the program uses it: sorted
-tuple rows, counting the distinct models of one tuple column, grouping by a
-model, collecting the players of a row's relation, a statement limit and the
-hydration trace. The Node program reads everything through steps: it collects
-players with `collect`, counts the join's root rows, shows a statement limit
-of one refusing a tuple read of two models (`statement_count_limit`), and
-traces that read: the bound selection, then one hydration per model column,
-sent only when rows came back. It groups friendships by party and relays
-by association with `edge.groupBy(root)`.
+its 2.3.3 comparison); no correctness program imports them.
+The Python and Node programs read everything through steps on one direct
+connection. They sort the tuple read on the selection, collect players with
+`collect`, group relations by their abstract player with
+`edge.group_by(root)` (`groupBy` in Node), and show a statement limit of one
+refusing a tuple read of two models (`statement_count_limit`). They trace
+that read: the bound selection, then one hydration per model column, sent
+only when rows came back. Python counts the distinct persons of the tuple
+read's first column with `select(person).distinct().count()`; Node counts
+the join's root rows.
 The C program counts the join’s person roots, groups relations by their
 abstract player and stages a page with collected players alongside the
-total. All three reads use step statements. The Python files require a staged generated package; the runner explicitly
-invokes Pyright on `python.py` in its staged project. The Node and Rust
+total. All three reads use step statements. The Python files require a
+staged generated package; the runner invokes strict Pyright on `python.py`
+and `step_queries.py` in its staged project. The Node and Rust
 runners copy their helpers alongside the program.
 
 Rust uses read steps throughout the join. It sorts the joined rows by person

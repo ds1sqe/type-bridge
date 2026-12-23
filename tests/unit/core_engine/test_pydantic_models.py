@@ -966,7 +966,6 @@ def test_composed_steps_use_the_native_program(generated: ModuleType) -> None:
     assert json.loads(item.first()._program().result_json())["kind"] == "optional"
     assert json.loads(item.one()._program().result_json())["kind"] == "one"
     for selection in (select(item), select(items), m.plan(items, select(item))):
-        assert not hasattr(selection, "count")
         assert not hasattr(selection, "reduce")
     for step, kind in (
         (items.first(), "optional"),
@@ -977,6 +976,9 @@ def test_composed_steps_use_the_native_program(generated: ModuleType) -> None:
         (m.Item.insert(sku="a", stock=1).one(), "one"),
         (m.Item.put(sku="b", stock=2), "rows"),
         (select(items.set(stock=0)), "rows"),
+        (select(items.set(stock=0)).count(), "count"),
+        (select(item, items).count(), "count"),
+        (select(items).distinct().exists(), "exists"),
         (items.set(stock=3).count(), "count"),
         (select(items.stock + 1), "rows"),
         (select(items), "rows"),

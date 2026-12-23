@@ -208,7 +208,33 @@ places the hop disjunction inside `not` or `or`.
 Python `select(a, b)` returns rows of typed tuples. Up to eight columns retain
 their individual types. Use `collect(children)` for a list per parent or
 `optional(child)` for a child that may be absent. Page the parent binding
-before selecting its children.
+before selecting its children. A selection ends like a binding, with
+`first()`, `one()`, `count()` and, in a read, `exists()`, in Python,
+TypeScript and Rust. The count is the number of rows the selection answers:
+each value of a multi-valued column, or each member of an optional column,
+is a row, and a collected column adds none: it lists the members of its
+row's own person, even when two rows show equal values. An optional
+column with nothing else matched, such as `select(optional(links))`
+alone, answers the rows its `try` makes, as TypeDB does: one row with
+the cell absent when nothing matches. Match or select the person to get
+a row per person. `limit()` and
+`offset()` bound those rows, with each row's collected list kept whole.
+`sort()` by a selected column orders the rows by that cell and keeps
+every row, an absent value first ascending and last descending; a sort
+key that is not a column drops a row without the value and repeats one
+per value of a multi-valued key, as a sort on a binding does.
+`distinct()` merges rows equal on every column, keeping a row whose value
+is absent. The person a collected column's members join, or a sort key
+that is not a column reads, must be a model or optional column: without
+it, `select(person.score, collect(links)).distinct()` and its count are
+refused with `query_plan_step_collect_scope`; select `person` too. A
+member condition given the same Rust `Value` as a column (a clone)
+compares with that row's cell, so `distinct()` needs only that column;
+Python and TypeScript read a field afresh on each access. TypeDB answers
+`count()` and `exists()` without fetching a column, so
+`select(person).distinct().count()` counts distinct persons in one
+statement. A `select` before another step keeps only its columns, binds
+a selected value as required, and a later match sees equal rows once.
 
 TypeScript `select(a, b, ...)` answers one tuple per row.
 To sort on an optional product, put the sort on the selection.

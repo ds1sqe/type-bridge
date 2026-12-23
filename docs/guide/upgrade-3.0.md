@@ -162,7 +162,7 @@ handle the list of matches.
 | `Model.query(db)`, `QuerySession`, `BoundVar`, `match` and `require` | Create a binding per variable. Join with a role predicate such as `SpecialDeal.seller == employees`. Use a generated scalar schema function directly in a predicate or a selection. |
 | `positional`, `query_as`, `binding.collect()` and named rows | Use `select(...)` for tuples and unpack them into application records. `collect(deals)` keeps an employee with no deals as `(employee, [])`. Collected members are distinct and ordered by IID. For `collect` after a write, upgrade the proxy to one with `query.fetch.collections`. The write runs once, even when you select several lists. With `optional(deals)`, select a field as `deals.n` and handle nullable scalar cells. |
 | `allow_cross_join` and session aggregates | Declare an independent pair with `cross(a, b)`. Use `employees.reduce(count())` or `employees.group_by(Employee.code).reduce(count())`. |
-| `Page`, `page_by`, `count_by`, `exists_by` and terminal sort arguments | Window the source binding before selection. Stage the unwindowed root’s `count()` or `exists()` separately, as above. |
+| `Page`, `page_by`, `count_by`, `exists_by` and terminal sort arguments | Window the source binding before selection. Stage the unwindowed root’s `count()` or `exists()` separately, as above. For `count_by(root)`, read `select(root).distinct().count()`. |
 | Manager and query explain views, `explain_program()` | Call `statement.explain()` offline. Inspect its structured steps or print it for the native provider text and hydration templates. |
 | `plan.canonical_bytes()` of a built plan | `statement.plan_bytes()` gives the canonical bytes of each plan the statement runs, in execution order, offline. |
 | `with Plan()`, builders, handles, templates, `given`, explicit fetch and returning clauses | Write a function that takes ordinary Python arguments and returns a binding, `select(...)` or `plan(*steps)`. Annotate a composed result with `type_bridge.steps.Plan[T]`. |
@@ -1797,9 +1797,9 @@ TypeScript reduces a binding with `count()`, `sum`, `min`, `max`, `mean`,
 `median`, and `std`. Rust uses
 `aggregate::count(binding)` (field methods such as `.sum()` are unchanged).
 Rust `group_by_field` and `group_by_fields` become `group_by(field)` and
-`group_by((field, ..))`. In Python, call `count()` or `exists()` on a read
-binding. TypeScript calls `count()` or `exists()` on a read binding or
-selection. Rust and C also expose rootless count and existence terminals.
+`group_by((field, ..))`. Python, TypeScript and Rust call `count()` or
+`exists()` on a read binding or selection. Rust and C also expose rootless
+count and existence terminals.
 Python pages and totals use separate staged steps. A schema function whose
 generated name would collide with a public reducer name (`count`, `mean`,
 `median`, `std`; also `sum`, `min`, `max` in TypeScript) now generates with

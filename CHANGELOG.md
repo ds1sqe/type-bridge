@@ -1990,6 +1990,9 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 - Python steps support literal group keys and `count(field)` for the
   number of rows where the field has a value.
+- Python and Rust selections take `count()`, and in a read `exists()`,
+  as TypeScript rows do. TypeDB counts the rows and no column is fetched.
+  A selection that writes stays a write.
 - The Rust shop example deletes the cheapest sold-out listings and
   drops unlisted products. Both operations check the returned models
   and the remaining inventory on direct and proxy connections.
@@ -3203,6 +3206,53 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   statement ceiling unset (`TYPE_BRIDGE_QUERY_STATEMENTS_UNSET`), as
   the other SDKs do; before, it set 3 and a handle built from the
   default refused a read of a relation with its two players.
+
+- A selection's `count()` and `exists()` (TypeScript, and C's count and
+  exists step results over a select) count the rows the selection
+  returns, also after `limit()`, `offset()` or `sort()`. Before, a
+  multi-valued column made a row per value but counted once per owner.
+- A window on a selection with a multi-valued column and a collected
+  column bounds its rows, also after an earlier `select`. Before,
+  `limit(1)` windowed owners and could return two rows.
+- A collected column lists the members of its row's own things. Before,
+  a selection of values with a collected column, such as
+  `select(person.score, collect(links))`, gave every row with an equal
+  score the links of all of them.
+- `distinct()` on a selection keeps a row whose value column is absent,
+  as the plain rows do; before, it dropped it. It merges rows equal on
+  every column. A `select` before another step keeps its meaning.
+- `distinct()` on a selection is refused when built
+  (`query_plan_step_collect_scope`, naming the thing by its type and
+  variable, such as ``person `$person_2` ``, or by its type and the
+  earlier `select`, `delete` or `reduce` that dropped it) when a
+  collected column's members join, or a sort key that is not a column
+  reads, a thing no model or optional column shows, or when the members
+  compare with a row value no value column shows, such as a value a sort
+  written after `distinct` reads: select that thing or value too. Before,
+  `select(person.score, collect(links)).distinct()` answered equal rows,
+  and `select(person.nickname).sort(person.identifier).distinct()`
+  paired every row with every person.
+- Two collected columns whose conditions read one `Value` that no column
+  holds read it each in its own `try`, as fresh reads do. Before, the
+  value was read once, required, outside both, so a row without it was
+  dropped and `count()` disagreed with the rows.
+- A selection's `count()` and `exists()` bind a value handle where its
+  rows do. Before, a handle first read inside a `not` or an `or` and
+  cloned into a collected column's condition (Rust) was bound at the top
+  level for the rows but inside the block for the count, so `count()`
+  counted rows the selection does not answer.
+- A sort on a selection by one of its columns sorts by that column's
+  cell and keeps every row, an absent value first ascending and last
+  descending. Before, it read the field again as required:
+  `select(p.identifier, p.nickname).sort(p.nickname)` dropped the people
+  without a nickname, and a sort by a multi-valued column repeated each
+  row once per value.
+- `distinct()` after a sort whose key is not a column merges rows equal
+  on the columns. Before, `select(person).sort(person.aliases).distinct()`
+  kept a person once per alias.
+- A selection of only collected columns is refused when built
+  (`query_plan_step_collect_scope`); before, it failed with
+  `query_plan_empty_pipeline`.
 
 - Several reducers over the same multi-valued field in one step (for
   example `sum` and `count`, grouped or not) share one match, as TypeDB's

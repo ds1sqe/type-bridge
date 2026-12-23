@@ -18,14 +18,15 @@ def main() -> None:
     parser.add_argument("--oracle", choices=["fetch", "sorted", "original"], required=True)
     parser.add_argument("--query-file", type=Path)
     args = parser.parse_args()
-    with TypeDB.driver(
+    driver = TypeDB.driver(
         os.environ["TYPEDB_ADDRESS"],
         Credentials("admin", "password"),
         create_driver_options(is_tls_enabled=False),
-    ) as driver:
-        with driver.transaction(
-            os.environ["TYPE_BRIDGE_COMPLEX_DATABASE"], TransactionType.READ
-        ) as tx:
+    )
+    # Bound by assignment: the driver types `__enter__` as returning nothing.
+    with driver:
+        tx = driver.transaction(os.environ["TYPE_BRIDGE_COMPLEX_DATABASE"], TransactionType.READ)
+        with tx:
             query = (
                 ORIGINAL_SORTED_RAW_QUERY
                 if args.oracle == "original"

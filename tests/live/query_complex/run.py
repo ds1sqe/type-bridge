@@ -83,6 +83,7 @@ def prepare_sdk(sdk: str, stage: Path, env: dict[str, str], source: Path = HERE)
                 "--project",
                 str(config),
                 str(source / "python.py"),
+                str(source / "step_queries.py"),
             ],
             ROOT,
             env,
@@ -267,9 +268,11 @@ def main() -> None:
         commands = {sdk: prepare_sdk(sdk, stage, env) for sdk in sdks}
         name = args.database_prefix + version.replace(".", "_") + "_" + uuid.uuid4().hex[:12]
         env["TYPE_BRIDGE_COMPLEX_DATABASE"] = name
-        with TypeDB.driver(
+        driver = TypeDB.driver(
             address, Credentials("admin", "password"), create_driver_options(is_tls_enabled=False)
-        ) as driver:
+        )
+        # Bound by assignment: the driver types `__enter__` as returning nothing.
+        with driver:
             manifest.write_text(
                 manifest.read_text()
                 + f"""
@@ -292,7 +295,8 @@ environments:
                     env,
                     stage / "schema-apply.log",
                 )
-                with driver.transaction(name, TransactionType.WRITE) as tx:
+                tx = driver.transaction(name, TransactionType.WRITE)
+                with tx:
                     for query in seed_queries(args.size):
                         tx.query(query).resolve()
                     tx.commit()
