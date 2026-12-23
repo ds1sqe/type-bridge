@@ -59,9 +59,14 @@ The optional Python `typedb-driver` extra requires `>=3.16.0rc0,<3.17`.
 3. **Move both databases to TypeDB 3.16.** Stop writers, take a backup and
     keep the managed database and journal at the same point in time. Choose
     one of the two routes below.
-4. **Install TypeBridge 3.0.** Regenerate all packages, rebuild the
-    application and run `migration verify --environment <env>` before
-    resuming writes.
+4. **Install TypeBridge 3.0.** Regenerate all packages and rebuild the
+    application. Keep writers stopped and use the migration history
+    verified on 2.3.x. Run `migration apply --environment <env>` to
+    [import the existing journal](#import-the-existing-journal-once).
+    This command also applies any pending migrations. Run
+    `migration verify --environment <env>` and check the applied
+    head before resuming writes. If you run `verify` before importing
+    the old journal, expect `migration_journal_import_pending`.
 
 ### Two ways to move the databases
 
@@ -76,8 +81,12 @@ The optional Python `typedb-driver` extra requires `>=3.16.0rc0,<3.17`.
   (all nine scalar value types, `@key`, `@card` and a function) and data
   read back identically. A data write and a schema `define` both committed.
 
-The test database had no migration journal. The journal stores ordinary
-data in a separate database, so use the same transfer method for it.
+Those two tests used a database without a migration journal. A separate
+export and import test moved a database and its 2.3.4 journal together
+from 3.12.3 to 3.14.0. After 2.3.4 recorded the profile bridge, both
+databases moved to 3.16.0-rc1. TypeBridge 3.0 imported the journal and
+verified the same head. The item and its stock survived both transfers.
+The bridged history also applied to an empty database.
 
 ### Histories on the retired profile { #drop-typedb-312 }
 

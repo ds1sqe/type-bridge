@@ -398,9 +398,17 @@ Moving a `typedb-3.13.6/v1` history to TypeDB 3.16 needs no profile bridge.
     databases at the same point in time. Use `database export` in the 3.14
     console and `database import` in the 3.16 console for each database,
     or stop 3.14 and open its data directory in place with 3.16.
-4. **Install TypeBridge 3.0**, regenerate packages and run
-    `migration verify --environment production` before resuming writes.
-    Keep 2.3.x on TypeDB 3.14 and use 3.0 only on 3.16.
+4. **Install TypeBridge 3.0** on the application side and regenerate
+    packages. Keep writers stopped. Use the history verified on 2.3.x
+    for the first `apply`. This command [imports the old journal](upgrade-3.0.md#import-the-existing-journal-once)
+    and applies any pending migrations. Running `verify` first reports
+    `migration_journal_import_pending`. Check the verified head before
+    resuming writes.
+
+    ```bash
+    type-bridge --manifest typebridge.yaml migration apply --environment production
+    type-bridge --manifest typebridge.yaml migration verify --environment production
+    ```
 
 On a throwaway copy, TypeDB 3.16.0-rc0 imported a 3.14.0 export and also
 opened a 3.14.0 data directory in place without a migration message.
