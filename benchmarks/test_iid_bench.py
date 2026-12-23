@@ -1,6 +1,6 @@
 """Native 3.0 IID parsing, rejection and immutable identity operations."""
 
-from type_bridge_core import Iid
+from type_bridge_core import Iid, TypeBridgeError
 
 
 def test_parse(benchmark):
@@ -12,7 +12,9 @@ def test_reject_invalid(benchmark):
     def reject():
         try:
             Iid("not-an-iid")
-        except ValueError:
+        except TypeBridgeError as error:
+            if error.code != "invalid_iid":
+                raise
             return
         raise AssertionError("invalid IID was admitted")
 
