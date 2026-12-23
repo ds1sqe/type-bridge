@@ -2056,7 +2056,7 @@ impl NodeRuntimeProjection {
             .package
             .projection
             .shared_match_registry()
-            .map_err(orm_error)?;
+            .map_err(crate::napi_orm_error)?;
         Ok((Arc::clone(&self.package.projection), registry))
     }
 
@@ -2072,7 +2072,7 @@ impl NodeRuntimeProjection {
             .package
             .projection
             .shared_match_registry()
-            .map_err(orm_error)?;
+            .map_err(crate::napi_orm_error)?;
         AuthoredPlanProjection::prepare(
             Arc::clone(&self.package),
             registry,
@@ -2117,7 +2117,7 @@ impl NodeRuntimeProjection {
             .package
             .projection
             .shared_match_registry()
-            .map_err(orm_error)?;
+            .map_err(crate::napi_orm_error)?;
         AuthoredPlanProjection::prepare(
             Arc::clone(&self.package),
             registry,
@@ -2333,7 +2333,8 @@ impl NodeRuntimeProjection {
                 },
             );
         }
-        let mut projection = InstalledRuntimeProjection::try_new(runtime).map_err(orm_error)?;
+        let mut projection =
+            InstalledRuntimeProjection::try_new(runtime).map_err(crate::napi_orm_error)?;
         if let Some(authority) = &schema_authority_evidence {
             projection = projection.with_schema_authority(authority);
         }
@@ -2482,7 +2483,7 @@ impl NodeRuntimeProjection {
             .package
             .projection
             .shared_match_registry()
-            .map_err(orm_error)?;
+            .map_err(crate::napi_orm_error)?;
         Ok(NodeMatchSessionHandle::from_installed(
             Arc::clone(&self.package.projection),
             registry,
@@ -2544,8 +2545,6 @@ impl NodeRuntimeProjection {
             .declaration()
             .value_type()
             .ok_or_else(|| invalid_error("projection attribute has no scalar domain"))?;
-        let wire: ScalarWire = serde_json::from_str(&value_json)
-            .map_err(|error| invalid_error(format!("invalid projected scalar wire: {error}")))?;
         let expected = ValueType::from(value_type);
         let path = match &field {
             Some(field) => vec![
@@ -2554,6 +2553,19 @@ impl NodeRuntimeProjection {
             ],
             None => vec![SdkDiagnosticPathSegment::Type(id.clone())],
         };
+        // The generated host check encodes this wire with `JSON.stringify`, so
+        // only a string holding a lone surrogate cannot be read back. As in
+        // Python, a comparison's refusal names the Unicode rule.
+        let wire: ScalarWire = serde_json::from_str(&value_json).map_err(|_| {
+            napi_sdk_diagnostic(if domain_only {
+                append_sdk_path(
+                    SdkExecutionDiagnostic::from_code(ErrorCode::QUERY_BUILDER_SCALAR_UNICODE),
+                    path.clone(),
+                )
+            } else {
+                wrong_scalar_domain_at(path.clone())
+            })
+        })?;
         let ordered = projection_uses_ordered_collections(self.package.projection.projection());
         let value = if wire.value_type == value_type && value_type.vector_length().is_some() {
             // The generated host check admits only numbers in this array.
@@ -3511,7 +3523,7 @@ impl NodeRuntimeProjection {
             .package
             .projection
             .shared_match_registry()
-            .map_err(orm_error)?;
+            .map_err(crate::napi_orm_error)?;
         revalidate_diagnostic(&registry, &diagnostic)
     }
 
@@ -3525,7 +3537,7 @@ impl NodeRuntimeProjection {
             .package
             .projection
             .shared_match_registry()
-            .map_err(orm_error)?;
+            .map_err(crate::napi_orm_error)?;
         let concrete = registry
             .descriptor_type_name(thing.hydrated_descriptor())
             .ok_or_else(|| runtime_error("validated result descriptor is no longer registered"))?;
@@ -4951,7 +4963,7 @@ impl NodeProjectedModelManager {
             .projection
             .descriptor(&self.type_id)
             .cloned()
-            .map_err(orm_error)
+            .map_err(crate::napi_orm_error)
     }
 }
 
@@ -6320,7 +6332,10 @@ fn match_attributes(
     id: &TypeId,
     hydrated: &[HydratedAttribute],
 ) -> napi::Result<DynamicAttributeMap> {
-    let descriptor = package.projection.descriptor(id).map_err(orm_error)?;
+    let descriptor = package
+        .projection
+        .descriptor(id)
+        .map_err(crate::napi_orm_error)?;
     let descriptors = match &descriptor {
         TypeDescriptor::Entity(descriptor) => &descriptor.owned_attributes,
         TypeDescriptor::Relation(descriptor) => &descriptor.owned_attributes,
@@ -7223,7 +7238,7 @@ fn hydrate_entity(
     let descriptor = package
         .projection
         .entity_descriptor(id)
-        .map_err(orm_error)?;
+        .map_err(crate::napi_orm_error)?;
     Ok(ProjectedWire {
         type_key: canonical_type_key(id)?,
         form: WireForm::Complete,
@@ -7242,7 +7257,7 @@ fn hydrate_relation(
     let descriptor = package
         .projection
         .relation_descriptor(id)
-        .map_err(orm_error)?;
+        .map_err(crate::napi_orm_error)?;
     let mut values =
         hydrate_attributes(package, id, &descriptor.owned_attributes, &row.attributes)?;
     let projection = package.projection.projection();
@@ -7299,7 +7314,7 @@ fn hydrate_player(
     let attributes = package
         .projection
         .role_player_attributes(id, &player.attributes)
-        .map_err(orm_error)?;
+        .map_err(crate::napi_orm_error)?;
     match projected.form() {
         ProjectedModelForm::Complete => {
             if id.kind() != TypeKind::Entity {
@@ -7323,7 +7338,11 @@ fn hydrate_player(
                 .as_deref()
                 .ok_or_else(|| runtime_error("reference role-player row has no IID"))?;
             ensure_iid(iid)?;
-            let descriptors = match package.projection.descriptor(id).map_err(orm_error)? {
+            let descriptors = match package
+                .projection
+                .descriptor(id)
+                .map_err(crate::napi_orm_error)?
+            {
                 TypeDescriptor::Entity(descriptor) => descriptor
                     .owned_attributes
                     .iter()
@@ -7649,10 +7668,6 @@ fn node_canonical_codec_error(error: type_bridge_orm::ProjectedCodecError) -> Er
     }
 }
 
-fn orm_error(error: type_bridge_orm::OrmError) -> Error {
-    runtime_error(error.to_string())
-}
-
 fn json_error(error: serde_json::Error) -> Error {
     runtime_error(error.to_string())
 }
@@ -7682,7 +7697,8 @@ mod tests {
     use type_bridge_contract::fingerprint::SemanticProfileId;
     use type_bridge_contract::managed_scope::ManagedScopeId;
     use type_bridge_contract::projection::{
-        CodeResourceDigest, ProjectionConfig, ProjectionHandler, RuntimeProjection,
+        CodeResourceDigest, ProjectedModelUse, ProjectionConfig, ProjectionHandler,
+        RuntimeProjection,
     };
     use type_bridge_contract::schema::DocumentId;
     use type_bridge_contract::temporal::TimeZoneDesignator;
@@ -9750,6 +9766,68 @@ entities:
             assert_eq!(diagnostic["code"], "regex_constraint_violation");
             assert_eq!(diagnostic["path"], path);
         }
+    }
+
+    #[test]
+    fn a_lone_surrogate_is_refused_at_the_attribute_or_the_field() {
+        let runtime = ordered_runtime();
+        let tag = type_key(TypeKind::Attribute, "tag");
+        // What `JSON.stringify` writes for the JavaScript string "\ud800".
+        let surrogate = r#"{"valueType":"string","value":"\ud800"}"#;
+        let person = serde_json::json!({"kind": "entity", "label": "person"});
+        let field = serde_json::json!({"owner": person, "attribute": "tag"});
+        let at_field = serde_json::json!([{"kind": "type", "value": person}, {"kind": "field", "value": field}]);
+        for (owns, check, code, path) in [
+            (
+                None,
+                None,
+                "wrong_scalar_domain",
+                serde_json::json!([{"kind": "type", "value": {"kind": "attribute", "label": "tag"}}]),
+            ),
+            (
+                Some(field.to_string()),
+                Some("field"),
+                "wrong_scalar_domain",
+                at_field.clone(),
+            ),
+            (
+                Some(field.to_string()),
+                Some("domain"),
+                "query_builder_scalar_unicode",
+                at_field,
+            ),
+        ] {
+            let error = runtime
+                .validate_attribute_value_json(
+                    tag.clone(),
+                    surrogate.into(),
+                    owns,
+                    check.map(Into::into),
+                )
+                .unwrap_err();
+            let diagnostic: Value = serde_json::from_str(&error.reason).unwrap();
+            assert_eq!(diagnostic["code"], code);
+            assert_eq!(diagnostic["path"], path);
+        }
+    }
+
+    #[test]
+    fn a_core_refusal_while_hydrating_keeps_its_code() {
+        let runtime = ordered_runtime();
+        let person = TypeId::new(TypeKind::Entity, "person").unwrap();
+        let player = DynamicRolePlayer {
+            role_name: "member".into(),
+            player_iid: Some("0xd1".into()),
+            player_type_name: Some("person".into()),
+            attributes: vec![("score".into(), serde_json::json!("not an integer"))],
+        };
+        let allowed = BTreeSet::from([ProjectedModelUse::new(
+            person,
+            ProjectedModelForm::Reference,
+        )]);
+        let error = hydrate_player(&runtime.package, &allowed, &player).unwrap_err();
+        let diagnostic: Value = serde_json::from_str(&error.reason).unwrap();
+        assert_eq!(diagnostic["code"], "provider_hydration_failed");
     }
 
     #[test]

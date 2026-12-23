@@ -702,10 +702,11 @@ impl SdkExecutionDiagnostic {
     ///
     /// Code, category, message and existing details are kept, except an
     /// earlier `provider_code`: the failure's own, or none, replaces it. The
-    /// additive details are `retry_safe`, `phase`, `provider_code` (TypeDB's code, as
-    /// [`Self::with_provider_code`] writes it), `rejection` (reason),
-    /// `lock_kind` and `annotation`; the staged index and schema context
-    /// extend the path. [`Self::failure_from_host_json`] reads them back.
+    /// additive details are `retry_safe`, `phase`, `provider_code` (TypeDB's
+    /// code, as [`Self::with_provider_code`] writes it), `rejection`
+    /// (reason), `lock_kind` and `annotation`; the staged index and schema
+    /// context extend the path. [`Self::failure_from_host_json`] reads them
+    /// back.
     #[must_use]
     pub fn with_failure(
         mut self,

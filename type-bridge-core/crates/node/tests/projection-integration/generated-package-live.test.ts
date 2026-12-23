@@ -1458,9 +1458,8 @@ test("generated profile server gate follows the package profile", () => {
     { TYPE_BRIDGE_EXPECTED_SERVER_VERSION: "3.14.0" }), /server_profile_mismatch/);
 });
 
-/** A staged smoke server over the integration database; `stop` kills it. */
-/** The staged smoke server over `INTG_DATABASE`; with `trace`, it logs each request there as a JSON line. */
-async function smokeServer(authority: string, trace?: string): Promise<{ port: number; stop(): Promise<void>; stderr(): string }> {
+/** The staged smoke server over `INTG_DATABASE`; `stop` kills it. With `trace`, it logs each request there as a JSON line. */
+async function smokeServer(authority: string, trace?: string, allowRaw = false): Promise<{ port: number; stop(): Promise<void>; stderr(): string }> {
   const port = await freePort();
   const suppliedServer = process.env.TYPE_BRIDGE_SMOKE_SERVER;
   let stderr = "";
@@ -1472,7 +1471,7 @@ async function smokeServer(authority: string, trace?: string): Promise<{ port: n
       SMOKE_TYPEDB_ADDRESS: TYPEDB_ADDRESS, SMOKE_TYPEDB_HTTP_PORT: String(TYPEDB_HTTP_PORT),
       SMOKE_TYPEDB_USERNAME: TYPEDB_USERNAME, SMOKE_TYPEDB_PASSWORD: TYPEDB_PASSWORD,
       SMOKE_DATABASE: INTG_DATABASE, SMOKE_AUTHORITY_B64: Buffer.from(authority).toString("base64"),
-      SMOKE_PORT: String(port), SMOKE_ALLOW_STAGED_WRITES: "true",
+      SMOKE_PORT: String(port), SMOKE_ALLOW_STAGED_WRITES: "true", SMOKE_ALLOW_RAW: String(allowRaw),
       ...(process.env.TYPEDB_TLS_ROOT_CA === undefined ? {} : {
         SMOKE_TYPEDB_TLS: "true", SMOKE_TYPEDB_TLS_ROOT_CA: process.env.TYPEDB_TLS_ROOT_CA,
       }),
@@ -1482,7 +1481,8 @@ async function smokeServer(authority: string, trace?: string): Promise<{ port: n
   });
   server.stderr?.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
   const stop = async () => {
-    if (server.exitCode === null) {
+    // A server killed by an earlier `stop` has a signal, not an exit code.
+    if (server.exitCode === null && server.signalCode === null) {
       const exited = new Promise((resolveExit) => server.once("exit", resolveExit));
       server.kill("SIGKILL");
       await exited;
@@ -2182,6 +2182,29 @@ test("generated step models hydrate concrete subtypes and role players directly 
         assert.equal(member.__typebridgeModel, expected.__typebridgeModel);
         assert.ok(member.iid.equals(expected.iid));
       }
+      await t.test(`${route} a write over a live and a deleted IID changes the live one`, async () => {
+        const badges = ["live", "gone", "other"].map(name => `${name}-${route}`);
+        const [live, gone, other] = await target.write(Robot.insert(badges.map(badge => ({ badge }))));
+        await target.write(Robot.get(gone.badge.value).delete());
+        // Raw `{ $r iid LIVE; } or { $r iid GONE; }` matches the live robot alone.
+        const both = Robot.where(Robot.iid.in([live.iid, gone.iid]));
+        // A robot named by its IID takes a new key as any other value; a key
+        // another robot holds is refused, and nothing changes.
+        const [rekeyed, ...rest] = await target.write(both.set({ badge: `new-${route}` }));
+        assert.deepEqual(rest, []);
+        assert.ok(rekeyed.iid.equals(live.iid));
+        assert.equal(rekeyed.badge.value, `new-${route}`);
+        await assert.rejects(target.write(both.set({ badge: other.badge.value })),
+          (error: any) => error.code === "provider_operation_failed" && error.failure.code === "CNT9");
+        assert.deepEqual(await target.read(Robot.where(Robot.iid.in([live.iid, gone.iid, other.iid])).sort(Robot.badge)),
+          [rekeyed, other]);
+        const deleted = await target.write(both.delete());
+        assert.equal(deleted.length, 1);
+        assert.ok(deleted[0].deleted && deleted[0].iid.equals(live.iid));
+        assert.equal(await target.write(both.set({ badge: "again" }).count()), 0n);
+        assert.deepEqual(await target.write(both.delete()), []);
+        assert.deepEqual(await target.read(Robot.get(other.badge.value)), [other]);
+      });
       const unlinkedChief = await target.write(Chief.insert({
         code: `${route}-unlinked`, title: "old", badge: "boss", weight: 42n, at,
       }).one());
@@ -2279,14 +2302,17 @@ test("the shop's Coke embedding is written, replaced and cleared directly and ov
             embedding.length === 3 ? { code: "query_plan_value_type_mismatch" } : { code, path: field });
         }
       }
-      // Any refused literal names the compared field, with its own code and
-      // message; one refused in another operand keeps its own path.
+      // A literal outside its field's domain names the compared field, with
+      // its own code and message. A key is checked when `get` builds its
+      // operand, so its refusal never reaches a comparison and names no field.
       const long = "x".repeat(1_048_577);
       const limit = { code: "canonical_string_limit_exceeded", message: "canonical string exceeds the UTF-8 byte ceiling" };
       const name = [{ kind: "type", value: item }, { kind: "field", value: { owner: item, attribute: "name" } }];
       assert.throws(() => Item.where(Item.name_.eq(long)), { ...limit, path: name });
       assert.throws(() => bound.where(bound.name_.ne(long)), { ...limit, path: name });
-      assert.throws(() => Item.where(Item.embedding.eq(Item.get(long).embedding)), { ...limit, path: [] });
+      assert.throws(() => Item.where(Item.name_.eq("\ud800")), { name: "TypeBridgeError", code: "query_builder_scalar_unicode", path: name });
+      assert.throws(() => Item.get("Coke").set({ name_: "\ud800" }), { name: "TypeBridgeError", code: "wrong_scalar_domain", path: name });
+      assert.throws(() => Item.get(long), { ...limit, path: [] });
       assert.deepEqual(await target.read(Item.get("Coke")), [read]);
 
       await target.write(Item.get("Coke").set({ embedding: null }));
@@ -2464,6 +2490,11 @@ test("the acceptance fixture's people, robots and relations round-trip on step s
           const found = await target.read(team.where(...conditions).sort(team.identifier));
           assert.deepEqual(found.map((row: any) => row.identifier.value), names.map(key));
         }
+        // TypeDB has no negative duration: explained or read, one is refused.
+        const negative = team.where(Person.valDuration.eq("-P1D"));
+        const outOfRange = { name: "TypeBridgeError", code: "provider_duration_out_of_range" };
+        assert.throws(() => negative.explain(), outOfRange);
+        await assert.rejects(target.read(negative), outOfRange);
         assert.deepEqual(
           await target.read(team.reduce(count(), sum(Person.score), min(Person.score), max(Person.score),
             mean(Person.score), median(Person.score), std(Person.score))),
@@ -3121,8 +3152,7 @@ test(
 test("generated raw pair preserves driver values and transaction outcomes", { timeout: 360_000 }, async () => {
   const stage = await mkdtemp(join(tmpdir(), "type-bridge-node-raw-"));
   let database: ReturnType<typeof connectIntegration> | undefined;
-  let server: ChildProcess | undefined;
-  let serverStderr = "";
+  let server: Awaited<ReturnType<typeof smokeServer>> | undefined;
   const runtime = await import(pathToFileURL(resolve(NODE_RUNTIME_PACKAGE, "dist/public.js")).href);
   const normalize = (value: any): any => typeof value === "bigint" ? value.toString()
     : Array.isArray(value) ? value.map(normalize)
@@ -3130,7 +3160,9 @@ test("generated raw pair preserves driver values and transaction outcomes", { ti
   const driverDocuments = (query: string, kind: "read" | "write"): any => {
     const script = `import json, os
 from typedb.driver import TypeDB, Credentials, DriverOptions, DriverTlsConfig, TransactionType
-with TypeDB.driver(os.environ["RAW_ADDRESS"], Credentials(os.environ["RAW_USER"], os.environ["RAW_PASSWORD"]), DriverOptions(DriverTlsConfig.disabled())) as driver:
+root_ca = os.environ.get("TYPEDB_TLS_ROOT_CA")
+tls = DriverTlsConfig.disabled() if root_ca is None else DriverTlsConfig.enabled_with_root_ca(root_ca)
+with TypeDB.driver(os.environ["RAW_ADDRESS"], Credentials(os.environ["RAW_USER"], os.environ["RAW_PASSWORD"]), DriverOptions(tls)) as driver:
     with driver.transaction(os.environ["RAW_DATABASE"], TransactionType.WRITE if os.environ["RAW_KIND"] == "write" else TransactionType.READ) as tx:
         docs = list(tx.query(os.environ["RAW_QUERY"]).resolve().as_concept_documents())
         if os.environ["RAW_KIND"] == "write": tx.commit()
@@ -3164,13 +3196,6 @@ print(json.dumps(normalize(docs)))`;
     assert.equal(Object.getPrototypeOf(row), Object.prototype);
   };
   const isCode = (code: string) => (error: unknown): boolean => error instanceof runtime.RawQueryError && (error as any).code === code;
-  const stop = async (): Promise<void> => {
-    if (server !== undefined && server.exitCode === null) {
-      const exited = new Promise((done) => server!.once("exit", done));
-      server.kill("SIGKILL"); await exited;
-    }
-    server = undefined;
-  };
   try {
     run(resolve(ROOT, "scripts/ci/prepare_generated_live_fixture.sh"), ["node", stage], ROOT);
     const packageScope = resolve(stage, "node_modules/@type-bridge");
@@ -3202,23 +3227,11 @@ print(json.dumps(normalize(docs)))`;
     assert.equal(((await direct.executeQuery(atomicFetch)) as any).answers.length, 2);
     await direct.rollback();
     assert.deepEqual(((await database.executeQuery(atomicFetch)) as any).answers, []);
-    const authority = await readFile(resolve(stage, "schema-authority.json"));
+    const authority = await readFile(resolve(stage, "schema-authority.json"), "utf8");
     for (const enabled of [true, false]) {
       const trace = resolve(stage, `raw-${enabled}.jsonl`);
-      const port = await freePort();
-      const suppliedServer = process.env.TYPE_BRIDGE_SMOKE_SERVER;
-      server = spawn(suppliedServer ?? "cargo", suppliedServer === undefined ? ["run", "--quiet", "-p", "type-bridge-server", "--example", "staged_smoke_server"] : [], {
-        cwd: CORE, env: { ...process.env,
-          SMOKE_TYPEDB_ADDRESS: TYPEDB_ADDRESS, SMOKE_TYPEDB_HTTP_PORT: String(TYPEDB_HTTP_PORT),
-          SMOKE_TYPEDB_USERNAME: TYPEDB_USERNAME, SMOKE_TYPEDB_PASSWORD: TYPEDB_PASSWORD,
-          SMOKE_DATABASE: INTG_DATABASE, SMOKE_AUTHORITY_B64: authority.toString("base64"),
-          SMOKE_PORT: String(port), SMOKE_ALLOW_STAGED_WRITES: "true", SMOKE_ALLOW_RAW: String(enabled), SMOKE_TRACE_FILE: trace,
-          SMOKE_TLS_CERT: undefined, SMOKE_TLS_KEY: undefined,
-        }, stdio: ["ignore", "ignore", "pipe"],
-      });
-      server.stderr?.on("data", (chunk: Buffer) => { serverStderr += chunk.toString(); });
-      await waitForPort(port, server, 300_000);
-      const proxy = await generated.connectProxy(`http://127.0.0.1:${port}`);
+      server = await smokeServer(authority, trace, enabled);
+      const proxy = await generated.connectProxy(`http://127.0.0.1:${server.port}`);
       if (!enabled) {
         for (const kind of ["read", "write", "schema"] as const) {
           await assert.rejects(proxy.executeQuery("unchecked text", kind), isCode("raw_disabled"));
@@ -3227,7 +3240,7 @@ print(json.dumps(normalize(docs)))`;
           await assert.rejects(transaction.executeQuery("second"), isCode("raw_transaction_single_query"));
           await transaction.close();
         }
-        await stop();
+        await server.stop();
         continue;
       }
       const fetched = await proxy.executeQuery(fetch);
@@ -3249,12 +3262,12 @@ print(json.dumps(normalize(docs)))`;
       assert.equal(((await database.executeQuery(atomicFetch)) as any).answers.length, 1);
       const read = await proxy.rawTransaction("read");
       await read.executeQuery(atomicFetch); await read.commit(); await read.rollback(); await read.close();
-      await stop();
+      await server.stop();
     }
   } catch (error) {
-    process.stderr.write(serverStderr); throw error;
+    process.stderr.write(server?.stderr() ?? ""); throw error;
   } finally {
-    await stop();
+    await server?.stop();
     try { database?.deleteDatabase(); database?.close(); }
     finally { await rm(stage, { recursive: true, force: true }); }
   }

@@ -590,7 +590,7 @@ class StepPlan {
 
   explain(): Explanation {
     const program = this.program();
-    const explanation = JSON.parse(program.explainJson()) as ExecutionProgramExplanation;
+    const explanation = JSON.parse(call(() => program.explainJson())) as ExecutionProgramExplanation;
     // Not enumerable: the explanation stays equal to the traced program.
     Object.defineProperty(explanation, "toString", { value: () => call(() => program.explainText()) });
     return Object.freeze(explanation) as Explanation;

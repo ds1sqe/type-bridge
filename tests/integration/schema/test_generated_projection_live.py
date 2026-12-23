@@ -2067,7 +2067,7 @@ def test_generated_step_subtype_default_live(
 
 
 def test_generated_step_relation_subtype_default_live(
-    clean_db: Database, generated_models: ModuleType
+    clean_db: Database, generated_models: ModuleType, tmp_path: Path
 ) -> None:
     models = generated_models
     clean_db.write(models.Person.insert(_make_generated_person(models, "member", 42)))
@@ -2094,6 +2094,16 @@ def test_generated_step_relation_subtype_default_live(
     for row in rows:
         player = getattr(row, "employee" if type(row) is models.Employment else "member")
         assert type(player) is models.Person and player.identifier.value == "member"
+
+    # An employment's `employee` specializes `member`, so the parent's role
+    # finds the employment too; the exact parent finds the membership alone.
+    joined = relation.member == models.Person.get("member")
+    trace = tmp_path / "requests.jsonl"
+    with _generated_proxy_server(clean_db, models, tmp_path, trace) as endpoint:
+        for db in (clean_db, models.connect_proxy(endpoint)):
+            found = db.read(relation.where(joined))
+            assert {row.iid: type(row) for row in found} == {row.iid: type(row) for row in rows}
+            assert db.read(relation.exact().where(joined)) == [membership]
 
 
 def test_generated_step_bulk_update_uses_target_row_live(
@@ -3692,6 +3702,11 @@ def test_generated_step_optional_owner_field_live(
     assert type(iid) is Iid and iid == seller.iid
     assert type(n) is m.N and n.value == 7
 
+    # The parent relation and the parent player find both subtypes through
+    # the inherited role; the exact parent relation has no such deal.
+    assert db.read(m.Deal.where(m.Deal.seller == m.Person.get("B"))) == [sale]
+    assert db.read(m.Deal.exact().where(m.Deal.seller == m.Person.get("B"))) == []
+
 
 def test_generated_step_bulk_writes_live(
     inheritance_models: ModuleType, inheritance_connection: StepConnection
@@ -3782,6 +3797,27 @@ def test_generated_step_iid_set_live(
     assert db.read(nobody) == []
     assert db.write(nobody.delete().count()) == 0
     assert db.read(m.Company.all().count()) == 3
+
+    # Initech is deleted: raw `{ $c iid ACME; } or { $c iid INITECH; }`
+    # matches Acme alone, so a write over both IIDs changes Acme alone.
+    (gone,) = db.write(m.Company.get("initech").delete())
+    both = m.Company.where(m.Company.iid.in_([acme.iid, gone.iid]))
+    (renamed,) = db.write(both.set(name="Acme Inc"))
+    assert (renamed.iid, renamed.cid.value, renamed.name.value) == (acme.iid, "acme", "Acme Inc")
+    # A company named by its IID takes a new key as any other value; a key
+    # another company holds is refused, and nothing changes.
+    (rekeyed,) = db.write(both.set(cid="acme-2"))
+    assert (rekeyed.iid, rekeyed.cid.value) == (acme.iid, "acme-2")
+    with pytest.raises(TypeBridgeError) as refused:
+        db.write(both.set(cid="globex", name="Globex"))
+    assert refused.value.failure is not None and refused.value.failure.code == "CNT9"
+    companies = m.Company.all()
+    assert db.read(companies.sort(companies.cid)) == [rekeyed, globex]
+    (deleted,) = db.write(both.delete())
+    assert deleted.deleted and deleted.iid == acme.iid
+    assert db.write(both.set(name="again")) == []
+    assert db.write(both.delete().count()) == 0
+    assert db.read(m.Company.all()) == [globex]
 
 
 def test_generated_step_bulk_put_zones_live(
