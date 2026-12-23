@@ -7,7 +7,6 @@ import pytest
 from type_bridge import CommitConflict, CommitOutcomeUnknown, CommitRejected
 from type_bridge._native import database_from_core
 from type_bridge.session import (
-    Connection,
     Database,
     TransactionContext,
 )
@@ -224,54 +223,11 @@ class TestTransactionContext:
         ctx = TransactionContext(db, TransactionType.READ)
         assert ctx.database is db
 
-
-class TestDatabaseTransactionCreation:
-    """Tests for Database.transaction() method."""
-
-    def test_transaction_with_read_string(self):
-        """transaction('read') should create READ transaction context."""
-        db = Database()
-        ctx = db.transaction("read")
-        assert isinstance(ctx, TransactionContext)
-        assert ctx.tx_type == TransactionType.READ
-
-    def test_transaction_with_write_string(self):
-        """transaction('write') should create WRITE transaction context."""
-        db = Database()
-        ctx = db.transaction("write")
-        assert isinstance(ctx, TransactionContext)
-        assert ctx.tx_type == TransactionType.WRITE
-
-    def test_transaction_with_schema_string(self):
-        """transaction('schema') should create SCHEMA transaction context."""
-        db = Database()
-        ctx = db.transaction("schema")
-        assert isinstance(ctx, TransactionContext)
-        assert ctx.tx_type == TransactionType.SCHEMA
-
-    def test_transaction_default_is_read(self):
-        """transaction() with no args should default to READ."""
-        db = Database()
-        ctx = db.transaction()
-        assert ctx.tx_type == TransactionType.READ
-
-    def test_transaction_with_transaction_type_enum(self):
-        """transaction() should accept TransactionType enum directly."""
-        db = Database()
-        ctx = db.transaction(TransactionType.WRITE)
-        assert ctx.tx_type == TransactionType.WRITE
-
-    @pytest.mark.parametrize("kind", ["wirte", "", "WRITE", 1, object()])
-    def test_transaction_invalid_kind_raises(self, kind):
-        db = Database()
-        with pytest.raises(ValueError, match="transaction type"):
-            db.transaction(kind)
-
     def test_transaction_reentry_keeps_the_active_transaction(self, monkeypatch):
         native_db = MagicMock()
         native_tx = native_db.transaction.return_value
         monkeypatch.setattr("type_bridge._native.core_database_for", lambda db: native_db)
-        context = Database().transaction("write")
+        context = TransactionContext(Database(), TransactionType.WRITE)
         with context:
             with pytest.raises(RuntimeError, match="already entered"):
                 context.__enter__()
@@ -279,25 +235,6 @@ class TestDatabaseTransactionCreation:
         native_db.transaction.assert_called_once_with("write")
         native_tx.commit.assert_called_once_with()
         native_tx.close.assert_called_once_with()
-
-
-class TestConnectionTypeAlias:
-    """Tests for Connection type alias."""
-
-    def test_connection_accepts_database(self):
-        """Connection type should accept Database."""
-        db = Database()
-        # Type checking - Connection should accept Database
-        conn: Connection = db
-        assert isinstance(conn, Database)
-
-    def test_connection_accepts_transaction_context(self):
-        """Connection type should accept TransactionContext."""
-        db = Database()
-        ctx = TransactionContext(db, TransactionType.READ)
-        # Type checking - Connection should accept TransactionContext
-        conn: Connection = ctx
-        assert isinstance(conn, TransactionContext)
 
 
 class TestDriverInjection:

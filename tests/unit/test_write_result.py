@@ -3,7 +3,7 @@
 import pytest
 from type_bridge_core import WriteResult as CoreWriteResult
 
-from type_bridge import WriteResult
+from type_bridge.write_result import WriteResult
 
 
 @pytest.mark.parametrize("items", [[], [object()], [object(), object()]])

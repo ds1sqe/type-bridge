@@ -244,9 +244,15 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   `get_by_iid`, `insert_many`, `put_many`, `update_with`), query
   sessions (`Model.query(db)`, `QuerySession`, `match`, `require`,
   `page_by`), manager hooks (`CrudEvent`, `CrudHook`) and the plain
-  model constructors are removed from the public Python surface. The
-  package requires `pydantic>=2.14.4,<3`. The Python table in the
-  "Upgrading to 3.0" guide lists what replaces each of them. Other
+  model constructors are removed from the public Python surface. So
+  are the recorder `type_bridge.Plan` (`with Plan()`, `Plan.builder()`,
+  `Plan.template()`), `PlanExplanation`, `StagedPlan`,
+  `StagedResultRef`, `TransactionContext`, `Connection`, `WriteResult`,
+  `BatchWriteResult`, `Database.transaction()` and
+  `Database.staged_transaction()`; a step plan is annotated with
+  `type_bridge.steps.Plan[T]`. The package requires
+  `pydantic>=2.14.4,<3`. The Python table in the "Upgrading to 3.0"
+  guide lists what replaces each of them. Other
   Python entries in this section that describe managers or sessions
   predate this change.
 
@@ -953,9 +959,11 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   them with `Iid("0x1234")` and use `str(iid)` for text. Malformed string
   lookups no longer return `None`; string arguments are refused before I/O.
 
-- Python `by_iid_input` and `StagedResultRef` require `PlanInput[Iid]`. Declare
-  identity columns with `input(name, "iid")` or `optional_input(name, "iid")`
-  and bind `Iid` values. The staged wire representation remains a string.
+- Python `by_iid_input` and the recorder's staged result references require
+  `PlanInput[Iid]`. Declare identity columns with `input(name, "iid")` or
+  `optional_input(name, "iid")` and bind `Iid` values. The staged wire
+  representation remains a string. Both belong to the recorder, which is
+  private (above).
 
 - Python query binding `iid`/`iid_in` and generated model `by_iid` authoring
   now require `Iid` values instead of strings. Construct them with
@@ -1543,8 +1551,8 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   `RelationNotFoundError`, `NotUniqueError`, and `KeyAttributeError` are removed;
   use the generated query's typed `MatchRequestError` refusal.
 - Python `session.Transaction` and `ConnectionExecutor` are removed. Use
-  `Database.staged_transaction` for plans or `Database.transaction` for
-  explicit native query execution.
+  `with db.write() as tx` (or `db.read()`) to stage steps in one transaction,
+  or `Database.raw_transaction` for explicit native query execution.
 - Python frozen migration recovery is removed: `MigrationLoader`,
   `LoadedMigration`, `MigrationLoadError`, `MigrationState`,
   `MigrationStateManager`, `MigrationRecord`, `MigrationRunRecord`,

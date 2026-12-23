@@ -12,11 +12,9 @@ from type_bridge_core import (
     JsonValue,
     MigrationCancellation,
     MigrationCatalog,
-    PlanAuthority,
     PyDatabase,
     PyManagedDatabaseDeletionPlan,
     Rows,
-    Transaction,
 )
 
 from type_bridge import (
@@ -29,42 +27,31 @@ from type_bridge import (
     ExecutionProgramExplanation,
     Failure,
     Iid,
-    Plan,
-    PlanExplanation,
     RawQueryError,
     RawTransaction,
-    StagedPlan,
-    StagedResultRef,
-    TransactionContext,
     TypeBridgeError,
     debug,
 )
 from type_bridge.migration import MigrationTransaction, migration_state_schema
-from type_bridge.plan import Handle, Value
-from type_bridge.plan.core import PlanBuilder
+from type_bridge.steps import Plan
 from type_bridge.typedb_driver import Credentials, DriverOptions, create_driver_options
 
 
 async def public_surface(
     db: Database,
     plan: Plan[int],
-    authority: PlanAuthority,
-    result: StagedResultRef,
     rejected: CommitRejected | CommitOutcomeUnknown | CommitConflict,
     raw: RawQueryError,
     error: TypeBridgeError,
 ) -> None:
     assert_type(Database(address="localhost:1729", database="typing"), Database)
     assert_type(db.connect(), None)
-    assert_type(db.transaction(), TransactionContext)
-    assert_type(db.staged_transaction(), Transaction)
     assert_type(db.raw_transaction(), RawTransaction)
     assert_type(create_driver_options(), DriverOptions)
     assert_type(Credentials("user", "password"), Credentials)
     assert_type(Iid("0x1"), Iid)
-    assert_type(Plan.builder(), PlanBuilder)
-    assert_type(plan.explain(), PlanExplanation)
-    assert_type(plan.explain_program(), ExecutionProgramExplanation)
+    assert_type(plan.explain(), ExecutionProgramExplanation)
+    assert_type(db.write(plan), int)
     assert_type(rejected.failure, Failure | None)
     assert_type(error.category, ErrorCategory)
     assert_type(error.code, ErrorCode)
@@ -103,26 +90,10 @@ async def public_surface(
     assert_type(people.explain(), ExecutionProgramExplanation)
     assert_type(people.plan_bytes(), list[bytes])
     assert_type(Rows([{"nested": [None, {"value": 3}]}]).rows, list[dict[str, JsonValue]])
-    assert_type(Plan.builder().build_staged(authority, [], [result]), StagedPlan)
-    assert_type(result.source_column, int)
-    with db.transaction() as transaction:
-        assert_type(transaction, TransactionContext)
-    with db.staged_transaction() as staged:
+    with db.write() as staged:
         pending = staged.stage(plan)
-        staged.commit()
-        assert_type(pending.result(), int)
-        assert_type(pending.documents(), list[dict[str, JsonValue]])
+    assert_type(pending.result(), int)
     assert_type(debug.flush(), None)
-
-
-def heterogeneous_plan_rows(
-    plan: Plan[int], person: Handle[Person], score: Value[int], flag: Value[bool], name: Value[str]
-) -> None:
-    assert_type(plan.returning(person, score, flag, name), Plan[list[tuple[object, ...]]])
-    builder = Plan.builder()
-    count_input = builder.input("count", "integer")
-    text_input = builder.input("text", "string")
-    assert_type(builder.row([count_input.value(1), text_input.value("a")]), PlanBuilder)
 
 
 def native_schema_entries(native: PyDatabase) -> None:

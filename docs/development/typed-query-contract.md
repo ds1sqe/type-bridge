@@ -442,9 +442,10 @@ statement ceiling, transaction snapshot, or public API.
 
 With a database connection, a terminal opens one read transaction and closes it
 on success, validation failure after opening, provider error, decode error,
-timeout, and cancellation. With a caller-owned read `TransactionContext`, the
-terminal neither commits, rolls back, closes, nor consumes it. Every internal
-statement in the logical invocation uses that same transaction and snapshot.
+timeout, and cancellation. With a caller-owned read `TransactionContext`
+(private in Python), the terminal neither commits, rolls back, closes, nor
+consumes it. Every internal statement in the logical invocation uses that same
+transaction and snapshot.
 
 Rust core callers can use `TransactionContext::execute_plans`,
 `OwnedTransaction::execute_plans`, or `EagerTransaction::execute_plans` on a
@@ -943,8 +944,9 @@ full diagnostic phase timeline without a tracing subscriber. C uses the
 `collect_phase_timestamps` word in its query execution limits descriptor:
 0 disables collection, 1 enables it, and other values are refused. Rust
 transactions also expose `TransactionOptions::with_collect_phase_timestamps`.
-Python's `Database.staged_transaction` accepts keyword `timeout_milliseconds`
-and `collect_phase_timestamps`. Node's `Database.stagedTransaction(kind, options)`
+Python steps take both as `QueryExecutionResourceLimits` keywords
+`timeout_milliseconds` and `collect_phase_timestamps`, through
+`db.with_limits(..)`. Node's `Database.stagedTransaction(kind, options)`
 accepts `timeoutMilliseconds` (a signed bigint) and `collectPhaseTimestamps`.
 Omitting these options preserves 60000 ms and collection off; zero or a negative
 timeout disables the deadline. C's `*_transaction_with_options` factories

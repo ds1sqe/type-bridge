@@ -56,8 +56,8 @@ for module in (type_bridge, type_bridge_core):
             f"{module.__name__} escaped the artifact environment: {module_path}"
         )
 
-if PlanBuilder is not type(type_bridge.Plan.builder()):
-    raise SystemExit("public PlanBuilder does not match the installed facade")
+if PlanBuilder is not type(type_bridge.plan.Plan.builder()):
+    raise SystemExit("recorder PlanBuilder does not match the installed facade")
 if PlanAuthority is not type_bridge_core.PlanAuthority:
     raise SystemExit("public PlanAuthority is not the packaged native authority")
 

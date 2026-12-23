@@ -30,7 +30,7 @@ cd ..
 ./test.sh
 ```
 
-Python `Database` and `TransactionContext` objects wrap Rust-owned handles. Raw contexts are explicit unchecked provider transactions and cannot be
+Python `Database` and the private `TransactionContext` objects wrap Rust-owned handles. Raw contexts are explicit unchecked provider transactions and cannot be
 shared with generated manager operations.
 
 The ORM also provides staged execution through

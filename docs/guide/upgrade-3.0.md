@@ -165,8 +165,8 @@ handle the list of matches.
 | `Page`, `page_by`, `count_by`, `exists_by` and terminal sort arguments | Window the source binding before selection. Stage the unwindowed root’s `count()` or `exists()` separately, as above. For `count_by(root)`, read `select(root).distinct().count()`. |
 | Manager and query explain views, `explain_program()` | Call `statement.explain()` offline. Inspect its structured steps or print it for the native provider text and hydration templates. |
 | `plan.canonical_bytes()` of a built plan | `statement.plan_bytes()` gives the canonical bytes of each plan the statement runs, in execution order, offline. |
-| `with Plan()`, builders, handles, templates, `given`, explicit fetch and returning clauses | Write a function that takes ordinary Python arguments and returns a binding, `select(...)` or `plan(*steps)`. Annotate a composed result with `type_bridge.steps.Plan[T]`. |
-| Typed transaction contexts, result references and `pending.documents()` | Use `with db.write() as tx` or `with db.read() as tx`. Stage statements and read each `pending.result()` after clean exit. Compose data-dependent writes through bindings within a statement. In a migration callback use `tx.execute(statement)` on the borrowed context. |
+| `type_bridge.Plan`: `with Plan()`, `Plan.builder()`, `Plan.template()`, handles, `PlanExplanation`, `given`, explicit fetch and returning clauses | Write a function that takes ordinary Python arguments and returns a binding, `select(...)` or `plan(*steps)`. Annotate a composed result with `type_bridge.steps.Plan[T]`. |
+| `Database.transaction()`, `Database.staged_transaction()`, `TransactionContext`, `StagedPlan`, `StagedResultRef`, `WriteResult`, `BatchWriteResult` and `pending.documents()` | Use `with db.write() as tx` or `with db.read() as tx`. Stage statements and read each `pending.result()` after clean exit. Compose data-dependent writes through bindings within a statement. In a migration callback use `tx.execute(statement)` on the borrowed context. |
 | `blocking(session)`, host-supplied exchange callbacks and per-terminal policy | Use the synchronous connection or await `db.read` and `db.write` on an async connection. For HTTP use `connect_proxy(endpoint, headers=...)`. Derive a handle with `with_limits` or `with_cancellation`. |
 
 A scalar field on a keyed binding has its generated attribute type. A
@@ -752,18 +752,6 @@ list contracts.
 Earlier 3.0 previews accepted `(role, required)` in Python and
 `DocumentRole` in Rust. Pass the roles directly. To require a buyer while
 keeping purchases that have no item, match the buyer before the fetch.
-With the purchase schema's model and role tokens, the Python builder reads
-
-```python
-from type_bridge.plan import Plan
-
-plan = Plan.builder()
-purchase = plan.exact(Purchase)
-buyer = plan.exact(Account)
-plan.links(purchase, BUYER, buyer)
-plan.fetch(purchase, [BUYER, ITEM])
-```
-
 In the Rust core, pass a `Vec<RoleId>` to `PlanBuilder::fetch`.
 
 ```rust
@@ -808,8 +796,8 @@ and `collect` wrappers.
 | ORM `query_v2`, `query_v2_builder`, `query_v2_prepared`, `query_v2_remote` and the old integration adapter | Native builders, `plan_explain::explain`, and staged execution |
 | `ProxyHttpClient` / `ProxyHttpTransport` `capabilities` and `exchange` | `staged_capabilities` and `exchange_staged` |
 | Python `type_bridge.query_v2`, Node `@type-bridge/node/query-v2` | Python model bindings and `plan` from the generated package root. For Node, use step values from the generated package (see [TypeScript plans as step values](#typescript-plans-as-step-values)) |
-| `AuthoredQueryPlan`, `AuthoredQueryInvocation`, `PendingQueryV2Remote`, `QueryV2RemoteLimits` | Built native `Plan`, staged pending answers, and transaction resource limits |
-| Python `query_v2_execute_local`, `query_v2_remote_capabilities`, `query_v2_prepare_remote` | Native direct/proxy staged transactions |
+| `AuthoredQueryPlan`, `AuthoredQueryInvocation`, `PendingQueryV2Remote`, `QueryV2RemoteLimits` | Rust: a built native `Plan`, staged pending answers and transaction resource limits. Python and Node: generated model steps run with `read` and `write` |
+| Python `query_v2_execute_local`, `query_v2_remote_capabilities`, `query_v2_prepare_remote` | Generated model steps run with `db.read` and `db.write` on a direct or proxy connection |
 | Node `queryV2ExecuteLocal`, `queryV2RemoteCapabilities`, `queryV2PrepareRemote` | `read` and `write` of step values on a `Database` or `ProxyConnection` |
 | Rust `QueryAuthority::from_declared_bytes_query_only` | `QueryAuthority::from_declared_bytes` plus native staged execution |
 | Native Python `PlanAuthority.query_only`, `plan_query_only_authority` | `type_bridge_core.PlanAuthority(...)` for native consumers. Generated applications use model steps. |

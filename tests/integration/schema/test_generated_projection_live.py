@@ -44,7 +44,9 @@ from type_bridge_core import (
 from type_bridge import Database, Iid, RawQueryError, debug, model_values
 from type_bridge._native import core_database_for
 from type_bridge.migration import MigrationTransaction
+from type_bridge.session import TransactionContext
 from type_bridge.steps import AsyncStepConnection, StepConnection
+from type_bridge.typedb_driver import TransactionType
 
 pytestmark = pytest.mark.integration
 
@@ -2107,7 +2109,7 @@ def test_generated_step_bulk_update_uses_target_row_live(
     clean_db.execute_query("insert $c isa counter, has counter_value 5;", transaction_type="write")
     counters = counter.all()
     update = counters.set(counter_value=counter.counter_value * 2)
-    with clean_db.staged_transaction() as transaction:
+    with core_database_for(clean_db).staged_transaction() as transaction:
         updated = _StepProgram(update._step, registry).stage(transaction)
     assert json.loads(updated.outcome_json())["rows"] == 2
     stored = clean_db.read(counter.all())
@@ -2126,7 +2128,7 @@ def test_generated_step_composition_live(clean_db: Database, generated_models: M
     events = models.Event.where(models.Event.subject == people)
     page = people.sort(models.Person.identifier.desc()).limit(1)
     projection = models.select(page, models.collect(events))
-    with clean_db.staged_transaction("read") as tx:
+    with core_database_for(clean_db).staged_transaction("read") as tx:
         selected = projection._program().stage(tx)
         total = people.count()._program().stage(tx)
         window = page.count()._program().stage(tx)
@@ -5214,14 +5216,14 @@ def test_generated_projection_round_trips_live_models(
         candidate.iid for candidate in person_manager.put_many(batch_people).items
     ] == batch_iids
 
-    with clean_db.transaction("write") as transaction:
+    with TransactionContext(clean_db, TransactionType.WRITE) as transaction:
         transaction_person = _make_generated_person(generated, "person-4", 9)
         transaction_manager = generated.Person.manager(transaction)
         assert transaction_manager.insert(transaction_person).item is transaction_person
 
     rolled_back_person = _make_generated_person(generated, "person-rollback", 11)
     with pytest.raises(RuntimeError, match="generated rollback sentinel"):
-        with clean_db.transaction("write") as transaction:
+        with TransactionContext(clean_db, TransactionType.WRITE) as transaction:
             rollback_manager = generated.Person.manager(transaction)
             assert rollback_manager.insert(rolled_back_person).item is rolled_back_person
             assert rollback_manager.get_by_iid(rolled_back_person.iid).iid == rolled_back_person.iid
@@ -5230,7 +5232,7 @@ def test_generated_projection_round_trips_live_models(
         person_manager.filter(identifier=generated.Identifier("person-rollback")).exists() is False
     )
 
-    with clean_db.transaction("read") as transaction:
+    with TransactionContext(clean_db, TransactionType.READ) as transaction:
         transaction_session = generated._adapters.blocking(generated.Person.query(transaction))
         transaction_person_var = transaction_session.exact(generated.Person)
         transaction_query = transaction_session.select(transaction_person_var).where(
@@ -6123,7 +6125,7 @@ def test_generated_projection_round_trips_live_models(
 
         proxy = generated.connect_proxy(f"http://127.0.0.1:{remote_port}")
         for key, transaction in (
-            (27004051, clean_db.staged_transaction(commit_on_exit=False)),
+            (27004051, core_database_for(clean_db).staged_transaction(commit_on_exit=False)),
             (27004052, proxy.transaction(commit_on_exit=False)),
         ):
             with Plan():

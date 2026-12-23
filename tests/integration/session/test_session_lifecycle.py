@@ -3,10 +3,11 @@
 import warnings
 
 import pytest
-from typedb.driver import TransactionType
 
 from tests.utils.typeql import define_schema
 from type_bridge import Database, TypeBridgeError
+from type_bridge.session import TransactionContext
+from type_bridge.typedb_driver import TransactionType
 
 
 def _install_session_schema(database: Database) -> None:
@@ -262,7 +263,7 @@ class TestTransactionOperations:
         """is_open should reflect transaction state."""
         _install_session_schema(clean_db)
 
-        with clean_db.transaction(TransactionType.READ) as tx:
+        with TransactionContext(clean_db, TransactionType.READ) as tx:
             assert tx.transaction.is_open is True
 
     def test_explicit_commit(self, clean_db):

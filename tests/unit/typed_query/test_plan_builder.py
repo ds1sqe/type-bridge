@@ -13,7 +13,6 @@ import pytest
 from type_bridge_core import PlanAuthority, TypeBridgeError, plan_authority
 
 from type_bridge import Iid
-from type_bridge import Plan as TopLevelPlan
 from type_bridge.plan import (
     Count,
     Exists,
@@ -108,7 +107,7 @@ def test_the_python_purchase_equals_the_rust_hand_built_purchase_byte_for_byte()
     assert built.canonical_bytes().hex() == FIXTURE["purchase_hex"]
     assert built.writes()
     assert len(built.fingerprint()) == 64
-    assert isinstance(built, Plan) and TopLevelPlan is Plan
+    assert isinstance(built, Plan)
     other = purchase("O2", args["item_id"], args["account_id"])
     assert other.canonical_bytes().hex() != FIXTURE["purchase_hex"]
 

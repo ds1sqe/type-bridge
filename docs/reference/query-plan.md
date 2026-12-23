@@ -2605,7 +2605,7 @@ Python model steps return an `ExecutionProgramExplanation` from
 `plan.explain()`. Its text includes provider statements and hydration
 templates in dispatch order. A TypeScript plan's `explain()` also returns an
 `ExecutionProgramExplanation`, with a `PlanExplanation` for each bound step.
-The lower-level recorder and Rust describe an individual plan with a typed `PlanExplanation`. The C ABI
+Rust describes an individual plan with a typed `PlanExplanation`. The C ABI
 explains a statement of steps with `type_bridge_plan_step_explain`. It
 returns the core's text as owned UTF-8 bytes, with provider statements in
 dispatch order separated by blank lines. A hydration template stands in for
@@ -2671,7 +2671,7 @@ staged plan templates with typed references to preceding answers. Direct and
 staged execution consume this same representation. `explain_stack` covers all
 selection and hydration plans of a model fetch; `explain_match` uses the typed
 terminal's execution adapter. These are core inspection entry points; the
-individual-plan explanation remains available on the recorder.
+individual-plan explanation remains available through `plan_explain::explain`.
 `ProjectedManagerFilterExecutor::explain_on_target` covers all, first, count and
 exists, including empty selections and the single-IID fetch path. Its
 `explain_compatibility_on_target` counterpart preserves keyword-based manager

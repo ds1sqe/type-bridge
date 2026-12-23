@@ -7,13 +7,11 @@ import os
 import threading
 import warnings
 from dataclasses import dataclass, field
-from enum import Enum
-from typing import TYPE_CHECKING, Literal, cast, overload
+from typing import TYPE_CHECKING, Literal, cast
 
 import type_bridge.typedb_driver as typedb_driver
 import type_bridge.version as version
 from type_bridge._step_connection import StepConnection
-from type_bridge.migration.transaction import MigrationTransaction
 from type_bridge.typedb_driver import (
     Credentials,
     TransactionType,
@@ -683,41 +681,6 @@ class Database(StepConnection):
             cancellation=cancellation,
         )
 
-    @overload
-    def transaction(self, transaction_type: Enum) -> TransactionContext: ...
-
-    @overload
-    def transaction(self, transaction_type: str = "read") -> TransactionContext: ...
-
-    def transaction(self, transaction_type: Enum | str = "read") -> TransactionContext:
-        """Create a transaction context.
-
-        Args:
-            transaction_type: TransactionType or string ("read", "write", "schema")
-
-        Returns:
-            TransactionContext for use as a context manager
-        """
-        tx_type_map: dict[str, TransactionType] = {
-            "read": TransactionType.READ,
-            "write": TransactionType.WRITE,
-            "schema": TransactionType.SCHEMA,
-        }
-
-        if isinstance(transaction_type, str):
-            try:
-                tx_type = tx_type_map[transaction_type]
-            except KeyError:
-                raise ValueError("transaction type must be read, write, or schema") from None
-        else:
-            tx_type = cast(TransactionType, transaction_type)
-        _tx_type_wire_name(tx_type)
-
-        logger.debug(
-            f"Creating {_tx_type_name(tx_type)} transaction for database: {self.database_name}"
-        )
-        return TransactionContext(self, tx_type)
-
     def _open_step_transaction(
         self,
         kind: Literal["read", "write"],
@@ -727,35 +690,6 @@ class Database(StepConnection):
         from type_bridge._native import core_database_for
 
         return core_database_for(self)._step_transaction(kind, limits, tokens)
-
-    def staged_transaction(
-        self,
-        kind: Literal["read", "write", "schema"] | None = None,
-        *,
-        commit_on_exit: bool = True,
-        timeout_milliseconds: int | None = None,
-        collect_phase_timestamps: bool = False,
-    ) -> StagedTransaction:
-        """Create a staged transaction for typed plans.
-
-        Plans staged with ``tx.stage(plan)`` reach TypeDB only at
-        ``tx.commit()``, as one transaction; each ``Pending.result()`` then
-        answers ``Rows``, ``Documents``, ``Count``, ``Exists`` or ``Matched``. As a context
-        manager it commits on a clean exit (unless ``commit_on_exit=False``),
-        discards on an exception, and closes; a commit whose outcome is
-        unknown raises, and the caller reads the database. An omitted
-        ``kind`` is inferred from the staged plans. ``transaction()`` keeps
-        its eager context. The timeout defaults to 60000 ms; zero or negative
-        disables it. Phase timestamp collection is off unless requested.
-        """
-        from type_bridge._native import core_database_for
-
-        return core_database_for(self).staged_transaction(
-            kind,
-            commit_on_exit=commit_on_exit,
-            timeout_milliseconds=timeout_milliseconds,
-            collect_phase_timestamps=collect_phase_timestamps,
-        )
 
     def raw_transaction(
         self,
@@ -922,7 +856,3 @@ class TransactionContext:
             self._native_finalized = False
             return
         self.transaction.rollback()
-
-
-# Direct facade connection types. Generated proxy packages own their connection type.
-Connection = Database | TransactionContext | MigrationTransaction

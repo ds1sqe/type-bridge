@@ -62,6 +62,14 @@ def test_legacy_modules_are_absent(name: str) -> None:
         "NotUniqueError",
         "KeyAttributeError",
         "SchemaIntrospector",
+        "Plan",
+        "PlanExplanation",
+        "StagedPlan",
+        "StagedResultRef",
+        "TransactionContext",
+        "Connection",
+        "WriteResult",
+        "BatchWriteResult",
     ],
 )
 def test_legacy_exports_are_absent(name: str) -> None:
@@ -72,8 +80,10 @@ def test_legacy_exports_are_absent(name: str) -> None:
 def test_native_transaction_boundary() -> None:
     assert not hasattr(session, "Transaction")
     assert not hasattr(session, "ConnectionExecutor")
-    assert not hasattr(type_bridge.TransactionContext, "manager")
-    assert callable(type_bridge.Database.staged_transaction)
+    assert not hasattr(session, "Connection")
+    assert not hasattr(session.TransactionContext, "manager")
+    assert not hasattr(type_bridge.Database, "transaction")
+    assert not hasattr(type_bridge.Database, "staged_transaction")
     assert callable(type_bridge.Database.execute_query)
 
 
@@ -118,7 +128,6 @@ def test_generated_api_reference_has_an_exact_public_barrel_allowlist() -> None:
         "type_bridge",
         "type_bridge.debug",
         "type_bridge.migration",
-        "type_bridge.session",
         "type_bridge.typedb_driver",
     }
 

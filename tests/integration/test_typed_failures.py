@@ -126,6 +126,7 @@ def test_python_unknown_schema_type_fails_as_stale_schema(clean_db) -> None:
     TypeDB refuses it (INF2) and the Python failure code is stale_schema."""
     from type_bridge_core import plan_authority
 
+    from type_bridge._native import core_database_for
     from type_bridge.plan import Plan
 
     purchase = json.loads(
@@ -141,7 +142,7 @@ def test_python_unknown_schema_type_fails_as_stale_schema(clean_db) -> None:
     plan = Plan.builder()
     plan.exact(Item)
     built = plan.count().build(authority)
-    tx = clean_db.staged_transaction("read", commit_on_exit=False)
+    tx = core_database_for(clean_db).staged_transaction("read", commit_on_exit=False)
     pending = tx.stage(built)
     with pytest.raises(Exception) as raised:
         tx.commit()

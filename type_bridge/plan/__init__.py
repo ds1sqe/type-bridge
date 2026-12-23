@@ -1,22 +1,13 @@
-"""Typed ``query-plan/v3`` plans and staged transactions.
+"""Private plan recorder behind generated packages.
 
-``PlanBuilder`` writes one plan from generated model, field and role tokens
-and forwards every call to the shared Rust builder, so a Python plan has the
-same canonical bytes as the same plan built in Rust, TypeScript or C::
+Generated ``_models`` modules and ``pkg._legacy`` import this module; it is
+not part of the public SDK. Applications write generated model steps and run
+them with ``db.read()`` or ``db.write()``; a step plan is annotated with
+``type_bridge.steps.Plan[T]``.
 
-    plan = Plan.builder()
-    item = plan.exact(Item)
-    stock = plan.field(item, Item.stock)
-    plan.where(stock.gt(0))
-    plan.update(item, Item.stock, plan.let("next_stock", stock - 1))
-    built = plan.build(my_package.schema_authority())
-
-    with db.staged_transaction() as tx:
-        answer = tx.stage(built)
-    assert answer.result() == Matched(1)
-
-Plan authoring uses ``where`` for conditions and ``let`` for value bindings.
-Calls never fail on content: the first invalid call is raised by
+``PlanBuilder`` forwards every call to the shared Rust builder, so a recorded
+plan has the same canonical bytes as the same plan built in Rust, TypeScript
+or C. Calls never fail on content: the first invalid call is raised by
 ``build`` as a ``TypeBridgeError`` with ``.code``. A handle from another
 builder raises ``TypeError`` at once.
 """
