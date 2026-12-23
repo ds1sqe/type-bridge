@@ -484,7 +484,7 @@ def test_a_delete_preserves_the_listed_item(
 ) -> None:
     story = STORIES[name]
     report = shop_report("python")
-    state = copy.deepcopy(story["waiting"].get("state", story["state"]))
+    state = copy.deepcopy(story["state"])
     report["scenarios"][name]["state"]["direct"] = state
     item = next(row for row in state["catalog"] if row["fields"]["sku"] == sku)
     assert item in story["state"]["catalog"]
@@ -509,8 +509,24 @@ def test_models_from_a_statement_without_a_sort_compare_as_a_set() -> None:
     assert COMPARE.comparable(swapped, sorting) != COMPARE.comparable(answer, sorting)
 
 
+@pytest.mark.parametrize(
+    "name", ["the_items_nobody_stocks_are_dropped", "b_bay_clears_its_sold_out_shelf"]
+)
+def test_rust_deletes_require_sorted_or_subtyped_models_on_both_routes(name: str) -> None:
+    report = shop_report("rust")
+    story = STORIES[name]
+    for route in COMPARE.TRANSPORTS:
+        assert COMPARE.scenario_cell(name, story, SHOP_PLANS, report, route) == "pass"
+        models = report["scenarios"][name][route][1]
+        if name == "the_items_nobody_stocks_are_dropped":
+            models[0]["type"] = "item"
+        else:
+            models.reverse()
+        assert COMPARE.scenario_cell(name, story, SHOP_PLANS, report, route).startswith("FAIL")
+
+
 def test_a_statement_rust_cannot_spell_requires_an_empty_entry() -> None:
-    name = "the_items_nobody_stocks_are_dropped"
+    name = "night_owl_lists_each_dearer_drink_once_after_distinct"
     report = shop_report("rust")
     story = STORIES[name]
     assert COMPARE.scenario_cell(name, story, SHOP_PLANS, report, "direct") == (

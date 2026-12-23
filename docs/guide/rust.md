@@ -291,6 +291,17 @@ as a player. Both models are read back in the same transaction.
 
 ## Joined plans
 
+A binding sorts by a field token from its own model. To order rows by
+a related model's field, take the rows of a plan. In the shop example,
+`plan((shelf.clone(),)).sort(item.price()).limit(2)` selects the two
+cheapest listings after matching `Listing::PRODUCT.eq(&item)`.
+Use `plan((cheapest, shelf.delete()))` to remove just those listings.
+
+State the same link from the player's side with `of`. For example, with
+`let listing = Listing::all()`, the expression
+`Item::all().where_(!Listing::PRODUCT.of(&listing))` matches products
+that no store lists.
+
 `plan((..))` joins up to eight steps into one statement that runs in one
 TypeDB transaction: its steps run in order and the last one's rows are the
 answer. A plan whose steps all read is a read plan, fired with `db.read`;

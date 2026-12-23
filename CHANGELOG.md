@@ -1955,6 +1955,10 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Added
 
+- The Rust shop example deletes the cheapest sold-out listings and
+  drops unlisted products. Both operations check the returned models
+  and the remaining inventory on direct and proxy connections.
+
 - TypeDB 3.16's `vector(N, "float32")` is a value type throughout.
   Split-YAML declares it with its index on the value
   (`value: { type: 'vector(4, "float32")', index: hnsw:cosine }`).

@@ -71,6 +71,20 @@ pub fn takes_the_oldest_open_order(_packer: &str) -> ModelRows<OrderLine> {
     ))
 }
 
+pub fn clears_its_sold_out_shelf(store: &str) -> ModelRows<Listing> {
+    let item = Item::all();
+    let shelf = Listing::where_(Listing::SELLER.eq(&Store::get(store)))
+        .where_(Listing::STOCK.eq(0_i64))
+        .where_(Listing::PRODUCT.eq(&item));
+    let cheapest = plan((shelf.clone(),)).sort(item.price()).limit(2);
+    plan((cheapest, shelf.delete()))
+}
+
+pub fn drops_unstocked_items(_actor: &str) -> ModelRows<ItemFamily> {
+    let listing = Listing::all();
+    Item::all().where_(!Listing::PRODUCT.of(&listing)).delete()
+}
+
 pub fn lists_each_drink_dearer_than_a_cheap_one(store: &str) -> ModelRows<Listing> {
     // One row per pair (dearer, cheap): the insert runs once per row.
     let cheap = Drink::where_(Drink::PRICE.lt(10_i64));

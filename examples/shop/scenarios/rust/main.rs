@@ -52,16 +52,15 @@ fn model_snapshot(
     )
 }
 
-fn model_answer<M: IntoHydratedSnapshot>(
+type Snapshot<M> = fn(M) -> Result<Value, Box<dyn std::error::Error>>;
+
+fn model_answer<M>(
     models: Vec<M>,
-    is_deleted: fn(&M) -> bool,
+    snapshot: Snapshot<M>,
 ) -> Result<Value, Box<dyn std::error::Error>> {
     let snapshots = models
         .into_iter()
-        .map(|model| {
-            let deleted = is_deleted(&model);
-            model_snapshot(model, deleted)
-        })
+        .map(snapshot)
         .collect::<Result<Vec<_>, _>>()?;
     Ok(json!(["models", snapshots]))
 }
@@ -168,10 +167,10 @@ where
     unreachable!("the last attempt returns")
 }
 
-async fn run<M: IntoHydratedSnapshot>(
+async fn run<M>(
     statements: Statements<M>,
     mut arguments: impl Iterator<Item = String>,
-    is_deleted: fn(&M) -> bool,
+    snapshot: Snapshot<M>,
 ) -> Result<Value, Box<dyn std::error::Error>>
 where
     Vec<M>: Decode,
@@ -208,7 +207,7 @@ where
         let mut wait = racing;
         loop {
             let answer = match race(&db, &statements, racing, wait).await {
-                Ok(models) => model_answer(models, is_deleted)?,
+                Ok(models) => model_answer(models, snapshot)?,
                 Err(error) => {
                     let code = error.downcast_ref::<type_bridge::Error>().map(|e| e.code());
                     if refusal.is_none() || code.as_ref().map(|c| c.as_str()) != refusal.as_deref()
@@ -225,7 +224,7 @@ where
             wait = false;
         }
     } else {
-        model_answer(db.write(statements.answer).await?, is_deleted)?
+        model_answer(db.write(statements.answer).await?, snapshot)?
     };
     Ok(output)
 }
@@ -241,13 +240,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Each generated model exposes deleted() on its concrete type.
     macro_rules! run_models {
         ($build:ident) => {
-            run($build(&actor).into(), arguments, |model| model.deleted()).await?
+            run($build(&actor).into(), arguments, |model| {
+                let deleted = model.deleted();
+                model_snapshot(model, deleted)
+            })
+            .await?
         };
     }
     let output = match name.as_str() {
         "buys_a_coke" => run_models!(buys_a_coke),
         "cancels_an_order" => run_models!(cancels_an_order),
         "takes_the_oldest_open_order" => run_models!(takes_the_oldest_open_order),
+        "clears_its_sold_out_shelf" => run_models!(clears_its_sold_out_shelf),
+        "drops_unstocked_items" => {
+            run(drops_unstocked_items(&actor).into(), arguments, |model| {
+                let deleted = model.deleted();
+                match model {
+                    ItemFamily::Book(book) => model_snapshot(book, deleted),
+                    ItemFamily::Drink(drink) => model_snapshot(drink, deleted),
+                }
+            })
+            .await?
+        }
         "checks_out_a_coke" => run_models!(checks_out_a_coke),
         "lists_each_drink_dearer_than_a_cheap_one" => {
             run_models!(lists_each_drink_dearer_than_a_cheap_one)

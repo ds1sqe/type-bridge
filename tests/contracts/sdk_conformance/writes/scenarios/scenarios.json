@@ -185,9 +185,6 @@
           {"store": "b-bay", "item": "pocket-guide", "stock": 8}
         ],
         "orders": []
-      },
-      "waiting": {
-        "rust.statement": "Rust can sort listings only by fields on the listing itself."
       }
     },
     "jack_cancels_his_order": {
@@ -333,9 +330,6 @@
           {"store": "b-bay", "item": "coke", "stock": 30}
         ],
         "orders": []
-      },
-      "waiting": {
-        "rust.statement": "Rust has no accessor for the product of a bound listing."
       }
     },
     "night_owl_lists_coke_once_for_each_cheaper_drink": {
