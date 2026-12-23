@@ -70,6 +70,30 @@ typed declarations, generated C source, embedded schema authority, package
 identity, and build metadata. Keep the physical schema in Split-YAML and
 regenerate rather than editing emitted declarations or runtime resources.
 
+### Large schemas
+
+Each generated model normally includes functions for creating and
+inspecting projected values, references and snapshots. For portability, TypeBridge
+allows at most 4,095 external identifiers in one C translation unit,
+including those declared by the runtime header. If `schema check` reports
+`c_emitter_translation_unit_identifier_limit_exceeded`, you can turn off
+those functions in your workspace.
+
+```yaml
+bindings:
+  c:
+    output: generated/c
+    prefix: shop
+    projected-models: false
+```
+
+Regenerate and rebuild callers. Step handles, typed result views,
+JSON records and schema tokens keep the same names. Ordered packages
+keep their canonical codecs and migration catalog. The limit still
+applies to every external function in the smaller package. Leave
+`projected-models` at its default of `true` if your code calls the
+projected-model helpers.
+
 ## Link an application
 
 Include `<shop/models.h>` from `main.c`. For CMake, save the following

@@ -21,14 +21,32 @@ const CMAKE_PACKAGE_CONFIG_TEMPLATE_ID: &str =
 const PKG_CONFIG_TEMPLATE_ID: &str = "typebridge.generator.c.pkg-config-template";
 
 /// C schema-package emitter with schema-selected projection evidence.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct CEmitter;
+#[derive(Clone, Copy, Debug)]
+pub struct CEmitter {
+    projected_models: bool,
+}
+
+impl Default for CEmitter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl CEmitter {
     /// Construct the emitter.
     #[must_use]
     pub const fn new() -> Self {
-        Self
+        Self {
+            projected_models: true,
+        }
+    }
+
+    /// Include the projected-model helpers (the default). Disabling them
+    /// keeps the same schema tokens, step API and ordered package codecs.
+    #[must_use]
+    pub const fn with_projected_models(mut self, enabled: bool) -> Self {
+        self.projected_models = enabled;
+        self
     }
 
     /// Return its unordered projection-handler evidence.
@@ -142,6 +160,7 @@ impl CEmitter {
             CMAKE_TEMPLATE,
             CMAKE_PACKAGE_CONFIG_TEMPLATE,
             PKG_CONFIG_TEMPLATE,
+            self.projected_models,
         )
     }
 }

@@ -325,8 +325,7 @@ fn run_with_escapes(
                         *target,
                         workspace.resolved_schema(),
                         &authority,
-                        &workspace.config().c_symbol_prefix(),
-                        workspace.config().type_name_overrides(*target),
+                        workspace.config(),
                         escapes,
                     )?;
                 }
@@ -1309,14 +1308,7 @@ fn run_schema_generate_with_escapes(
     escapes: &mut Vec<type_bridge_schema::MemberEscape>,
 ) -> Result<(), String> {
     run_schema_generate_with(workspace, |target, resolved, authority| {
-        generate_binding_package(
-            target,
-            resolved,
-            authority,
-            &workspace.config().c_symbol_prefix(),
-            workspace.config().type_name_overrides(target),
-            escapes,
-        )
+        generate_binding_package(target, resolved, authority, workspace.config(), escapes)
     })
 }
 
@@ -1324,15 +1316,14 @@ fn generate_binding_package(
     target: type_bridge_contract::projection::BindingTarget,
     resolved: &type_bridge_schema::ResolvedSchema,
     authority: &type_bridge_schema::VerifiedSchemaAuthority,
-    c_symbol_prefix: &type_bridge_contract::projection::CSymbolPrefix,
-    type_names: &[type_bridge_contract::projection::TypeNameOverride],
+    workspace: &type_bridge_workspace::TypeBridgeConfig,
     escapes: &mut Vec<type_bridge_schema::MemberEscape>,
 ) -> Result<type_bridge_schema_codegen::GeneratedPackage, String> {
     use type_bridge_contract::projection::{BindingTarget, ProjectionConfig};
     use type_bridge_schema_codegen::{CEmitter, PythonEmitter, RustEmitter, TypeScriptEmitter};
 
     let configure = |mut config: ProjectionConfig| -> Result<ProjectionConfig, String> {
-        for item in type_names {
+        for item in workspace.type_name_overrides(target) {
             config = config
                 .with_type_name_override(item.type_id().clone(), item.name().as_str())
                 .map_err(display)?;
@@ -1388,10 +1379,10 @@ fn generate_binding_package(
             emitter.emit(&projection, authority)
         }
         BindingTarget::C => {
-            let emitter = CEmitter::new();
+            let emitter = CEmitter::new().with_projected_models(workspace.c_projected_models());
             let handlers = emitter.generator_handlers_for(resolved);
             let resources = emitter.code_resources_for(resolved).map_err(display)?;
-            let config = configure(ProjectionConfig::c(c_symbol_prefix.clone()))?;
+            let config = configure(ProjectionConfig::c(workspace.c_symbol_prefix()))?;
             let (projection, notices) = type_bridge_schema::project_with_member_escapes(
                 resolved,
                 BindingTarget::C,
@@ -1729,8 +1720,7 @@ mod schema_generation_atomicity_tests {
                 target,
                 resolved,
                 authority,
-                &changed.config().c_symbol_prefix(),
-                changed.config().type_name_overrides(target),
+                changed.config(),
                 &mut Vec::new(),
             )
         })

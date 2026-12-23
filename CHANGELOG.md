@@ -1980,6 +1980,11 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
 
 ### Added
 
+- Large C packages can set `bindings.c.projected-models` to `false`
+  to omit the external projected-model helpers. Step operations, JSON
+  records, views, tokens and ordered package codecs remain available.
+  Existing configurations keep the full API.
+
 - Python steps support literal group keys and `count(field)` for the
   number of rows where the field has a value.
 - The Rust shop example deletes the cheapest sold-out listings and

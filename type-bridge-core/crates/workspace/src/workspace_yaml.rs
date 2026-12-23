@@ -137,6 +137,7 @@ struct BindingWire {
     output: SpannedString,
     names: Vec<(TypeId, SpannedString)>,
     prefix: Option<SpannedString>,
+    projected_models: Option<bool>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -352,6 +353,7 @@ impl LocatedConfigSpec {
             output,
             names,
             prefix,
+            projected_models,
         } in wire.outputs
         {
             let field = output_field(target)?;
@@ -361,6 +363,9 @@ impl LocatedConfigSpec {
             builder = builder.output(target, directory);
             for (type_id, name) in names {
                 builder = builder.type_name_override(target, type_id, name.value);
+            }
+            if let Some(enabled) = projected_models {
+                builder = builder.c_projected_models(enabled);
             }
             if let Some(prefix) = prefix {
                 let value = CSymbolPrefix::new(prefix.value).map_err(|error| {
@@ -1115,9 +1120,25 @@ fn parse_bindings(
         let mut output = None;
         let mut names = Vec::new();
         let mut prefix = None;
+        let mut projected_models = None;
         for field in binding.entries() {
             match field.key().value() {
                 "output" => output = Some(field.value()),
+                "projected-models" if target == BindingTarget::C => {
+                    let name = "bindings.c.projected-models";
+                    let raw = scalar(field.value(), name, origin)?;
+                    projected_models = Some(raw.value.parse::<bool>().map_err(|_| {
+                        sourced(
+                            WorkspaceConfigError::new(
+                                WorkspaceConfigErrorCode::InvalidWorkspaceValue,
+                                "bindings.c.projected-models must be true or false",
+                            )
+                            .with_detail(name),
+                            origin,
+                            &raw.span,
+                        )
+                    })?);
+                }
                 "prefix" if target == BindingTarget::C => {
                     prefix = Some(scalar(field.value(), "bindings.c.prefix", origin)?);
                 }
@@ -1158,6 +1179,7 @@ fn parse_bindings(
             )?,
             names,
             prefix,
+            projected_models,
         });
     }
     Ok(outputs)

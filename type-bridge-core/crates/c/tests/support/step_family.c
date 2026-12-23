@@ -88,7 +88,9 @@ static int core_regression(const char *scenario, type_bridge_database_t *databas
   } else if (strcmp(scenario, "delete_rows") == 0) {
     tree_ticket_handle_t ticket;
     const tree_ticket_plan_view_t *deleted;
-    CHECK(tree_ticket_get(p, "taken", &ticket));
+    CHECK(tree_ticket_all(p, &ticket));
+    CHECK(tree_ticket_where(p, &ticket,
+                            tb_string_eq(tree_ticket_plan_code(p, ticket), tb_string(view("taken")))));
     CHECK(tree_ticket_delete(p, ticket, &step));
     CHECK(WRITE(&step, 1, TYPE_BRIDGE_PLAN_STEP_ROWS));
     CHECK(type_bridge_rows_result_count(rows, &count, &diagnostics));

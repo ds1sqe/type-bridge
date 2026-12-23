@@ -597,6 +597,39 @@ fn binding_type_names_preserve_canonical_identity_and_validate_names() {
 }
 
 #[test]
+fn the_c_projected_model_layer_is_optional_and_defaults_to_on() {
+    let source = CanonicalSource(Cell::new(0));
+    let secrets = AcceptSecrets(Cell::new(0));
+    let extensions = AcceptExtensions(Cell::new(0));
+    let service_set = services(&source, &secrets, &extensions);
+    let resolve = |yaml: &str| {
+        TypeBridgeConfigSpec::parse_yaml(yaml, origin()).and_then(|spec| spec.resolve(&service_set))
+    };
+    let with = |binding: &str, enabled: &str| {
+        let output = format!("output: ../generated/{binding}");
+        WORKSPACE_YAML.replace(
+            &output,
+            &format!("{output}\n    projected-models: {enabled}"),
+        )
+    };
+    let default = resolve(WORKSPACE_YAML).unwrap();
+    assert!(default.c_projected_models());
+    for expected in [true, false] {
+        let config = resolve(&with("c", &expected.to_string())).unwrap();
+        assert_eq!(config.c_projected_models(), expected);
+        assert_eq!(config.c_symbol_prefix(), default.c_symbol_prefix());
+    }
+    assert_eq!(
+        resolve(&with("c", "sometimes")).unwrap_err().code(),
+        WorkspaceConfigErrorCode::InvalidWorkspaceValue
+    );
+    assert_eq!(
+        resolve(&with("python", "false")).unwrap_err().code(),
+        WorkspaceConfigErrorCode::UnknownWorkspaceKey
+    );
+}
+
+#[test]
 fn c_binding_prefix_overrides_the_app_label_prefix_and_validates() {
     let source = CanonicalSource(Cell::new(0));
     let secrets = AcceptSecrets(Cell::new(0));

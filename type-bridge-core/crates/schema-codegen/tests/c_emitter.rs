@@ -488,8 +488,27 @@ fn ordered_c_package_compiles_strictly_and_refuses_another_models_handle() {
     let package = emitter
         .emit(&projection, &authority)
         .expect("ordered C package emits");
+    check_ordered_step_compilation(&package);
+    let steps = emitter
+        .with_projected_models(false)
+        .emit(&projection, &authority)
+        .unwrap();
+    let header = header_text(&steps, "acme_nominal");
+    assert!(header.contains("acme_nominal_migration_catalog_open("));
+    assert!(header.contains("ACME_NOMINAL_MIGRATION_HISTORY_RESOURCE"));
+    for name in emitted_function_names(&header_text(&package, "acme_nominal")) {
+        if name.contains("_canonical_") {
+            assert!(header.contains(&format!("{name}(")), "{name}");
+        }
+    }
+    assert!(header.contains("_canonical_encode("));
+    check_ordered_step_compilation(&steps);
+}
+
+#[cfg(unix)]
+fn check_ordered_step_compilation(package: &GeneratedPackage) {
     let stage = TempDirectory::new();
-    write_package(&package, stage.path());
+    write_package(package, stage.path());
     let runtime_include = runtime_include();
 
     // One model's handle does not stand for another's.
@@ -541,6 +560,89 @@ void all_keyed(type_bridge_plan_builder_t *p) {
         }
     }
     assert!(c_compilers > 0, "one strict C17 compiler is required");
+}
+
+#[test]
+fn a_steps_package_has_the_same_tokens_and_projection_without_the_external_model_helpers() {
+    let emitter = CEmitter::default();
+    let (projection, authority) = projected(&emitter.code_resources().unwrap());
+    let full = emitter.emit(&projection, &authority).unwrap();
+    assert_eq!(
+        full,
+        emitter
+            .with_projected_models(true)
+            .emit(&projection, &authority)
+            .unwrap()
+    );
+    let steps = emitter
+        .with_projected_models(false)
+        .emit(&projection, &authority)
+        .unwrap();
+    let header = header_text(&steps, "acme");
+    let default_header = header_text(&full, "acme");
+    let tokens = |text: &str| {
+        text.lines()
+            .filter(|line| line.contains(" = ACME_PROJECTED_TOKEN("))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    assert!(!tokens(&header).is_empty());
+    assert_eq!(tokens(&header), tokens(&default_header));
+    assert_eq!(
+        emitted_function_names(&header),
+        ["acme_plan_open", "acme_schema_package_open"]
+    );
+    assert!(header.contains("acme_person_record_all("));
+    assert!(header.contains("acme_person_values_from_json("));
+    let source = std::str::from_utf8(steps.get("src/models.c").unwrap()).unwrap();
+    assert_eq!(
+        embedded_array(source, "acme_runtime_projection_json"),
+        to_canonical_json(&projection).unwrap()
+    );
+    assert!(!source.contains("acme_display_name_open("));
+    assert!(default_header.contains("acme_display_name_open("));
+}
+
+#[test]
+fn two_hundred_models_with_ten_fields_can_use_the_step_layer() {
+    use std::fmt::Write as _;
+    let mut schema = String::from("format: typebridge.schema/v2\nattributes:\n");
+    for j in 0..10 {
+        writeln!(schema, "  field-{j}: {{value: integer}}").unwrap();
+    }
+    schema.push_str("entities:\n");
+    for i in 0..200 {
+        writeln!(
+            schema,
+            "  object-{i}:\n    owns:\n      field-0: {{key: true}}"
+        )
+        .unwrap();
+        for j in 1..10 {
+            writeln!(schema, "      field-{j}: {{}}").unwrap();
+        }
+    }
+    let emitter = CEmitter::new();
+    let (projection, authority) = projected_source(&schema, &emitter.code_resources().unwrap());
+    assert_eq!(
+        emitter
+            .emit(&projection, &authority)
+            .unwrap_err()
+            .code()
+            .as_str(),
+        "c_emitter_translation_unit_identifier_limit_exceeded"
+    );
+    let package = emitter
+        .with_projected_models(false)
+        .emit(&projection, &authority)
+        .unwrap();
+    let header = header_text(&package, "acme");
+    for i in 0..200 {
+        assert!(header.contains(&format!("acme_object_{i}_get(")));
+    }
+    assert_eq!(
+        emitted_function_names(&header),
+        ["acme_plan_open", "acme_schema_package_open"]
+    );
 }
 
 #[test]
@@ -3600,7 +3702,7 @@ fn generated_step_subtype_constructors_and_readers_match_the_schema() {
         "party_get",
         "person_get",
         "lead_get",
-        "ticket_get",
+        "person_get_from_view",
         "person_exact",
         "person_at",
         "lead_at",
@@ -3615,6 +3717,10 @@ fn generated_step_subtype_constructors_and_readers_match_the_schema() {
     assert!(!header.contains("acme_team_plan_member_player_kind_t"));
     assert!(!header.contains("acme_team_plan_member_player_asset"));
     for absent in [
+        // Two declared keys. Match by code or zone explicitly.
+        "ticket_get",
+        "ticket_get_from_view",
+        "ticket_get_exact",
         "ticket_insert_with",
         "ticket_insert_rows",
         "party_exact",

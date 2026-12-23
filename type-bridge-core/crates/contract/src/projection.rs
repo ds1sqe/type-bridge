@@ -754,6 +754,7 @@ pub fn c_model_suffixes(kind: TypeKind) -> impl Iterator<Item = String> {
                 // The step layer.
                 "get",
                 "get_exact",
+                "get_from_view",
                 "all",
                 "rows",
                 "at",
@@ -772,7 +773,15 @@ pub fn c_model_suffixes(kind: TypeKind) -> impl Iterator<Item = String> {
             C_PLAN_ROLE_SUFFIXES
                 .iter()
                 .copied()
-                .chain(["query_reachable_endpoint_v1_t"])
+                .chain([
+                    "query_reachable_endpoint_v1_t",
+                    "insert_json",
+                    "insert_many_json",
+                    "put_json",
+                    "put_many_json",
+                    "put_exact_json",
+                    "put_exact_many_json",
+                ])
                 .filter(move |_| kind == TypeKind::Relation),
         )
         .map(str::to_owned)

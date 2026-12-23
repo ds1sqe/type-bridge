@@ -1139,6 +1139,7 @@ impl WorkspaceEnvironment {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TypeBridgeConfig {
     app_label: MigrationAppLabel,
+    c_projected_models: bool,
     c_symbol_prefix: Option<CSymbolPrefix>,
     environments: BTreeMap<String, WorkspaceEnvironment>,
     extensions: BTreeSet<ExtensionRequirement>,
@@ -1260,6 +1261,12 @@ impl TypeBridgeConfig {
         self.type_names.get(&target).map_or(&[], Vec::as_slice)
     }
 
+    /// Include projected-model helpers in addition to the C step API.
+    #[must_use]
+    pub const fn c_projected_models(&self) -> bool {
+        self.c_projected_models
+    }
+
     /// Return the C global-symbol prefix for generated packages.
     ///
     /// This is the explicit `bindings.c.prefix` override when configured and
@@ -1297,6 +1304,7 @@ impl TypeBridgeConfig {
 /// consulting any provider.
 pub struct TypeBridgeConfigBuilder {
     app_label: Option<MigrationAppLabel>,
+    c_projected_models: Option<bool>,
     c_symbol_prefix: Option<CSymbolPrefix>,
     environments: Vec<(String, WorkspaceEnvironment)>,
     duplicate_required_fields: BTreeSet<&'static str>,
@@ -1318,6 +1326,7 @@ impl TypeBridgeConfigBuilder {
     fn new(workspace_root: WorkspaceRoot) -> Self {
         Self {
             app_label: None,
+            c_projected_models: None,
             c_symbol_prefix: None,
             environments: Vec::new(),
             duplicate_required_fields: BTreeSet::new(),
@@ -1461,6 +1470,19 @@ impl TypeBridgeConfigBuilder {
         self
     }
 
+    /// Choose whether to emit projected-model helpers (`bindings.c.projected-models`).
+    /// Defaults to true. Schema tokens and the step API are always emitted.
+    #[must_use]
+    pub fn c_projected_models(mut self, enabled: bool) -> Self {
+        Self::mark_duplicate(
+            &mut self.c_projected_models,
+            enabled,
+            "c_projected_models",
+            &mut self.duplicate_required_fields,
+        );
+        self
+    }
+
     /// Replace the app-label-derived C package prefix (`bindings.c.prefix`).
     ///
     /// Use it when separately generated C packages clash package-wide, such as
@@ -1601,6 +1623,13 @@ impl TypeBridgeConfigBuilder {
             return Err(WorkspaceConfigError::new(
                 WorkspaceConfigErrorCode::InvalidWorkspaceValue,
                 "a C symbol prefix requires a configured C binding output",
+            ));
+        }
+
+        if self.c_projected_models.is_some() && !outputs.contains_key(&BindingTarget::C) {
+            return Err(WorkspaceConfigError::new(
+                WorkspaceConfigErrorCode::InvalidWorkspaceValue,
+                "the C projected-model option requires a configured C binding output",
             ));
         }
 
@@ -1801,6 +1830,7 @@ impl TypeBridgeConfigBuilder {
 
         Ok(TypeBridgeConfig {
             app_label,
+            c_projected_models: self.c_projected_models.unwrap_or(true),
             c_symbol_prefix: self.c_symbol_prefix,
             environments,
             extensions,
