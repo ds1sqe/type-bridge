@@ -328,7 +328,10 @@ async fn step_provider_refusal_names_the_statement_operation() {
             }
             assert_eq!(diagnostic["path"], json!(path));
             assert_eq!(diagnostic["code"], "provider_operation_failed");
-            assert_eq!(diagnostic["details"]["code"]["value"], "INF11");
+            assert_eq!(
+                diagnostic["details"]["provider_code"],
+                json!({"kind": "text", "value": "INF11"})
+            );
             assert_eq!(
                 diagnostic["details"]["operation"]["value"], operation,
                 "{diagnostic}"

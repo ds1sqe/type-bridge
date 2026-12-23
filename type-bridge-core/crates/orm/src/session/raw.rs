@@ -1059,6 +1059,26 @@ mod tests {
     }
 
     #[test]
+    fn a_raw_and_a_typed_failure_name_the_same_server_code_alike() {
+        use type_bridge_contract::failure::{Failure, Phase, Reason};
+        use type_bridge_contract::sdk_diagnostic::SdkExecutionDiagnostic;
+        let raw = RawQueryError::refusal("CNT9", "unique violated").error_json();
+        let typed = Failure::Rejected {
+            phase: Phase::Query,
+            reason: Reason::Unique,
+            op_index: None,
+        };
+        let typed = serde_json::to_value(
+            SdkExecutionDiagnostic::from_failure(&typed, Default::default()).host_json(),
+        )
+        .unwrap();
+        let expected = serde_json::json!({"kind": "text", "value": "CNT9"});
+        assert_eq!(raw["details"]["provider_code"], expected);
+        assert_eq!(typed["details"]["provider_code"], expected);
+        assert!(typed["details"].get("code").is_none(), "{typed}");
+    }
+
+    #[test]
     fn proxy_budget_refusal_preserves_raw_measurement() {
         use type_bridge_contract::execution_limits::RawByteScope;
         use type_bridge_core_lib::proxy_http::RawHttpResponse;

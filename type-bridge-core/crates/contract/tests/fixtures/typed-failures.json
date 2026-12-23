@@ -3,10 +3,6 @@
     "category": "transaction",
     "code": "commit_definitely_aborted",
     "details": {
-      "code": {
-        "kind": "query_identity",
-        "value": "CNT5"
-      },
       "commit_outcome": {
         "kind": "text",
         "value": "definitely_aborted"
@@ -14,6 +10,10 @@
       "phase": {
         "kind": "query_identity",
         "value": "commit"
+      },
+      "provider_code": {
+        "kind": "text",
+        "value": "CNT5"
       },
       "rejection": {
         "kind": "query_identity",
@@ -58,10 +58,6 @@
         "kind": "query_identity",
         "value": "range"
       },
-      "code": {
-        "kind": "query_identity",
-        "value": "CNT7"
-      },
       "commit_outcome": {
         "kind": "text",
         "value": "definitely_aborted"
@@ -69,6 +65,10 @@
       "phase": {
         "kind": "query_identity",
         "value": "commit"
+      },
+      "provider_code": {
+        "kind": "text",
+        "value": "CNT7"
       },
       "rejection": {
         "kind": "query_identity",
@@ -109,10 +109,6 @@
     "category": "transaction",
     "code": "commit_definitely_aborted",
     "details": {
-      "code": {
-        "kind": "query_identity",
-        "value": "CNT9"
-      },
       "commit_outcome": {
         "kind": "text",
         "value": "definitely_aborted"
@@ -120,6 +116,10 @@
       "phase": {
         "kind": "query_identity",
         "value": "commit"
+      },
+      "provider_code": {
+        "kind": "text",
+        "value": "CNT9"
       },
       "rejection": {
         "kind": "query_identity",
@@ -160,10 +160,6 @@
     "category": "transaction",
     "code": "commit_definitely_aborted",
     "details": {
-      "code": {
-        "kind": "query_identity",
-        "value": "DVL1"
-      },
       "commit_outcome": {
         "kind": "text",
         "value": "definitely_aborted"
@@ -171,6 +167,10 @@
       "phase": {
         "kind": "query_identity",
         "value": "commit"
+      },
+      "provider_code": {
+        "kind": "text",
+        "value": "DVL1"
       },
       "rejection": {
         "kind": "query_identity",
@@ -211,10 +211,6 @@
     "category": "transaction",
     "code": "commit_definitely_aborted",
     "details": {
-      "code": {
-        "kind": "query_identity",
-        "value": "STC2"
-      },
       "commit_outcome": {
         "kind": "text",
         "value": "definitely_aborted"
@@ -226,6 +222,10 @@
       "phase": {
         "kind": "query_identity",
         "value": "commit"
+      },
+      "provider_code": {
+        "kind": "text",
+        "value": "STC2"
       },
       "rejection": {
         "kind": "query_identity",
@@ -266,10 +266,6 @@
     "category": "transaction",
     "code": "commit_outcome_unknown",
     "details": {
-      "code": {
-        "kind": "query_identity",
-        "value": "STC5"
-      },
       "commit_outcome": {
         "kind": "text",
         "value": "unknown"
@@ -277,6 +273,10 @@
       "phase": {
         "kind": "query_identity",
         "value": "commit"
+      },
+      "provider_code": {
+        "kind": "text",
+        "value": "STC5"
       },
       "retry_safe": {
         "kind": "boolean",
@@ -291,10 +291,6 @@
     "category": "provider",
     "code": "provider_operation_failed",
     "details": {
-      "code": {
-        "kind": "query_identity",
-        "value": "CNT5"
-      },
       "operation": {
         "kind": "text",
         "value": "write"
@@ -302,6 +298,10 @@
       "phase": {
         "kind": "query_identity",
         "value": "query"
+      },
+      "provider_code": {
+        "kind": "text",
+        "value": "CNT5"
       },
       "rejection": {
         "kind": "query_identity",
@@ -346,10 +346,6 @@
         "kind": "query_identity",
         "value": "range"
       },
-      "code": {
-        "kind": "query_identity",
-        "value": "CNT7"
-      },
       "operation": {
         "kind": "text",
         "value": "write"
@@ -357,6 +353,10 @@
       "phase": {
         "kind": "query_identity",
         "value": "query"
+      },
+      "provider_code": {
+        "kind": "text",
+        "value": "CNT7"
       },
       "rejection": {
         "kind": "query_identity",
@@ -397,10 +397,6 @@
     "category": "provider",
     "code": "provider_operation_failed",
     "details": {
-      "code": {
-        "kind": "query_identity",
-        "value": "CNT9"
-      },
       "operation": {
         "kind": "text",
         "value": "write"
@@ -408,6 +404,10 @@
       "phase": {
         "kind": "query_identity",
         "value": "query"
+      },
+      "provider_code": {
+        "kind": "text",
+        "value": "CNT9"
       },
       "rejection": {
         "kind": "query_identity",
@@ -448,10 +448,6 @@
     "category": "provider",
     "code": "provider_operation_failed",
     "details": {
-      "code": {
-        "kind": "query_identity",
-        "value": "DVL1"
-      },
       "operation": {
         "kind": "text",
         "value": "write"
@@ -459,6 +455,10 @@
       "phase": {
         "kind": "query_identity",
         "value": "query"
+      },
+      "provider_code": {
+        "kind": "text",
+        "value": "DVL1"
       },
       "rejection": {
         "kind": "query_identity",
@@ -499,10 +499,6 @@
     "category": "provider",
     "code": "provider_operation_failed",
     "details": {
-      "code": {
-        "kind": "query_identity",
-        "value": "STC2"
-      },
       "lock_kind": {
         "kind": "query_identity",
         "value": "exclusive"
@@ -514,6 +510,10 @@
       "phase": {
         "kind": "query_identity",
         "value": "query"
+      },
+      "provider_code": {
+        "kind": "text",
+        "value": "STC2"
       },
       "rejection": {
         "kind": "query_identity",

@@ -1265,7 +1265,7 @@ impl SdkDiagnosticProjection {
                         .map(identity)
                         .collect::<Result<_, _>>()?,
                 ),
-                "text" if name == "provider_code" => SdkDiagnosticDetailValue::ProviderCode(
+                "text" if name == PROVIDER_CODE_DETAIL => SdkDiagnosticDetailValue::ProviderCode(
                     crate::failure::Code::new(value.as_str().ok_or_else(bad_diagnostic)?)
                         .ok_or_else(bad_diagnostic)?,
                 ),
@@ -1347,7 +1347,7 @@ impl SdkDiagnosticProjection {
         for (key, value) in &self.details {
             SdkDiagnosticName::new(key.clone()).map_err(|_| bad_diagnostic())?;
             // TypeDB's code is admitted under its own name only, as decoded.
-            if key == "provider_code" {
+            if key == PROVIDER_CODE_DETAIL {
                 match tagged(value)? {
                     ("text", Some(code))
                         if code
@@ -2430,6 +2430,87 @@ mod stored_value_tests {
             .unwrap();
         renamed["details"]["remote_code"] = code;
         assert!(serde_json::from_value::<SdkDiagnosticProjection>(renamed).is_err());
+    }
+
+    #[test]
+    fn a_typed_failure_carries_its_code_as_provider_code_over_the_remote_projection() {
+        use crate::failure::{Code, Failure, Phase, Reason};
+        let failure = Failure::Rejected {
+            phase: Phase::Query,
+            reason: Reason::Unique,
+            op_index: Some(0),
+        };
+        let typed = SdkExecutionDiagnostic::from_failure(&failure, Default::default());
+        let host = serde_json::to_value(typed.host_json()).unwrap();
+        // The same name and kind as a refusal that carries only the code.
+        let untyped = serde_json::to_value(
+            SdkExecutionDiagnostic::provider_failure(
+                crate::sdk_diagnostic::SdkProviderOperation::Write,
+            )
+            .with_provider_code(&Code::new("CNT9").unwrap())
+            .host_json(),
+        )
+        .unwrap();
+        assert_eq!(
+            host["details"]["provider_code"],
+            serde_json::json!({"kind": "text", "value": "CNT9"})
+        );
+        assert_eq!(
+            host["details"]["provider_code"],
+            untyped["details"]["provider_code"]
+        );
+        assert!(host["details"].get("code").is_none(), "{host}");
+
+        let projection = SdkDiagnosticProjection::from_diagnostic(&typed).unwrap();
+        assert_eq!(projection.failure(), Some(failure.clone()));
+        let decoded = projection.to_query_diagnostic().unwrap();
+        assert_eq!(decoded.failure(), Some(&failure));
+        assert_eq!(
+            decoded
+                .details()
+                .get(&SdkDiagnosticName::new("provider_code").unwrap()),
+            Some(&SdkDiagnosticDetailValue::ProviderCode(
+                Code::new("CNT9").unwrap()
+            ))
+        );
+        // A typed failure keeps the code out of the released view.
+        assert!(
+            decoded
+                .released_details()
+                .all(|(name, _)| name.as_str() != "provider_code")
+        );
+
+        // Free text, or a code of another kind, under the name is refused by
+        // the projection and names no failure.
+        for forged_value in [
+            serde_json::json!({"kind": "text", "value": "SECRET_SENTINEL in use"}),
+            serde_json::json!({"kind": "text", "value": "cnt9"}),
+            serde_json::json!({"kind": "query_identity", "value": "CNT9"}),
+        ] {
+            let mut forged = host.clone();
+            forged["details"]["provider_code"] = forged_value;
+            assert!(
+                serde_json::from_value::<SdkDiagnosticProjection>(forged.clone()).is_err(),
+                "{forged}"
+            );
+            assert_eq!(
+                SdkExecutionDiagnostic::failure_from_host_json(&forged),
+                None,
+                "{forged}"
+            );
+        }
+        // The former name is an opaque identity detail: it is never read as
+        // TypeDB's code, so the reply names no typed failure.
+        let mut renamed = host;
+        let code = renamed["details"]
+            .as_object_mut()
+            .unwrap()
+            .remove("provider_code")
+            .unwrap();
+        renamed["details"]["code"] =
+            serde_json::json!({"kind": "query_identity", "value": code["value"]});
+        let renamed = serde_json::from_value::<SdkDiagnosticProjection>(renamed).unwrap();
+        assert_eq!(renamed.failure(), None);
     }
 
     #[test]

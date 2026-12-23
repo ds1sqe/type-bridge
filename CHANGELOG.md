@@ -382,6 +382,12 @@ See [Upgrading to 3.0](docs/guide/upgrade-3.0.md) for replacements and migration
   commit is `raw_transaction_closed`. Python errors pickle and copy, and
   Python `Failure` is a named tuple. The 3.0
   upgrade guide's "One error type" section has the migration.
+- A typed failure's diagnostic names TypeDB's code `provider_code`, kind
+  `text`, as raw failures and refused database operations do. It was
+  detail `code`, kind `query_identity`, in a staged reply's signed
+  diagnostic and `SdkExecutionDiagnostic::host_json()`. SDK `details`,
+  the C ABI 1.6 detail set, `failure.code` and the C ABI 1.7 failure
+  record are unchanged.
 - Every refusal is built from an `ErrorCode`, and its category is that
   code's table category. Removed from `type_bridge_contract`:
   `DiagnosticCategory`, `DiagnosticCode`, `SdkDiagnosticCategory`,

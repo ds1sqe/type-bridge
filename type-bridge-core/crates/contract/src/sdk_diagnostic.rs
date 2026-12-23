@@ -419,8 +419,8 @@ pub enum SdkDiagnosticDetailValue {
     QueryIdentityList(Vec<SdkQueryDiagnosticIdentity>),
     /// An error code, such as the input rule a stored value broke.
     Code(ErrorCode),
-    /// TypeDB's own validated code for a provider refusal, as detail
-    /// `provider_code` names it on raw failures too.
+    /// TypeDB's own validated code, detail `provider_code` on typed, raw
+    /// and other provider failures alike.
     ProviderCode(crate::failure::Code),
 }
 
@@ -619,14 +619,26 @@ impl SdkExecutionDiagnostic {
 
     /// Add TypeDB's structural code for a refusal that is not a transaction
     /// outcome, such as `DBD2` for a database delete refused while the
-    /// database is in use, as detail `provider_code`, the name raw failures
-    /// use. No failure, retry safety or commit outcome is implied.
+    /// database is in use, as detail `provider_code`, the name raw and typed
+    /// failures use. No failure, retry safety or commit outcome is implied.
+    ///
+    /// [`Self::with_failure`] writes the same detail from the failure's
+    /// code. A diagnostic that carries a failure keeps the failure's code
+    /// (or none), in either order: `code` is then not written.
     #[must_use]
     pub fn with_provider_code(self, code: &crate::failure::Code) -> Self {
-        self.with_static_detail(
-            static_name("provider_code"),
+        if self.failure.is_some() {
+            return self;
+        }
+        self.insert_provider_code(code)
+    }
+
+    fn insert_provider_code(mut self, code: &crate::failure::Code) -> Self {
+        self.details.insert(
+            static_name(PROVIDER_CODE_DETAIL),
             SdkDiagnosticDetailValue::ProviderCode(code.clone()),
-        )
+        );
+        self
     }
 
     /// Construct a classified, redacted commit-failure diagnostic.
@@ -688,11 +700,12 @@ impl SdkExecutionDiagnostic {
 
     /// Attach a typed provider failure to a released diagnostic.
     ///
-    /// Code, category, message and existing details are kept. The additive
-    /// details are `retry_safe`, `phase`, `code` (provider code), `rejection`
-    /// (reason), `lock_kind` and `annotation`; the staged index and schema
-    /// context extend the path. [`Self::failure_from_host_json`] reads them
-    /// back.
+    /// Code, category, message and existing details are kept, except an
+    /// earlier `provider_code`: the failure's own, or none, replaces it. The
+    /// additive details are `retry_safe`, `phase`, `provider_code` (TypeDB's code, as
+    /// [`Self::with_provider_code`] writes it), `rejection` (reason),
+    /// `lock_kind` and `annotation`; the staged index and schema context
+    /// extend the path. [`Self::failure_from_host_json`] reads them back.
     #[must_use]
     pub fn with_failure(
         mut self,
@@ -701,13 +714,22 @@ impl SdkExecutionDiagnostic {
     ) -> Self {
         use crate::failure::Failure;
         self.failure = Some(Box::new(failure.clone()));
+        // The failure's code replaces one written earlier, or clears it.
+        self.details.remove(&static_name(PROVIDER_CODE_DETAIL));
         let mut diagnostic = self.with_static_detail(
             static_name(FAILURE_RETRY_SAFE_DETAIL),
             SdkDiagnosticDetailValue::Boolean(failure.retry_safe()),
         );
         let host = failure.host_json();
         for (key, name) in FAILURE_IDENTITY_DETAILS {
-            if let Some(value) = host[key].as_str() {
+            let Some(value) = host[key].as_str() else {
+                continue;
+            };
+            if name == PROVIDER_CODE_DETAIL {
+                diagnostic = diagnostic.insert_provider_code(
+                    &crate::failure::Code::new(value).expect("a failure's code is validated"),
+                );
+            } else {
                 diagnostic = diagnostic.with_static_detail(
                     static_name(name),
                     SdkDiagnosticDetailValue::QueryIdentity(
@@ -757,7 +779,12 @@ impl SdkExecutionDiagnostic {
         );
         for (key, name) in FAILURE_IDENTITY_DETAILS {
             if details.get(name).is_some() {
-                host.insert(key.into(), detail(name, "query_identity")?);
+                let kind = if name == PROVIDER_CODE_DETAIL {
+                    "text"
+                } else {
+                    "query_identity"
+                };
+                host.insert(key.into(), detail(name, kind)?);
             }
         }
         let index = diagnostic
@@ -1372,11 +1399,16 @@ fn static_message(value: &'static str) -> SdkDiagnosticMessage {
 /// Boolean detail [`SdkExecutionDiagnostic::with_failure`] always adds.
 const FAILURE_RETRY_SAFE_DETAIL: &str = "retry_safe";
 
-/// Identity details [`SdkExecutionDiagnostic::with_failure`] adds when the
-/// failure has them, as (`Failure::host_json` key, detail name).
+/// Detail naming TypeDB's code, kind `text` holding a validated
+/// [`crate::failure::Code`], on typed and untyped diagnostics alike.
+pub(crate) const PROVIDER_CODE_DETAIL: &str = "provider_code";
+
+/// Details [`SdkExecutionDiagnostic::with_failure`] adds when the failure
+/// has them, as (`Failure::host_json` key, detail name). TypeDB's code is
+/// [`PROVIDER_CODE_DETAIL`]; the others are query identities.
 const FAILURE_IDENTITY_DETAILS: [(&str, &str); 5] = [
     ("phase", "phase"),
-    ("code", "code"),
+    ("code", PROVIDER_CODE_DETAIL),
     ("reason", "rejection"),
     ("lock_kind", "lock_kind"),
     ("annotation", "annotation"),
@@ -1465,13 +1497,22 @@ mod tests {
                 Some(failure.clone()),
                 "{host}"
             );
+            // TypeDB's code is `provider_code`, kind text, as on untyped
+            // failures; no detail is named `code`.
+            assert_eq!(
+                host["details"].get("provider_code"),
+                failure
+                    .code()
+                    .map(|code| serde_json::json!({"kind": "text", "value": code}))
+                    .as_ref(),
+                "{host}"
+            );
+            assert!(host["details"].get("code").is_none(), "{host}");
             assert_eq!(Failure::from_host_json(&failure.host_json()), Some(failure));
             // The released detail set never shows the additive failure details.
-            assert!(
-                diagnostic
-                    .released_details()
-                    .all(|(name, _)| name.as_str() != "phase" && name.as_str() != "retry_safe")
-            );
+            assert!(diagnostic.released_details().all(|(name, _)| {
+                !["phase", "retry_safe", "provider_code"].contains(&name.as_str())
+            }));
         }
     }
 
@@ -1564,6 +1605,74 @@ mod tests {
         );
         assert!(host["details"].get("retry_safe").is_none());
         assert_eq!(SdkExecutionDiagnostic::failure_from_host_json(&host), None);
+    }
+
+    #[test]
+    fn with_failure_and_with_provider_code_write_one_detail() {
+        use crate::failure::{Code, Failure, Phase, Reason};
+        let failure = Failure::Rejected {
+            phase: Phase::Query,
+            reason: Reason::Unique,
+            op_index: None,
+        };
+        let code = Code::new("CNT9").expect("valid code");
+        let typed = SdkExecutionDiagnostic::provider_failure(SdkProviderOperation::Write)
+            .with_failure(&failure, FailureContext::default());
+        // In either order, the same code is one `provider_code` detail.
+        for both in [
+            typed.clone().with_provider_code(&code),
+            SdkExecutionDiagnostic::provider_failure(SdkProviderOperation::Write)
+                .with_provider_code(&code)
+                .with_failure(&failure, FailureContext::default()),
+        ] {
+            assert_eq!(both, typed);
+        }
+        assert_eq!(
+            typed.details().get(&static_name("provider_code")),
+            Some(&SdkDiagnosticDetailValue::ProviderCode(code))
+        );
+    }
+
+    #[test]
+    fn a_failure_keeps_its_own_provider_code_in_either_order() {
+        use crate::failure::{Code, Failure, Phase, Reason};
+        let other = Code::new("CNT5").expect("valid code");
+        let unique = Failure::Rejected {
+            phase: Phase::Query,
+            reason: Reason::Unique,
+            op_index: None,
+        };
+        let unknown = Failure::Indeterminate { code: None };
+        for (failure, released) in [
+            (
+                unique,
+                SdkExecutionDiagnostic::provider_failure(SdkProviderOperation::Write),
+            ),
+            (
+                unknown,
+                SdkExecutionDiagnostic::commit_failure(SdkCommitFailureOutcome::Unknown),
+            ),
+        ] {
+            let typed = SdkExecutionDiagnostic::from_failure(&failure, FailureContext::default());
+            // A different code given before or after the failure is not kept.
+            for both in [
+                typed.clone().with_provider_code(&other),
+                released
+                    .with_provider_code(&other)
+                    .with_failure(&failure, FailureContext::default()),
+            ] {
+                assert_eq!(both, typed);
+                assert_eq!(
+                    both.details().get(&static_name("provider_code")),
+                    failure
+                        .code()
+                        .map(|code| SdkDiagnosticDetailValue::ProviderCode(
+                            Code::new(code).unwrap()
+                        ))
+                        .as_ref()
+                );
+            }
+        }
     }
 
     #[test]

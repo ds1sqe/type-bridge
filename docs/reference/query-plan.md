@@ -2526,7 +2526,7 @@ The public authoring outcome is non-exhaustive and uses the existing
 `SdkExecutionDiagnostic`, not a second failure model. Failure details follow the
 SDK diagnostic vocabulary: version, category (the code's table category),
 code, message, path and typed details. Typed failure details (`retry_safe`,
-`phase`, `code`, `rejection`, `lock_kind`, `annotation`, and the staged index in
+`phase`, `provider_code`, `rejection`, `lock_kind`, `annotation`, and the staged index in
 the path) join this same vocabulary when present; the released codes stay as
 they are. The C ABI carries the same typed failure details. The client rebuilds the typed failure from these signed details
 only when they name a complete, consistent failure in the closed vocabulary, so

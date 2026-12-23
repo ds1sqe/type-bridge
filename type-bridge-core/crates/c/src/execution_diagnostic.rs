@@ -2196,9 +2196,26 @@ mod typed_failure_status_tests {
             ),
             (0, vec!["operation".to_owned()])
         );
+        // Given a code by both writers, a diagnostic keeps the failure's as
+        // one detail, which stays out of the 1.6 view.
+        assert_eq!(
+            c_shape(
+                SdkExecutionDiagnostic::provider_failure(SdkProviderOperation::Write)
+                    .with_provider_code(&Code::new("CNT9").unwrap())
+                    .with_failure(
+                        &Failure::Rejected {
+                            phase: Phase::Query,
+                            reason: Reason::Unique,
+                            op_index: None,
+                        },
+                        Default::default()
+                    )
+            ),
+            (0, vec!["operation".to_owned()])
+        );
         // A refusal outside a transaction outcome keeps TypeDB's code as
-        // text detail `provider_code`, as raw failures name it: there is no
-        // typed failure to read it from.
+        // text detail `provider_code`, the name raw and typed failures use.
+        // With no typed failure to read it from, the 1.6 view releases it.
         assert_eq!(
             c_shape(
                 SdkExecutionDiagnostic::provider_failure(SdkProviderOperation::Write)

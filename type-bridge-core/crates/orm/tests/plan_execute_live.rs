@@ -1857,7 +1857,7 @@ async fn projected_updates_write_changed_keys_and_typedb_refuses_a_shared_key() 
                     )
                 )
             };
-            assert!(detail("code").contains("\"CNT9\""), "{error:?}");
+            assert!(detail("provider_code").contains("\"CNT9\""), "{error:?}");
             assert!(detail("rejection").contains("\"unique\""), "{error:?}");
         };
     let key_of =

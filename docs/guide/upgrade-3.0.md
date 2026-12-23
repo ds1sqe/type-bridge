@@ -1321,6 +1321,13 @@ later query or rollback raises `RawQueryError` with code
 `raw_transaction_closed`: not retry-safe, with detail `commit_outcome`
 `unknown`.
 
+A typed failure's diagnostic names TypeDB's code the same way: detail
+`provider_code`, kind `text`, where 2.x wrote detail `code`, kind
+`query_identity`. Only code that reads a staged reply's signed
+diagnostic or `SdkExecutionDiagnostic::host_json()` sees the change. SDK
+`details` and the C ABI 1.6 detail set never showed it; read TypeDB's
+code from `failure.code`, which is unchanged.
+
 A value read from the database that breaks an input rule, such as a
 stored string outside its regular expression, reports
 `stored_value_constraint_violation` (`integrity`) with the rule's code in

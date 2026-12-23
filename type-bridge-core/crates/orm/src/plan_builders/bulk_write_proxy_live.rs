@@ -547,7 +547,8 @@ async fn wide_manager_proxy_preserves_plural_roots_and_rolls_back_last_piece() {
                 .unwrap_err()
                 .into_diagnostic(type_bridge_contract::sdk_diagnostic::SdkProviderOperation::Write);
             let code = error.details().get(
-                &type_bridge_contract::sdk_diagnostic::SdkDiagnosticName::new("code").unwrap(),
+                &type_bridge_contract::sdk_diagnostic::SdkDiagnosticName::new("provider_code")
+                    .unwrap(),
             );
             assert!(
                 format!("{code:?}").contains("\"CNT9\""),

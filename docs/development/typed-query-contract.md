@@ -871,10 +871,12 @@ details:
 Errors that already lowered to another released code, such as
 `transaction_state_invalid`, keep it and gain the same typed details.
 
-Typed diagnostics add `retry_safe` as a boolean, `code` as a validated TypeDB
-identity and `rejection` (`conflict`, `cardinality`, `unique`, `constraint` or
+Typed diagnostics add `retry_safe` as a boolean, `provider_code` as TypeDB's
+validated code (kind `text`, the name raw failures and other provider refusals
+use) and `rejection` (`conflict`, `cardinality`, `unique`, `constraint` or
 `other`) for a rejection. Conflict diagnostics include `lock_kind`; annotation
-constraints include `annotation`. These use bounded identity detail values.
+constraints include `annotation`. These others use bounded identity detail
+values.
 The C ABI projection carries these typed failure details. A staged operation index
 is an `Index` path segment; possible owner and attribute sites are `Type` and
 `Field` path segments taken only from plan metadata. They are possible sites,
