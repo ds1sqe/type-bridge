@@ -80,7 +80,7 @@ pin `type-bridge<3`.
 
 ## Run the shop from source
 
-Use a checkout of this tree,
+Use a checkout of the `v3.0.0-rc0` tag,
 [uv](https://docs.astral.sh/uv/), Python 3.12–3.14, Rust 1.88+ and a local
 **TypeDB 3.16** server (starting with `3.16.0-rc0`). Older servers are
 refused at connect. Read the [upgrade guide](https://ds1sqe.github.io/type-bridge/guide/upgrade-3.0/)
@@ -88,7 +88,7 @@ before moving an existing application.
 
 From the repository root, use a fresh `typebridge-shop` database on
 `localhost:1729`. These commands use the default local development credentials.
-The example copies the [shop schema](https://github.com/ds1sqe/type-bridge/tree/master/tests/contracts/sdk_conformance/writes/shop/schema)
+The example copies the [shop schema](https://github.com/ds1sqe/type-bridge/tree/v3.0.0-rc0/tests/contracts/sdk_conformance/writes/shop/schema)
 into a new application directory.
 
 ```bash
@@ -108,7 +108,7 @@ type-bridge migration verify --environment local
 python checkout.py
 ```
 
-The [program](https://github.com/ds1sqe/type-bridge/blob/master/examples/shop/python/checkout.py)
+The [program](https://github.com/ds1sqe/type-bridge/blob/v3.0.0-rc0/examples/shop/python/checkout.py)
 seeds the account and items, buys the cart and tries it again with the book
 sold out. Expect `1` then `0`, a final balance of `54`, eight pens, no books
 and two order lines. The seed uses inserts, so run it once per fresh database.

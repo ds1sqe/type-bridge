@@ -10,6 +10,15 @@ generated package.
 TypeBridge 3.0 supports only TypeDB 3.16, starting with `3.16.0-rc0`.
 Older servers are unsupported and refused at connect.
 
+## Install
+
+`3.0.0-rc0` is a preview for testing. Name the exact version: a command without
+one installs 2.3.x, which has a different API.
+
+```bash
+npm install @type-bridge/node@3.0.0-rc0
+```
+
 ## Build
 
 ```bash
