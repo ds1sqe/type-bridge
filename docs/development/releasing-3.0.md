@@ -23,7 +23,10 @@ candidate source therefore starts nothing.
    commit. `[3.0.0]` stays `Unreleased`. Review
    `.github/release/notes-3.0.0-rc0.md`, which opens the GitHub release.
 2. Accept one commit. A second CI dispatch on `v3` cancels the first, so push
-   nothing until the run ends. Each run must show `RC_SHA` and attempt 1.
+   nothing until the run ends. Each run must show `RC_SHA`. In CI and in the
+   rehearsal, rerun only jobs that GitHub cancelled before they started, for
+   lack of a runner; the [C release procedure](c-release.md) checks this for
+   CI. C verification must show attempt 1.
 
    ```bash
    git push origin v3
@@ -114,7 +117,7 @@ The sections below are the procedure for that source.
    `python scripts/ci/check_upgrade_guide.py --release --version 3.0.0` requires a valid
    publication date. The tag workflow and a manual `stable` run make this check;
    a manual `candidate` run skips it.
-3. Require complete attempt-one master CI on that SHA:
+3. Require complete master CI on that SHA:
 
    ```bash
    gh run list --workflow ci.yml --commit "$RELEASE_SHA"
@@ -130,8 +133,9 @@ The sections below are the procedure for that source.
    platform matrix, Cargo, multi-platform OCI and live artifact consumers.
    C verification consumes same-source master artifacts and must produce
    `c-verified-release-3.0.0`, including all SDK suites and FULL-C evidence.
-   Partial reruns do not establish acceptance. If master moves, explicitly
-   verify the dispatched source or repeat acceptance on the intended SHA.
+   A rerun of a job that ran without passing does not establish acceptance.
+   If master moves, explicitly verify the dispatched source or repeat
+   acceptance on the intended SHA.
 
 ## Tag and publish
 

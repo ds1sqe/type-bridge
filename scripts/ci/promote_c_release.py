@@ -140,14 +140,14 @@ def control(*, publishing: bool = False) -> tuple[str, str, dict[str, Any]]:
 
 
 def validate_run(
-    run: dict[str, Any], *, run_id: int, source: str, workflow: str, event: str
+    run: dict[str, Any], *, run_id: int, source: str, workflow: str, event: str, attempt: int = 1
 ) -> None:
     for key, expected in {
         "id": run_id,
         "head_sha": source,
         "path": workflow,
         "event": event,
-        "run_attempt": 1,
+        "run_attempt": attempt,
         "status": "completed",
         "conclusion": "success",
     }.items():
@@ -172,8 +172,16 @@ def validate_ci_run(run: dict[str, Any], *, run_id: int, source: str) -> None:
     event = run.get("event")
     if not isinstance(event, str) or event not in {"push", "workflow_dispatch"}:
         raise PromotionError("Unselected CI event")
+    attempt = run.get("run_attempt")
+    if type(attempt) is not int or attempt < 1:
+        raise PromotionError("Wrong run run_attempt")
     validate_run(
-        run, run_id=run_id, source=source, workflow=".github/workflows/ci.yml", event=event
+        run,
+        run_id=run_id,
+        source=source,
+        workflow=".github/workflows/ci.yml",
+        event=event,
+        attempt=attempt,
     )
 
 
@@ -184,6 +192,7 @@ def validate_jobs(
     source: str,
     expected: dict[str, dict[str, str]],
     skipped: set[str] | None = None,
+    attempt: int = 1,
 ) -> None:
     jobs = snapshot.get("jobs", [])
     skipped = skipped or set()
@@ -194,7 +203,7 @@ def validate_jobs(
     for job in jobs:
         for key, value in {
             "run_id": run_id,
-            "run_attempt": 1,
+            "run_attempt": attempt,
             "head_sha": source,
             "status": "completed",
         }.items():
@@ -221,6 +230,70 @@ def validate_jobs(
                 else step["conclusion"] == conclusion,
                 f"Unaccepted step: {job['name']}/{name}",
             )
+
+
+def validate_interrupted_attempt(
+    snapshot: dict[str, Any],
+    *,
+    run_id: int,
+    source: str,
+    expected: dict[str, dict[str, str]],
+    attempt: int,
+) -> None:
+    """Accept an attempt that a rerun replaced only if no job ran without passing.
+
+    GitHub cancels a job that gets no runner; such a job has no runner ID and
+    no steps. Every other job must have passed like a job of the last attempt,
+    so a rerun can never hide a test result.
+    """
+    jobs = snapshot.get("jobs", [])
+    require(snapshot.get("total_count") == len(jobs), "Truncated jobs snapshot")
+    never_started = [
+        job
+        for job in jobs
+        if job["conclusion"] in {"cancelled", "skipped"}
+        and job["steps"] == []
+        and not job.get("runner_id")
+    ]
+    lost = {job["name"] for job in never_started}
+    ran = [job for job in jobs if job not in never_started]
+    for job in ran:
+        require(
+            job["conclusion"] == "success",
+            f"Rerun after a job that ran without passing: {job['name']}",
+        )
+    required = {name: steps for name, steps in expected.items() if name not in lost}
+    if any("${{" in name for name in lost):
+        # A matrix that waits for a lost job is listed once, with its unexpanded name.
+        names = {job["name"] for job in ran}
+        required = {name: steps for name, steps in required.items() if name in names}
+    validate_jobs(
+        {"total_count": len(ran), "jobs": ran},
+        run_id=run_id,
+        source=source,
+        expected=required,
+        attempt=attempt,
+    )
+
+
+def accept_ci(
+    ci_run: int, *, source: str, expected: dict[str, dict[str, str]], output: Path
+) -> None:
+    run = api(f"actions/runs/{ci_run}", output / "ci-run.json")
+    validate_ci_run(run, run_id=ci_run, source=source)
+    attempt = run["run_attempt"]
+    for earlier in range(1, attempt):
+        jobs = api(
+            f"actions/runs/{ci_run}/attempts/{earlier}/jobs?per_page=100",
+            output / f"ci-jobs-attempt-{earlier}.json",
+        )
+        validate_interrupted_attempt(
+            jobs, run_id=ci_run, source=source, expected=expected, attempt=earlier
+        )
+    jobs = api(
+        f"actions/runs/{ci_run}/attempts/{attempt}/jobs?per_page=100", output / "ci-jobs.json"
+    )
+    validate_jobs(jobs, run_id=ci_run, source=source, expected=expected, attempt=attempt)
 
 
 def extract(archive: Path, artifact: dict[str, Any], files: list[str], destination: Path) -> None:
@@ -302,10 +375,7 @@ def capture_artifacts(
 def capture(ci_run: int, output: Path) -> None:
     source, tree, selected = control()
     output.mkdir(parents=True, exist_ok=False)
-    run = api(f"actions/runs/{ci_run}", output / "ci-run.json")
-    jobs = api(f"actions/runs/{ci_run}/attempts/1/jobs?per_page=100", output / "ci-jobs.json")
-    validate_ci_run(run, run_id=ci_run, source=source)
-    validate_jobs(jobs, run_id=ci_run, source=source, expected=selected["ci_jobs"])
+    accept_ci(ci_run, source=source, expected=selected["ci_jobs"], output=output)
     artifacts = capture_artifacts(ci_run, source, policy.ARTIFACTS, output)
     write(
         output / "capture.json",
@@ -363,7 +433,13 @@ def seal(inputs: Path, reports: Path, output: Path) -> None:
         shutil.copyfile(paths[original], output / public)
     evidence_files = {
         f"ci/{name}": read(inputs / name)
-        for name in ("ci-run.json", "ci-jobs.json", "artifacts.json", "capture.json")
+        for name in (
+            "ci-run.json",
+            "ci-jobs.json",
+            "artifacts.json",
+            "capture.json",
+            *(path.name for path in inputs.glob("ci-jobs-attempt-*.json")),
+        )
     }
     evidence_files.update(
         {
@@ -481,12 +557,7 @@ def stage(verify_run: int, output: Path) -> None:
     capture_artifacts(verify_run, source, {policy.VERIFY_ARTIFACT: files}, output)
     payloads = output / policy.VERIFY_ARTIFACT
     receipt = validate_receipt(payloads, source=source, tree=tree, verify_run=verify_run)
-    ci_run = api(f"actions/runs/{receipt['ci_run']}", output / "ci-run.json")
-    ci_jobs = api(
-        f"actions/runs/{receipt['ci_run']}/attempts/1/jobs?per_page=100", output / "ci-jobs.json"
-    )
-    validate_ci_run(ci_run, run_id=receipt["ci_run"], source=source)
-    validate_jobs(ci_jobs, run_id=receipt["ci_run"], source=source, expected=selected["ci_jobs"])
+    accept_ci(receipt["ci_run"], source=source, expected=selected["ci_jobs"], output=output)
     reference = api(f"git/ref/tags/v{policy.VERSION}", output / "tag-ref.json")
     require(reference.get("object", {}).get("type") == "tag", "Annotated tag required")
     tag = api(f"git/tags/{reference['object']['sha']}", output / "tag-object.json")

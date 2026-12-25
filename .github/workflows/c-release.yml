@@ -10,7 +10,7 @@ on:
         default: verify
         options: [verify, publish]
       ci_run_id:
-        description: Successful attempt-one CI run on the exact release source (verify only)
+        description: Successful CI run on the exact release source (verify only)
         required: false
         type: string
       verify_run_id:

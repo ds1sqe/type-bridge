@@ -151,7 +151,9 @@ def test_selected_policy_matches_every_current_ci_step_and_workflow() -> None:
         ("event", "schedule"),
         ("event", None),
         ("event", True),
-        ("run_attempt", 2),
+        ("run_attempt", 0),
+        ("run_attempt", True),
+        ("run_attempt", None),
         ("status", "in_progress"),
         ("conclusion", "failure"),
         ("repository", {"full_name": "ds1sqe/type-bridge", "id": 1}),
@@ -265,6 +267,108 @@ def test_capture_accepts_ci_only_from_the_source_branch(
         return
     promotion.capture(123, tmp_path / "output")
     assert (tmp_path / "output/capture.json").is_file()
+
+
+def rerun_attempts(monkeypatch: pytest.MonkeyPatch) -> dict[int, dict[str, Any]]:
+    """Serve a CI run that passed on attempt 3; job 5 got no runner before that."""
+    attempts = {}
+    for attempt in (1, 2, 3):
+        attempts[attempt] = ci_snapshot(policy.workflow_jobs(), "skipped")
+        for job in attempts[attempt]["jobs"]:
+            job.update(run_attempt=attempt, runner_id=7)
+        if attempt < 3:
+            attempts[attempt]["jobs"][5].update(conclusion="cancelled", steps=[], runner_id=0)
+    run = {**run_snapshot(), "event": "workflow_dispatch", "run_attempt": 3}
+    monkeypatch.setattr(
+        promotion,
+        "api",
+        lambda path, _: attempts[int(path.split("/")[4])] if "/jobs" in path else run,
+    )
+    return attempts
+
+
+def accept_ci(output: Path) -> None:
+    promotion.accept_ci(123, source=SOURCE, expected=policy.workflow_jobs(), output=output)
+
+
+def test_ci_rerun_is_accepted_for_jobs_that_never_started(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    attempts = rerun_attempts(monkeypatch)
+    accept_ci(tmp_path)
+    # GitHub lists a matrix that waits for a lost job once, without expanding it.
+    attempts[1]["jobs"][6].update(
+        name="Wheel ${{ matrix.python }}", conclusion="skipped", steps=[], runner_id=None
+    )
+    accept_ci(tmp_path)
+
+
+@pytest.mark.parametrize("attempt", [1, 2, 3])
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"conclusion": "failure"},
+        {"conclusion": "failure", "steps": [], "runner_id": 0},
+        {"conclusion": "timed_out"},
+        {"conclusion": "cancelled"},
+        {"conclusion": "cancelled", "steps": []},  # Its runner died.
+        {"conclusion": None, "steps": [], "runner_id": 0},
+        {"status": "in_progress"},
+        {"run_id": 124},
+        {"run_attempt": 4},
+        {"head_sha": "c" * 40},
+        {"name": "Unknown job"},
+        {"name": list(policy.workflow_jobs())[5], "conclusion": "failure"},
+        {"steps": []},
+    ],
+)
+def test_ci_rerun_never_hides_a_job_that_ran(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, attempt: int, change: dict[str, Any]
+) -> None:
+    rerun_attempts(monkeypatch)[attempt]["jobs"][8].update(change)
+    with pytest.raises(promotion.PromotionError):
+        accept_ci(tmp_path)
+
+
+@pytest.mark.parametrize("attempt", [1, 2, 3])
+@pytest.mark.parametrize("change", ["truncated", "missing-job", "empty", "failed-step"])
+def test_every_ci_attempt_is_complete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, attempt: int, change: str
+) -> None:
+    snapshot = rerun_attempts(monkeypatch)[attempt]
+    if change == "truncated":
+        snapshot["total_count"] += 1
+    elif change == "missing-job":
+        snapshot["jobs"].pop()
+        snapshot["total_count"] -= 1
+    elif change == "empty":
+        snapshot.update(total_count=0, jobs=[])
+    else:
+        snapshot["jobs"][8]["steps"][0]["conclusion"] = "failure"
+    with pytest.raises(promotion.PromotionError):
+        accept_ci(tmp_path)
+
+
+def test_the_last_ci_attempt_accepts_no_lost_job(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lost = rerun_attempts(monkeypatch)[3]["jobs"][5]
+    lost.update(conclusion="cancelled", steps=[], runner_id=0)
+    with pytest.raises(promotion.PromotionError, match="Unaccepted job"):
+        accept_ci(tmp_path)
+
+
+def test_c_verification_itself_accepts_no_rerun() -> None:
+    run = {
+        **run_snapshot(),
+        "path": policy.WORKFLOW,
+        "event": "workflow_dispatch",
+        "run_attempt": 2,
+    }
+    with pytest.raises(promotion.PromotionError, match="run_attempt"):
+        promotion.validate_run(
+            run, run_id=123, source=SOURCE, workflow=policy.WORKFLOW, event="workflow_dispatch"
+        )
 
 
 def test_a_skipped_test_step_is_refused() -> None:

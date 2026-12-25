@@ -39,10 +39,13 @@ First require the complete CI run on the exact release commit to pass. A
 release candidate uses a manual `ci.yml` dispatch on `v3`. A stable release
 uses a master push or a manual dispatch on master; only the cache steps of a
 push may then be skipped (`success-or-skipped` in the policy).
-If GitHub infrastructure interrupts a run, dispatch the complete workflow
-again on the same commit. Each accepted run must succeed on its first
-attempt with every required job and step; partial reruns remain rejected.
-No source change is needed to restart verification.
+If GitHub finds no runner for a job, it cancels that job before its first
+step. Let the other jobs finish, then use `gh run rerun "$CI_RUN_ID" --failed`.
+Verification accepts the last attempt only if every required job and step
+passed in it, and if every job of the earlier attempts either passed or never
+started. After a job that failed, timed out or was stopped, dispatch the
+complete workflow again on the same commit. The C verification run itself must
+succeed on its first attempt. No source change is needed to restart it.
 
 The five C distribution jobs build deterministic artifact archives, validate
 their dependency closure, notices, SBOMs and provenance, and exercise clean
